@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.45)
+## 현재 기준 (2.0.46)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -614,6 +614,8 @@ git diff --cached
 1.8.1 회귀 방지: 모든 tmux 제어 대상은 `tmuxTarget()`의 `=세션명:` 형태를 사용한다. `=세션명`만 쓰면 실제 tmux의 창 대상 파서에서 `set-option`은 실패하고 `display-message`는 빈 필드를 성공 코드로 돌려줄 수 있다. 상태 응답은 pane_dead가 0·1인지 검사한다. 모의 SSH 실행기도 이 잘못된 대상 표기를 거부한다. 실제 tmux 검증 시에는 전용 무작위 소켓·합성 셸을 사용하고 기존 사용자 세션에는 입력하지 않는다.
 
 Codex CLI 도움말이 `--no-daemon`을 제공하면 `resume`은 네이티브 공유 서버 선택을 유지한다. 이미 공유 서버가 보유한 대화를 별도 app-server에 강제로 재개하면 writer lock 충돌이 생긴다. 별도 서버를 쓰는 새 대화와 구분하고, 이 재개는 받은함 확인 방식으로 보고한다. 잠금 파일 삭제나 기존 소유 프로세스 종료로 우회하지 않는다.
+
+사용자가 `--remote`를 직접 주면 TUI는 이미 실행 중인 app-server에 붙고, 훅과 MCP 서버도 그 서버 안에서 실행된다. 그러면 이 터미널의 SessionStart·MCP initialize가 Harbor에 오지 않는다. 2.0.45까지는 `--remote`를 help/version처럼 보고 없이 통과시켜서 터미널이 Codex로 표시되지 않았다. 2.0.46부터 두 launcher는 `--remote` 값을 읽고 실행 보고를 한 번 보낸 뒤 사용자가 입력한 그대로 실행한다. 전용 app-server는 만들지 않는다. 기본 daemon 소켓인 `unix://`는 `app-server proxy`가 닿는 곳이라 `shared`로, 다른 주소(`ws://`, `unix://경로`)는 `unavailable`로 보고한다. `resume <UUID>`가 있으면 그 ID를 함께 보내며 `--last`이면 보내지 않는다. 이 함수는 터미널 셸을 만들 때 정의되므로 이미 열린 셸(유지 tmux 포함)에는 이전 함수가 남는다.
 
 `claude-rich-mod.ts`는 공식 `ui.render`·`turn.step` 모드를 생성한다. 관리형 PowerShell/Bash 래퍼가 해당 실행에만 `--plugin-dir`를 추가하며 CLI 인수·모델·effort·승인 정책을 보존한다. 완성된 `AssistantMessage`만 세션 훅 인증으로 `/bridge/rich`에 보낸다. 브리지는 현재 Claude 대화 ID를 검사한다. 실제 DOM의 행 배치 확인 뒤 native Box로 교체한다. `rows-v2`의 모든 행은 높이 1의 Box 안에 Text를 놓아 위치를 표시한다. Text에 허용되지 않는 height 속성을 직접 주지 않는다. 입력·도구 승인·스트림은 유지한다.
 

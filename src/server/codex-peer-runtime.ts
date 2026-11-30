@@ -844,12 +844,14 @@ export function codexPeerPowerShellLauncher() {
 function global:__HarborRunCodexPeers {
   param([string]$Executable,[string]$BridgeUrl,[string[]]$ConfigArgs,[string[]]$UserArgs)
   $harborCommands=@('exec','e','review','login','logout','mcp','plugin','app-server','remote-control','app','completion','update','doctor','sandbox','debug','apply','queue','agents','archive','delete','migrate-rollouts','unarchive','cloud','exec-server','features','help')
-  $harborBypass=$false; $harborFirstPositional=$false; $harborResume=$false; $harborResumeId=$null; $harborResumeArgument=$false
+  $harborBypass=$false; $harborFirstPositional=$false; $harborResume=$false; $harborResumeId=$null; $harborResumeArgument=$false; $harborRemote=$null
   $harborValueFlags=@('-c','--config','-C','--cd','-m','--model','-p','--profile','-s','--sandbox','-a','--ask-for-approval','-i','--image','--add-dir','--local-provider','--enable','--disable','--remote-auth-token-env')
   for($harborI=0;$harborI -lt $UserArgs.Count;$harborI++) {
     $harborArg=[string]$UserArgs[$harborI]
     if($harborArg -eq '--') { break }
-    if($harborArg -in @('-h','--help','-V','--version','--remote') -or $harborArg.StartsWith('--remote=')) { $harborBypass=$true; break }
+    if($harborArg -in @('-h','--help','-V','--version')) { $harborBypass=$true; break }
+    if($harborArg -eq '--remote') { $harborRemote=''; if($harborI+1 -lt $UserArgs.Count) { $harborRemote=[string]$UserArgs[$harborI+1] }; $harborI++; continue }
+    if($harborArg.StartsWith('--remote=')) { $harborRemote=$harborArg.Substring(9); continue }
     if($harborArg -in $harborValueFlags) { $harborI++; continue }
     if($harborArg.StartsWith('-')) { continue }
     if(-not $harborFirstPositional) { $harborFirstPositional=$true; if($harborArg -eq 'resume') { $harborResume=$true }; if($harborArg -in $harborCommands) { $harborBypass=$true } }
@@ -863,6 +865,17 @@ function global:__HarborRunCodexPeers {
     } catch { return $false }
   }
   if($harborBypass) { & $Executable @ConfigArgs @UserArgs; return }
+  if($null -ne $harborRemote) {
+    # The TUI joins an app-server that already runs; its hooks and MCP servers
+    # live there, so this report is the terminal's only launch signal. Bare
+    # unix:// is the default daemon socket that Harbor's shared queue reaches.
+    $harborRemoteReport=@{kind='codex';state='idle';delivery='unavailable';detail='Codex is attached to another app-server; Harbor cannot deliver messages to it automatically.'}
+    if($harborRemote -eq 'unix://') { $harborRemoteReport=@{kind='codex';state='idle';delivery='shared'} }
+    if($harborResumeId -and $UserArgs -notcontains '--last') { $harborRemoteReport.sessionId=$harborResumeId }
+    __HarborPeerReport $harborRemoteReport | Out-Null
+    & $Executable @ConfigArgs @UserArgs
+    return
+  }
   $harborReady=$false; $harborBackend=$null; $harborFiles=@(); $harborFolder=$null; $harborJob=[IntPtr]::Zero; $harborOldManaged=$env:HARBOR_CODEX_MANAGED_PARENT
   try {
     $harborHelp=(& $Executable --help 2>$null | Out-String)
@@ -1007,12 +1020,16 @@ def fallback(detail='Automatic peer input requires Codex CLI 0.160.1 or newer an
     os.execvpe(executable,[executable]+configs+args,base_env)
 commands={'exec','e','review','login','logout','mcp','plugin','app-server','remote-control','app','completion','update','doctor','sandbox','debug','apply','queue','agents','archive','delete','migrate-rollouts','unarchive','cloud','exec-server','features','help'}
 value_flags={'-c','--config','-C','--cd','-m','--model','-p','--profile','-s','--sandbox','-a','--ask-for-approval','-i','--image','--add-dir','--local-provider','--enable','--disable','--remote-auth-token-env'}
-bypass=False;first_positional=False;resume=False;resume_id=None;resume_argument=False;i=0
+bypass=False;first_positional=False;resume=False;resume_id=None;resume_argument=False;remote=None;i=0
 while i<len(args):
     arg=args[i]
     if arg=='--': break
-    if arg in ('-h','--help','-V','--version','--remote') or arg.startswith('--remote='):
+    if arg in ('-h','--help','-V','--version'):
         bypass=True;break
+    if arg=='--remote':
+        remote=args[i+1] if i+1<len(args) else '';i+=2;continue
+    if arg.startswith('--remote='):
+        remote=arg[9:];i+=1;continue
     if arg in value_flags: i+=2;continue
     if not arg.startswith('-') and not first_positional:
         first_positional=True
@@ -1025,6 +1042,12 @@ while i<len(args):
 if '--last' in args: resume_id=None
 if bypass:
     os.execvpe(executable,[executable]+configs+args,base_env)
+if remote is not None:
+    # The TUI joins an app-server that already runs; its hooks and MCP servers
+    # live there, so this report is the terminal's only launch signal. Bare
+    # unix:// is the default daemon socket that Harbor's shared queue reaches.
+    if remote=='unix://': fallback('Codex 공유 대기열',delivery='shared')
+    fallback('Codex is attached to another app-server; Harbor cannot deliver messages to it automatically.',delivery='unavailable')
 if not sys.platform.startswith('linux'): fallback('Automatic peer input on managed SSH requires Linux with Python 3. The native CLI remains available.')
 def stop_with_terminal(signum,frame): raise SystemExit(128+signum)
 for signum in (signal.SIGTERM,signal.SIGHUP): signal.signal(signum,stop_with_terminal)

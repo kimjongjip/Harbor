@@ -129,9 +129,44 @@ test(
           false,
         );
       }
+      // A TUI attached with --remote runs its hooks and MCP servers inside that
+      // app-server, so the launcher's report is its only launch signal. It must
+      // still run exactly what the user typed, once, without a second server.
+      const lines = () => readFileSync(capture, "utf8").trim().split("\n");
+      for (const [args, delivery, expected] of [
+        [["--remote", "unix://", "resume", id], "shared", id],
+        [["--remote=unix://", "resume", "--last", id], "shared", undefined],
+        [["--remote", "ws://127.0.0.1:9", "resume", id], "unavailable", id],
+        [["--remote", "unix:///tmp/other.sock"], "unavailable", undefined],
+        [["--remote", "unix://", "--version"], undefined, undefined],
+      ] as const) {
+        const calls = lines().length,
+          sent = reports.length;
+        const result = await run(
+          `${codexPeerPowerShellLauncher()}\n__HarborRunCodexPeers -Executable ${quote(executable)} -BridgeUrl 'http://127.0.0.1:${(server.address() as any).port}/bridge/mcp' -ConfigArgs @() -UserArgs @(${args.map(quote).join(",")})`,
+          {
+            HARBOR_CAPTURE: capture,
+            HARBOR_SESSION_TOKEN: "synthetic-test-token",
+          },
+        );
+        assert.equal(result.code, 0, result.error);
+        assert.deepEqual(lines().slice(calls).map((line) => JSON.parse(line)), [args]);
+        if (!delivery) {
+          assert.equal(reports.length, sent, "--version never reports a launch");
+          continue;
+        }
+        assert.equal(reports.length, sent + 1);
+        assert.equal(reports.at(-1).kind, "codex");
+        assert.equal(reports.at(-1).delivery, delivery);
+        assert.equal(reports.at(-1).sessionId, expected);
+      }
       assert.match(
         codexPeerPosixLauncher(),
         /if resume and '--no-daemon' in help_text/,
+      );
+      assert.match(
+        codexPeerPosixLauncher(),
+        /if remote=='unix:\/\/': fallback\('Codex 공유 대기열',delivery='shared'\)/,
       );
     } finally {
       server.closeAllConnections();
