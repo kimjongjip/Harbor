@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
-import type { Request, Response } from "express";
 import { z } from "zod";
 import { installedClaudeExecutable } from "./ide-chat-claude.js";
 import { passwordConnection } from "./ssh-connect.js";
@@ -14,14 +13,15 @@ import {
   type SideReply,
 } from "../shared/side-question.js";
 
+export const sideBindingSchema = z.object({
+  hostId: z.string(),
+  provider: z.enum(["claude", "codex", "antigravity"]),
+  sessionId: z.string(),
+  cwd: z.string(),
+});
 export const sideInput = z
   .object({
-    binding: z.object({
-      hostId: z.string(),
-      provider: z.enum(["claude", "codex", "antigravity"]),
-      sessionId: z.string(),
-      cwd: z.string(),
-    }),
+    binding: sideBindingSchema,
     messages: z
       .array(
         z.object({
@@ -273,6 +273,8 @@ export function createSideQuestions(deps: Dependencies, run = textReply) {
     input: Input,
     signal: AbortSignal,
     authorize: () => void,
+    // Separate side chats of one terminal may run at the same time.
+    slot = id,
   ): Promise<SideReply> => {
     const b = input.binding;
     const guard = () => {
@@ -297,11 +299,11 @@ export function createSideQuestions(deps: Dependencies, run = textReply) {
       input.messages.reduce((n, m) => n + m.text.length, 0) > 100000
     )
       throw Error("옆 대화의 질문 또는 길이를 확인하세요.");
-    if (busy.has(id))
-      throw Object.assign(Error("이 터미널의 옆 질문이 아직 진행 중입니다."), {
+    if (busy.has(slot))
+      throw Object.assign(Error("이 옆 대화의 질문이 아직 진행 중입니다."), {
         status: 409,
       });
-    busy.add(id);
+    busy.add(slot);
     try {
       const host = deps.host(b.hostId),
         password = await deps.password(b.hostId);
@@ -338,31 +340,9 @@ export function createSideQuestions(deps: Dependencies, run = textReply) {
         context: !!(history?.items.length || screen),
       };
     } finally {
-      busy.delete(id);
+      busy.delete(slot);
     }
   };
 }
 
 export type SideQuestions = ReturnType<typeof createSideQuestions>;
-export async function serveSideQuestion(
-  req: Request,
-  res: Response,
-  ask: SideQuestions,
-  authorize: () => void,
-) {
-  authorize();
-  const controller = new AbortController();
-  const close = () => controller.abort();
-  res.once("close", close);
-  try {
-    const result = await ask(
-      String(req.params.id),
-      sideInput.parse(req.body),
-      AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]),
-      authorize,
-    );
-    if (!res.destroyed) res.set("Cache-Control", "no-store").json(result);
-  } finally {
-    res.off("close", close);
-  }
-}

@@ -9,6 +9,7 @@ import { WebSocketServer } from "ws";
 import { _electron } from "playwright";
 import { TerminalControl } from "../server/terminal-control";
 import { TerminalScreen } from "../server/terminal-screen";
+import { SideChats } from "../server/side-chats";
 
 test(
   "full desktop IDE moves the same live terminal and preserves drafts, splits without an external Mods installer",
@@ -508,23 +509,56 @@ test(
       await page.getByRole("button",{name:"터미널",exact:true}).click();
       const sidePane=page.locator('[data-terminal-id="one"]');
       const startInputs=input.length;
-      let questions=0;
-      await page.route("**/api/terminals/one/side-question",async route=>{
-        const body=route.request().postDataJSON();
-        assert.equal(body.binding.sessionId,"native-one");
-        assert.equal(body.messages.length,++questions*2-1);
-        await route.fulfill({json:{text:"**답변 "+questions+"**\n원문",context:true}});
+      // The real side chat store answers the panel, as the Harbor server does.
+      let release!:()=>void;
+      const held=new Promise<void>(r=>{release=r;});
+      const asked:number[]=[];
+      const sideChats=new SideChats(undefined,{
+        binding:()=>({hostId:"fixture",provider:"codex",sessionId:"native-one",cwd:"/fixture"}),
+        ask:async(_id,value)=>{
+          asked.push(value.messages.length);
+          if(value.messages.at(-1)!.text==="다른 질문"){await held;return {text:"다른 답변",context:true};}
+          return {text:"**답변 "+Math.ceil(value.messages.length/2)+"**\n원문",context:true};
+        },
       });
-      await sidePane.getByRole("button",{name:"옆 대화",exact:true}).click();
+      await page.route("**/api/terminals/one/side-chats**",async route=>{
+        const request=route.request(), [chatId,action]=new URL(request.url()).pathname.split("/").slice(5);
+        try{
+          await route.fulfill({json:request.method()==="GET"?{chats:sideChats.list("one")}
+            :request.method()==="DELETE"?(sideChats.remove("one",chatId,()=>{}),{ok:true})
+            :action==="cancel"?{chat:sideChats.cancel("one",chatId,()=>{})}
+            :{chat:sideChats.send("one",request.postDataJSON(),()=>{})}});
+        }catch(error){await route.fulfill({status:(error as {status?:number}).status||400,json:{error:(error as Error).message}});}
+      });
+      const launch=sidePane.getByRole("button",{name:"옆 대화",exact:true});
+      await launch.click();
       const chat=sidePane.getByRole("dialog",{name:"옆 대화"});
       for(const question of ["첫 질문","그 다음은?"]){
         await chat.getByRole("textbox",{name:"옆 질문"}).fill(question);
         await chat.getByRole("textbox",{name:"옆 질문"}).press("Enter");
         await chat.getByText("답변 "+(question==="첫 질문"?1:2),{exact:true}).waitFor();
       }
+      assert.deepEqual(asked,[1,3],"a follow-up carries the earlier side turns");
       assert.equal(input.length,startInputs,"side questions never write to the PTY");
+      // A new side chat keeps running while the panel is closed and is marked when it answers.
+      await chat.getByRole("button",{name:"새 옆 대화"}).click();
+      await chat.getByRole("textbox",{name:"옆 질문"}).fill("다른 질문");
+      await chat.getByRole("textbox",{name:"옆 질문"}).press("Enter");
+      await chat.getByRole("status").filter({hasText:"답변 중"}).waitFor();
       await chat.getByRole("button",{name:"옆 대화 닫기"}).click();
-      await sidePane.getByRole("button",{name:"옆 대화",exact:true}).click();
+      await sidePane.locator('.side-chat-launch[data-state="pending"]').waitFor();
+      release();
+      await sidePane.locator('.side-chat-launch[data-state="unread"]').waitFor();
+      await launch.click();
+      await chat.getByText("다른 답변",{exact:true}).waitFor();
+      await sidePane.locator(".side-chat-launch:not([data-state])").waitFor(); // reading the reply clears the mark
+      await chat.getByRole("button",{name:"옆 대화 목록"}).click();
+      assert.equal(await chat.getByRole("listitem").count(),2);
+      await chat.locator(".side-chat-pick",{hasText:"첫 질문"}).click();
+      await chat.getByText("답변 2",{exact:true}).waitFor();
+      await chat.getByRole("button",{name:"옆 대화 닫기"}).click();
+      await launch.click();
+      await chat.getByText("답변 1",{exact:true}).waitFor();
       for(const sock of sockets.clients)sock.send(JSON.stringify({type:"terminal-data",id:"one",data:"\x1b[?2004h"}));
       await chat.getByRole("button",{name:"본 대화에 넣기"}).click();
       await chat.waitFor({state:"detached"});
@@ -533,6 +567,15 @@ test(
       await page.keyboard.press("Enter");
       await page.waitForTimeout(120);
       assert.deepEqual(input.slice(startInputs+1),[{id:"one",text:"\r"}],"only the user's Enter submits the staged conversation");
+      // Side chats come back from the server after a fresh app view, and can be deleted.
+      await page.reload();
+      await launch.click();
+      await chat.getByRole("button",{name:"옆 대화 목록"}).click();
+      assert.equal(await chat.getByRole("listitem").count(),2);
+      await chat.getByRole("button",{name:"'다른 질문' 옆 대화 지우기"}).click();
+      await chat.getByRole("button",{name:"지우기",exact:true}).click();
+      await chat.getByRole("listitem").filter({hasText:"다른 질문"}).waitFor({state:"detached"});
+      assert.deepEqual(sideChats.list("one").map(c=>c.messages[0]?.text),["첫 질문"]);
       assert.deepEqual(errors, []);
     } finally {
       await desktop

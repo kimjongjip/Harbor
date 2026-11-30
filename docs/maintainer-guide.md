@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.42)
+## 현재 기준 (2.0.43)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -24,7 +24,7 @@
 
 ### 2.0.20 이후 주요 모듈
 
-- 옆 대화: `src/server/side-question.ts`, `src/client/TerminalSideChat.tsx`.
+- 옆 대화: 질문 실행은 `src/server/side-question.ts`, 보관은 `src/server/side-chats.ts`(데이터 폴더의 `side-chats.json`, 터미널별 여러 대화), 화면은 `src/client/TerminalSideChat.tsx`. 답변은 서버가 백그라운드로 받아 저장하고 화면은 목록을 다시 읽는다. 질문마다 터미널의 현재 연결 정보(`sideBinding`)를 서버가 정하며, 터미널을 닫을 때(`Terminals`의 `closed` 이벤트)와 시작 시 없는 터미널의 기록을 지운다. 백엔드 종료는 `closed`를 내지 않으므로 기록을 지우지 않는다. 재시작 때 진행 중이던 질문은 다시 보낼 수 있는 실패로 되돌린다.
 - Linux 재부팅 뒤 대화 재개: `durable-ssh.ts`의 `readLinuxBootId`, `terminals.ts`의 `rebootPending`·`shutdownConversation`.
 - Antigravity 잔여 한도: `src/server/antigravity-quota.ts`, `HostInsights.tsx`의 `AccountUsagePanel`.
 - SSH agy 기록: `native-agy-transcript.ts`, `files.ts`의 `nativeAgyPage`.

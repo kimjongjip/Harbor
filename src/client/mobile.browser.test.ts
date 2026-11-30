@@ -8,6 +8,8 @@ import { WebSocketServer, WebSocket } from "ws";
 import webpush from "web-push";
 import { _electron } from "playwright";
 import { mobileFixture, origin } from "../test/mobile-fixture";
+import { SideChats } from "../server/side-chats";
+import { sideBinding } from "../shared/side-question";
 
 test(
   "phone UI pairs, shares output, sends once, retains uncertain draft, reconnects and answers requests",
@@ -1367,10 +1369,13 @@ test(
       const markerless = "\r\n• A saved result without a marker.\r\n› ";
       f.screen.append(markerless);f.gateway.output(f.id,markerless);
       await page.locator('[data-mobile-rich="history:codex:saved"] strong').filter({hasText:"saved result"}).waitFor({timeout:10000});
-      f.operations.sideQuestions=async(_id,value,_signal,guard)=>{
-        guard();assert.equal(value.binding.sessionId,"replacement-native");
-        return {text:"모바일 최종 답변",context:true};
-      };
+      f.operations.sideChats=new SideChats(undefined,{
+        binding:id=>{const t=f.state.terminals.find(t=>t.id===id);return t && sideBinding(t);},
+        ask:async(_id,value,_signal,guard)=>{
+          guard();assert.equal(value.binding.sessionId,"replacement-native");
+          return {text:"모바일 최종 답변",context:true};
+        },
+      });
       const beforeSide=f.writes.length;
       await page.getByRole("button",{name:"옆 대화",exact:true}).click();
       const side=page.getByRole("dialog",{name:"옆 대화"});

@@ -1,4 +1,6 @@
-import { createSideQuestions, serveSideQuestion } from "./side-question.js";
+import { createSideQuestions } from "./side-question.js";
+import { SideChats, sideChatSend } from "./side-chats.js";
+import { sideBinding } from "../shared/side-question.js";
 import express from "express";
 import { MobileAccess } from "./mobile-access.js";
 import { MobileGateway } from "./mobile-gateway.js";
@@ -750,8 +752,41 @@ const sideQuestions = createSideQuestions({
       start=>files.usageChunk(host,file,start),()=>files.usageTail(host,file)))?.model};
   },
 });
-app.post("/api/terminals/:id/side-question",(req,res)=>serveSideQuestion(req,res,sideQuestions,
-  ()=>desktop.authorize(req,String(req.params.id),true)));
+const sideChats = new SideChats(store.directory, {
+  binding: (id) => {
+    const terminal = terminals.list().find((t) => t.id === id);
+    return terminal && sideBinding(terminal);
+  },
+  ask: sideQuestions,
+});
+app.get("/api/terminals/:id/side-chats", (req, res) => {
+  const id = String(req.params.id);
+  desktop.authorize(req, id, false);
+  res.set("Cache-Control", "no-store").json({ chats: sideChats.list(id) });
+});
+app.post("/api/terminals/:id/side-chats", (req, res) => {
+  const id = String(req.params.id);
+  res.json({
+    chat: sideChats.send(id, sideChatSend.parse(req.body), () =>
+      desktop.authorize(req, id, true),
+    ),
+  });
+});
+app.post("/api/terminals/:id/side-chats/:chat/cancel", (req, res) => {
+  const id = String(req.params.id);
+  res.json({
+    chat: sideChats.cancel(id, String(req.params.chat), () =>
+      desktop.authorize(req, id, true),
+    ),
+  });
+});
+app.delete("/api/terminals/:id/side-chats/:chat", (req, res) => {
+  const id = String(req.params.id);
+  sideChats.remove(id, String(req.params.chat), () =>
+    desktop.authorize(req, id, true),
+  );
+  res.json({ ok: true });
+});
 const editorFiles = new EditorFiles({
   files,
   terminal: (id) => terminals.list().find((t) => t.id === id),
@@ -820,7 +855,7 @@ const mobile: MobileGateway = new MobileGateway(
     snapshot: (id) => terminals.bufferSnapshot(id),
     write: (id, data) => terminals.write(id, data),
     answer: (id, answer) => requests.respond(id, answer),
-    sideQuestions,
+    sideChats,
     answers: (id) => richTerminals.list(id),
     conversation: (id, sessionId, cursor, options) =>
       mobileConversations.read(id, sessionId, cursor, options),
@@ -1293,7 +1328,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.42" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.43" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -2655,6 +2690,8 @@ if (development) {
 await mobile.start();
 await terminals.restore();
 terminalAnnotations.retain(new Set(terminals.list().map((t) => t.id)));
+sideChats.retain(new Set(terminals.list().map((t) => t.id)));
+terminals.on("closed", (id) => sideChats.forget(id));
 richTerminals.on("block", (id, block) => {
   mobile.answersChanged(id);
   for (const [socket, subscription] of subscriptions)

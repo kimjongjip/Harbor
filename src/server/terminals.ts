@@ -1925,6 +1925,8 @@ export class Terminals extends EventEmitter {
     entry.buffer.dispose();
     this.entries.delete(id);
     this.emit("change");
+    // Only a user close ends a terminal; a backend shutdown keeps its records.
+    this.emit("closed", id);
     return Promise.resolve();
   }
   private async closeDurable(entry: Entry) {
@@ -2007,6 +2009,7 @@ export class Terminals extends EventEmitter {
     entry.buffer.dispose();
     this.entries.delete(entry.info.id);
     this.emit("change");
+    this.emit("closed", entry.info.id);
   }
   dismissStartup(id: string): boolean {
     const entry = this.entries.get(id);

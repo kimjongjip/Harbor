@@ -1,4 +1,4 @@
-import {serveSideQuestion,type SideQuestions} from "./side-question.js";
+import {sideChatSend,type SideChats} from "./side-chats.js";
 import express from "express";
 import compression from "compression";
 import { constants as zlibConstants } from "node:zlib";
@@ -54,7 +54,7 @@ export interface MobileOperations {
   write(id: string, data: string): void;
   answer(id: string, answer: z.infer<typeof answerSchema>): unknown;
   upload(id: string, name: string, input: Readable): Promise<unknown>;
-  sideQuestions?: SideQuestions;
+  sideChats?: SideChats;
   answers(id: string): unknown;
   conversation?(
     id: string,
@@ -865,14 +865,35 @@ export class MobileGateway {
         ),
       );
     });
-    app.post("/mobile-api/terminals/:id/side-question",async(req,res)=>{
-      if(!this.operations.sideQuestions){res.sendStatus(404);return;}
+    const sideWrite=(req:express.Request,res:express.Response,id:string)=>()=>{
+      this.authenticated(req,res.locals.deviceId);
+      this.controls.assert(id,res.locals.deviceId,req.get("X-Harbor-Client"),req.get("X-Harbor-Control"));
+    };
+    app.get("/mobile-api/terminals/:id/side-chats",(req,res)=>{
+      const chats=this.operations.sideChats;
+      if(!chats){res.sendStatus(404);return;}
       const id=uuid.parse(req.params.id);
-      const guard=()=>{
-        this.authenticated(req,res.locals.deviceId);
-        this.controls.assert(id,res.locals.deviceId,req.get("X-Harbor-Client"),req.get("X-Harbor-Control"));
-      };
-      await serveSideQuestion(req,res,this.operations.sideQuestions,guard);
+      this.authenticated(req,res.locals.deviceId);
+      res.set("Cache-Control","no-store").json({chats:chats.list(id)});
+    });
+    app.post("/mobile-api/terminals/:id/side-chats",(req,res)=>{
+      const chats=this.operations.sideChats;
+      if(!chats){res.sendStatus(404);return;}
+      const id=uuid.parse(req.params.id);
+      res.json({chat:chats.send(id,sideChatSend.parse(req.body),sideWrite(req,res,id))});
+    });
+    app.post("/mobile-api/terminals/:id/side-chats/:chat/cancel",(req,res)=>{
+      const chats=this.operations.sideChats;
+      if(!chats){res.sendStatus(404);return;}
+      const id=uuid.parse(req.params.id);
+      res.json({chat:chats.cancel(id,uuid.parse(req.params.chat),sideWrite(req,res,id))});
+    });
+    app.delete("/mobile-api/terminals/:id/side-chats/:chat",(req,res)=>{
+      const chats=this.operations.sideChats;
+      if(!chats){res.sendStatus(404);return;}
+      const id=uuid.parse(req.params.id);
+      chats.remove(id,uuid.parse(req.params.chat),sideWrite(req,res,id));
+      res.json({ok:true});
     });
     app.get("/mobile-api/terminals/:id/answers", async (req, res) => {
       const id = uuid.parse(req.params.id);

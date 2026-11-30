@@ -20,7 +20,7 @@ import { restoreTerminalReplay, writeTerminal } from "../terminalReplay";
 import { terminalPathForPaste } from "../terminalClipboard";
 import { useMobileHistoryAnswers } from "./useMobileHistoryAnswers";
 import { TerminalSideChat } from "../TerminalSideChat";
-import { sideBinding, validateSidePaste, type SideReply } from "../../shared/side-question";
+import { sideBinding, validateSidePaste, type SideChat } from "../../shared/side-question";
 import { MobileTerminalRich } from "./MobileTerminalRich";
 import { MobileConversation } from "./MobileConversation";
 import { MobileScreenCache } from "./screen-cache";
@@ -1486,19 +1486,28 @@ function App() {
               )}
             </div>
             <div className="composer" data-activity={composerState}>
-              {side && terminal && <TerminalSideChat key={JSON.stringify([cacheKey,side])} active={tab==="terminal"} binding={side} disabled={!inputEnabled}
+              {side && terminal && <TerminalSideChat key={selected} scope={"mobile:"+selected} active={tab==="terminal"} binding={side} disabled={!inputEnabled}
                 renderAnswer={text=><Markdown text={text}/>}
-                ask={async(messages,signal)=>{
-                  const credentials=await control.authorize();
-                  const response=await fetch("/mobile-api/terminals/"+selected+"/side-question",{method:"POST",credentials:"same-origin",signal,
-                    headers:{"Content-Type":"application/json","X-Harbor-Mobile":"1",
-                      ...(credentials.clientId?{"X-Harbor-Client":credentials.clientId}:{}),
-                      ...(credentials.controlToken?{"X-Harbor-Control":credentials.controlToken}:{})},
-                    body:JSON.stringify({binding:side,messages})});
-                  const result=await response.json();
-                  if(!response.ok)throw Error(result.error || "옆 질문 연결을 확인하세요.");
-                  return result as SideReply;
-                }}
+                client={(()=>{
+                  const base="/mobile-api/terminals/"+selected+"/side-chats";
+                  const call=async<T,>(path:string,method:string,body?:unknown,signal?:AbortSignal,write=true):Promise<T>=>{
+                    const credentials=write?await control.authorize():{clientId:undefined,controlToken:undefined};
+                    const response=await fetch(base+path,{method,credentials:"same-origin",signal:signal||AbortSignal.timeout(15000),
+                      headers:{"Content-Type":"application/json","X-Harbor-Mobile":"1",
+                        ...(credentials.clientId?{"X-Harbor-Client":credentials.clientId}:{}),
+                        ...(credentials.controlToken?{"X-Harbor-Control":credentials.controlToken}:{})},
+                      ...(body===undefined?{}:{body:JSON.stringify(body)})});
+                    const result=await response.json();
+                    if(!response.ok)throw Error(result.error || "옆 대화 연결을 확인하세요.");
+                    return result as T;
+                  };
+                  return {
+                    list:signal=>call<{chats:SideChat[]}>("","GET",undefined,signal,false).then(r=>r.chats),
+                    send:(text,chatId)=>call<{chat:SideChat}>("","POST",{text,...(chatId?{chatId}:{})}).then(r=>r.chat),
+                    cancel:chatId=>call<{chat:SideChat}>("/"+chatId+"/cancel","POST",{}).then(r=>r.chat),
+                    remove:chatId=>call("/"+chatId,"DELETE").then(()=>undefined),
+                  };
+                })()}
                 insert={text=>{
                   if(selectedRef.current!==selected || !inputEnabled)throw Error("원래 세션의 입력 연결을 확인하세요.");
                   validateSidePaste(text);

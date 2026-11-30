@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { insetChoiceDialog } from "./terminal-native-chrome";
 import { watchClaudeClock } from "./claude-clock-recovery";
 import { TerminalSideChat } from "./TerminalSideChat";
-import { sideBinding, validateSidePaste, type SideReply } from "../shared/side-question";
+import { sideBinding, validateSidePaste, type SideChat } from "../shared/side-question";
 import { Markdown as SideMarkdown } from "./RichMarkdown";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -1640,9 +1640,14 @@ export default function TerminalPane({
                       ? "일반 SSH 연결"
                       : "")}
         </span>
-        {side && <TerminalSideChat key={JSON.stringify([info.id,side])} active={active} binding={side} disabled={!connected}
+        {side && <TerminalSideChat key={info.id} scope={info.id} active={active} binding={side} disabled={!connected}
           renderAnswer={text=><SideMarkdown text={text}/>}
-          ask={(messages,signal)=>api<SideReply>("/terminals/"+info.id+"/side-question",{binding:side,messages},"POST",signal)}
+          client={{
+            list:signal=>api<{chats:SideChat[]}>("/terminals/"+info.id+"/side-chats",undefined,"GET",signal).then(r=>r.chats),
+            send:(text,chatId)=>api<{chat:SideChat}>("/terminals/"+info.id+"/side-chats",{text,...(chatId?{chatId}:{})}).then(r=>r.chat),
+            cancel:chatId=>api<{chat:SideChat}>("/terminals/"+info.id+"/side-chats/"+chatId+"/cancel",{}).then(r=>r.chat),
+            remove:chatId=>api("/terminals/"+info.id+"/side-chats/"+chatId,undefined,"DELETE").then(()=>undefined),
+          }}
           insert={text=>{
             const term=termRef.current;
             if(!term || !connected || !visibilityRef.current.active || readOnlyRef.current ||
