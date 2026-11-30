@@ -11,6 +11,17 @@ if (process.platform !== "win32")
   throw new Error(
     "This packaging script currently targets Windows on Windows.",
   );
+// The package ships this Node as its backend runtime. Before 24.16, libuv
+// passed RtlGetVersion an uninitialized size on every Windows TCP connect,
+// which can overwrite the stack cookie and end the backend silently with
+// 0xC0000409 (libuv #5106, fixed by #5107).
+{
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  if (!((major === 24 && minor >= 16) || (major === 26 && minor >= 1) || major > 26))
+    throw new Error(
+      `Node ${process.version} would ship the Windows TCP connect crash. Package with Node 24.16 or newer, such as the runtime Setup-Harbor.ps1 pins.`,
+    );
+}
 const stage = path.resolve(root, ".cache", "desktop-package");
 const staged = process.argv.includes("--staged");
 const output = path.resolve(root, staged ? "release-next" : "release");

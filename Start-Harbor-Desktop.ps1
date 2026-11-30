@@ -19,8 +19,9 @@ if (Test-Path -LiteralPath $harborUpdatePointer -PathType Leaf) {
   $harborUpdatedNode = Join-Path $harborUpdatedRoot ('.runtime\' + $harborUpdate.runtimeDirectory + '\node.exe')
   $harborRoot = $harborUpdatedRoot
 }
-$harborPortableNode = if ($harborUpdatedNode) { $harborUpdatedNode } else { Join-Path $harborRoot '.runtime\node-v24.15.0-win-x64\node.exe' }
-if (Test-Path -LiteralPath $harborPortableNode) {
+# A source install keeps running on its previous runtime until setup runs again.
+$harborPortableNode = if ($harborUpdatedNode) { $harborUpdatedNode } else { @('24.22.3', '24.15.0') | ForEach-Object { Join-Path $harborRoot ".runtime\node-v$_-win-x64\node.exe" } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1 }
+if ($harborPortableNode -and (Test-Path -LiteralPath $harborPortableNode)) {
   $env:HARBOR_NODE = $harborPortableNode
   $env:PATH = "$(Split-Path -Parent $harborPortableNode);$env:PATH"
 }

@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.46)
+## 현재 기준 (2.0.47)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -8,7 +8,7 @@
 
 1. `node scripts/set-version.mjs X.Y.Z`로 버전을 바꾸고 CHANGELOG.md를 쓴다.
 2. 변경과 관련된 테스트와 `npx tsc --noEmit`을 실행한다. 브라우저 테스트(`*.browser.test.ts`)는 파일 하나씩 실행한다. 한 번에 모두 실행하면 Electron 메모리 사용이 크게 늘어난다.
-3. `npm run build` 뒤 `node scripts/package-desktop.mjs --staged`로 `release-next/Harbor-win32-x64`를 만든다.
+3. `npm run build` 뒤 `node scripts/package-desktop.mjs --staged`로 `release-next/Harbor-win32-x64`를 만든다. 패키지는 이 명령을 실행한 Node를 `runtime/node.exe`로 그대로 넣으므로, Node 24.16 이상(Setup이 고정한 버전, 예: `.runtime\node-v24.22.3-win-x64\node.exe` 또는 같은 공식 zip)으로 실행한다. 그보다 낮으면 스크립트가 중단한다.
 4. 패키지를 다른 포트·데이터·프로필과 `HARBOR_DESKTOP_HIDDEN=1`로 띄워 `/api/health` 버전과 페이지 오류를 확인한다. 사용자가 실행 중인 Harbor·터미널은 건드리지 않는다.
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
@@ -408,10 +408,12 @@ Vite는 `index.html`과 `mobile/index.html`을 함께 빌드한다. 모바일 se
 처음에는 사용자 안내의 Setup을 사용하거나 Node.js 24가 있는 개발 환경에서 `npm ci`를 실행한다. Setup이 설치한 Node를 현재 PowerShell에서 쓰려면:
 
 ```powershell
-$env:PATH = "$(Join-Path $PWD '.runtime\node-v24.15.0-win-x64');$env:PATH"
+$env:PATH = "$(Join-Path $PWD '.runtime\node-v24.22.3-win-x64');$env:PATH"
 ```
 
 이후 `node`, `npm.cmd`를 사용할 수 있다. Node 버전·해시를 올릴 때는 Setup과 데스크톱 런처의 경로도 함께 변경하고 새 클론에서 검증한다.
+
+2.0.47에서 고정 Node를 24.15.0에서 24.22.3으로 올렸다. 24.15.0의 libuv는 Windows에서 TCP 연결마다 `uv__is_fast_loopback_fail_supported()`가 크기를 초기화하지 않은 `OSVERSIONINFOW`로 `RtlGetVersion`을 호출했다(libuv #5106, 수정 #5107, Node 24.16부터 포함). Windows가 남은 값을 확장 구조체 크기로 읽으면 스택 쿠키까지 덮어써 백엔드가 stderr·WER·runtime-events 기록 없이 0xC0000409로 끝났다. 원격 CLI의 훅·MCP·실행 보고는 매번 백엔드에서 127.0.0.1 bridge로 새 연결을 열기 때문에, SSH AI 세션이 많을수록 자주 발생했다(하루 3~4회). 앱 내 업데이트는 새 소스의 `Setup-Harbor.ps1`이 고정 버전을 받아 해시를 확인하므로 다른 PC도 업데이트 시 새 Node로 바뀐다. `Start-Harbor-Desktop.ps1`은 Setup을 다시 실행하지 않은 소스 설치를 위해 기존 24.15.0 폴더로 대체 실행하며, `Update-Harbor.ps1`은 버전과 무관하게 `.runtime\node-v*-win-x64\node.exe`로 실행 중 여부를 확인한다.
 
 1. `git status`와 `git fetch origin`으로 현재 변경 및 원격을 확인한다.
 2. `git switch main`, `git pull --ff-only` 후 필요하면 작업 브랜치를 만든다. 기존 사용자 변경을 버리지 않는다.

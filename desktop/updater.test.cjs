@@ -49,7 +49,7 @@ async function prepared(root, version = "2.0.0") {
     "dist/client/index.html": "",
     "desktop/main.cjs": "",
     "node_modules/electron/dist/electron.exe": "",
-    ".runtime/node-v24.15.0-win-x64/node.exe": "",
+    ".runtime/node-v24.22.3-win-x64/node.exe": "",
   };
   for (const [file, content] of Object.entries(files)) {
     await fs.mkdir(path.dirname(path.join(directory, file)), {

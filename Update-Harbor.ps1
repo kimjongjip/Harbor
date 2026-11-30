@@ -4,9 +4,10 @@ $harborRoot = $PSScriptRoot
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw 'Install Git for Windows before updating.' }
 if (-not (Test-Path -LiteralPath (Join-Path $harborRoot '.git'))) { throw 'This copy was downloaded as a ZIP. Use git clone for one-command updates.' }
 # Never replace dependencies beneath a running Harbor from this checkout.
-$harborExecutables = @((Join-Path $harborRoot 'node_modules\electron\dist\electron.exe'), (Join-Path $harborRoot '.runtime\node-v24.15.0-win-x64\node.exe'))
+$harborElectronPath = Join-Path $harborRoot 'node_modules\electron\dist\electron.exe'
+$harborNodePattern = Join-Path ([Management.Automation.WildcardPattern]::Escape($harborRoot)) '.runtime\node-v*-win-x64\node.exe'
 $harborRunning = Get-CimInstance Win32_Process | Where-Object {
-  $_.ExecutablePath -and ($harborExecutables -contains $_.ExecutablePath) -and
+  $_.ExecutablePath -and ($_.ExecutablePath -eq $harborElectronPath -or $_.ExecutablePath -like $harborNodePattern) -and
   ($_.CommandLine -and $_.CommandLine.Contains($harborRoot))
 }
 if ($harborRunning) { throw 'Save your work and fully close Harbor before running Update-Harbor.cmd. No session has been stopped.' }

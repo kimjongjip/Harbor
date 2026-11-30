@@ -13,13 +13,20 @@ import { resolve, join, dirname } from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 
+async function pinnedNode() {
+  const match = /\$harborVersion = '(\d+\.\d+\.\d+)'/.exec(
+    await readFile(resolve("Setup-Harbor.ps1"), "utf8"),
+  );
+  assert.ok(match, "Setup-Harbor.ps1 pins one Node.js version");
+  return match[1];
+}
 async function fixture() {
   const parent = resolve(".cache/setup-feedback-tests");
   await mkdir(parent, { recursive: true });
   const directory = await mkdtemp(join(parent, "run-"));
   for (const name of ["Setup-Harbor.ps1", "Setup-Harbor.cmd"])
     await copyFile(resolve(name), join(directory, name));
-  const runtime = join(directory, ".runtime/node-v24.15.0-win-x64");
+  const runtime = join(directory, `.runtime/node-v${await pinnedNode()}-win-x64`);
   await mkdir(runtime, { recursive: true });
   return { parent, directory, runtime };
 }
@@ -55,6 +62,27 @@ const result = async (directory: string) =>
       await readFile(join(directory, ".runtime/setup-result.json"), "utf8")
     ).replace(/^\uFEFF/, ""),
   );
+
+test("updates pin a Node.js runtime with the Windows TCP connect fix", async () => {
+  const version = await pinnedNode(),
+    [major, minor] = version.split(".").map(Number);
+  // Before 24.16 libuv gave RtlGetVersion an uninitialized size on every
+  // Windows TCP connect and the backend could die silently (libuv #5106).
+  assert.ok(
+    (major === 24 && minor >= 16) || (major === 26 && minor >= 1) || major > 26,
+    `Node ${version} lacks the libuv TCP connect fix`,
+  );
+  assert.match(
+    await readFile(resolve("Setup-Harbor.ps1"), "utf8"),
+    /\$harborHash = '[a-f0-9]{64}'/,
+  );
+  assert.ok(
+    (await readFile(resolve("Start-Harbor-Desktop.ps1"), "utf8")).includes(
+      `@('${version}', `,
+    ),
+    "a source install starts on the pinned runtime first",
+  );
+});
 
 test(
   "fresh setup installs the actual Electron binary before declaring success, without launching Harbor",

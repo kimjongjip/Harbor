@@ -41,7 +41,7 @@ Linux 서버의 **서버에서 세션 유지(tmux)** 탭은 SSH가 다시 연결
 이전 설치본에서 빌드는 성공했는데 `Run Setup-Harbor.cmd first`로 실행이 중단됐다면, 설치 폴더의 PowerShell에서 다음 명령으로 빠진 Electron 실행 파일만 준비할 수 있습니다.
 
 ```powershell
-& ".\.runtime\node-v24.15.0-win-x64\node.exe" ".\node_modules\electron\install.js"
+& ".\.runtime\node-v24.22.3-win-x64\node.exe" ".\node_modules\electron\install.js"
 if ($LASTEXITCODE -eq 0) { .\Start-Harbor.cmd }
 ```
 

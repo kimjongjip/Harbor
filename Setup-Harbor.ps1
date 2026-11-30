@@ -19,8 +19,10 @@ try {
     throw 'This setup supports Windows x64. Windows ARM64 is not supported yet.'
   }
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-  $harborVersion = '24.15.0'
-  $harborHash = 'cc5149eabd53779ce1e7bdc5401643622d0c7e6800ade18928a767e940bb0e62'
+  # 24.16+ carries the libuv fix for the silent 0xC0000409 backend exits on
+  # Windows TCP connects (libuv #5106). Keep the official SHA-256 with it.
+  $harborVersion = '24.22.3'
+  $harborHash = 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f'
   $harborNodeDirectory = Join-Path $harborRuntime "node-v$harborVersion-win-x64"
   $harborNode = Join-Path $harborNodeDirectory 'node.exe'
   New-Item -ItemType Directory -Path $harborRuntime -Force | Out-Null
