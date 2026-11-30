@@ -8,8 +8,6 @@ import { WebSocketServer, WebSocket } from "ws";
 import webpush from "web-push";
 import { _electron } from "playwright";
 import { mobileFixture, origin } from "../test/mobile-fixture";
-import { SideChats } from "../server/side-chats";
-import { sideBinding } from "../shared/side-question";
 
 test(
   "phone UI pairs, shares output, sends once, retains uncertain draft, reconnects and answers requests",
@@ -1369,22 +1367,8 @@ test(
       const markerless = "\r\n• A saved result without a marker.\r\n› ";
       f.screen.append(markerless);f.gateway.output(f.id,markerless);
       await page.locator('[data-mobile-rich="history:codex:saved"] strong').filter({hasText:"saved result"}).waitFor({timeout:10000});
-      f.operations.sideChats=new SideChats(undefined,{
-        binding:id=>{const t=f.state.terminals.find(t=>t.id===id);return t && sideBinding(t);},
-        ask:async(_id,value,_signal,guard)=>{
-          guard();assert.equal(value.binding.sessionId,"replacement-native");
-          return {text:"모바일 최종 답변",context:true};
-        },
-      });
-      const beforeSide=f.writes.length;
-      await page.getByRole("button",{name:"옆 대화",exact:true}).click();
-      const side=page.getByRole("dialog",{name:"옆 대화"});
-      await side.getByLabel("옆 질문",{exact:true}).fill("모바일 질문");
-      await side.getByRole("button",{name:"옆 질문 보내기"}).click();
-      await side.getByText("모바일 최종 답변",{exact:true}).waitFor();
-      await side.getByRole("button",{name:"본 대화에 넣기"}).click();
-      assert.match(await composer.inputValue(),/나\n모바일 질문\n\nCodex\n모바일 최종 답변/);
-      assert.equal(f.writes.length,beforeSide,"side transcript is a local draft until explicit submit");
+      // The phone stays light: side chats are a PC feature only.
+      assert.equal(await page.getByRole("button",{name:"옆 대화",exact:true}).count(),0);
       assert.deepEqual(errors, []);
     } catch (error) {
       const page = app && (await app.firstWindow());

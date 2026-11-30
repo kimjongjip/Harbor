@@ -101,3 +101,13 @@ test("Codex completion footer may include compact duration and a display time", 
     false,
   );
 });
+
+test("an AgY prompt queued during work does not read as a finished answer", () => {
+  const cue = new TerminalCompletionCue();
+  const rule = "─".repeat(40);
+  const frame = (hint: string) => [rule, ">", rule, `${hint}      auto · Gemini 4 Neon · high`];
+  assert.equal(cue.observe(frame("esc to cancel"), "antigravity"), false);
+  assert.equal(cue.observe(frame("Press up to edit queued messages"), "antigravity"), false);
+  assert.equal(cue.observe(frame("esc to cancel"), "antigravity"), false);
+  assert.equal(cue.observe(frame("? for shortcuts"), "antigravity"), true);
+});

@@ -25,7 +25,7 @@ import {
   liveTranscriptLayout,
   type LiveTranscriptLayout,
 } from "./terminal-transcript-boundary";
-import { agyGeneratingRow, agyStatusFooter } from "./agy-status-footer";
+import { agyBusyHint, agyGeneratingRow, agyQueuedStart, agyStatusFooter } from "./agy-status-footer";
 import { agyWorkSummary } from "./agy-work-summary";
 import { TerminalCompletionCue } from "./terminal-completion-cue";
 import { isLegacyClaudeHistoryLimit } from "./history-errors";
@@ -722,7 +722,10 @@ export function TerminalConversation({
         // A submitted question followed by the spinner is history, never a draft.
         if (generating >= 0 && (editor === undefined || generating >= editor))
           return {start:frame.end, split:frame.end};
-        if (editor !== undefined) return {start: editor, split: editor};
+        if (editor !== undefined) {
+          const start = agyQueuedStart(frame.lines, editor, frame.baseY);
+          return {start, split: start};
+        }
         if (!nativeInteractiveReplacement(frame.lines, frame.end, info.agentState === "waiting"))
           return {start: frame.end, defer: "repaint" as const};
       }
@@ -793,7 +796,7 @@ export function TerminalConversation({
         if (footer?.hint === "? for shortcuts" && editor !== undefined && generating < editor) {
           if (!nativeWhileWorking || !sessionId) setAgyGenerating(false);
         }
-        else if (generating >= 0 || footer?.hint?.toLowerCase() === "esc to cancel")
+        else if (generating >= 0 || agyBusyHint(footer?.hint))
           setAgyGenerating(true);
       }
       if (needsNativeSummary && currentQuestion) {

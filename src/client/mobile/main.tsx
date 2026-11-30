@@ -19,8 +19,6 @@ import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { restoreTerminalReplay, writeTerminal } from "../terminalReplay";
 import { terminalPathForPaste } from "../terminalClipboard";
 import { useMobileHistoryAnswers } from "./useMobileHistoryAnswers";
-import { TerminalSideChat } from "../TerminalSideChat";
-import { sideBinding, validateSidePaste, type SideChat } from "../../shared/side-question";
 import { MobileTerminalRich } from "./MobileTerminalRich";
 import { MobileConversation } from "./MobileConversation";
 import { MobileScreenCache } from "./screen-cache";
@@ -315,7 +313,6 @@ function App() {
     (node: HTMLElement | null) => viewportRef.current?.setFlow(node),
     [],
   );
-  const side = terminal && sideBinding(terminal);
   const answerSession = terminal?.agentSessionId || terminal?.resumeThreadId;
   const currentAnswers = useMemo(
     () =>
@@ -1486,40 +1483,6 @@ function App() {
               )}
             </div>
             <div className="composer" data-activity={composerState}>
-              {side && terminal && <TerminalSideChat key={selected} scope={"mobile:"+selected} active={tab==="terminal"} binding={side} disabled={!inputEnabled}
-                renderAnswer={text=><Markdown text={text}/>}
-                client={(()=>{
-                  const base="/mobile-api/terminals/"+selected+"/side-chats";
-                  const call=async<T,>(path:string,method:string,body?:unknown,signal?:AbortSignal,write=true):Promise<T>=>{
-                    const credentials=write?await control.authorize():{clientId:undefined,controlToken:undefined};
-                    const response=await fetch(base+path,{method,credentials:"same-origin",signal:signal||AbortSignal.timeout(15000),
-                      headers:{"Content-Type":"application/json","X-Harbor-Mobile":"1",
-                        ...(credentials.clientId?{"X-Harbor-Client":credentials.clientId}:{}),
-                        ...(credentials.controlToken?{"X-Harbor-Control":credentials.controlToken}:{})},
-                      ...(body===undefined?{}:{body:JSON.stringify(body)})});
-                    const result=await response.json();
-                    if(!response.ok)throw Error(result.error || "옆 대화 연결을 확인하세요.");
-                    return result as T;
-                  };
-                  return {
-                    list:signal=>call<{chats:SideChat[]}>("","GET",undefined,signal,false).then(r=>r.chats),
-                    send:(text,chatId)=>call<{chat:SideChat}>("","POST",{text,...(chatId?{chatId}:{})}).then(r=>r.chat),
-                    cancel:chatId=>call<{chat:SideChat}>("/"+chatId+"/cancel","POST",{}).then(r=>r.chat),
-                    remove:chatId=>call("/"+chatId,"DELETE").then(()=>undefined),
-                  };
-                })()}
-                insert={text=>{
-                  if(selectedRef.current!==selected || !inputEnabled)throw Error("원래 세션의 입력 연결을 확인하세요.");
-                  validateSidePaste(text);
-                  const field=inputRef.current, start=field?.selectionStart ?? draft.length, end=field?.selectionEnd ?? start;
-                  const next=draft.slice(0,start)+text+draft.slice(end);
-                  validateSidePaste(next);
-                  if(next.length>32000) throw Error("모바일 입력 한도(32,000자)를 초과해 기존 초안을 유지했습니다.");
-                  drafts.current.set(selected,next);draftSessions.current.set(selected,terminal.agentSessionId);
-                  setDraft(next);
-                  requestAnimationFrame(()=>{field?.focus();field?.setSelectionRange(start+text.length,start+text.length);});
-                }}/>}
-
               <div className="keys" hidden={!keysOpen}>
                 {[
                   "Escape",

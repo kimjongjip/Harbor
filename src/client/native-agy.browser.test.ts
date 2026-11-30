@@ -193,6 +193,28 @@ createRoot(document.getElementById("root")).render(<Fixture/>);`,
       const settings = page.locator(".terminal-agy-settings");
       await settings.getByText(/Gemini 4 Carbon · high/).waitFor();
       assert.equal(await settings.evaluate(el=>getComputedStyle(el).whiteSpace),"nowrap");
+      // A prompt sent while AgY works waits above its editor and the footer
+      // hint changes. Keep the styled footer and show the queued prompt; a
+      // scroll that parks the cursor on a blank last row must not add an input
+      // row (that one-row jump shifted the whole document on every scroll).
+      const queued = (tail:string) => page.evaluate((tail)=>(window as any).repaint(
+        "\x1b[2J\x1b[H> third turn\r\n⣟  Reading file...\r\n▸ also check the logs (alt+m to send immediately)\r\n"+
+        "────────────────────────\r\n> \r\n────────────────────────\r\n  Press up to edit queued messages    auto · Gemini 4 Carbon · high"+tail),tail);
+      await queued("\x1b[5;3H");
+      const agyFooter = page.locator(".terminal-agy-footer");
+      await agyFooter.getByText("Press up to edit queued messages",{exact:true}).waitFor();
+      await page.locator(".terminal-native-flow").getByText(/also check the logs/).waitFor();
+      const inputBox = page.locator(".terminal-conversation .terminal-flow-composer");
+      const inputHeight = await inputBox.evaluate(n=>n.getBoundingClientRect().height);
+      for (let i = 0; i < 3; i++) {
+        await queued("\r\n");
+        await page.waitForTimeout(150);
+        assert.equal(await inputBox.evaluate(n=>n.getBoundingClientRect().height), inputHeight, "a scrolled frame keeps the input height");
+        await queued("\x1b[5;3H");
+        await page.waitForTimeout(150);
+      }
+      assert.equal(await agyFooter.getByText("Press up to edit queued messages",{exact:true}).count(),1);
+      assert.equal(await table.isVisible(), true);
       await page.evaluate(()=>(window as any).repaint("\x1b[2J\x1b[H────────────────────────\r\n> \r\n────────────────────────\r\n? for shortcuts    auto · Gemini 4 Carbon · high"));
       await page.waitForTimeout(350);
       await page.evaluate(()=>{(window as any).done3=true;}); // disk update only, no PTY or browser event

@@ -20,7 +20,7 @@ PC 일반 터미널 오른쪽 **Harbor 패널**에서 Claude·Codex의 컨텍스
 
 서버 카드 또는 왼쪽 서버 이름 옆 **스킬** 버튼에서 연구 스킬 26개를 포함한 50개 스킬을 한국어로 검색하고 필요한 것만 Claude·Codex에 설치합니다. K-Dense·Orchestra Research·Anthropic·Superpowers·OpenRig·Addy Osmani의 출처·저장소 별 수·필요 환경을 안내하며 Graft(현재 Trail-code)의 연결 안내도 제공합니다. 같은 이름의 기존 스킬과 CLI 로그인을 보존합니다. [스킬 설치·사용법과 로그인 안내](docs/user-guide.md#한국어-스킬-라이브러리-11817)
 
-현재 버전은 2.0입니다. 2.0.19에서 앱을 1.18.55 코드 기준으로 되돌린 뒤 터미널 중심 방식 위에 기능을 더하고 있습니다. 터미널·모바일 **옆 대화**, Linux 서버 재부팅 뒤 저장된 AI 대화 재개, Codex·Claude·Antigravity **잔여 한도**, SSH tmux에서 직접 실행한 `agy`의 기본 보기를 제공합니다. [변경 이력](CHANGELOG.md)
+현재 버전은 2.0입니다. 2.0.19에서 앱을 1.18.55 코드 기준으로 되돌린 뒤 터미널 중심 방식 위에 기능을 더하고 있습니다. 터미널 **옆 대화**, Linux 서버 재부팅 뒤 저장된 AI 대화 재개, Codex·Claude·Antigravity **잔여 한도**, SSH tmux에서 직접 실행한 `agy`의 기본 보기를 제공합니다. [변경 이력](CHANGELOG.md)
 
 ## Windows 빠른 시작
 

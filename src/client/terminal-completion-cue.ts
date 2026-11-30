@@ -1,4 +1,4 @@
-import { agyStatusFooter } from "./agy-status-footer";
+import { agyBusyHint, agyStatusFooter } from "./agy-status-footer";
 
 /** A terminal footer is only a reason to reread history, never proof of completion. */
 const workedFooter =
@@ -19,7 +19,7 @@ export class TerminalCompletionCue {
     if (provider === "antigravity") {
       const footer = agyStatusFooter(lines);
       if (!footer?.hint) return false;
-      const busy = /^esc to cancel$/i.test(footer.hint);
+      const busy = agyBusyHint(footer.hint);
       const finished = this.agyBusy && !busy;
       this.agyBusy = busy;
       return finished;
