@@ -7,16 +7,19 @@ import {
   recoverTerminalHistorySession,
 } from "./terminal-history-session";
 
-/** Some shared-daemon resumes never emit SessionStart to this terminal's hook.
- * Recover only the display's history ID; input, peers and backend state keep
- * their original authenticated binding. There are no per-key React updates. */
+/** Some shared-daemon resumes never emit SessionStart to this terminal's hook,
+ * and a Codex whose launch never reached Harbor leaves the terminal with no AI
+ * kind at all. Recover only the display's history ID; input, peers and backend
+ * state keep their original authenticated binding. Claude and AgY terminals
+ * keep their own. There are no per-key React updates. */
 export function useTerminalHistorySession(
   term: Terminal | null,
   info: TerminalInfo,
   active: boolean,
 ) {
   const known = info.agentSessionId || info.resumeThreadId;
-  const eligible = !info.exited && info.agentKind === "codex" && !known;
+  const eligible =
+    !info.exited && (info.agentKind ?? "codex") === "codex" && !known;
   const scope = `${info.id}:${info.hostId}`;
   const [recovered, setRecovered] = useState<{
     scope: string;
