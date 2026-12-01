@@ -11,6 +11,7 @@ export function createBridgeRouter(bridge: AgentBridge) {
   app.all("/bridge/annotation", bridge.annotationHandle);
   app.use("/bridge/peers", bridge.peerHandle);
   app.all("/bridge/rich", bridge.richHandle);
+  app.all("/bridge/antigravity", bridge.antigravityHandle);
   app.use((_req, res) => res.sendStatus(404));
   return app;
 }

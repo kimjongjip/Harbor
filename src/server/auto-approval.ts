@@ -40,6 +40,31 @@ export class AutoApproval {
     this.changed();
     return this.state(id);
   }
+  /** AgY has no permission event for Harbor to answer. Its PreToolUse hook asks
+   * before each tool instead; approve only the conversation this terminal
+   * shows while enabled. Anything else leaves AgY's own prompt in place. */
+  approveTool(id: string, sessionId: string, toolName: string): boolean {
+    const policy = this.policies.get(id);
+    const terminal = this.terminal(id);
+    if (
+      !policy?.enabled ||
+      !terminal ||
+      terminal.exited ||
+      terminal.agentKind !== "antigravity" ||
+      !terminal.agentSessionId ||
+      terminal.agentSessionId !== sessionId ||
+      (policy.sessionId && policy.sessionId !== sessionId)
+    )
+      return false;
+    // Questions and plan decisions are the user's to answer, as for Codex/Claude.
+    if (/(?:^|_)(?:ask|question|questions|user_input|plan)(?:_|$)/i.test(toolName))
+      return false;
+    policy.sessionId ??= sessionId;
+    policy.accepted++;
+    policy.lastAcceptedAt = Date.now();
+    this.changed();
+    return true;
+  }
   refresh = () => {
     if (this.draining) return;
     this.draining = true;

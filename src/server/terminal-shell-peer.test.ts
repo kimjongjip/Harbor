@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -11,6 +12,7 @@ import {
 import { join, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { bashInitialization } from "./terminal-shell.js";
+import { agyApprovalHooks, agyApprovalScript } from "./antigravity-approval.js";
 import { shellQuote } from "./ssh.js";
 import type { HostConfig } from "../shared/types.js";
 
@@ -83,6 +85,76 @@ test(
       );
       assert.match(print, /^0 .* -p example$/);
       assert.doesNotMatch(print, /--dangerously-load-development-channels/);
+    } finally {
+      if (resolve(dir).startsWith(parent + sep))
+        rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "managed Bash runs agy with a private, removed approval-hook folder and leaves other agy commands alone",
+  { skip: !existsSync(bash) },
+  () => {
+    const parent = resolve(".cache/terminal-shell-peer-tests");
+    mkdirSync(parent, { recursive: true });
+    const dir = mkdtempSync(join(parent, "agy-"));
+    const bin = join(dir, "bin"),
+      out = join(dir, "out"),
+      tmp = join(dir, "tmp");
+    for (const path of [bin, out, tmp]) mkdirSync(path);
+    try {
+      writeFileSync(
+        join(bin, "agy"),
+        '#!/usr/bin/env bash\nprintf "%s\\0" agy "$@" >> "$AGY_FIXTURE/calls"\nif [ "$1" = --add-dir ]; then cp "$2/.agents/hooks.json" "$AGY_FIXTURE/hooks.json"; cp "$2/.agents/harbor-approval.py" "$AGY_FIXTURE/script.py"; printf %s "$2" > "$AGY_FIXTURE/dir"; fi\nexit 5\n',
+        { mode: 0o755 },
+      );
+      writeFileSync(join(bin, "python3"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      const init = bashInitialization(
+        { codexPath: "codex" } as HostConfig,
+        "~",
+        "shell",
+        fixtureBridge,
+      );
+      const at = init.lastIndexOf("stty echo icanon;");
+      assert.ok(at > 0);
+      const result = spawnSync(bash, ["--noprofile", "--norc"], {
+        input:
+          init.slice(0, at) +
+          '\nagy --conversation "fixture id"\nprintf "exit %s\\n" "$?"\n' +
+          '[ -e "$(cat "$AGY_FIXTURE/dir")" ] && echo kept || echo removed\n' +
+          "agy models\n(HARBOR_CODEX_MANAGED_PARENT=1; agy -c)\ntrue\n",
+        cwd: dir,
+        env: {
+          ...process.env,
+          HOME: unix(dir),
+          TMPDIR: unix(tmp),
+          PATH: `${unix(bin)}:/usr/bin:/bin`,
+          AGY_FIXTURE: unix(out),
+          HARBOR_CODEX_MANAGED_PARENT: "",
+        },
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 15000,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(result.stdout.replaceAll("\r", "").trim().split("\n"), [
+        "exit 5",
+        "removed",
+      ]);
+      const calls = readFileSync(join(out, "calls"), "utf8")
+        .split("\0")
+        .filter(Boolean);
+      const folder = readFileSync(join(out, "dir"), "utf8");
+      assert.match(folder, /\/harbor-agy-hooks-[A-Za-z0-9]{8}$/);
+      assert.deepEqual(calls, [
+        "agy", "--add-dir", folder, "--conversation", "fixture id",
+        "agy", "models",
+        "agy", "-c",
+      ]);
+      assert.equal(readFileSync(join(out, "hooks.json"), "utf8"), agyApprovalHooks);
+      assert.equal(readFileSync(join(out, "script.py"), "utf8"), agyApprovalScript);
+      assert.deepEqual(readdirSync(tmp), [], "the temporary hook folder is removed");
     } finally {
       if (resolve(dir).startsWith(parent + sep))
         rmSync(dir, { recursive: true, force: true });

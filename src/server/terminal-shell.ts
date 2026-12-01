@@ -11,6 +11,7 @@ import {
 import { claudeArguments, claudeHookSettings } from "./claude-hooks.js";
 import { claudePeerMcpConfig } from "./claude-peer-channel.js";
 import { claudeRichBootstrap, claudeRichCleanup } from "./claude-rich-mod.js";
+import { agyBashFunction } from "./antigravity-approval.js";
 import {
   codexPeerPowerShellLauncher,
   codexPeerPosixLauncher,
@@ -285,5 +286,5 @@ export function bashInitialization(
     : "";
   const cwdHook = `function __harbor_cwd() { printf '\\033]1337;CurrentDir=%s\\007' "$PWD"; }; export -f __harbor_cwd;`;
   const reportCodex = `local harbor_dir="$PWD" harbor_i harbor_v; for ((harbor_i=0; harbor_i<\${#harbor_args[@]}; harbor_i++)); do harbor_v=\${harbor_args[harbor_i]}; case "$harbor_v" in --) break;; -C|--cd) ((harbor_i++)); harbor_dir=\${harbor_args[harbor_i]};; --cd=*) harbor_dir=\${harbor_v#--cd=};; -C?*) harbor_dir=\${harbor_v#-C};; esac; done; (cd -- "$harbor_dir" 2>/dev/null && __harbor_cwd);`;
-  return `${cwdHook} export HARBOR_SESSION_TOKEN=${shellQuote(bridge.token)}; ${hookEnvironment}function codex() { ${nestedCodex} ${normalize} ${reportCodex} ${codexInvoke}; local harbor_exit=$?; local harbor_trace=; case $- in *x*) harbor_trace=1; set +x;; esac; ${notify}; if [[ -n "$harbor_trace" ]]; then set -x; fi; return "$harbor_exit"; }; export -f codex; function claude() { ${nestedClaude} __harbor_cwd; ${claudePeerSetup} ${notify}; return "$harbor_exit"; }; export -f claude; ${cwd ? `cd ${shellDirectory(cwd)} || exit; ` : ""}stty echo icanon; ${launch}\n`;
+  return `${cwdHook} export HARBOR_SESSION_TOKEN=${shellQuote(bridge.token)}; ${hookEnvironment}function codex() { ${nestedCodex} ${normalize} ${reportCodex} ${codexInvoke}; local harbor_exit=$?; local harbor_trace=; case $- in *x*) harbor_trace=1; set +x;; esac; ${notify}; if [[ -n "$harbor_trace" ]]; then set -x; fi; return "$harbor_exit"; }; export -f codex; function claude() { ${nestedClaude} __harbor_cwd; ${claudePeerSetup} ${notify}; return "$harbor_exit"; }; export -f claude; ${bridge.hook ? agyBashFunction() + " " : ""}${cwd ? `cd ${shellDirectory(cwd)} || exit; ` : ""}stty echo icanon; ${launch}\n`;
 }

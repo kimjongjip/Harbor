@@ -59,6 +59,12 @@ interface BridgeOptions {
   onPeerRuntime?(terminalId: string, runtime: PeerRuntime): void;
   acceptCodexSession?(terminalId: string, sessionId: string): boolean;
   onRichRequest?(terminalId: string, input: unknown): Promise<unknown>;
+  /** AgY's PreToolUse hook: true only when session auto-approval covers it. */
+  approveAntigravityTool?(
+    terminalId: string,
+    sessionId: string,
+    toolName: string,
+  ): boolean;
 }
 interface Credential {
   terminalId: string;
@@ -268,6 +274,7 @@ export class AgentBridge {
   readonly annotationHandle: Router;
   readonly peerHandle: Router;
   readonly richHandle: Router;
+  readonly antigravityHandle: Router;
   readonly annotations: TerminalAnnotations;
   readonly peers: PeerDelivery;
   private readonly credentials = new Map<string, Credential>();
@@ -287,6 +294,7 @@ export class AgentBridge {
     this.annotationHandle = express.Router();
     this.peerHandle = express.Router();
     this.richHandle = express.Router();
+    this.antigravityHandle = express.Router();
     this.peers = new PeerDelivery(mailbox);
     const authenticate =
       (hook: boolean, allowGet = false, rich = false): RequestHandler =>
@@ -684,6 +692,35 @@ export class AgentBridge {
       );
     });
     this.annotationHandle.use(errors);
+    // AgY's PreToolUse hook (antigravity-approval.ts) sends only the event,
+    // conversation and tool name. An empty 204 leaves AgY's own prompt.
+    this.antigravityHandle.use(authenticate(true));
+    this.antigravityHandle.use(express.json({ limit: "8kb" }));
+    this.antigravityHandle.use((req, res) => {
+      const event = z
+        .object({
+          event: z.literal("PreToolUse"),
+          conversationId: z
+            .string()
+            .regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i),
+          tool: z.string().min(1).max(200),
+        })
+        .safeParse(req.body);
+      const credential = res.locals.harborCredential as Credential;
+      if (
+        event.success &&
+        this.options.approveAntigravityTool?.(
+          credential.terminalId,
+          event.data.conversationId,
+          event.data.tool,
+        )
+      )
+        res.json({ decision: "auto_approve" });
+      else res.sendStatus(204);
+    });
+    this.antigravityHandle.use(((_error, _req, res, _next) => {
+      res.sendStatus(204);
+    }) as ErrorRequestHandler);
   }
 
   /** One-way scope used inside the host's read-only process probe. */

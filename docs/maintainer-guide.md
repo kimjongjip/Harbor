@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.48)
+## 현재 기준 (2.0.49)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -570,6 +570,24 @@ Claude SessionStart는 HTTP 훅을 지원하지 않으므로 해당 실행의 �
 ## AI 실행 승인 기본값
 
 1.11.1의 `AutoApproval`은 위 서버 기본값과 별도의 세션별 실시간 응답기다. UI 인증 PATCH `/api/terminals/:id/auto-approval` 또는 새 터미널 생성의 `autoApprove`만 활성화한다. MCP 도구로 설정할 수 없다. 현재 터미널의 `agentSessionId`와 인증된 네이티브 PermissionRequest의 session_id를 모두 확인한 뒤 `Requests.acceptAutomatically`로 allow 응답을 기록한다. 기존 훅 응답 경로가 이 결정을 소비해 CLI에 반환한다. 키 입력, 화면 문자열 탐지, CLI 실행 옵션 변경은 하지 않는다. 일반 질문·계획 도구·다른 터미널·이전 대화 요청은 제외한다.
+
+agy는 Harbor로 PermissionRequest를 보내지 않는다(2.0.49). 그래서 관리형 Bash의 `agy` 함수(`antigravity-approval.ts`의 `agyBashFunction`)가 실행마다 `mktemp -d`로 임시 폴더를 만들어 `.agents/hooks.json`과 `harbor-approval.py`를 쓰고 `--add-dir`로 붙인 뒤, 종료하면 지운다. 사용자의 `~/.gemini` 설정·훅은 바꾸지 않는다. agy 1.5.20에서 실제로 확인한 동작은 다음과 같다.
+- 추가한 폴더의 훅은 폴더 신뢰 없이 적용된다.
+- PreToolUse 훅 출력별 동작:
+  - `{"decision":"auto_approve"}`는 허용 창을 건너뛴다. `allow`로는 건너뛰지 않는다.
+  - 출력이 없으면 agy 기본 판단과 허용 창이 유지된다.
+  - `{}`나 깨진 JSON은 도구를 차단한다.
+- 사용자 거부 규칙은 `auto_approve`보다 우선한다.
+- 훅은 셸 환경 변수를 그대로 받는다.
+- 훅 입력의 `conversationId`는 presence lock UUID와 같다.
+
+스크립트는 이벤트·대화 ID·도구 이름만 `/bridge/antigravity`에 훅 토큰으로 보낸다(명령·파일 내용 제외, 프록시 무시, 5초 제한). `{"decision":"auto_approve"}` 응답일 때만 그대로 출력하고 그 밖의 모든 경우에는 아무것도 출력하지 않는다. 서버(`AutoApproval.approveTool`)는 다음을 모두 만족할 때만 승인한다. 그 밖에는 204를 돌려준다.
+- 정책이 켜져 있다.
+- 터미널이 `antigravity`다.
+- `agentSessionId`가 훅의 대화 ID와 같고, 정책의 세션과도 같다.
+- 도구가 질문·계획 이름(`ask`, `question`, `user_input`, `plan`)이 아니다.
+
+받은함 요청은 만들지 않고 수락 건수만 늘린다. 하위 명령(`acp`, `models`, `-p` 등), python3가 없을 때, 관리형 하위 프로세스는 원래 명령 그대로 실행한다. 이미 열린 셸에는 이전 함수가 남는다. Windows 로컬 PowerShell 터미널의 agy는 아직 대상이 아니다.
 
 응답은 `answeredBy=automatic`으로 저장하며 `consumed`는 훅이 응답을 읽었다는 뜻이다. 자동 수락 수는 실행 성공 수가 아니다. 저장 실패에서는 허용하지 않고 자동화를 끈다. 정책은 메모리에만 유지하며 대화 교체·터미널 종료·백엔드 재시작 시 해제한다. UI 새로고침은 유지한다. 오래된 네이티브 승인창이나 로그인/신뢰 등 훅이 제공하지 않는 확인은 자동 응답할 수 없다. 훅 제한은 분당 600회로 MCP 호출/메시지 발송 제한과 분리해 정상 도구 승인 연속 처리로 메시지 quota를 소모하지 않는다.
 

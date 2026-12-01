@@ -323,6 +323,8 @@ const bridge = new AgentBridge(mailbox, {
     const primary = codexPeers.currentSession(id);
     return !primary || primary === sessionId;
   },
+  approveAntigravityTool: (id, sessionId, tool) =>
+    autoApproval.approveTool(id, sessionId, tool),
   onPeerRuntime: (id, runtime) => {
     terminals.markPeerRuntime(id, runtime);
     if (runtime.state === "offline") {
@@ -1327,7 +1329,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.48" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.49" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>

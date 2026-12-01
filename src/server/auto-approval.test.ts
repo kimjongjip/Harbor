@@ -204,3 +204,82 @@ for (const kind of ["codex", "claude"] as const)
     requests.cancel(manual.id);
     assert.deepEqual(await (await off).json(), {});
   });
+
+test("AgY's PreToolUse hook is auto-approved only for the enabled terminal's own conversation", async (t) => {
+  const { auto, requests, terminals, dir, resolver } = await fixture(t);
+  const conversation = "b56eeb73-7f0d-4131-a3d3-fab7b6d142d9",
+    other = "0914dd5a-226a-428c-8be3-276efb0e68a5";
+  terminals[0].agentKind = "antigravity";
+  terminals[0].agentSessionId = conversation;
+  terminals[1].agentKind = "antigravity";
+  terminals[1].agentSessionId = other;
+  const bridge = new AgentBridge(new Mailbox(dir, resolver), {
+    terminals: () => terminals,
+    host: resolver.host,
+    requests,
+    approveAntigravityTool: (id, session, tool) =>
+      auto.approveTool(id, session, tool),
+  });
+  const a = bridge.issue("a"),
+    b = bridge.issue("b");
+  const app = express();
+  app.all("/bridge/antigravity", bridge.antigravityHandle);
+  const server = createServer(app);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+  });
+  const ask = async (
+    credential: typeof a,
+    body: unknown,
+    token = credential.hookToken,
+  ) => {
+    const response = await fetch(
+      `http://127.0.0.1:${(server.address() as any).port}/bridge/antigravity`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(8000),
+      },
+    );
+    return { status: response.status, text: await response.text() };
+  };
+  const tool = (name = "run_command", session = conversation) => ({
+    event: "PreToolUse",
+    conversationId: session,
+    tool: name,
+  });
+  const approved = { status: 200, text: '{"decision":"auto_approve"}' };
+  const untouched = { status: 204, text: "" };
+  // Off: AgY keeps its own prompt.
+  assert.deepEqual(await ask(a, tool()), untouched);
+  auto.set("a", true);
+  assert.deepEqual(await ask(a, tool(), a.token), { status: 401, text: '{"error":"세션 연결이 만료되었습니다."}' });
+  for (let i = 0; i < 3; i++) assert.deepEqual(await ask(a, tool()), approved);
+  assert.equal(auto.state("a").accepted, 3);
+  // Another conversation, another terminal, questions and malformed input stay untouched.
+  assert.deepEqual(await ask(a, tool("run_command", other)), untouched);
+  assert.deepEqual(await ask(b, tool("run_command", other)), untouched);
+  for (const name of ["ask_user", "ask_question", "request_user_input", "exit_plan_mode"])
+    assert.deepEqual(await ask(a, tool(name)), untouched, name);
+  assert.deepEqual(await ask(a, { ...tool(), event: "PostToolUse" }), untouched);
+  assert.deepEqual(await ask(a, { ...tool(), conversationId: "not-a-uuid" }), untouched);
+  assert.equal(auto.state("a").accepted, 3);
+  // A different AgY conversation in the same terminal turns the switch off.
+  terminals[0].agentSessionId = other;
+  auto.refresh();
+  assert.equal(auto.state("a").enabled, false);
+  assert.deepEqual(await ask(a, tool("run_command", other)), untouched);
+  // A Codex/Claude terminal never takes the AgY path.
+  terminals[0].agentKind = "codex";
+  terminals[0].agentSessionId = conversation;
+  auto.set("a", true);
+  assert.deepEqual(await ask(a, tool()), untouched);
+  assert.equal(requests.list().length, 0, "AgY tool checks never fill the inbox");
+});
