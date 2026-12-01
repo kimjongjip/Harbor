@@ -1,0 +1,56 @@
+.path-suggest {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.path-suggest > input {
+  flex: 1;
+  min-width: 0;
+}
+.path-suggest-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 40px var(--shadow-color);
+}
+.path-suggest-item,
+.path-suggest-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  color: var(--text);
+}
+.path-suggest-item {
+  cursor: pointer;
+}
+.path-suggest-item > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.path-suggest-item > svg {
+  flex: none;
+  color: var(--muted);
+}
+.path-suggest-item[aria-selected="true"] {
+  background: var(--surface);
+}
+.path-suggest-empty {
+  color: var(--muted);
+}

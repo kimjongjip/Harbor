@@ -4,6 +4,8 @@ import {
   ChevronDown,
   ChevronRight,
   Columns2,
+  Copy,
+  Download,
   FileCode2,
   Folder,
   FolderOpen,
@@ -13,9 +15,14 @@ import {
   RefreshCw,
   Save,
   Search,
+  Trash2,
   X,
   ExternalLink,
 } from "lucide-react";
+import type { FileEntry } from "../../shared/types";
+import { Modal } from "../Dialogs";
+import { PathSuggestInput } from "../PathSuggestInput";
+import { completion } from "../path-suggest";
 import { monaco, languageFor, editorThemeName } from "./monaco";
 import type { ThemeName } from "../theme-palettes";
 import {
@@ -82,6 +89,10 @@ export interface IdeWorkspaceProps {
     view: IdeMediaView,
   ) => ReactNode;
   renderMarkdown?: MarkdownRenderer;
+  /** Save a file, or a folder as an archive, from the workspace host. */
+  onDownload?: (entry: FileEntry, hostId: string) => void;
+  /** Delete an entry the user confirmed; the tree rereads its folder after. */
+  onDelete?: (entry: FileEntry, hostId: string) => Promise<void>;
 }
 
 function FileTree({
@@ -89,22 +100,71 @@ function FileTree({
   api,
   onOpen,
   onError,
+  onDownload,
+  onDelete,
+  onRootChanged,
 }: {
   tree: IdeTree;
   api: IdeApi;
   onOpen: (path: string) => void;
   onError: (message: string) => void;
+  onDownload?: IdeWorkspaceProps["onDownload"];
+  onDelete?: IdeWorkspaceProps["onDelete"];
+  onRootChanged: () => void;
 }) {
   const [directories, setDirectories] = useState<Record<string, IdeTree>>({});
   const [expanded, setExpanded] = useState(new Set<string>());
   const [loading, setLoading] = useState(new Set<string>());
+  const [menu, setMenu] = useState<{
+    entry: FileEntry;
+    parent: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [removing, setRemoving] = useState<{
+    entry: FileEntry;
+    parent: string;
+  } | null>(null);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const [removeError, setRemoveError] = useState("");
   const generation = useRef(0);
   useEffect(() => {
     generation.current++;
     setDirectories({});
     setExpanded(new Set());
     setLoading(new Set());
+    setMenu(null);
   }, [tree]);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (event: Event) => {
+      if (!(event.target as Element)?.closest?.(".ide-context-menu")) setMenu(null);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenu(null);
+    };
+    document.addEventListener("pointerdown", close, true);
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("pointerdown", close, true);
+      document.removeEventListener("keydown", key, true);
+    };
+  }, [menu]);
+  /** Reread one folder after a change; the root comes from the workspace. */
+  async function reread(path: string) {
+    if (path === tree.path) {
+      onRootChanged();
+      return;
+    }
+    const captured = generation.current;
+    try {
+      const result = await api.tree(tree.terminalId, path);
+      if (generation.current === captured)
+        setDirectories((old) => ({ ...old, [path]: result }));
+    } catch (error) {
+      if (generation.current === captured) onError((error as Error).message);
+    }
+  }
   async function toggle(path: string) {
     if (loading.has(path)) return;
     if (expanded.has(path)) {
@@ -163,6 +223,23 @@ function FileTree({
             onClick={() =>
               folder ? void toggle(entry.path) : onOpen(entry.path)
             }
+            onContextMenu={(event) => {
+              if (!onDownload && !onDelete) return;
+              event.preventDefault();
+              setMenu({
+                entry,
+                parent: view.path,
+                x: Math.min(event.clientX, innerWidth - 200),
+                y: Math.min(event.clientY, innerHeight - 150),
+              });
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Delete" && onDelete) {
+                event.preventDefault();
+                setRemoveError("");
+                setRemoving({ entry, parent: view.path });
+              }
+            }}
           >
             {loading.has(entry.path) ? (
               <LoaderCircle size={13} className="ide-spinner" />
@@ -200,6 +277,116 @@ function FileTree({
         <p className="ide-muted">
           일부 파일만 표시됩니다. 경로 입력으로 파일을 열 수 있습니다.
         </p>
+      )}
+      {menu && (
+        <div
+          className="ide-context-menu"
+          role="menu"
+          style={{ left: Math.max(6, menu.x), top: Math.max(6, menu.y) }}
+        >
+          <div className="ide-context-name" title={menu.entry.path}>
+            {menu.entry.name}
+          </div>
+          {onDownload &&
+            (menu.entry.kind === "file" || menu.entry.kind === "directory") && (
+              <button
+                role="menuitem"
+                onClick={() => {
+                  onDownload(menu.entry, tree.hostId);
+                  setMenu(null);
+                }}
+              >
+                <Download size={14} />
+                {menu.entry.kind === "directory"
+                  ? "폴더 압축 다운로드"
+                  : "다운로드"}
+              </button>
+            )}
+          <button
+            role="menuitem"
+            onClick={() => {
+              void navigator.clipboard
+                .writeText(menu.entry.path)
+                .catch((error) => onError((error as Error).message));
+              setMenu(null);
+            }}
+          >
+            <Copy size={14} />
+            경로 복사
+          </button>
+          {onDelete && (
+            <button
+              role="menuitem"
+              className="danger"
+              onClick={() => {
+                setRemoveError("");
+                setRemoving({ entry: menu.entry, parent: menu.parent });
+                setMenu(null);
+              }}
+            >
+              <Trash2 size={14} />
+              삭제
+            </button>
+          )}
+        </div>
+      )}
+      {removing && onDelete && (
+        <Modal
+          title={removing.entry.kind === "directory" ? "폴더 삭제" : "삭제"}
+          subtitle={removing.entry.path}
+          onClose={() => {
+            if (!removeBusy) setRemoving(null);
+          }}
+        >
+          <div className="modal-body">
+            <p>
+              <b>{removing.entry.name}</b>을(를) 삭제할까요?
+            </p>
+            {removing.entry.kind === "directory" && (
+              <p>폴더 안의 모든 파일과 하위 폴더도 함께 삭제됩니다.</p>
+            )}
+            {removing.entry.kind === "symlink" && (
+              <p>링크만 삭제하며 링크가 가리키는 대상은 그대로 둡니다.</p>
+            )}
+            <p>휴지통으로 옮기지 않으며 되돌릴 수 없습니다.</p>
+            {removeError && <div className="form-error">{removeError}</div>}
+          </div>
+          <footer className="modal-footer">
+            <button
+              type="button"
+              className="button ghost"
+              disabled={removeBusy}
+              onClick={() => setRemoving(null)}
+            >
+              취소
+            </button>
+            <button
+              className="button danger"
+              disabled={removeBusy}
+              onClick={async () => {
+                setRemoveBusy(true);
+                setRemoveError("");
+                try {
+                  await onDelete(removing.entry, tree.hostId);
+                  const { parent } = removing;
+                  setRemoving(null);
+                  void reread(parent);
+                } catch (error) {
+                  setRemoveError((error as Error).message);
+                } finally {
+                  setRemoveBusy(false);
+                }
+              }}
+            >
+              {removeBusy ? (
+                <LoaderCircle size={14} className="ide-spinner" />
+              ) : (
+                <Trash2 size={14} />
+              )}
+              삭제
+            </button>
+          </footer>
+        </Modal>
       )}
     </div>
   );
@@ -301,6 +488,8 @@ export default function IdeWorkspace({
   onPreview,
   renderMedia,
   renderMarkdown,
+  onDownload,
+  onDelete,
 }: IdeWorkspaceProps) {
   const [tree, setTree] = useState<IdeTree | null>(null);
   const [path, setPath] = useState("");
@@ -661,11 +850,28 @@ export default function IdeWorkspace({
             if (path.trim()) void open(path.trim());
           }}
         >
-          <input
-            aria-label="열 파일 경로"
-            placeholder="파일 경로로 열기"
+          <PathSuggestInput
             value={path}
-            onChange={(event) => setPath(event.target.value)}
+            onChange={setPath}
+            base={tree?.root}
+            scope={`${tree?.terminalId}\n${tree?.binding}`}
+            list={async (dir) => {
+              if (!tree) throw new Error("작업 폴더가 없습니다.");
+              return (await api.tree(tree.terminalId, dir)).entries;
+            }}
+            onPick={(entry) => {
+              if (entry.kind === "directory") {
+                // Keep browsing into the folder, as a shell completes it.
+                setPath(completion(entry));
+                return true;
+              }
+              setPath(entry.path);
+              void open(entry.path);
+            }}
+            inputProps={{
+              "aria-label": "열 파일 경로",
+              placeholder: "경로나 파일 이름 입력",
+            }}
           />
           <button type="submit" aria-label="파일 열기">
             <ArrowRight size={14} />
@@ -680,6 +886,9 @@ export default function IdeWorkspace({
               api={api}
               onOpen={(path) => void open(path)}
               onError={setError}
+              onDownload={onDownload}
+              onDelete={onDelete}
+              onRootChanged={() => void loadTree()}
             />
           ) : (
             <p className="ide-muted">열려 있는 터미널을 선택하세요.</p>

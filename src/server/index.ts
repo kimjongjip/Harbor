@@ -1329,7 +1329,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.49" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.50" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -2632,6 +2632,39 @@ app.post("/api/hosts/:id/files/mkdir", async (req, res) => {
   res.json(
     await files.mkdir(hub.host(String(req.params.id)), body.path, body.name),
   );
+});
+app.get("/api/hosts/:id/files/download-folder", async (req, res) => {
+  if (
+    !desktop.device(req) &&
+    !validToken(req.query.token, token) &&
+    !validToken(req.headers["x-harbor-token"], token)
+  ) {
+    res.status(403).json({
+      error: "다운로드 연결이 만료되었습니다. 화면을 새로고침하세요.",
+    });
+    return;
+  }
+  const host = hub.host(String(req.params.id));
+  const archive = await files.downloadFolder(
+    host,
+    cleanPath.min(1).parse(req.query.path),
+  );
+  res.once("close", () => {
+    if (!res.writableFinished) archive.stop();
+  });
+  res.attachment(archive.name);
+  res.setHeader("Content-Type", archive.type);
+  hub.activity("transfer", `${host.name} · 폴더 다운로드: ${archive.name}`);
+  await pipeline(archive.stream, res).catch((error) => {
+    if (!res.headersSent && !res.destroyed) throw error;
+  });
+});
+app.post("/api/hosts/:id/files/delete", async (req, res) => {
+  const body = z.object({ path: cleanPath.min(1) }).parse(req.body);
+  const host = hub.host(String(req.params.id));
+  const result = await files.remove(host, body.path);
+  hub.activity("transfer", `${host.name} · 삭제: ${result.path}`);
+  res.json(result);
 });
 app.use("/api", (_req, res) =>
   res.status(404).json({ error: "요청한 기능을 찾을 수 없습니다." }),

@@ -350,6 +350,12 @@
 .file-context-menu > button:hover {
   background: var(--surface);
 }
+.file-context-menu > button.danger {
+  color: var(--red);
+}
+.file-context-menu > button.danger:hover {
+  background: var(--error-soft);
+}
 .upload-panel {
   border: 1px solid var(--border);
   border-radius: 8px;

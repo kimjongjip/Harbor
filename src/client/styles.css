@@ -537,6 +537,15 @@ small {
 .button.secondary:hover:not(:disabled) {
   background: var(--surface);
 }
+.button.danger {
+  color: var(--red);
+  background: var(--error-soft);
+  border-color: var(--error-border);
+}
+.button.danger:hover:not(:disabled) {
+  background: var(--error-soft);
+  filter: brightness(0.97);
+}
 .button.ghost {
   color: var(--text);
 }

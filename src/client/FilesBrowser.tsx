@@ -19,9 +19,12 @@ import {
   RefreshCw,
   Search,
   Terminal,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
+import { PathSuggestInput } from "./PathSuggestInput";
+import { downloadHostEntry } from "./host-download";
 import type { DirectoryView, FileEntry, HostView } from "../shared/types";
 import { api, ApiError, getToken } from "./api";
 import { Modal } from "./Dialogs";
@@ -131,7 +134,29 @@ export default function FilesBrowser({
   const [folder, setFolder] = useState<string | null>(null);
   const [folderBusy, setFolderBusy] = useState(false);
   const [folderError, setFolderError] = useState("");
+  const [removing, setRemoving] = useState<FileEntry | null>(null);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const [removeError, setRemoveError] = useState("");
   const [copied, setCopied] = useState(false);
+  function confirmRemove(entry: FileEntry) {
+    setMenu(null);
+    setRemoveError("");
+    setRemoving(entry);
+  }
+  /** Go to a typed or suggested entry: open a folder, or show a file selected in its folder. */
+  async function reveal(entry: FileEntry, dir: string) {
+    if (entry.kind === "directory" || entry.kind === "symlink") {
+      await load(entry.path);
+      return;
+    }
+    await load(dir);
+    setSelected(entry.path);
+    requestAnimationFrame(() =>
+      document
+        .querySelector(".file-row.selected")
+        ?.scrollIntoView({ block: "nearest" }),
+    );
+  }
   async function load(
     path: string,
     targetHost = hostId,
@@ -207,13 +232,7 @@ export default function FilesBrowser({
     void load(path, id);
   }
   function download(entry: FileEntry) {
-    const link = document.createElement("a");
-    link.href = `/api/hosts/${hostId}/files/download?${new URLSearchParams({ path: entry.path, token: getToken() })}`;
-    link.download = entry.name;
-    link.rel = "noreferrer";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    downloadHostEntry(hostId, entry);
     setMenu(null);
   }
   function updateUpload(id: string, value: Partial<UploadItem>) {
@@ -492,11 +511,24 @@ export default function FilesBrowser({
           }}
         >
           <Folder size={15} />
-          <input
-            aria-label="파일 경로"
+          <PathSuggestInput
             value={address}
-            onChange={(e) => setAddress(e.target.value)}
-            placeholder="폴더의 절대 경로"
+            onChange={setAddress}
+            base={directory?.path}
+            scope={hostId}
+            list={(dir, signal) =>
+              api<DirectoryView>(
+                `/hosts/${hostId}/files?${new URLSearchParams({ path: dir })}`,
+                undefined,
+                "GET",
+                signal,
+              ).then((view) => view.entries)
+            }
+            onPick={(entry, dir) => void reveal(entry, dir)}
+            inputProps={{
+              "aria-label": "파일 경로",
+              placeholder: "경로나 이름을 입력하면 아래에 목록이 나옵니다",
+            }}
           />
           <button
             className="icon-button compact"
@@ -655,7 +687,7 @@ export default function FilesBrowser({
                           hostId,
                           cwd: directory!.path,
                         });
-                    }
+                    } else if (e.key === "Delete") confirmRemove(entry);
                   }}
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -663,7 +695,7 @@ export default function FilesBrowser({
                     setMenu({
                       entry,
                       x: Math.min(e.clientX, innerWidth - 216),
-                      y: Math.min(e.clientY, innerHeight - 165),
+                      y: Math.min(e.clientY, innerHeight - 280),
                     });
                   }}
                 >
@@ -695,7 +727,7 @@ export default function FilesBrowser({
                       setMenu({
                         entry,
                         x: Math.min(rect.right - 210, innerWidth - 216),
-                        y: Math.min(rect.bottom, innerHeight - 165),
+                        y: Math.min(rect.bottom, innerHeight - 280),
                       });
                     }}
                   >
@@ -707,13 +739,17 @@ export default function FilesBrowser({
           </div>
         </div>
         <div className="file-bottom">
-          <span>더블클릭으로 미리보기 · 우클릭으로 다운로드</span>
-          {selectedEntry && selectedEntry.kind === "file" && (
-            <button onClick={() => download(selectedEntry)}>
-              <ArrowDownToLine size={14} />
-              선택 파일 다운로드
-            </button>
-          )}
+          <span>더블클릭으로 미리보기 · 우클릭으로 다운로드·삭제</span>
+          {selectedEntry &&
+            (selectedEntry.kind === "file" ||
+              selectedEntry.kind === "directory") && (
+              <button onClick={() => download(selectedEntry)}>
+                <ArrowDownToLine size={14} />
+                {selectedEntry.kind === "directory"
+                  ? "선택 폴더 압축 다운로드"
+                  : "선택 파일 다운로드"}
+              </button>
+            )}
           {directory?.truncated && <span>처음 5,000개 항목 표시</span>}
         </div>
       </div>
@@ -834,14 +870,18 @@ export default function FilesBrowser({
               미리보기
             </button>
           )}
-          {menu.entry.kind === "directory" ? (
+          {menu.entry.kind === "directory" && (
             <button role="menuitem" onClick={() => void load(menu.entry.path)}>
               <Folder size={15} />
               폴더 열기
             </button>
-          ) : (
+          )}
+          {(menu.entry.kind === "directory" || menu.entry.kind === "file") && (
             <button role="menuitem" onClick={() => download(menu.entry)}>
-              <ArrowDownToLine size={15} />내 컴퓨터로 다운로드
+              <ArrowDownToLine size={15} />
+              {menu.entry.kind === "directory"
+                ? "폴더 압축 다운로드"
+                : "내 컴퓨터로 다운로드"}
             </button>
           )}
           <button
@@ -874,7 +914,74 @@ export default function FilesBrowser({
           >
             <Terminal size={15} />이 위치에서 터미널
           </button>
+          <button
+            role="menuitem"
+            className="danger"
+            onClick={() => confirmRemove(menu.entry)}
+          >
+            <Trash2 size={15} />
+            삭제
+          </button>
         </div>
+      )}
+      {removing && (
+        <Modal
+          title={removing.kind === "directory" ? "폴더 삭제" : "삭제"}
+          subtitle={`${host.name} · ${removing.path}`}
+          onClose={() => {
+            if (!removeBusy) setRemoving(null);
+          }}
+        >
+          <div className="modal-body">
+            <p>
+              <b>{removing.name}</b>을(를) 삭제할까요?
+            </p>
+            {removing.kind === "directory" && (
+              <p>폴더 안의 모든 파일과 하위 폴더도 함께 삭제됩니다.</p>
+            )}
+            {removing.kind === "symlink" && (
+              <p>링크만 삭제하며 링크가 가리키는 대상은 그대로 둡니다.</p>
+            )}
+            <p>휴지통으로 옮기지 않으며 되돌릴 수 없습니다.</p>
+            {removeError && <div className="form-error">{removeError}</div>}
+          </div>
+          <footer className="modal-footer">
+            <button
+              type="button"
+              className="button ghost"
+              disabled={removeBusy}
+              onClick={() => setRemoving(null)}
+            >
+              취소
+            </button>
+            <button
+              className="button danger"
+              disabled={removeBusy}
+              onClick={async () => {
+                setRemoveBusy(true);
+                setRemoveError("");
+                try {
+                  await api(`/hosts/${hostId}/files/delete`, {
+                    path: removing.path,
+                  });
+                  setRemoving(null);
+                  if (directory) void load(directory.path);
+                } catch (err) {
+                  setRemoveError((err as Error).message);
+                } finally {
+                  setRemoveBusy(false);
+                }
+              }}
+            >
+              {removeBusy ? (
+                <LoaderCircle size={15} className="spin" />
+              ) : (
+                <Trash2 size={15} />
+              )}
+              삭제
+            </button>
+          </footer>
+        </Modal>
       )}
       {copied && (
         <div className="file-copy-notice" role="status">

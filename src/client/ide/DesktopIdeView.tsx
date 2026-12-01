@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { TerminalInfo } from "../../shared/types";
-import { apiHeaders } from "../api";
+import { api, apiHeaders } from "../api";
+import { downloadHostEntry } from "../host-download";
 import { usePreview } from "../ResourcePreview";
 import IdeWorkspace from "./IdeWorkspace";
 import { createIdeApi, type IdeSelection } from "./types";
@@ -78,6 +79,12 @@ export default function DesktopIdeView({
         )}
         onPreview={(file) =>
           preview(file.path, { hostId: file.hostId, cwd: file.root })
+        }
+        onDownload={(entry, hostId) => downloadHostEntry(hostId, entry)}
+        onDelete={(entry, hostId) =>
+          api(`/hosts/${encodeURIComponent(hostId)}/files/delete`, {
+            path: entry.path,
+          }).then(() => undefined)
         }
       />
       {chatOpen && !nativeTerminal && (

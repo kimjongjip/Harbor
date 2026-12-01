@@ -1111,6 +1111,147 @@ export class Files {
     }
     return { path: destination };
   }
+  /** An absolute path in the host's own form, refusing a filesystem root and
+   * the login home itself; those are never deleted or archived as a whole. */
+  private async ownedPath(host: HostConfig, target: string) {
+    validateFilePath(host, target);
+    const sftp = host.kind === "ssh" ? await this.sftp(host) : undefined;
+    const value = sftp
+      ? path.posix.normalize(target).replace(/(.)\/+$/, "$1")
+      : path.resolve(target);
+    const parent = (sftp ? path.posix : path).dirname(value);
+    if (parent === value)
+      throw new Error("최상위 폴더는 삭제하거나 내려받을 수 없습니다.");
+    const home = sftp
+      ? await call<string>((cb) => sftp.realpath(".", cb))
+      : path.resolve(homedir());
+    const same =
+      !sftp && process.platform === "win32"
+        ? value.toLowerCase() === home.toLowerCase()
+        : value === home;
+    if (same) throw new Error("홈 폴더 자체는 삭제하거나 내려받을 수 없습니다.");
+    return { value, parent, name: (sftp ? path.posix : path).basename(value), sftp };
+  }
+  /** Run one remote command to completion; reject with its stderr tail. */
+  private async remoteCommand(host: HostConfig, command: string, failure: string) {
+    await this.sftp(host);
+    const connection = this.connections.get(host.id)!.connection;
+    await new Promise<void>((resolve, reject) =>
+      connection.exec(command, (error, channel) => {
+        if (error) return reject(error);
+        let stderr = "";
+        channel.resume();
+        channel.stderr.setEncoding("utf8");
+        channel.stderr.on("data", (chunk: string) => {
+          stderr = (stderr + chunk).slice(-400);
+        });
+        channel.on("error", reject);
+        channel.on("close", (code: number | null) =>
+          code === 0
+            ? resolve()
+            : reject(new Error(`${failure}${stderr.trim() ? ` ${stderr.trim()}` : ""}`)),
+        );
+      }),
+    );
+  }
+  /** Delete a file, link or folder with everything inside it. Links are
+   * removed themselves and never followed. */
+  async remove(host: HostConfig, target: string) {
+    const { value, sftp } = await this.ownedPath(host, target);
+    if (!sftp) {
+      const stat = await fs.lstat(value);
+      if (stat.isDirectory()) await fs.rm(value, { recursive: true, maxRetries: 2 });
+      else await fs.unlink(value);
+      return { path: value };
+    }
+    const stat = await call<Stats>((cb) => sftp.lstat(value, cb));
+    if (stat.isDirectory())
+      await this.remoteCommand(
+        host,
+        `rm -rf -- ${shellQuote(value)}`,
+        "폴더를 삭제하지 못했습니다.",
+      );
+    else await call<void>((cb) => sftp.unlink(value, cb));
+    return { path: value };
+  }
+  /** Stream a folder as an archive made where it lives: `.tar.gz` from the
+   * server's tar, or `.zip` from Windows' own tar.exe for this computer. The
+   * first chunk is awaited so a missing tool fails as an error, not an empty file. */
+  async downloadFolder(host: HostConfig, directory: string) {
+    const { value, parent, name, sftp } = await this.ownedPath(host, directory);
+    const stat = sftp
+      ? await call<Stats>((cb) => sftp.lstat(value, cb))
+      : await fs.lstat(value);
+    if (!stat.isDirectory()) throw new Error("폴더를 선택해 내려받으세요.");
+    const zip = !sftp && process.platform === "win32";
+    let stream: Readable, stop: () => void, errors: () => string;
+    if (sftp) {
+      await this.sftp(host);
+      const connection = this.connections.get(host.id)!.connection;
+      const channel = await new Promise<import("ssh2").ClientChannel>((resolve, reject) =>
+        connection.exec(
+          `tar -czf - -C ${shellQuote(parent)} -- ${shellQuote(name)}`,
+          (error, result) => (error ? reject(error) : resolve(result)),
+        ),
+      );
+      let stderr = "";
+      channel.stderr.setEncoding("utf8");
+      channel.stderr.on("data", (chunk: string) => {
+        stderr = (stderr + chunk).slice(-400);
+      });
+      stream = channel;
+      stop = () => channel.close();
+      errors = () => stderr.trim();
+    } else {
+      const { spawn } = await import("node:child_process");
+      const tar = zip
+        ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe")
+        : "tar";
+      const child = spawn(
+        tar,
+        zip
+          ? ["--format", "zip", "-cf", "-", "-C", parent, "--", name]
+          : ["-czf", "-", "-C", parent, "--", name],
+        { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let stderr = "";
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (chunk: string) => {
+        stderr = (stderr + chunk).slice(-400);
+      });
+      stream = child.stdout;
+      stop = () => child.kill();
+      errors = () => stderr.trim();
+    }
+    const first = await new Promise<Buffer>((resolve, reject) => {
+      const done = (error?: Error) => {
+        stream.off("data", data);
+        stream.off("end", ended);
+        stream.off("error", done);
+        if (error) reject(error);
+      };
+      const data = (chunk: Buffer) => {
+        stream.pause();
+        done();
+        resolve(chunk);
+      };
+      const ended = () =>
+        done(new Error(`폴더를 압축하지 못했습니다.${errors() ? ` ${errors()}` : ""}`));
+      stream.on("data", data);
+      stream.once("end", ended);
+      stream.once("error", done);
+    }).catch((error) => {
+      stop();
+      throw error;
+    });
+    stream.unshift(first);
+    return {
+      name: name + (zip ? ".zip" : ".tar.gz"),
+      type: zip ? "application/zip" : "application/gzip",
+      stream,
+      stop,
+    };
+  }
   close(id: string) {
     this.attachmentHomes.delete(id);
     this.generations.set(id, (this.generations.get(id) ?? 0) + 1);

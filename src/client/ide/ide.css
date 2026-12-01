@@ -83,6 +83,43 @@
   background: var(--bg, #fff);
   font: inherit;
 }
+.ide-context-menu {
+  position: fixed;
+  z-index: 90;
+  width: 190px;
+  padding: 5px;
+  background: var(--panel, #fff);
+  border: 1px solid var(--border, #dce1ea);
+  border-radius: 8px;
+  box-shadow: 0 10px 40px var(--shadow-color, rgba(0, 0, 0, 0.18));
+}
+.ide-context-name {
+  padding: 5px 7px 8px;
+  color: var(--muted, #6b7280);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ide-context-menu > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px;
+  border-radius: 4px;
+  text-align: left;
+  color: var(--text, inherit);
+}
+.ide-context-menu > button:hover {
+  background: var(--surface, #f2f4f7);
+}
+.ide-context-menu > button.danger {
+  color: var(--red, #c43747);
+}
+.ide-context-menu > button.danger:hover {
+  background: var(--error-soft, #fff1f3);
+}
 .ide-tree-scroll {
   min-height: 0;
   overflow: auto;
