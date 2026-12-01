@@ -36,6 +36,9 @@ export interface TerminalOptions {
   resumeThreadId?: string;
   colors?: TerminalColors;
   resumeCwd?: string;
+  /** Server-side restore only: reopen a local terminal under its old id so
+   * its window tab and references stay attached. */
+  id?: string;
 }
 export interface ShellBridge {
   token: string;

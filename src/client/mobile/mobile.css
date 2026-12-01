@@ -876,6 +876,191 @@ nav button[aria-current] {
 .card > button {
   margin: 4px;
 }
+/* Conversation view: one rendering for AI sessions, sized to the screen. */
+.view-switch {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid #d5deeb;
+  border-radius: 999px;
+  background: #f4f7fb;
+}
+.view-switch button {
+  min-height: 30px;
+  padding: 4px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #5d6e8b;
+  font-size: 13px;
+}
+.view-switch button[aria-pressed="true"] {
+  background: #fff;
+  color: #182235;
+  font-weight: 600;
+  box-shadow: 0 1px 3px #1e305a24;
+}
+.chat-stage {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+}
+.chat-scroll {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  -webkit-overflow-scrolling: touch;
+}
+.chat-content {
+  box-sizing: border-box;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 6px clamp(12px, 4vw, 28px) 28px;
+  color: #1b2638;
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    "Apple SD Gothic Neo",
+    "Noto Sans KR",
+    sans-serif;
+  /* Follows the screen width; A−/A+ adds the reader's own offset. */
+  font-size: calc(clamp(15px, 3.9vw, 17.5px) + var(--mobile-font-offset, 0px));
+  line-height: 1.65;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.chat-content .conversation-message {
+  margin: 14px 0;
+  padding: 0;
+}
+.chat-content .conversation-message > header {
+  margin-bottom: 4px;
+  font-size: 0.72em;
+}
+.chat-content .conversation-message.message-user {
+  width: fit-content;
+  max-width: 88%;
+  margin-left: auto;
+  padding: 9px 14px;
+  border-radius: 18px 18px 4px 18px;
+  background: #eef3fc;
+}
+.chat-content .conversation-message.message-user > header {
+  display: none;
+}
+.chat-content .message-assistant[data-phase="commentary"] {
+  padding-left: 10px;
+  border-left: 3px solid #e1e8f3;
+  color: #5d6e8b;
+  font-size: 0.92em;
+}
+.chat-content .markdown {
+  line-height: 1.7;
+}
+.chat-content .markdown pre {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f5f7fa;
+  font-size: 0.8em;
+  line-height: 1.55;
+}
+.chat-content .markdown :not(pre) > code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #f1f4f8;
+  font-size: 0.88em;
+}
+.chat-content .markdown table {
+  max-width: 100%;
+  font-size: 0.86em;
+}
+.chat-content .markdown img,
+.chat-content .markdown video {
+  max-width: 100%;
+  height: auto;
+}
+.chat-content .conversation-boundary,
+.chat-content .conversation-notice {
+  font-size: 0.75em;
+}
+.chat-live {
+  margin: 16px 0 4px;
+  padding: 11px 14px;
+  border: 1px solid #e3e9f2;
+  border-radius: 14px;
+  background: #fafbfd;
+}
+.chat-live > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  color: #bd4144;
+  font-size: 0.8em;
+  font-weight: 700;
+}
+.chat-live-line {
+  color: #4a5a73;
+  font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.74em;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chat-live-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+.chat-live-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: chat-live-dot 1.2s infinite ease-in-out;
+}
+.chat-live-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.chat-live-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes chat-live-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+.chat-attention {
+  border-color: #f0d9a8;
+  background: #fffaf0;
+}
+.chat-attention p {
+  margin: 0 0 8px;
+  font-size: 0.9em;
+}
+.chat-attention button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .chat-content {
+    font-size: calc(15px + var(--mobile-font-offset, 0px));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-live-dots i {
+    animation: none;
+    opacity: 0.7;
+  }
+}
 @media (max-height: 450px) {
   .app-header {
     min-height: 44px;

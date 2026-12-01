@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
@@ -21,6 +22,7 @@ import { terminalPathForPaste } from "../terminalClipboard";
 import { useMobileHistoryAnswers } from "./useMobileHistoryAnswers";
 import { MobileTerminalRich } from "./MobileTerminalRich";
 import { MobileConversation } from "./MobileConversation";
+import { MobileChatView } from "./MobileChatView";
 import { MobileScreenCache } from "./screen-cache";
 import { activityLabel, mobileActivity } from "./session-activity";
 import { codexWorkingFooter } from "../../shared/codex-working-footer";
@@ -227,6 +229,30 @@ function App() {
     [query, setQuery] = useState(""),
     [following, setFollowing] = useState(true),
     [unread, setUnread] = useState(false);
+  // AI sessions read as a chat by default; the terminal mirror stays one tap
+  // away. "?view=terminal|chat" in the address picks one and is remembered.
+  const [view, setView] = useState<"chat" | "terminal">(() => {
+    try {
+      const asked = new URLSearchParams(location.search).get("view");
+      if (asked === "chat" || asked === "terminal") {
+        localStorage.setItem("harbor.mobile.view", asked);
+        return asked;
+      }
+      return localStorage.getItem("harbor.mobile.view") === "terminal"
+        ? "terminal"
+        : "chat";
+    } catch {
+      return "chat";
+    }
+  });
+  const chooseView = (next: "chat" | "terminal") => {
+    setView(next);
+    try {
+      localStorage.setItem("harbor.mobile.view", next);
+    } catch {}
+  };
+  const [chatRevision, setChatRevision] = useState(0);
+  const [chatLatest, setChatLatest] = useState(0);
   const [hideClaudeMods, setHideClaudeMods] = useState(() => {
     try {
       return localStorage.getItem("harbor.mobile.hideClaudeMods") !== "false";
@@ -265,6 +291,15 @@ function App() {
   inputStateRef.current = state;
   const openTerminals = state?.terminals.filter((t) => !t.exited) || [];
   const terminal = openTerminals.find((t) => t.id === selected);
+  const chatAvailable =
+    !!terminal?.agentKind &&
+    !!(terminal.agentSessionId || terminal.resumeThreadId);
+  const showChat = chatAvailable && view === "chat";
+  // A finished or waiting turn has a reply to show; read it at once.
+  const agentState = terminal?.agentState;
+  useEffect(() => {
+    if (agentState && agentState !== "working") setChatRevision((value) => value + 1);
+  }, [agentState]);
   const control = useSharedInputControl({
     enabled: sharedControl,
     active: paired && tab === "terminal",
@@ -999,6 +1034,8 @@ function App() {
         if (selectedRef.current === target) {
           setDraft("");
           viewportRef.current?.latest();
+          setChatLatest((value) => value + 1);
+          setChatRevision((value) => value + 1);
         }
       }
     } catch (e) {
@@ -1308,11 +1345,32 @@ function App() {
               </div>
             )}
           </main>
-          <div className="terminal-page" hidden={tab !== "terminal"}>
+          <div
+            className="terminal-page"
+            hidden={tab !== "terminal"}
+            style={{ "--mobile-font-offset": `${font - 14}px` } as CSSProperties}
+          >
             <div className="terminal-toolbar">
-              <span className="terminal-reading-hint">
-                위로 올려 이전 내용 보기
-              </span>
+              {chatAvailable ? (
+                <div className="view-switch" role="group" aria-label="보기 방식">
+                  <button
+                    aria-pressed={showChat}
+                    onClick={() => chooseView("chat")}
+                  >
+                    대화
+                  </button>
+                  <button
+                    aria-pressed={!showChat}
+                    onClick={() => chooseView("terminal")}
+                  >
+                    터미널
+                  </button>
+                </div>
+              ) : (
+                <span className="terminal-reading-hint">
+                  위로 올려 이전 내용 보기
+                </span>
+              )}
               <button
                 className="type-button"
                 aria-label="글자 크기 설정"
@@ -1324,7 +1382,11 @@ function App() {
               <button
                 className="icon-button"
                 aria-label="최신 내용으로 이동"
-                onClick={() => viewportRef.current?.latest()}
+                onClick={() =>
+                  showChat
+                    ? setChatLatest((value) => value + 1)
+                    : viewportRef.current?.latest()
+                }
               >
                 <ArrowDown size={18} />
               </button>
@@ -1424,11 +1486,25 @@ function App() {
               </div>
             )}
             <div className="terminal-stage">
+              {showChat && terminal && (
+                <MobileChatView
+                  key={`${selected}:${terminal.agentSessionId || terminal.resumeThreadId || ""}`}
+                  terminal={terminal}
+                  term={nativeTerminal}
+                  active={tab === "terminal"}
+                  blocks={currentAnswers}
+                  revision={chatRevision}
+                  latest={chatLatest}
+                  renderText={(text) => <Markdown text={text} />}
+                  onOpenTerminal={() => chooseView("terminal")}
+                />
+              )}
               <div
                 className="terminal-scroll"
                 ref={scrollRef}
                 aria-label="터미널 출력"
                 tabIndex={0}
+                hidden={showChat}
               >
                 <div className="terminal-host" ref={hostRef} />
                 <MobileTerminalRich
@@ -1465,7 +1541,7 @@ function App() {
                   )}
                 />
               </div>
-              {!following && (
+              {!following && !showChat && (
                 <button
                   className="jump-latest"
                   onClick={() => viewportRef.current?.latest()}

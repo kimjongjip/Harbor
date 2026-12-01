@@ -176,7 +176,7 @@ test(
     const main = join(f.directory, "electron.cjs");
     await writeFile(
       main,
-      `const {app,BrowserWindow}=require('electron');app.setPath('userData',${JSON.stringify(join(f.directory, "profile"))});app.commandLine.appendSwitch('disable-gpu');app.whenReady().then(()=>{const w=new BrowserWindow({show:false,width:390,height:844,webPreferences:{backgroundThrottling:false,nodeIntegration:false,contextIsolation:true,sandbox:true}});w.loadURL('http://127.0.0.1:${port}/mobile/${code}');});app.on('window-all-closed',()=>app.quit());`,
+      `const {app,BrowserWindow}=require('electron');app.setPath('userData',${JSON.stringify(join(f.directory, "profile"))});app.commandLine.appendSwitch('disable-gpu');app.whenReady().then(()=>{const w=new BrowserWindow({show:false,width:390,height:844,webPreferences:{backgroundThrottling:false,nodeIntegration:false,contextIsolation:true,sandbox:true}});w.loadURL('http://127.0.0.1:${port}/mobile/?view=terminal${code}');});app.on('window-all-closed',()=>app.quit());`,
     );
     try {
       const env = Object.fromEntries(
@@ -518,8 +518,12 @@ test(
         await page.getByRole("navigation").getByRole("button").count(),
         3,
       );
+      // No separate conversation tab; the chat is a view of this terminal.
       assert.equal(
-        await page.getByRole("button", { name: "대화", exact: true }).count(),
+        await page
+          .getByRole("navigation")
+          .getByRole("button", { name: "대화", exact: true })
+          .count(),
         0,
       );
       assert.equal(

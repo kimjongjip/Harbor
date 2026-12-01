@@ -41,6 +41,7 @@ export function MobileConversation({
   following,
   renderText,
   embeddedBefore,
+  pollMs = 10000,
 }: {
   terminalId: string;
   sessionId?: string;
@@ -52,7 +53,11 @@ export function MobileConversation({
   following: RefObject<boolean>;
   embeddedBefore?: string[];
   renderText(text: string): ReactNode;
+  /** Re-read interval; shorter while the CLI works so a reply shows soon. */
+  pollMs?: number;
 }) {
+  const pollRef = useRef(pollMs);
+  pollRef.current = pollMs;
   const [items, setItems] = useState<Item[]>([]),
     [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false),
@@ -185,7 +190,7 @@ export function MobileConversation({
     const poll = async () => {
       await load(false);
       if (!stopped && !paused.current && !embedded)
-        timer = setTimeout(poll, 10000);
+        timer = setTimeout(poll, pollRef.current);
     };
     void poll();
     return () => {
@@ -340,6 +345,7 @@ export function MobileConversation({
               className={`conversation-message message-${item.kind}${view?.origin ? " message-generated" : ""}`}
               key={itemKey(item)}
               data-message-key={itemKey(item)}
+              data-phase={item.kind === "assistant" ? item.phase : undefined}
             >
               <header>{view ? userOriginLabel(view) : provider}</header>
               {view ? (

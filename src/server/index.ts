@@ -34,6 +34,7 @@ import { existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { WebSocketServer, WebSocket } from "ws";
 import { z } from "zod";
 import { AutoApproval } from "./auto-approval.js";
+import { LocalSessions } from "./local-sessions.js";
 import { Store } from "./store.js";
 import { ViewConnections, viewConnectionEvent } from "./view-connections.js";
 import { startRuntimeDiagnostics } from "./runtime-diagnostics.js";
@@ -1329,7 +1330,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.51" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.52" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -2723,6 +2724,36 @@ if (development) {
 }
 await mobile.start();
 await terminals.restore();
+// Local terminals end with the backend. Reopen the ones open before this
+// start (an update, a quit, a crash) under their ids, resuming each AI
+// conversation in its folder. Only a user close removes one from the list.
+const localSessions = new LocalSessions(store.directory);
+const isLocalHost = (id: string) => {
+  try {
+    return hub.host(id).kind === "local";
+  } catch {
+    return false;
+  }
+};
+for (const saved of localSessions.load()) {
+  if (!isLocalHost(saved.hostId) || terminals.list().some((t) => t.id === saved.id))
+    continue;
+  try {
+    await terminals.create(hub.host(saved.hostId), saved.cwd, undefined, {
+      id: saved.id,
+      title: saved.title,
+      program: saved.program,
+      resumeThreadId: saved.resumeThreadId,
+      resumeCwd: saved.cwd,
+      claudePeerChannel: saved.claudePeerChannel,
+    });
+  } catch {
+    // A missing CLI or folder leaves that one closed; the others still open.
+  }
+}
+const rememberLocal = () => localSessions.schedule(() => terminals.list(), isLocalHost);
+terminals.on("change", rememberLocal);
+rememberLocal();
 terminalAnnotations.retain(new Set(terminals.list().map((t) => t.id)));
 sideChats.retain(new Set(terminals.list().map((t) => t.id)));
 terminals.on("closed", (id) => sideChats.forget(id));
@@ -2751,6 +2782,8 @@ let shuttingDown = false;
 function shutdown(reason: "signal-int" | "signal-term" | "desktop-request") {
   if (shuttingDown) return;
   shuttingDown = true;
+  // Terminals ending with the backend are not user closes; keep the list.
+  localSessions.stop();
   runtimeDiagnostics.shutdown(reason);
   void mobile.stop();
   tailscaleSetup.close();

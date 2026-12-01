@@ -44,7 +44,7 @@ export function BackendStatus() {
           ? `Harbor 연결 프로세스가 종료되어 다시 시작하고 있습니다… (${status.attempt}/3)`
           : status.phase === "failed"
             ? "Harbor 연결 프로세스를 복구하지 못했습니다. 연속 재시도는 중단했습니다."
-            : "Harbor 연결 프로세스를 복구했습니다. 서버에서 유지 중인 세션은 다시 연결하며, 종료된 로컬·일반 SSH 세션은 대화 기록에서 이어가세요."}
+            : "Harbor 연결 프로세스를 복구했습니다. 서버에서 유지 중인 세션은 다시 연결하고, 로컬 세션은 같은 폴더·대화로 다시 열었습니다. 일반 SSH 세션은 대화 기록에서 이어가세요."}
       </span>
       {status.phase === "failed" && (
         <button

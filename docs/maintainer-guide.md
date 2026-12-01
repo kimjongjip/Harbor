@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.51)
+## 현재 기준 (2.0.52)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,21 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 로컬 세션 복구와 휴대폰 대화 보기 (2.0.52)
+
+**로컬 세션 복구.** `LocalSessions`(`local-sessions.ts`)가 터미널 변경마다(400ms 지연) 열린 로컬 터미널을 데이터 폴더의 `local-terminals.json`에 기록한다. 항목은 id·hostId·제목·cwd·복구 program·대화 ID다. program은 Claude 대화가 있으면 `claude-resume`, Codex는 `resume`, agy는 `antigravity-cli`/`antigravity`이고, 그 밖에는 `shell`이다. 종료한 것, 연구실, 미사용 시작 터미널은 제외한다.
+- `shutdown()`이 먼저 `stop()`을 불러 백엔드와 함께 끝나는 터미널이 목록에서 지워지지 않게 한다. 비정상 종료는 마지막 기록이 남는다. 사용자가 닫으면 다음 기록에서 빠진다.
+- 백엔드 시작 시 `terminals.restore()` 다음, listen 전에 같은 id(`TerminalOptions.id`, 로컬 전용·서버 내부 전용)로 `create`한다. 그래서 창 탭(`window-tabs.json`)이 그대로 붙고 클라이언트는 시작 터미널을 따로 만들지 않는다.
+- 로컬 `create`는 `resumeCwd`가 존재하는 절대 폴더면 그 폴더에서 PTY를 시작한다. 로컬 `antigravity-cli`는 `resumeThreadId`를 `--conversation`으로 넘긴다.
+- 격리된 데이터·포트로 실제 백엔드를 정상 종료·강제 종료·사용자 닫기 순서로 재시작해 확인했다.
+
+**휴대폰 대화 보기.** AI 대화가 연결된 세션(`agentKind`와 세션 ID가 있음)은 `MobileChatView`가 기본이다.
+- 비내장 모드 `MobileConversation`이 저장 기록을 채팅으로 그리고, 작업 중에는 3초, 평소에는 10초마다 다시 읽는다. 보내기와 상태 변화 때는 바로 읽는다.
+- 터미널 미러(xterm·`MobileTerminalRich`)는 숨긴 채 계속 받는다. 그 화면에서 `liveActivityLines`(입력칸·하단 줄 제외 최근 줄)와 `nativeChoiceDialog`로 작업 카드와 선택 안내 카드를 만든다.
+- 보기 선택은 localStorage `harbor.mobile.view`에 두고, `?view=terminal|chat`로 지정할 수 있다. 기존 휴대폰 브라우저 테스트는 터미널 보기로 시작한다.
+- 글자는 `clamp(15px, 3.9vw, 17.5px)`에 A−/A+ 차이(`--mobile-font-offset`)를 더한다.
+- 검증: `mobile-chat.browser.test.ts`(390px 폭, 가로 넘침 없음, 회전, 작업·선택 카드)와 `mobile-live-activity.test.ts`.
 
 ### agy(Antigravity) SSH tmux 연결
 

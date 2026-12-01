@@ -1,0 +1,161 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer, request } from "node:http";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { WebSocketServer, WebSocket } from "ws";
+import { _electron } from "playwright";
+import { mobileFixture, origin } from "../test/mobile-fixture";
+
+test(
+  "an AI session reads as a chat on the phone, fits the screen, shows live work and hands choices to the terminal",
+  { skip: process.platform !== "win32", timeout: 120000 },
+  async () => {
+    const f = await mobileFixture();
+    f.state.requests = [];
+    const proxy = createServer((req, res) => {
+      const upstream = request(
+        f.url + req.url,
+        {
+          method: req.method,
+          headers: {
+            ...req.headers,
+            host: new URL(origin).host,
+            ...(req.headers.origin ? { origin } : {}),
+          },
+        },
+        (response) => {
+          res.writeHead(response.statusCode!, response.headers);
+          response.pipe(res);
+        },
+      );
+      upstream.on("error", () => {
+        res.statusCode = 502;
+        res.end();
+      });
+      req.pipe(upstream);
+    });
+    const sockets = new WebSocketServer({ noServer: true });
+    proxy.on("upgrade", (req, socket, head) =>
+      sockets.handleUpgrade(req, socket, head, (client) => {
+        const remote = new WebSocket(f.url.replace("http:", "ws:") + "/mobile-ws", {
+          headers: { host: new URL(origin).host, origin, cookie: req.headers.cookie || "" },
+        });
+        const pending: string[] = [];
+        client.on("message", (data) => {
+          if (remote.readyState === WebSocket.OPEN) remote.send(String(data));
+          else pending.push(String(data));
+        });
+        remote.on("open", () => pending.forEach((data) => remote.send(data)));
+        remote.on("message", (data) => {
+          if (client.readyState === WebSocket.OPEN) client.send(String(data));
+        });
+        remote.on("close", (code) => client.close(code === 1006 ? 1011 : code));
+        client.on("close", () => remote.close());
+        remote.on("error", () => client.close());
+        client.on("error", () => remote.close());
+      }),
+    );
+    await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
+    const port = (proxy.address() as { port: number }).port;
+    const code = new URL(f.access.pairing().url).hash;
+    const main = join(f.directory, "electron-chat.cjs");
+    await writeFile(
+      main,
+      `const {app,BrowserWindow}=require('electron');app.setPath('userData',${JSON.stringify(join(f.directory, "profile"))});app.commandLine.appendSwitch('disable-gpu');app.whenReady().then(()=>{const w=new BrowserWindow({show:false,width:390,height:844,webPreferences:{backgroundThrottling:false,nodeIntegration:false,contextIsolation:true,sandbox:true}});w.loadURL('http://127.0.0.1:${port}/mobile/${code}');});app.on('window-all-closed',()=>app.quit());`,
+    );
+    let app: Awaited<ReturnType<typeof _electron.launch>> | undefined;
+    try {
+      const env = Object.fromEntries(
+        Object.entries(process.env).filter(
+          (entry): entry is [string, string] => entry[1] !== undefined,
+        ),
+      );
+      delete env.ELECTRON_RUN_AS_NODE;
+      app = await _electron.launch({ args: [main], env });
+      const page = await app.firstWindow();
+      page.setDefaultTimeout(15000);
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.getByRole("button", { name: "이 기기 연결", exact: true }).click();
+      await page.getByRole("button", { name: /테스트 Codex/ }).click();
+      await page.waitForFunction(
+        () => document.querySelector("[role=status]")?.textContent === "연결됨",
+      );
+      // The chat is the default for an AI session; the mirror is hidden.
+      const toggle = page.getByRole("group", { name: "보기 방식" });
+      assert.equal(await toggle.getByRole("button", { name: "대화" }).getAttribute("aria-pressed"), "true");
+      const chat = page.locator(".chat-scroll");
+      await chat.locator(".message-assistant h1").getByText("완료 답변").waitFor();
+      assert.equal(await page.locator(".terminal-scroll").isVisible(), false);
+      await chat.locator(".message-user").getByText(/질문 10:/).waitFor();
+      await chat.locator("table").getByText("통과").waitFor();
+      await chat.locator(".katex").first().waitFor();
+      const measure = () =>
+        page.evaluate(() => {
+          const scroll = document.querySelector<HTMLElement>(".chat-scroll")!;
+          const content = document.querySelector<HTMLElement>(".chat-content")!;
+          return {
+            font: parseFloat(getComputedStyle(content).fontSize),
+            overflow: scroll.scrollWidth - scroll.clientWidth,
+            bubble: document.querySelector(".chat-content .message-user")!.getBoundingClientRect().width / scroll.clientWidth,
+          };
+        });
+      let size = await measure();
+      await mkdir(resolve(".cache/mobile-chat-review"), { recursive: true });
+      await page.screenshot({ path: resolve(".cache/mobile-chat-review/chat.png") });
+      assert.ok(size.font >= 15 && size.font <= 17.5, `font ${size.font}`);
+      assert.ok(size.overflow <= 0, `no horizontal scroll (${size.overflow})`);
+      assert.ok(size.bubble <= 0.9, "the question is a right-hand bubble");
+      // Live work shows as a small card with the latest terminal lines.
+      f.state.terminals[0].agentState = "working";
+      f.gateway.changed();
+      const working = "\x1b[2J\x1b[H› 질문 11\r\n\r\n• Ran npm test\r\n  └ 214 passed\r\n\r\n• Working (3s • esc to interrupt)\r\n\r\n› Ask Codex to do anything\r\n";
+      f.screen.append(working);
+      f.gateway.output(f.id, working);
+      const live = page.locator(".chat-live");
+      await live.getByText("작업 중").waitFor();
+      await live.getByText("• Working (3s • esc to interrupt)").waitFor();
+      await live.getByText("└ 214 passed").waitFor();
+      await page.screenshot({ path: resolve(".cache/mobile-chat-review/working.png") });
+      // A choice the CLI asks for is handed to the terminal view.
+      const choice = "\x1b[2J\x1b[HAllow command?\r\n› 1. Yes, proceed\r\n  2. No\r\n\r\n  Press enter to confirm · esc to cancel\r\n";
+      f.screen.append(choice);
+      f.gateway.output(f.id, choice);
+      await live.getByText(/CLI가 선택을 기다리고 있습니다/).waitFor();
+      await live.getByRole("button", { name: /터미널에서 보기/ }).click();
+      await page.locator(".terminal-scroll").waitFor();
+      assert.equal(await chat.count(), 0);
+      assert.equal(await toggle.getByRole("button", { name: "터미널" }).getAttribute("aria-pressed"), "true");
+      await toggle.getByRole("button", { name: "대화" }).click();
+      await chat.locator(".message-user").getByText(/질문 10:/).waitFor();
+      // A+ enlarges the chat text; rotation keeps it fitted.
+      await page.getByLabel("글자 크기 설정", { exact: true }).click();
+      await page.getByLabel("글자 크게", { exact: true }).click();
+      await page.getByLabel("글자 크게", { exact: true }).click();
+      const larger = await measure();
+      assert.ok(Math.abs(larger.font - (size.font + 2)) < 0.6, `A+ adds 2px (${size.font} → ${larger.font})`);
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(844, 390));
+      await page.waitForFunction(() => innerWidth > innerHeight);
+      size = await measure();
+      assert.ok(size.overflow <= 0, "landscape keeps the chat inside the screen");
+      // The chosen view is remembered.
+      await toggle.getByRole("button", { name: "터미널" }).click();
+      await page.reload();
+      await page.waitForFunction(
+        () => document.querySelector("[role=status]")?.textContent === "연결됨",
+      );
+      assert.equal(
+        await page.getByRole("group", { name: "보기 방식" }).getByRole("button", { name: "터미널" }).getAttribute("aria-pressed"),
+        "true",
+      );
+      assert.deepEqual(f.writes, [], "reading never sends input");
+      assert.deepEqual(errors, []);
+    } finally {
+      await app?.close();
+      proxy.closeAllConnections();
+      await new Promise<void>((done) => proxy.close(() => done()));
+      await f.close();
+    }
+  },
+);

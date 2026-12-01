@@ -553,11 +553,22 @@ export class Terminals extends EventEmitter {
       options.program === "antigravity-cli";
     if (agyProgram && host.kind !== "local")
       throw Error("Antigravity는 이 컴퓨터에서 실행할 수 있습니다.");
+    const existingFolder = (value?: string) => {
+      try {
+        return !!value && isAbsolute(value) && statSync(value).isDirectory();
+      } catch {
+        return false;
+      }
+    };
     cwd =
       options.program === "antigravity"
         ? options.researchLaunch?.cwd || options.resumeCwd || homedir()
         : host.kind === "local"
-          ? homedir()
+          ? // A resumed or restored terminal starts in its folder; a shell
+            // or Codex launch has no separate cd step of its own.
+            existingFolder(options.resumeCwd)
+            ? options.resumeCwd!
+            : homedir()
           : "~";
     this.opening++;
     const program = options.program || "shell";
@@ -568,7 +579,13 @@ export class Terminals extends EventEmitter {
         !agyProgram && host.cliApprovalMode === "full-access"
           ? "full-access"
           : "native",
-      id: randomUUID(),
+      id:
+        host.kind === "local" &&
+        options.id &&
+        /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(options.id) &&
+        !this.entries.has(options.id)
+          ? options.id
+          : randomUUID(),
       hostId: host.id,
       cwd,
       program,
@@ -667,7 +684,9 @@ export class Terminals extends EventEmitter {
           if (!exe)
             throw Error("이 PC에서 Antigravity CLI(agy)를 찾을 수 없습니다.");
           command = exe;
-          args = [];
+          args = options.resumeThreadId
+            ? ["--conversation", options.resumeThreadId]
+            : [];
         } else if (program === "antigravity") {
           const exe = findAntigravity();
           if (!exe)
