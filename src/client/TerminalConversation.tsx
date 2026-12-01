@@ -47,12 +47,21 @@ import {
   agyComposerStart,
   insetChoiceDialog,
   claudeWorkTimer,
+  nativeChoiceDialog,
   nativeInteractiveReplacement,
   nativeMenuVisible,
 } from "./terminal-native-chrome";
 
 export type ConversationMode = "auto" | "conversation" | "terminal";
 const emptyBlocks: RichTerminalBlock[] = [];
+/** The visible rows, for checks made while the reader is frozen. */
+function viewportLines(term: Terminal) {
+  const buffer = term.buffer.active;
+  return Array.from(
+    { length: term.rows },
+    (_, row) => buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? "",
+  );
+}
 const emptyTimeline: NonNullable<HistoryDetail["timeline"]> = [];
 const turnKey = (turn: ReturnType<typeof conversationTurns>[number]) => {
   const last = turn.items.at(-1)!;
@@ -688,11 +697,17 @@ export function TerminalConversation({
   }, [term, info.id, info.hostId, sessionId, provider, mode, info.exited]);
   const revealInsetDialog = useCallback(
     (frame?: NativeFlowFrame) => {
-      if (
-        provider !== "codex" ||
-        !insetChoiceDialog(term.buffer.active, frame?.lines)
-      )
-        return false;
+      const dialog =
+        provider === "codex"
+          ? insetChoiceDialog(term.buffer.active, frame?.lines)
+          : // AgY replaces its editor with a choice (a command permission,
+            // folder trust, ...) and waits for arrows and Enter. Without
+            // this the reader kept the previous editor and hid the question.
+            provider === "antigravity" &&
+            (frame
+              ? nativeChoiceDialog(frame.lines, frame.end, frame.baseY)
+              : nativeChoiceDialog(viewportLines(term)));
+      if (!dialog) return false;
       if (!menuVisible.current) {
         menuVisible.current = true;
         setNativeMenu(true);
@@ -1130,7 +1145,7 @@ export function TerminalConversation({
             active={visible}
             frozen={!nativeMenu && (selected || !following)}
             nativeInteraction={nativeMenu}
-            onFrozenFrame={provider === "codex" ? revealInsetDialog : undefined}
+            onFrozenFrame={provider === "codex" || provider === "antigravity" ? revealInsetDialog : undefined}
             startRow={nativeRange}
             workTarget={running ? workTarget : null}
             observeFrame={observeNativeCompletion}

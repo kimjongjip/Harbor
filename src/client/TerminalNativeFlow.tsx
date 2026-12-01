@@ -785,7 +785,7 @@ export function TerminalNativeFlow({
           {claudeFooter}
           {footer && <div className="terminal-agy-footer">
             <span>{footer.hint}</span>
-            <span className="terminal-agy-settings"><b>{footer.mode}</b> · {footer.model} · {footer.effort}{mirroredCrew === "agy-tasks" ? "" : footer.extra ? " " + footer.extra : ""}</span>
+            <span className="terminal-agy-settings">{footer.mode && <><b>{footer.mode}</b> · </>}{footer.model} · {footer.effort}{mirroredCrew === "agy-tasks" ? "" : footer.extra ? " " + footer.extra : ""}</span>
           </div>}
         </div>
       </div>

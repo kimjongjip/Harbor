@@ -1,4 +1,5 @@
 import type { IBuffer } from "@xterm/xterm";
+import { agyStatusFooter } from "./agy-status-footer";
 
 /**
  * Locate the CLI's own interactive area at the bottom of its screen: the
@@ -227,7 +228,8 @@ function dialogControlRow(line: string) {
     .trim()
     .split(/\s*[·•]\s*/)
     .every((part) =>
-      /^(?:press (?:enter|return|any key)(?: to (?:select|confirm|continue))?|(?:enter|return|esc|escape|tab|shift\+tab|tab\/arrow keys|arrow keys|ctrl\+[a-z]|↑\/?↓|←\/?→|↑↓|↵)\s+(?:to\s+)?(?:select|confirm|continue|cancel|navigate|amend|submit|dismiss|move|switch|change)(?:\s+(?:questions?|options?|tabs?|selection))?)[.!…]?$/i.test(
+      // AgY's permission prompt adds "ctrl+g edit/expand command".
+      /^(?:press (?:enter|return|any key)(?: to (?:select|confirm|continue))?|(?:enter|return|esc|escape|tab|shift\+tab|tab\/arrow keys|arrow keys|ctrl\+[a-z]|↑\/?↓|←\/?→|↑↓|↵)\s+(?:to\s+)?(?:select|confirm|continue|cancel|navigate|amend|submit|dismiss|move|switch|change|edit(?:\/expand)?|expand)(?:\s+(?:questions?|options?|tabs?|selection|command))?)[.!…]?$/i.test(
         part,
       ),
     );
@@ -508,8 +510,10 @@ export function agyComposerStart(lines: readonly string[], end:number, frame:Nat
   // to the editor. The framed prompt still belongs to the composer.
   let bottomRule=end-1;
   while (bottomRule>=Math.max(frame.baseY,end-6) && !solidRule.test(lines[bottomRule])) bottomRule--;
-  if (bottomRule>=Math.max(frame.baseY,end-6) && lines.slice(bottomRule+1,end).some(line=>
-    /\? for shortcuts|(?:^|\s)(?:auto|plan|accept-edits)\s*·/i.test(line))) {
+  if (bottomRule>=Math.max(frame.baseY,end-6) && (lines.slice(bottomRule+1,end).some(line=>
+    /\? for shortcuts|(?:^|\s)(?:auto|plan|accept-edits)\s*·/i.test(line)) ||
+    // The ask-first mode's footer has no mode label.
+    agyStatusFooter(lines,end)?.start===bottomRule+1)) {
     for (let top=bottomRule-2;top>=frame.baseY;top--) {
       if (!solidRule.test(lines[top])) continue;
       if (/^\s{0,2}>(?:\s|$)/u.test(lines[top+1])) return top;

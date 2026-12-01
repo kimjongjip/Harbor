@@ -44,6 +44,23 @@ test("the AgY footer keeps its settings whatever hint precedes them", () => {
   assert.equal(agyStatusFooter([rule, ">", rule, "Press up to edit queued messages"]), undefined);
 });
 
+test("the ask-first mode's footer has no mode label and is still the footer", () => {
+  // Seen on SSH tmux: the hint, a wide gap, then "model · effort".
+  assert.deepEqual(
+    agyStatusFooter([rule, ">", rule, "esc to cancel                                Gemini 4 Carbon · high"]),
+    { start: 3, hint: "esc to cancel", mode: undefined, model: "Gemini 4 Carbon", effort: "high", extra: undefined },
+  );
+  // A narrower terminal wraps the effort onto its own row.
+  assert.equal(
+    agyStatusFooter([rule, ">", rule, "esc to cancel           Gemini 4 Carbon ·", "high"])?.model,
+    "Gemini 4 Carbon",
+  );
+  assert.equal(agyStatusFooter([rule, ">", rule, "Gemini 4 Carbon · xhigh"])?.hint, undefined);
+  // Ordinary rows with a middle dot are not settings.
+  for (const row of ["esc to cancel        see notes · later", "Done · 3 files", "? for shortcuts"])
+    assert.equal(agyStatusFooter([rule, ">", rule, row]), undefined, row);
+});
+
 test("queued prompts count as AgY still working", () => {
   assert.equal(agyBusyHint("esc to cancel"), true);
   assert.equal(agyBusyHint("Press up to edit queued messages"), true);

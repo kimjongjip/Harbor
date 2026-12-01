@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  agyComposerStart,
   lastNativeBlock,
   nativeChrome,
   nativeTranscriptRepaint,
@@ -153,6 +154,71 @@ test("numbered prompts and quoted control instructions are not native dialogs", 
     }),
     false,
     "the live composer may contain literal approval examples",
+  );
+});
+test("AgY's command permission prompt is a native choice dialog", () => {
+  // Rows AgY 1.5.20 paints when it asks before running a command.
+  const dialog = [
+    "> Use your shell tool to run the command: dir C:\\Windows\\Fonts . Then tell me how many entries it printed.",
+    "",
+    "● Ran (dir C:\\Windows\\Fonts) (ctrl+o to expand)",
+    "",
+    "Command",
+    "─".repeat(110),
+    "",
+    "Requesting permission for:",
+    "   dir C:\\Windows\\Fonts",
+    "",
+    "Run this command?",
+    "> 1. Yes, run command",
+    "  2. Yes, and always allow in this conversation for commands that start with 'dir C:\\Windows\\Fonts'",
+    "  3. Yes, and always allow for commands that start with 'dir C:\\Windows\\Fonts' (Persist to settings.json)",
+    "  4. No, cancel",
+    "",
+    "  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command",
+    "esc to cancel                                                              accept-edits · Gemini 4 Neon · high",
+    "",
+    "",
+    "",
+  ];
+  assert.equal(nativeChoiceDialog(dialog), true);
+  // The ask-first default mode has no mode label in the same footer.
+  const unlabeled = dialog.map((line) => line.replace("accept-edits · ", ""));
+  assert.equal(nativeChoiceDialog(unlabeled), true);
+  assert.equal(
+    nativeInteractiveReplacement(unlabeled, unlabeled.length, false),
+    true,
+    "the prompt is recognized even while AgY reports work",
+  );
+  // After the answer the editor returns and no choice remains.
+  assert.equal(
+    nativeChoiceDialog([
+      "● Ran (dir C:\\Windows\\Fonts) (ctrl+o to expand)",
+      rule,
+      ">",
+      rule,
+      "esc to cancel                    Gemini 4 Carbon · high",
+    ]),
+    false,
+  );
+});
+test("an unlabeled AgY footer still anchors the editor while output streams", () => {
+  const lines = [
+    "⣾  Running command... 3s",
+    "  streamed output",
+    rule,
+    ">",
+    rule,
+    "esc to cancel                    Gemini 4 Carbon · high",
+  ];
+  assert.equal(
+    agyComposerStart(lines, lines.length, {
+      cursorRow: 1,
+      cursorColumn: 4,
+      baseY: 0,
+      bracketedPasteMode: true,
+    }),
+    2,
   );
 });
 test("Claude history recall keeps a tall framed draft while work continues", () => {

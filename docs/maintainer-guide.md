@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.47)
+## 현재 기준 (2.0.48)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -19,6 +19,8 @@
 `checkDurableSession`은 tmux pane의 전경 명령(`pane_current_command`, argv[0] 기준)이 `agy`이거나 이미 연결된 터미널일 때 `agyPresenceProbe`를 실행한다. 이 Python 검사는 pane PID의 같은 UID 자손만 확인하며, agy 프로세스가 `~/.gemini/antigravity-cli/presence/<UUID>.lock` 하나를 열고 있을 때만 그 UUID를 반환한다. 트리를 끝까지 확인하지 못하면 `unknown`(기존 연결 유지), agy가 없으면 `absent`(연결 해제)다. agy는 실행 중 스스로 업데이트하면서 실행 파일을 `agy.<ns>.old`로 바꾸므로, 프로세스는 `/proc/<pid>/exe` 이름(`agy`, `agy.<ns>.old`, ` (deleted)` 제거)과 exec 시점 이름인 `/proc/<pid>/comm`으로 함께 식별한다(2.0.42). 감시 주기는 15초다. `native-agy-probe.test.ts`는 Linux에서 합성 /proc 트리로 이 판정을 검사한다.
 
 AgY 기본 보기의 하단 상태줄(`agyStatusFooter`)은 모드 앞의 안내 문구를 가리지 않는다(`esc to cancel`, `? for shortcuts`, `Press up to edit queued messages` 등). 상태줄을 놓치면 그 행과 커서가 머무는 빈 행이 입력 영역에 섞여, 출력이 스크롤될 때마다 입력칸 높이가 한 줄씩 바뀌고 문서가 흔들린다. 작업 중 보낸 프롬프트는 편집기 위에 `▸ … (alt+m to send immediately)` 줄로 대기하며, `agyQueuedStart`가 그 줄부터 입력 영역으로 보여 준다. `transcript_full.jsonl`은 완료된 단계만 한 줄씩 덧붙이며, 대기 프롬프트는 실제로 시작될 때 `USER_INPUT`으로 기록된다(2.0.44).
+
+허용을 먼저 묻는 기본 모드에서는 하단 줄에 모드 표시가 없다(`esc to cancel      Gemini 4 Carbon · high`). `agyStatusFooter`는 이 형태도 받되, 넓은 간격 뒤 `모델 · 강도`이고 강도가 low·minimal·medium·high·xhigh·max일 때만 인정한다. `agyComposerStart`도 이 하단 줄로 편집기를 찾는다. agy가 명령 실행 허용 등을 물으면 편집기 자리를 `Command` 가로줄, `Requesting permission for:`, `Run this command?`, 번호 선택지, `↑/↓ Navigate · tab Amend · ctrl+g edit/expand command`로 바꾼다. 이전에는 `dialogControlRow`가 `ctrl+g edit/expand command`를 몰라 선택 창으로 인식하지 못했다. 그래서 편집기를 찾지 못한 기본 보기가 직전 화면(빈 편집기)을 유지해 질문을 가렸다. 이제 `revealInsetDialog`가 agy의 `nativeChoiceDialog`를 Codex 선택 창처럼 처리해, 기본 보기를 숨기고 원래 터미널로 답하게 한다. 편집기가 돌아오면 기본 보기로 복귀한다(2.0.48). 실제 agy 1.5.20 화면으로 검증했다. 녹화 중 선택지 목록은 끝에서 처음으로 돌아가니 취소는 Esc나 정확한 횟수로 고른다.
 
 ### 터미널 원문 보기와 rows-v2 예약
 

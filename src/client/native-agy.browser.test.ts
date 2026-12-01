@@ -215,6 +215,26 @@ createRoot(document.getElementById("root")).render(<Fixture/>);`,
       }
       assert.equal(await agyFooter.getByText("Press up to edit queued messages",{exact:true}).count(),1);
       assert.equal(await table.isVisible(), true);
+      // AgY's ask-first mode shows no mode label. Keep its footer styled, and
+      // when a command permission replaces the editor, hand the screen to the
+      // original terminal until the editor returns: the reader used to keep
+      // the previous empty editor and hide the question.
+      const unlabeled = "esc to cancel                            Gemini 4 Carbon · high";
+      await page.evaluate((f)=>(window as any).repaint("\x1b[2J\x1b[H────────────────────────\r\n> \r\n────────────────────────\r\n"+f),unlabeled);
+      await settings.getByText("Gemini 4 Carbon · high",{exact:true}).waitFor();
+      assert.equal(await settings.locator("b").count(),0);
+      const reader = page.locator(".terminal-conversation");
+      await page.evaluate((f)=>(window as any).repaint("\x1b[2J\x1b[H> third turn\r\n\r\n● Ran (ls -la /fixture) (ctrl+o to expand)\r\n\r\nCommand\r\n────────────────────────\r\n\r\n"+
+        "Requesting permission for:\r\n   ls -la /fixture\r\n\r\nRun this command?\r\n> 1. Yes, run command\r\n"+
+        "  2. Yes, and always allow in this conversation for commands that start with 'ls'\r\n"+
+        "  3. Yes, and always allow for commands that start with 'ls' (Persist to settings.json)\r\n  4. No, cancel\r\n\r\n"+
+        "  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command\r\n"+f),unlabeled);
+      await page.locator(".terminal-conversation[data-native-menu]").waitFor({state:"attached"});
+      assert.equal(await reader.isVisible(), false, "the permission prompt is shown in the original terminal");
+      await page.evaluate((f)=>(window as any).repaint("\x1b[2J\x1b[H● Ran (ls -la /fixture) (ctrl+o to expand)\r\n────────────────────────\r\n> \r\n────────────────────────\r\n"+f),unlabeled);
+      await page.locator(".terminal-conversation[data-native-menu]").waitFor({state:"detached"});
+      await table.waitFor();
+      assert.equal(await reader.isVisible(), true);
       await page.evaluate(()=>(window as any).repaint("\x1b[2J\x1b[H────────────────────────\r\n> \r\n────────────────────────\r\n? for shortcuts    auto · Gemini 4 Carbon · high"));
       await page.waitForTimeout(350);
       await page.evaluate(()=>{(window as any).done3=true;}); // disk update only, no PTY or browser event

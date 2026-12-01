@@ -12,12 +12,21 @@ export function agyStatusFooter(lines: readonly string[], end = lines.length) {
   let rule = bottom - 1;
   while (rule >= Math.max(0, bottom - 5) && !/^\s*[─━]{8,}\s*$/.test(lines[rule])) rule--;
   if (rule < Math.max(0, bottom - 5)) return;
-  const text = lines.slice(rule + 1, bottom).map(line => line.trim()).join(" ");
+  const rows = lines.slice(rule + 1, bottom).map(line => line.trim()).filter(Boolean);
+  const text = rows.join(" ");
   // The hint before the mode changes with AgY's state ("esc to cancel",
   // "? for shortcuts", "Press up to edit queued messages", ...). An unknown
   // hint must not drop the footer, or its rows would join the editable input.
   const match = /^(?:(.*?\S)\s+)?(auto|plan|default|manual|turbo|accept-edits)\s*·\s*([^·]+?)\s*·\s*([\w-]+)(\s*·.*)?$/i.exec(text);
-  if (match) return { start: rule + 1, hint: match[1], mode: match[2], model: match[3].trim(), effort: match[4], extra: match[5]?.trim() };
+  if (match) return { start: rule + 1, hint: match[1], mode: match[2] as string | undefined, model: match[3].trim(), effort: match[4], extra: match[5]?.trim() };
+  // AgY's ask-first default mode shows no mode label. Its right-aligned
+  // settings then follow the hint after a wide gap:
+  // "esc to cancel          Gemini 4 Carbon · high". Only a known effort
+  // level counts, so an arbitrary "a · b" row is never taken for the footer.
+  const gap = /^(.*?\S)\s{3,}(\S.*)$/.exec(rows[0] ?? "");
+  const settings = (gap ? [gap[2], ...rows.slice(1)] : rows).join(" ");
+  const plain = /^([A-Za-z][^·]*?\S)\s*·\s*(low|minimal|medium|high|xhigh|max)(\s*·.*)?$/i.exec(settings);
+  if (plain) return { start: rule + 1, hint: gap?.[1], mode: undefined as string | undefined, model: plain[1].trim(), effort: plain[2], extra: plain[3]?.trim() };
 }
 
 /** AgY is still answering while it offers to cancel or holds queued prompts. */
