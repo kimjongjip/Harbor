@@ -440,6 +440,12 @@
 .directory-context-menu > *:hover {
   background: var(--panel);
 }
+.directory-context-menu > .danger {
+  color: var(--red);
+}
+.directory-context-menu > .danger:hover {
+  background: var(--error-soft);
+}
 .notification-center {
   position: relative;
 }

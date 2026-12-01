@@ -10,11 +10,15 @@ import {
   LoaderCircle,
   RefreshCw,
   Terminal,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
 import type { DirectoryView, FileEntry, HostView } from "../shared/types";
 import { api, ApiError, getToken } from "./api";
+import { Modal } from "./Dialogs";
+import { PathSuggestInput } from "./PathSuggestInput";
+import { downloadHostEntry } from "./host-download";
 import { fileUrl, usePreview } from "./ResourcePreview";
 import { useFileDrop } from "./useFileDrop";
 import { selectionFromFiles, type UploadSelection } from "./upload-selection";
@@ -50,9 +54,16 @@ export default function DirectoryTree({
   const [selected, setSelected] = useState("");
   const [menu, setMenu] = useState<{
     entry: FileEntry;
+    parent: string;
     x: number;
     y: number;
   } | null>(null);
+  const [removing, setRemoving] = useState<{
+    entry: FileEntry;
+    parent: string;
+  } | null>(null);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const [removeError, setRemoveError] = useState("");
   const [uploadState, setUploadState] = useState("");
   const [uploading, setUploading] = useState(false);
   const generation = useRef(0);
@@ -129,6 +140,44 @@ export default function DirectoryTree({
     }
     if (generation.current === gen)
       setExpanded((prev) => [...new Set([...prev, entry.path])]);
+  }
+  /** Reread one shown folder after a change, keeping the rest of the tree. */
+  async function reread(path: string) {
+    if (!hostId) return;
+    const gen = generation.current;
+    try {
+      const view = await api<DirectoryView>(
+        `/hosts/${hostId}/files?${new URLSearchParams({ path })}`,
+        undefined,
+        "GET",
+      );
+      if (generation.current !== gen) return;
+      if (path === root?.path) setRoot(view);
+      else setNodes((prev) => ({ ...prev, [path]: view }));
+    } catch (err) {
+      if (generation.current === gen) reportError(err);
+    }
+  }
+  /** Go to a typed or suggested entry: open a folder as the root, or show a
+   * file selected in its folder and preview it as a click on it would. */
+  async function reveal(entry: FileEntry, dir: string) {
+    if (entry.kind === "directory" || entry.kind === "symlink") {
+      await load(entry.path);
+      return;
+    }
+    await load(dir);
+    setSelected(entry.path);
+    requestAnimationFrame(() =>
+      document
+        .querySelector(".directory-row.selected")
+        ?.scrollIntoView({ block: "nearest" }),
+    );
+    if (hostId) preview(entry.path, { hostId, cwd: dir });
+  }
+  function confirmRemove(entry: FileEntry, parent: string) {
+    setMenu(null);
+    setRemoveError("");
+    setRemoving({ entry, parent });
   }
   async function upload(selection: UploadSelection, target = root?.path) {
     if (
@@ -267,9 +316,16 @@ export default function DirectoryTree({
                 setSelected(entry.path);
                 setMenu({
                   entry,
+                  parent: view.path,
                   x: Math.min(event.clientX, window.innerWidth - 230),
-                  y: Math.min(event.clientY, window.innerHeight - 180),
+                  y: Math.min(event.clientY, window.innerHeight - 240),
                 });
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Delete") {
+                  event.preventDefault();
+                  confirmRemove(entry, view.path);
+                }
               }}
             >
               {directory ? (
@@ -351,11 +407,24 @@ export default function DirectoryTree({
         >
           <ArrowUp size={14} />
         </button>
-        <input
-          aria-label="탐색기 폴더 경로"
+        <PathSuggestInput
           value={address}
-          onChange={(event) => setAddress(event.target.value)}
-          spellCheck={false}
+          onChange={setAddress}
+          base={root?.path}
+          scope={hostId || ""}
+          list={(dir, signal) =>
+            api<DirectoryView>(
+              `/hosts/${hostId}/files?${new URLSearchParams({ path: dir })}`,
+              undefined,
+              "GET",
+              signal,
+            ).then((view) => view.entries)
+          }
+          onPick={(entry, dir) => void reveal(entry, dir)}
+          inputProps={{
+            "aria-label": "탐색기 폴더 경로",
+            placeholder: "경로나 이름 입력",
+          }}
         />
         <button className="icon-button compact" aria-label="폴더로 이동">
           <ChevronRight size={14} />
@@ -501,7 +570,18 @@ export default function DirectoryTree({
             role="menu"
             style={{ left: menu.x, top: menu.y }}
           >
-            {menu.entry.kind !== "directory" && (
+            {menu.entry.kind === "directory" ? (
+              <button
+                role="menuitem"
+                onClick={() => {
+                  downloadHostEntry(hostId!, menu.entry);
+                  setMenu(null);
+                }}
+              >
+                <ArrowDownToLine size={14} />
+                폴더 압축 다운로드
+              </button>
+            ) : (
               <a
                 role="menuitem"
                 href={fileUrl(hostId!, menu.entry.path)}
@@ -548,8 +628,85 @@ export default function DirectoryTree({
               <FileIcon size={14} />
               경로 복사
             </button>
+            <button
+              role="menuitem"
+              className="danger"
+              onClick={() => confirmRemove(menu.entry, menu.parent)}
+            >
+              <Trash2 size={14} />
+              삭제
+            </button>
           </div>
         </>
+      )}
+      {removing && (
+        <Modal
+          title={removing.entry.kind === "directory" ? "폴더 삭제" : "삭제"}
+          subtitle={`${host?.name || ""} · ${removing.entry.path}`}
+          onClose={() => {
+            if (!removeBusy) setRemoving(null);
+          }}
+        >
+          <div className="modal-body">
+            <p>
+              <b>{removing.entry.name}</b>을(를) 삭제할까요?
+            </p>
+            {removing.entry.kind === "directory" && (
+              <p>폴더 안의 모든 파일과 하위 폴더도 함께 삭제됩니다.</p>
+            )}
+            {removing.entry.kind === "symlink" && (
+              <p>링크만 삭제하며 링크가 가리키는 대상은 그대로 둡니다.</p>
+            )}
+            <p>휴지통으로 옮기지 않으며 되돌릴 수 없습니다.</p>
+            {removeError && <div className="form-error">{removeError}</div>}
+          </div>
+          <footer className="modal-footer">
+            <button
+              type="button"
+              className="button ghost"
+              disabled={removeBusy}
+              onClick={() => setRemoving(null)}
+            >
+              취소
+            </button>
+            <button
+              className="button danger"
+              disabled={removeBusy}
+              onClick={async () => {
+                if (!hostId) return;
+                setRemoveBusy(true);
+                setRemoveError("");
+                try {
+                  await api(`/hosts/${hostId}/files/delete`, {
+                    path: removing.entry.path,
+                  });
+                  const { entry, parent } = removing;
+                  setRemoving(null);
+                  setExpanded((prev) =>
+                    prev.filter(
+                      (path) =>
+                        path !== entry.path &&
+                        !path.startsWith(entry.path + "/") &&
+                        !path.startsWith(entry.path + "\\"),
+                    ),
+                  );
+                  void reread(parent);
+                } catch (err) {
+                  setRemoveError((err as Error).message);
+                } finally {
+                  setRemoveBusy(false);
+                }
+              }}
+            >
+              {removeBusy ? (
+                <LoaderCircle size={14} className="spin" />
+              ) : (
+                <Trash2 size={14} />
+              )}
+              삭제
+            </button>
+          </footer>
+        </Modal>
       )}
     </section>
   );
