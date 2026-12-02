@@ -1,5 +1,5 @@
 // Only public app code is persisted. Never cache APIs, terminal data or credentials.
-const APP_VERSION = "2.0.52";
+const APP_VERSION = "2.0.53";
 const APP_CACHE = `harbor-mobile-shell-${APP_VERSION}`;
 const publicAsset = (path) =>
   /^\/assets\/[A-Za-z0-9_.-]+\.(?:js|css|woff2?|ttf|svg|png)$/.test(path) ||
@@ -36,10 +36,20 @@ self.addEventListener("install", (event) =>
 self.addEventListener("activate", (event) =>
   event.waitUntil(
     (async () => {
-      for (const key of await caches.keys())
-        if (key.startsWith("harbor-mobile-shell-") && key !== APP_CACHE)
-          await caches.delete(key);
+      const replaced = (await caches.keys()).filter(
+        (key) => key.startsWith("harbor-mobile-shell-") && key !== APP_CACHE,
+      );
+      for (const key of replaced) await caches.delete(key);
       await self.clients.claim();
+      // An update: open pages still run the previous release's code (older
+      // releases never check), so move them onto this one now.
+      if (replaced.length)
+        for (const client of await self.clients.matchAll({ type: "window" }))
+          if (
+            new URL(client.url).pathname.startsWith("/mobile/") &&
+            typeof client.navigate === "function"
+          )
+            client.navigate(client.url).catch(() => {});
     })(),
   ),
 );

@@ -90,6 +90,8 @@ test(
       assert.equal(await page.locator(".terminal-scroll").isVisible(), false);
       await chat.locator(".message-user").getByText(/질문 10:/).waitFor();
       await chat.locator("table").getByText("통과").waitFor();
+      // Bottom-up scroller: the newest line is in view without any jump.
+      assert.equal(await chat.evaluate((el) => [getComputedStyle(el).flexDirection, el.scrollTop].join()), "column-reverse,0");
       await chat.locator(".katex").first().waitFor();
       const measure = () =>
         page.evaluate(() => {
@@ -149,6 +151,17 @@ test(
         await page.getByRole("group", { name: "보기 방식" }).getByRole("button", { name: "터미널" }).getAttribute("aria-pressed"),
         "true",
       );
+      // App code cached from another release reloads into the backend's
+      // version once, then only offers a manual refresh (no reload loop).
+      await page.evaluate(() => ((window as any).beforeUpdate = true));
+      f.state.version = "9.9.9";
+      f.gateway.changed();
+      await page.getByText(/새 버전 9\.9\.9이 있습니다/).waitFor();
+      assert.equal(await page.evaluate(() => (window as any).beforeUpdate), undefined, "the page reloaded");
+      await page.waitForTimeout(1500);
+      assert.equal(await page.getByText(/새 버전 9\.9\.9이 있습니다/).count(), 1);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("harbor.mobile.reloadedFor")), "9.9.9");
+      await page.getByText("테스트 Codex").first().waitFor();
       assert.deepEqual(f.writes, [], "reading never sends input");
       assert.deepEqual(errors, []);
     } finally {

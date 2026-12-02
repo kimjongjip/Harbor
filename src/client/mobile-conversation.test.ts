@@ -44,6 +44,12 @@ test("conversation page overlap keeps questions and answers ordered and updates 
     "complete answer",
     "older native partial records cannot overwrite a newer completed reply",
   );
+  // A poll that brings nothing new keeps the same list, so nothing re-renders.
+  assert.equal(
+    mergeConversation(updated, [question("q4"), answer("a4")], false),
+    updated,
+  );
+  assert.equal(mergeConversation(updated, [question("q1")], true), updated);
 });
 test("phone native rows trim only right-hand empty cells and keep original styles and indentation", () => {
   const row = [

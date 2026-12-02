@@ -73,37 +73,68 @@ export function MobileChatView({
       clearTimeout(timer);
     };
   }, [term, active]);
-  useEffect(() => {
-    const node = scroller.current;
-    if (!node) return;
-    const scroll = () => {
-      const bottom = node.scrollHeight - node.clientHeight - node.scrollTop < 32;
-      following.current = bottom;
-      setAtBottom(bottom);
-    };
-    node.addEventListener("scroll", scroll, { passive: true });
-    return () => node.removeEventListener("scroll", scroll);
-  }, []);
-  // Rotation, the keyboard and new content change the height; stay at the
-  // newest line while following, otherwise keep the reader where they were.
+  // The scroller is column-reverse: scrollTop 0 is the newest line and older
+  // pages grow above without moving anything, so following the bottom and
+  // loading history need no script (iOS Safari has no scroll anchoring, and
+  // scripted scrolling fights its momentum). Only growth below a reader who
+  // scrolled up, such as an answer that is still arriving, is offset here.
+  const anchor = useRef<{ key: string; top: number } | undefined>(undefined);
+  // Runs in the same step as a DOM change (layout effects below and in the
+  // conversation), so no frame is painted with the text shifted; the
+  // ResizeObserver covers other size changes such as fonts and images.
+  const keepPlace = useRef(() => {});
   useLayoutEffect(() => {
     const node = scroller.current,
       body = content.current;
     if (!node || !body) return;
-    const stick = () => {
-      if (following.current) node.scrollTop = node.scrollHeight;
+    const record = () => {
+      const box = node.getBoundingClientRect();
+      const first = [
+        ...node.querySelectorAll<HTMLElement>("[data-message-key]"),
+      ].find((el) => el.getBoundingClientRect().bottom > box.top + 1);
+      anchor.current = first && {
+        key: first.dataset.messageKey!,
+        top: first.getBoundingClientRect().top - box.top,
+      };
     };
-    const observer = new ResizeObserver(stick);
+    const scroll = () => {
+      const bottom = -node.scrollTop < 32;
+      following.current = bottom;
+      setAtBottom(bottom);
+      record();
+    };
+    const keep = () => {
+      const saved = anchor.current;
+      if (!following.current && saved) {
+        const box = node.getBoundingClientRect();
+        const same = [
+          ...node.querySelectorAll<HTMLElement>("[data-message-key]"),
+        ].find((el) => el.dataset.messageKey === saved.key);
+        const moved = same
+          ? same.getBoundingClientRect().top - box.top - saved.top
+          : 0;
+        if (Math.abs(moved) >= 1) node.scrollTop += moved;
+      }
+      record();
+    };
+    keepPlace.current = keep;
+    node.addEventListener("scroll", scroll, { passive: true });
+    const observer = new ResizeObserver(keep);
     observer.observe(node);
     observer.observe(body);
-    return () => observer.disconnect();
+    return () => {
+      keepPlace.current = () => {};
+      node.removeEventListener("scroll", scroll);
+      observer.disconnect();
+    };
   }, []);
+  useLayoutEffect(() => keepPlace.current(), [live, choice, working, waiting]);
   useLayoutEffect(() => {
     const node = scroller.current;
     if (!node || !latest) return;
     following.current = true;
     setAtBottom(true);
-    node.scrollTop = node.scrollHeight;
+    node.scrollTop = 0;
   }, [latest]);
   const card = choice ? (
     <div className="chat-live chat-attention" role="status">
@@ -151,23 +182,24 @@ export function MobileChatView({
             following={following}
             renderText={renderText}
             pollMs={working ? 3000 : 10000}
+            onRendered={() => keepPlace.current()}
           />
           {card}
         </div>
       </div>
       {!atBottom && (
         <button
-          className="jump-latest"
+          className="jump-latest chat-jump"
+          aria-label="맨 아래로"
           onClick={() => {
             const node = scroller.current;
             if (!node) return;
             following.current = true;
             setAtBottom(true);
-            node.scrollTop = node.scrollHeight;
+            node.scrollTop = 0;
           }}
         >
-          <ArrowDown size={16} />
-          맨 아래로
+          <ArrowDown size={18} />
         </button>
       )}
     </div>

@@ -21,6 +21,9 @@ export interface MobileState {
   viewer?: { deviceId: string; name: string; kind: "mobile" | "desktop" };
   controls?: Record<string, TerminalControlView>;
   runtimeId: string;
+  /** The backend's Harbor version; a phone running older cached app code
+   * reloads into it. Missing on backends before 2.0.53. */
+  version?: string;
   hosts: { id: string; name: string; kind: "local" | "ssh" }[];
   terminals: TerminalInfo[];
   requests: HarborRequest[];

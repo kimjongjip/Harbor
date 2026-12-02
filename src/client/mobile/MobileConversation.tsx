@@ -14,6 +14,13 @@ import { userMessageView, userOriginLabel } from "../user-origin";
 
 type Item = MobileConversationPage["items"][number];
 const itemKey = (item: Item) => `${item.kind}:${item.turnId || ""}:${item.id}`;
+const sameItem = (a: Item, b: Item) =>
+  a.text === b.text &&
+  a.phase === b.phase &&
+  a.imageCount === b.imageCount &&
+  a.turnStatus === b.turnStatus;
+/** Merges a page into the shown conversation. Returns `old` itself when the
+ * page brings nothing new, so a quiet poll does not re-render the chat. */
 export function mergeConversation(
   old: Item[],
   incoming: Item[],
@@ -23,11 +30,33 @@ export function mergeConversation(
   const present = new Set(old.map(itemKey));
   // Native logs can repeat one UUID as an answer grows. An older byte page
   // must never replace the newer complete message already on the phone.
+  let changed = false;
   const updated = older
     ? old
-    : old.map((item) => incomingById.get(itemKey(item)) || item);
+    : old.map((item) => {
+        const next = incomingById.get(itemKey(item));
+        if (!next || sameItem(item, next)) return item;
+        changed = true;
+        return next;
+      });
   const added = incoming.filter((item) => !present.has(itemKey(item)));
+  if (!changed && !added.length) return old;
   return older ? [...added, ...updated] : [...updated, ...added];
+}
+
+/** The chat's last state per session, in memory only (never stored on the
+ * phone), so going back to a session shows it at once instead of reloading. */
+type Remembered = {
+  items: Item[];
+  cursor: string | null;
+  provider: string;
+  loadedOlder: boolean;
+};
+const remembered = new Map<string, Remembered>();
+function remember(key: string, value: Remembered) {
+  remembered.delete(key);
+  remembered.set(key, value);
+  while (remembered.size > 6) remembered.delete(remembered.keys().next().value!);
 }
 
 export function MobileConversation({
@@ -42,6 +71,7 @@ export function MobileConversation({
   renderText,
   embeddedBefore,
   pollMs = 10000,
+  onRendered,
 }: {
   terminalId: string;
   sessionId?: string;
@@ -55,31 +85,39 @@ export function MobileConversation({
   renderText(text: string): ReactNode;
   /** Re-read interval; shorter while the CLI works so a reply shows soon. */
   pollMs?: number;
+  /** Called right after the chat's content changed in the DOM, before it is
+   * painted, so the parent can keep the reader's place in the same frame. */
+  onRendered?: () => void;
 }) {
   const pollRef = useRef(pollMs);
   pollRef.current = pollMs;
-  const [items, setItems] = useState<Item[]>([]),
-    [cursor, setCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false),
-    [loaded, setLoaded] = useState(false);
+  const embedded = embeddedBefore !== undefined;
+  // The standalone chat keeps each session's last state for a quick return.
+  const memoryKey = embedded || !sessionId ? "" : `${terminalId}:${sessionId}`;
+  const [saved] = useState(() =>
+    memoryKey ? remembered.get(memoryKey) : undefined,
+  );
+  const [items, setItems] = useState<Item[]>(saved?.items || []),
+    [cursor, setCursor] = useState<string | null>(saved?.cursor ?? null);
+  // Only the first read and older pages show progress; a refresh of the
+  // newest messages is silent so the screen does not flicker every poll.
+  const [loading, setLoading] = useState<"" | "first" | "older">(""),
+    [loaded, setLoaded] = useState(!!saved);
   const [error, setError] = useState(""),
     [legacy, setLegacy] = useState(false),
     [retry, setRetry] = useState(0);
-  const [provider, setProvider] = useState("AI");
+  const [provider, setProvider] = useState(saved?.provider || "AI");
   const [notice, setNotice] = useState("");
   const [historyPaused, setHistoryPaused] = useState(false);
   const paused = useRef(false);
   const request = useRef<(older: boolean) => Promise<void>>(async () => {});
-  const cursorRef = useRef<string | null>(null),
+  const cursorRef = useRef<string | null>(saved?.cursor ?? null),
     busy = useRef(false),
-    loadedOlder = useRef(false);
-  const anchor = useRef<
-    { key?: string; y: number; height: number; top: number } | undefined
-  >(undefined);
-  const jumped = useRef("");
+    loadedOlder = useRef(!!saved?.loadedOlder),
+    shown = useRef(!!saved?.items.length);
+  shown.current = items.length > 0;
   const root = useRef<HTMLDivElement>(null);
   const previousHeight = useRef(0);
-  const embedded = embeddedBefore !== undefined;
   // The terminal history belongs to the frozen reading frame. A new reply or
   // reconnect must not append below the reader and push their position down.
   const frozenBlocks = useRef<RichTerminalBlock[] | undefined>(undefined);
@@ -116,7 +154,7 @@ export function MobileConversation({
       const next = older ? cursorRef.current : undefined;
       if (older && !next) return;
       busy.current = true;
-      setLoading(true);
+      setLoading(older ? "older" : shown.current ? "" : "first");
       setError("");
       try {
         const query = new URLSearchParams({
@@ -146,22 +184,7 @@ export function MobileConversation({
           throw new Error(
             "이전 대화 페이지를 불러오지 못했습니다. 다시 시도하세요.",
           );
-        const node = scroller.current;
-        if (older && node && !embedded) {
-          const visible = [
-            ...node.querySelectorAll<HTMLElement>("[data-message-key]"),
-          ].find(
-            (el) =>
-              el.getBoundingClientRect().bottom >=
-              node.getBoundingClientRect().top,
-          );
-          anchor.current = {
-            key: visible?.dataset.messageKey,
-            y: visible?.getBoundingClientRect().top || 0,
-            height: node.scrollHeight,
-            top: node.scrollTop,
-          };
-        }
+        // The standalone chat's scroller keeps the reader's place itself.
         if (older) loadedOlder.current = true;
         setItems((old) => mergeConversation(old, page.items, older));
         if (older || !loadedOlder.current) {
@@ -182,7 +205,7 @@ export function MobileConversation({
       } finally {
         if (!stopped) {
           busy.current = false;
-          setLoading(false);
+          setLoading("");
         }
       }
     };
@@ -209,46 +232,34 @@ export function MobileConversation({
     embedded,
   ]);
 
+  useEffect(() => {
+    if (memoryKey && loaded)
+      remember(memoryKey, {
+        items,
+        cursor,
+        provider,
+        loadedOlder: loadedOlder.current,
+      });
+  }, [memoryKey, loaded, items, cursor, provider]);
+
+  // Above the terminal, history grows over the reader: keep their place.
+  // (The standalone chat's own scroller keeps its place; it is told here.)
+  const renderedRef = useRef(onRendered);
+  renderedRef.current = onRendered;
   useLayoutEffect(() => {
     const node = scroller.current;
     if (!node || !active) return;
-    if (embedded) {
-      const height = root.current?.getBoundingClientRect().height || 0;
-      if (!following.current) node.scrollTop += height - previousHeight.current;
-      previousHeight.current = height;
+    if (!embedded) {
+      renderedRef.current?.();
       return;
     }
-    const saved = anchor.current;
-    if (saved) {
-      const same = [
-        ...node.querySelectorAll<HTMLElement>("[data-message-key]"),
-      ].find((el) => el.dataset.messageKey === saved.key);
-      node.scrollTop = same
-        ? node.scrollTop + same.getBoundingClientRect().top - saved.y
-        : saved.top + node.scrollHeight - saved.height;
-      anchor.current = undefined;
-    } else if (answerId && jumped.current !== answerId) {
-      const block = blocks.find((block) => block.id === answerId);
-      const item = items.find(
-        (item) => item.kind === "assistant" && item.text === block?.text,
-      );
-      const element = item
-        ? [...node.querySelectorAll<HTMLElement>("[data-message-key]")].find(
-            (el) => el.dataset.messageKey === itemKey(item),
-          )
-        : document.getElementById(`mobile-answer-${answerId}`);
-      if (element) {
-        node.scrollTop +=
-          element.getBoundingClientRect().top -
-          node.getBoundingClientRect().top;
-        jumped.current = answerId;
-      }
-    } else if (following.current) node.scrollTop = node.scrollHeight;
+    const height = root.current?.getBoundingClientRect().height || 0;
+    if (!following.current) node.scrollTop += height - previousHeight.current;
+    previousHeight.current = height;
   }, [
     items,
     blocks,
     active,
-    answerId,
     legacy,
     scroller,
     following,
@@ -271,8 +282,15 @@ export function MobileConversation({
       historyPaused
     )
       return;
+    // The chat reads bottom-up (column-reverse, scrollTop ≤ 0); fetch the
+    // previous page while the reader is still a screen or so away from it.
+    const reversed = getComputedStyle(node).flexDirection === "column-reverse";
     const more = () => {
-      if (node.scrollTop < 180) void request.current(true);
+      const fromTop = reversed
+        ? node.scrollHeight - node.clientHeight + node.scrollTop
+        : node.scrollTop;
+      if (fromTop < (embedded ? 180 : Math.max(180, node.clientHeight * 1.5)))
+        void request.current(true);
     };
     node.addEventListener("scroll", more, { passive: true });
     const frame = requestAnimationFrame(more);
@@ -281,9 +299,6 @@ export function MobileConversation({
       cancelAnimationFrame(frame);
     };
   }, [active, cursor, loaded, loading, error, scroller, historyPaused]);
-  useEffect(() => {
-    if (!answerId) jumped.current = "";
-  }, [answerId]);
   if (!active) return null;
   return (
     <div ref={root} className={embedded ? "terminal-history" : undefined}>
@@ -328,12 +343,18 @@ export function MobileConversation({
         </button>
       )}
       {!legacy && !historyPaused && sessionId && (
-        <p className="conversation-boundary" aria-live="polite">
-          {loading
+        <p
+          className="conversation-boundary"
+          aria-live="polite"
+          data-loading={loading || undefined}
+        >
+          {loading === "first"
             ? "대화를 불러오는 중…"
-            : loaded && !cursor
-              ? "대화의 시작"
-              : "위로 올리면 이전 대화를 불러옵니다"}
+            : loading === "older"
+              ? "이전 대화를 불러오는 중…"
+              : loaded && !cursor
+                ? "대화의 시작"
+                : "위로 올리면 이전 대화를 불러옵니다"}
         </p>
       )}
       {!legacy &&

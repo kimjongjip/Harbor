@@ -774,6 +774,27 @@ nav button[aria-current] {
 .markdown th {
   background: #f7f9fc;
 }
+/* Tables keep rows intact like a chat app: natural width, sideways scroll,
+   and a cell wraps between words only past a readable width. */
+.markdown .table-scroll {
+  max-width: 100%;
+  margin: 10px 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.markdown .table-scroll > table {
+  display: table;
+  width: max-content;
+  max-width: none;
+  margin: 0;
+  overflow: visible;
+}
+.markdown .table-scroll .cell {
+  display: inline-block;
+  max-width: 16em;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
 .markdown .katex-display {
   overflow: auto;
 }
@@ -904,7 +925,11 @@ nav button[aria-current] {
   inset: 0;
   background: #fff;
 }
+/* Bottom-up like a messenger: scrollTop 0 is the newest line, so new replies
+   stay in view and older pages load above without moving the text. */
 .chat-scroll {
+  display: flex;
+  flex-direction: column-reverse;
   height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
@@ -913,7 +938,9 @@ nav button[aria-current] {
   -webkit-overflow-scrolling: touch;
 }
 .chat-content {
+  flex: none;
   box-sizing: border-box;
+  width: 100%;
   max-width: 760px;
   margin: 0 auto;
   padding: 6px clamp(12px, 4vw, 28px) 28px;
@@ -972,9 +999,16 @@ nav button[aria-current] {
   background: #f1f4f8;
   font-size: 0.88em;
 }
+/* A wide table scrolls sideways inside the answer (.table-scroll); cells never
+   break inside a number or a Korean word ("1,024개", "후보"). */
 .chat-content .markdown table {
-  max-width: 100%;
   font-size: 0.86em;
+  line-height: 1.45;
+}
+.chat-content .markdown th,
+.chat-content .markdown td {
+  padding: 6px 9px;
+  vertical-align: top;
 }
 .chat-content .markdown img,
 .chat-content .markdown video {
@@ -984,6 +1018,19 @@ nav button[aria-current] {
 .chat-content .conversation-boundary,
 .chat-content .conversation-notice {
   font-size: 0.75em;
+}
+.chat-content .conversation-boundary {
+  text-align: center;
+  color: #8a97ab;
+}
+.update-notice {
+  background: #eaf2ff;
+  color: #1f3f78;
+}
+.update-notice button {
+  color: #1d4ed8;
+  font-weight: 700;
+  white-space: nowrap;
 }
 .chat-live {
   margin: 16px 0 4px;
@@ -1001,13 +1048,27 @@ nav button[aria-current] {
   font-size: 0.8em;
   font-weight: 700;
 }
+/* One line each, like a status: a long command is cut, never wrapped. */
 .chat-live-line {
+  overflow: hidden;
   color: #4a5a73;
   font-family: "SFMono-Regular", Menlo, Consolas, monospace;
   font-size: 0.74em;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  line-height: 1.6;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* A small round button that does not cover the text being read. */
+.chat-stage .chat-jump {
+  left: 50%;
+  bottom: 14px;
+  width: 40px;
+  height: 40px;
+  min-height: 0;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  transform: translateX(-50%);
 }
 .chat-live-dots {
   display: inline-flex;

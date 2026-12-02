@@ -32,6 +32,7 @@ import {
   ANNOTATION_COMMENT_LIMIT,
 } from "../shared/annotations.js";
 import type { MobileState, MobileConversationPage } from "../shared/mobile.js";
+import { HARBOR_VERSION } from "../shared/version.js";
 import type { TerminalReplayMetadata } from "../shared/types.js";
 
 export interface MobileOperations {
@@ -179,6 +180,7 @@ export class MobileGateway {
     const terminals = state.terminals.filter((t) => !t.exited),
       ids = new Set(terminals.map((t) => t.id));
     return {
+      version: HARBOR_VERSION,
       ...state,
       terminals,
       hosts:

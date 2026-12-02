@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.52)
+## 현재 기준 (2.0.53)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -28,6 +28,18 @@
 - 보기 선택은 localStorage `harbor.mobile.view`에 두고, `?view=terminal|chat`로 지정할 수 있다. 기존 휴대폰 브라우저 테스트는 터미널 보기로 시작한다.
 - 글자는 `clamp(15px, 3.9vw, 17.5px)`에 A−/A+ 차이(`--mobile-font-offset`)를 더한다.
 - 검증: `mobile-chat.browser.test.ts`(390px 폭, 가로 넘침 없음, 회전, 작업·선택 카드)와 `mobile-live-activity.test.ts`.
+- **스크롤 (2.0.53).** `.chat-scroll`은 `flex-direction: column-reverse`다(scrollTop 0이 맨 아래, 위로 갈수록 음수).
+  - 맨 아래 따라가기와 이전 페이지 추가에 스크립트가 필요 없다. iOS Safari에는 scroll anchoring이 없고, 스크립트로 바꾼 scrollTop은 관성 스크롤과 충돌한다.
+  - 위로 읽는 중에 아래가 자라면 `MobileChatView`의 ResizeObserver가 첫 보이는 메시지를 기준으로 되돌린다.
+  - `MobileConversation`의 비내장 모드는 스크롤을 건드리지 않는다. 이전 페이지는 위에서 `max(180px, 화면 1.5배)` 안에 들면 읽는다. 새 페이지에 바뀐 것이 없으면 `mergeConversation`이 같은 배열을 돌려준다. 진행 표시는 첫 읽기와 이전 페이지에만 쓴다.
+  - 세션별 마지막 상태는 모듈 메모리(최대 6개)에만 둔다.
+  - 아래가 자랄 때의 보정은 `MobileConversation`의 `onRendered`(layout effect)와 작업 카드의 layout effect에서 같은 단계로 한다. ResizeObserver만 쓰면 WebKit이 밀린 프레임을 한 번 그린다(측정 484px → 1px).
+  - 휴대폰 `Markdown`은 표를 `.table-scroll`로 감싼다. 표는 `width: max-content`이고 칸 내용(`.cell`)은 최대 16em에서 단어 사이로만 줄을 바꾼다. WebKit은 좁은 칸에서 keep-all이어도 "1,024개"의 쉼표 뒤에서 줄을 바꾸므로, 칸을 좁히지 않고 옆으로 민다.
+  - iPhone 엔진 측정 도구는 `.cache/iphone-probe/`(공개 안 함)에 있다. Playwright WebKit과 iPhone 13 설정을 쓰며, 프레임마다 맨 아래까지 거리와 첫 보이는 메시지 위치를 기록한다.
+- **휴대폰 앱 버전 (2.0.53).** `src/shared/version.ts`의 `HARBOR_VERSION`(set-version이 갱신)을 휴대폰 번들과 `MobileState.version`에 함께 싣는다.
+  - `sw.js`는 activate 때 이전 `harbor-mobile-shell-*` 캐시가 있었으면 열린 `/mobile/` 창을 `client.navigate()`로 다시 연다. 이 경로는 버전 검사가 없는 예전 화면에도 통한다.
+  - 휴대폰은 버전이 다르면 초안이 비었을 때 `registration.update()`를 하고, 다른 버전의 셸 캐시를 지운 뒤 한 번 새로고침한다. 그 표시는 sessionStorage `harbor.mobile.reloadedFor`에 남긴다.
+  - fixture는 `state.version`을 바꿔 다른 백엔드를 흉내 낸다. `stateFor`가 버전을 상태보다 먼저 넣기 때문이다.
 
 ### agy(Antigravity) SSH tmux 연결
 

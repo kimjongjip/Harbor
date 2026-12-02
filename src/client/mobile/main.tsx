@@ -15,6 +15,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import type { MobileState } from "../../shared/mobile";
+import { HARBOR_VERSION } from "../../shared/version";
 import type { HarborRequest } from "../../shared/requests";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { restoreTerminalReplay, writeTerminal } from "../terminalReplay";
@@ -69,6 +70,30 @@ async function api<T = any>(
   if (!res.ok) throw new Error(data.error || `요청 실패 (${res.status})`);
   return data;
 }
+/** Leave cached app code from another release and load the backend's own:
+ * fetch the new service worker (it reloads open pages when it takes over),
+ * drop older cached app shells, then reload. */
+async function reloadIntoVersion(version: string) {
+  try {
+    const registration =
+      await navigator.serviceWorker?.getRegistration("/mobile/");
+    await registration?.update();
+    if (registration?.installing || registration?.waiting)
+      await new Promise<void>((done) => {
+        navigator.serviceWorker.addEventListener("controllerchange", () => done(), {
+          once: true,
+        });
+        setTimeout(done, 8000);
+      });
+    for (const key of await caches.keys())
+      if (
+        key.startsWith("harbor-mobile-shell-") &&
+        key !== `harbor-mobile-shell-${version}`
+      )
+        await caches.delete(key);
+  } catch {}
+  location.reload();
+}
 async function preloadScreen(
   identity: Omit<MobilePreview, "data" | "replay">,
   signal: AbortSignal,
@@ -97,6 +122,23 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
         components={{
           a: ({ children }) => <span>{children}</span>,
           img: ({ alt }) => <span>[이미지: {alt}]</span>,
+          // A table keeps its natural width and scrolls sideways on a phone;
+          // each cell wraps only past a readable width (see mobile.css).
+          table: ({ node: _node, ...props }) => (
+            <div className="table-scroll">
+              <table {...props} />
+            </div>
+          ),
+          th: ({ node: _node, children, ...props }) => (
+            <th {...props}>
+              <span className="cell">{children}</span>
+            </th>
+          ),
+          td: ({ node: _node, children, ...props }) => (
+            <td {...props}>
+              <span className="cell">{children}</span>
+            </td>
+          ),
         }}
       >
         {text}
@@ -429,6 +471,27 @@ function App() {
         .catch(() => {});
     if (!pairCode) void refresh();
   }, []);
+  // The app code is cached on the phone, so after a PC update the phone can
+  // keep running the previous release. Reload into the backend's version once
+  // nothing typed would be lost; if that did not take, say so.
+  const backendVersion = state?.version;
+  const [staleApp, setStaleApp] = useState(false);
+  useEffect(() => {
+    if (!backendVersion || backendVersion === HARBOR_VERSION) return;
+    let tried = true;
+    try {
+      tried = sessionStorage.getItem("harbor.mobile.reloadedFor") === backendVersion;
+    } catch {}
+    if (tried) {
+      setStaleApp(true);
+      return;
+    }
+    if (draft || busy) return;
+    try {
+      sessionStorage.setItem("harbor.mobile.reloadedFor", backendVersion);
+    } catch {}
+    void reloadIntoVersion(backendVersion);
+  }, [backendVersion, draft, busy]);
   async function refresh() {
     try {
       let next: MobileState;
@@ -1198,6 +1261,17 @@ function App() {
           </button>
         </div>
       )}
+      {staleApp && backendVersion && (
+        <div aria-live="polite" className="notice update-notice">
+          <span>
+            새 버전 {backendVersion}이 있습니다. 앱을 완전히 닫았다가 다시
+            열어도 됩니다.
+          </span>
+          <button onClick={() => void reloadIntoVersion(backendVersion)}>
+            새로고침
+          </button>
+        </div>
+      )}
       {!paired ? (
         <main className="page">
           <h1>내 Harbor에 연결</h1>
@@ -1434,14 +1508,14 @@ function App() {
                 )}
               </>
             )}
-            {sharedControl && terminal && (
+            {/* Typing takes over by itself, so the banner only shows once a
+                device actually holds the input. */}
+            {sharedControl && terminal && (control.otherOwner || control.owner) && (
               <div className="control-banner" aria-label="세션 입력 제어">
                 <span>
                   {control.otherOwner
                     ? `${control.otherOwner.deviceName}에서 입력 중 · 읽기 전용`
-                    : control.owner
-                      ? "이 기기에서 입력 중"
-                      : "입력하면 이 기기에서 이어갑니다"}
+                    : "이 기기에서 입력 중"}
                 </span>
                 {control.otherOwner && (
                   <button

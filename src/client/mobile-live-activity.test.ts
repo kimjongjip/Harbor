@@ -33,6 +33,19 @@ test("the working card shows the latest lines above each CLI's input box", () =>
     liveActivityLines(["● Ran (ls -la)", "⣾  Running command... 3s", rule, ">", rule, "esc to cancel    Gemini 4 Carbon · high"]),
     ["● Ran (ls -la)", "⣾  Running command... 3s"],
   );
+  // A box-drawn table laid out for the PC's width is left out.
+  assert.deepEqual(
+    liveActivityLines([
+      "  │ PCTree 후보 1,024개 │ 12.21 │ 13.20 │",
+      "  └──────────────┴───────┴───────┘",
+      "  - 후보만 계산하면 트리 조립이 묻힙니다.",
+      "✻ Thinking… (esc to interrupt)",
+      rule,
+      "❯ ",
+      rule,
+    ]),
+    ["- 후보만 계산하면 트리 조립이 묻힙니다.", "✻ Thinking… (esc to interrupt)"],
+  );
   // No input box: just the last lines.
   assert.deepEqual(liveActivityLines(["a", "", "b", "c", ""], 2), ["b", "c"]);
   assert.deepEqual(liveActivityLines([]), []);
