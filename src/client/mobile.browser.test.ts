@@ -527,7 +527,7 @@ test(
         0,
       );
       assert.equal(
-        await page.getByRole("button", { name: /받은함|연구실/ }).count(),
+        await page.getByRole("button", { name: /받은함|연구실|토론/ }).count(),
         0,
       );
       assert.equal(await page.locator(".answers").count(), 0);

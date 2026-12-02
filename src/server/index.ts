@@ -1,5 +1,13 @@
-import { createSideQuestions } from "./side-question.js";
+import { cliTextReply, createSideQuestions } from "./side-question.js";
 import { SideChats, sideChatSend } from "./side-chats.js";
+import { Debates, debateCreate, debateSend, debateUpdate } from "./debates.js";
+import { antigravityCatalog } from "./side-antigravity.js";
+import {
+  claudeDebateEfforts,
+  codexDebateEfforts,
+  debateProviders,
+  type DebateCatalog,
+} from "../shared/debate.js";
 import { sideBinding } from "../shared/side-question.js";
 import express from "express";
 import { MobileAccess } from "./mobile-access.js";
@@ -790,6 +798,118 @@ app.delete("/api/terminals/:id/side-chats/:chat", (req, res) => {
   );
   res.json({ ok: true });
 });
+// Roundtable debates run one non-interactive CLI answer per turn, the same
+// way side chats do, and never type into a user's terminal.
+const debates = new Debates(store.directory, {
+  resolve: async (hostId, cwd) => {
+    const host = hub.host(hostId);
+    await passwordFor(hostId);
+    const path = await files.resolvePath(host, cwd || "~", "~");
+    return (await files.list(host, path)).path;
+  },
+  run: async ({ hostId, cwd, participant, files: access, prompt }, signal) => {
+    const host = hub.host(hostId);
+    const reply = await cliTextReply(
+      host,
+      await passwordFor(hostId),
+      { provider: participant.provider, cwd },
+      { model: participant.model, effort: participant.effort },
+      prompt,
+      signal,
+      access,
+    );
+    return { text: reply.text, model: reply.model };
+  },
+});
+app.get("/api/debates", (_req, res) => {
+  res.json({ debates: debates.list() });
+});
+app.post("/api/debates", async (req, res) => {
+  res.json({ debate: await debates.create(debateCreate.parse(req.body)) });
+});
+app.get("/api/debates/:id", (req, res) => {
+  res.json({ debate: debates.get(String(req.params.id)) });
+});
+app.patch("/api/debates/:id", async (req, res) => {
+  res.json({
+    debate: await debates.update(
+      String(req.params.id),
+      debateUpdate.parse(req.body),
+    ),
+  });
+});
+app.post("/api/debates/:id/messages", (req, res) => {
+  res.json({
+    debate: debates.post(String(req.params.id), debateSend.parse(req.body).text),
+  });
+});
+app.post("/api/debates/:id/next", (req, res) => {
+  res.json({ debate: debates.next(String(req.params.id)) });
+});
+app.post("/api/debates/:id/summary", (req, res) => {
+  res.json({ debate: debates.summarize(String(req.params.id)) });
+});
+app.post("/api/debates/:id/stop", (req, res) => {
+  res.json({ debate: debates.stop(String(req.params.id)) });
+});
+app.delete("/api/debates/:id", (req, res) => {
+  debates.remove(String(req.params.id));
+  res.json({ ok: true });
+});
+const debateCatalogs = new Map<string, { at: number; catalog: DebateCatalog }>();
+app.get("/api/hosts/:id/debate-models", async (req, res) => {
+  const host = hub.host(String(req.params.id));
+  const provider = z.enum(debateProviders).parse(req.query.provider);
+  const key = host.id + "\0" + provider;
+  const cached = debateCatalogs.get(key);
+  if (cached && req.query.refresh !== "1" && Date.now() - cached.at < 600000) {
+    res.json({ catalog: cached.catalog });
+    return;
+  }
+  let catalog: DebateCatalog;
+  if (provider === "claude")
+    catalog = {
+      provider,
+      verified: false,
+      efforts: claudeDebateEfforts,
+      models: ["opus", "sonnet", "haiku", "fable"].map((id) => ({
+        id,
+        name: id[0].toUpperCase() + id.slice(1),
+      })),
+      note: "Claude CLI가 받는 모델 별칭입니다. 정확한 모델 ID도 입력할 수 있습니다.",
+    };
+  else if (provider === "codex") {
+    const models = (
+      await history.models(host, await passwordFor(host.id))
+    ).map((m) => ({
+      id: m.id,
+      name: m.name,
+      isDefault: m.isDefault,
+      ...(m.efforts
+        ? { efforts: m.efforts.filter((e) => e !== "default") }
+        : {}),
+      ...(m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}),
+    }));
+    const listed = [...new Set(models.flatMap((m) => m.efforts || []))];
+    catalog = {
+      provider,
+      verified: true,
+      efforts: listed.length ? listed : codexDebateEfforts,
+      models,
+    };
+  } else
+    catalog = {
+      provider,
+      verified: true,
+      ...(await antigravityCatalog(
+        host,
+        await passwordFor(host.id),
+        AbortSignal.timeout(45000),
+      )),
+    };
+  debateCatalogs.set(key, { at: Date.now(), catalog });
+  res.json({ catalog });
+});
 const editorFiles = new EditorFiles({
   files,
   terminal: (id) => terminals.list().find((t) => t.id === id),
@@ -1330,7 +1450,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.54" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.55" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -1367,9 +1487,9 @@ app.put("/api/desktop/workspace", (req, res) => {
   desktopWorkspace = z
     .object({
       activeId: z.string().max(128),
-      page: z.enum(["hosts", "terminals", "files"]),
+      page: z.enum(["hosts", "terminals", "files", "debates"]),
       workspaceView: z.enum(["terminal", "ide"]),
-      sidebar: z.enum(["servers", "files", "activity", "research"]),
+      sidebar: z.enum(["servers", "files", "activity", "research", "debates"]),
       sidebarVisible: z.boolean(),
       preferences: z.partialRecord(
         z.enum(desktopPreferenceKeys),

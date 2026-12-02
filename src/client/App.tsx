@@ -22,6 +22,7 @@ import {
   Bell,
   Inbox,
   FlaskConical,
+  MessagesSquare,
   Type,
   Smartphone,
   Code2,
@@ -52,6 +53,7 @@ import CodexHistory from "./CodexHistory";
 import ServerTreeHost from "./ServerTreeHost";
 import ResizableSidebar from "./ResizableSidebar";
 import { ResearchSidebar, ResearchDetails } from "./ResearchLab";
+import { DebateRoom, DebateSidebar, createDebate } from "./DebateRoom";
 import { useServerOrder } from "./server-order";
 import {
   focusTerminalWindow,
@@ -132,9 +134,9 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
   const [terminalControlTarget, setTerminalControlTarget] =
     useState<HTMLDivElement | null>(null);
   const { notices, push, read, sync } = useNotifications();
-  const [page, setPage] = useState<"hosts" | "terminals" | "files">(
-    "terminals",
-  );
+  const [page, setPage] = useState<
+    "hosts" | "terminals" | "files" | "debates"
+  >("terminals");
   const [activeId, setActiveId] = useState(() => {
     if (popoutId || initialFocusId) return popoutId || initialFocusId || "";
     try {
@@ -157,8 +159,22 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
   const pendingSelection = useRef<string | null>(null);
   const [hostId, setHostId] = useState("");
   const [sidebar, setSidebar] = useState<
-    "servers" | "files" | "activity" | "research"
+    "servers" | "files" | "activity" | "research" | "debates"
   >("servers");
+  const [debateId, setDebateId] = useState(() => {
+    try {
+      return localStorage.getItem("harbor.debateSelected") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [creatingDebate, setCreatingDebate] = useState(false);
+  function selectDebate(id: string) {
+    setDebateId(id);
+    try {
+      localStorage.setItem("harbor.debateSelected", id);
+    } catch {}
+  }
   const [inboxTab, setInboxTab] = useState<InboxTab>("requests");
   const [researchId, setResearchId] = useState(() => {
     try {
@@ -691,6 +707,30 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
     ++focusRequest.current;
     setPage(next);
   }
+  function showDebates() {
+    setSidebar("debates");
+    setPage("debates");
+  }
+  async function newDebate() {
+    const target =
+      host || state.hosts.find((h) => h.kind === "local") || state.hosts[0];
+    if (!target || creatingDebate) return;
+    setCreatingDebate(true);
+    try {
+      const debate = await createDebate(
+        target.id,
+        (active?.hostId === target.id ? active?.cwd : "") ||
+          target.defaultCwd ||
+          "~",
+      );
+      selectDebate(debate.id);
+      showDebates();
+    } catch (error) {
+      onError((error as Error).message || String(error));
+    } finally {
+      setCreatingDebate(false);
+    }
+  }
   const pending = (id: string) =>
     notices.filter((n) => n.targetId === id && !n.read).length;
   const ideMode = page === "terminals" && workspaceView === "ide";
@@ -729,14 +769,20 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
             <div className="harbor-side-switch">
               <button
                 className={sidebar === "servers" ? "active" : ""}
-                onClick={() => setSidebar("servers")}
+                onClick={() => {
+                  setSidebar("servers");
+                  if (page === "debates") setPage("terminals");
+                }}
               >
                 <Server size={15} />
                 서버
               </button>
               <button
                 className={sidebar === "files" ? "active" : ""}
-                onClick={() => setSidebar("files")}
+                onClick={() => {
+                  setSidebar("files");
+                  if (page === "debates") setPage("terminals");
+                }}
               >
                 <Folder size={15} />
                 파일
@@ -764,6 +810,14 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 {researchAttention > 0 && (
                   <b className="harbor-count">{researchAttention}</b>
                 )}
+              </button>
+              <button
+                className={sidebar === "debates" ? "active" : ""}
+                title="여러 AI 토론방"
+                onClick={showDebates}
+              >
+                <MessagesSquare size={15} />
+                토론
               </button>
             </div>
             {sidebar === "servers" && (
@@ -953,6 +1007,16 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                   selectResearch(lab.id);
                   showResearchPair(lab);
                   setResearchDetails(false);
+                }}
+              />
+            ) : sidebar === "debates" ? (
+              <DebateSidebar
+                selectedId={debateId}
+                creating={creatingDebate}
+                onNew={() => void newDebate()}
+                onSelect={(id) => {
+                  selectDebate(id);
+                  setPage("debates");
                 }}
               />
             ) : (
@@ -1517,6 +1581,17 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                     setEditorId(h.id);
                     setPage("hosts");
                   }}
+                />
+              )}
+              {page === "debates" && (
+                <DebateRoom
+                  id={debateId}
+                  hosts={orderedHosts}
+                  visible={page === "debates"}
+                  creating={creatingDebate}
+                  onError={onError}
+                  onNew={() => void newDebate()}
+                  onDeleted={() => selectDebate("")}
                 />
               )}
             </div>

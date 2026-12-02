@@ -1,0 +1,258 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { Debates, debatePrompt, type DebateRunInput } from "./debates.js";
+import {
+  debateAddressees,
+  debatePosition,
+  type Debate,
+} from "../shared/debate.js";
+
+type Call = DebateRunInput & { signal: AbortSignal };
+function rig(
+  answer: (call: Call, calls: Call[]) => string | Promise<string>,
+  directory?: string,
+) {
+  const calls: Call[] = [];
+  const debates = new Debates(directory, {
+    resolve: async (_host, cwd) => (cwd === "~" ? "/home/fixture" : cwd),
+    run: async (input, signal) => {
+      const call = { ...input, signal };
+      calls.push(call);
+      return { text: await answer(call, calls), model: "fixture-model" };
+    },
+  });
+  return { debates, calls };
+}
+async function settle(debates: Debates, id: string, statuses = ["done", "paused", "stopped"]) {
+  for (let i = 0; i < 400; i++) {
+    const d = debates.get(id);
+    if (statuses.includes(d.status)) return d;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error("debate did not settle: " + debates.get(id).status);
+}
+const round = (prompt: string) =>
+  /round (\d+)/i.exec(prompt.split("Your task:")[1] || "")?.[1];
+
+test("answers and positions parse addressed questions and the closing line", () => {
+  const people = [
+    { id: "a", name: "Claude" },
+    { id: "b", name: "Codex" },
+    { id: "c", name: "제미니" },
+  ];
+  assert.deepEqual(
+    debateAddressees("동의해요.\n@Codex: 근거가 뭐죠?\n**@제미니**: 비용은요?\n@Claude: 나에게", people, "a"),
+    ["b", "c"],
+  );
+  assert.deepEqual(debatePosition("결론은 A입니다.\n[입장: 합의]"), {
+    text: "결론은 A입니다.",
+    position: "settled",
+  });
+  assert.equal(debatePosition("...\n[입장: 질문]  ").position, "question");
+  assert.equal(debatePosition("...\n[position: disagree]").position, "open");
+  assert.equal(debatePosition("[입장: 합의] 이후 문장").position, undefined);
+});
+
+test("a three-way debate answers independently, takes turns, follows questions and summarizes", async () => {
+  const { debates, calls } = rig((call) => {
+    const r = round(call.prompt);
+    const who = call.participant.name;
+    if (call.prompt.includes("you are the summarizer")) return "## 결론\nA안";
+    if (r === "1") return `${who}의 첫 답변\n[입장: 이견]`;
+    if (who === "Claude" && r === "2") return "Codex 의견에 반대합니다.\n@Gemini: 비용 근거가 있나요?\n[입장: 질문]";
+    return `${who} ${r}라운드 답변\n[입장: 이견]`;
+  });
+  const created = await debates.create({
+    hostId: "local",
+    question: "탭 상태 표시를 점으로 할까요, 배지로 할까요?",
+    settings: { maxRounds: 2 },
+  });
+  assert.equal(created.title, "탭 상태 표시를 점으로 할까요, 배지로 할까요?");
+  assert.deepEqual(
+    created.participants.map((p) => [p.provider, p.name]),
+    [["claude", "Claude"], ["codex", "Codex"], ["antigravity", "Gemini"]],
+  );
+  const d = await settle(debates, created.id);
+  assert.equal(d.status, "done");
+  const opening = calls.filter((c) => round(c.prompt) === "1");
+  assert.equal(opening.length, 3);
+  for (const c of opening) {
+    assert.match(c.prompt, /탭 상태 표시를/);
+    assert.doesNotMatch(c.prompt, /의 첫 답변/, "opening answers stay independent");
+    assert.equal(c.cwd, "/home/fixture");
+    assert.equal(c.files, "read");
+  }
+  const second = calls.filter((c) => round(c.prompt) === "2");
+  // Claude asks Gemini in round 2, so Gemini speaks right after Claude.
+  assert.deepEqual(second.map((c) => c.participant.name), ["Claude", "Gemini", "Codex"]);
+  assert.match(second[0].prompt, /Codex의 첫 답변/);
+  assert.match(second[1].prompt, /@Gemini: 비용 근거가 있나요/);
+  const summary = d.messages.at(-1)!;
+  assert.equal(summary.kind, "summary");
+  assert.equal(summary.speaker, "Claude");
+  const asked = d.messages.find((m) => m.speaker === "Claude" && m.round === 2)!;
+  assert.deepEqual(asked.to, [d.participants[2].id]);
+  assert.equal(asked.position, "question");
+  assert.doesNotMatch(asked.text, /입장/);
+  const status = d.participantStatus[d.participants[0].id];
+  assert.equal(status.turns, 3);
+  assert.equal(status.state, "done");
+  assert.equal(status.lastModel, "fixture-model");
+  // Gemini cannot read files, and its prompt says so.
+  assert.match(opening.find((c) => c.participant.provider === "antigravity")!.prompt, /cannot open the project files/);
+  assert.match(opening.find((c) => c.participant.provider === "codex")!.prompt, /You may read files under \/home\/fixture/);
+});
+
+test("agreement ends a topic early, and step mode waits for the user between rounds", async () => {
+  const { debates, calls } = rig((call) => {
+    if (call.prompt.includes("you are the summarizer")) return "정리";
+    return round(call.prompt) === "1" ? "첫 의견\n[입장: 이견]" : "동의합니다\n[입장: 합의]";
+  });
+  const early = await debates.create({
+    hostId: "local",
+    question: "질문",
+    participants: [{ provider: "claude" }, { provider: "codex" }],
+    settings: { maxRounds: 5 },
+  });
+  const done = await settle(debates, early.id);
+  assert.equal(done.status, "done");
+  assert.equal(done.round, 2);
+  assert.ok(done.messages.some((m) => m.kind === "notice" && /합의/.test(m.text)));
+  calls.length = 0;
+  const step = await debates.create({
+    hostId: "local",
+    question: "단계 질문",
+    participants: [{ provider: "claude" }, { provider: "codex", name: "리뷰어" }],
+    settings: { maxRounds: 3, progress: "step" },
+  });
+  let d = await settle(debates, step.id);
+  assert.equal(d.status, "paused");
+  assert.equal(calls.length, 2);
+  d = debates.post(step.id, "@리뷰어: 보안은 어떻게 보나요?");
+  assert.equal(d.status, "running");
+  d = await settle(debates, step.id);
+  assert.equal(d.status, "paused");
+  const reviewer = calls.filter((c) => c.participant.name === "리뷰어").at(-1)!;
+  assert.match(reviewer.prompt, /보안은 어떻게 보나요/);
+  assert.match(reviewer.prompt, /The user added a message in this round/);
+  // Everyone agreed in round 2, so the next step is the summary.
+  assert.equal(d.phase, "summary");
+  d = debates.next(step.id);
+  d = await settle(debates, step.id);
+  assert.equal(d.status, "done");
+  assert.equal(d.messages.at(-1)!.kind, "summary");
+  // A finished topic can take one more round, and a new question opens topic 2.
+  d = debates.next(step.id);
+  d = await settle(debates, step.id);
+  assert.equal(d.round, 3);
+  assert.equal(d.status, "paused");
+  assert.equal(d.phase, "summary");
+  debates.next(step.id);
+  d = await settle(debates, step.id, ["done"]);
+  d = debates.post(step.id, "새 주제");
+  assert.equal(d.topic, 2);
+  assert.equal(d.round, 1);
+});
+
+test("stopping aborts the running answers and resuming asks only who has not answered", async () => {
+  let release!: () => void;
+  const hold = new Promise<void>((r) => (release = r));
+  const { debates, calls } = rig(async (call) => {
+    if (call.participant.name === "Codex" && calls.filter((c) => c.participant.name === "Codex").length === 1) {
+      await new Promise((_r, reject) =>
+        call.signal.addEventListener("abort", () => reject(new Error("aborted"))),
+      );
+    }
+    if (call.participant.name === "Claude") await hold;
+    return "답\n[입장: 이견]";
+  });
+  const created = await debates.create({
+    hostId: "local",
+    question: "멈춤 시험",
+    participants: [{ provider: "claude" }, { provider: "codex" }],
+  });
+  release();
+  for (let i = 0; i < 200 && !debates.get(created.id).messages.some((m) => m.speaker === "Claude"); i++)
+    await new Promise((r) => setTimeout(r, 5));
+  let d = debates.stop(created.id);
+  assert.equal(d.status, "stopped");
+  assert.ok(calls[1].signal.aborted || calls.find((c) => c.participant.name === "Codex")!.signal.aborted);
+  assert.equal(d.participantStatus[d.participants[1].id].state, "idle");
+  const before = calls.length;
+  d = debates.next(created.id);
+  for (let i = 0; i < 200 && calls.length === before; i++)
+    await new Promise((r) => setTimeout(r, 5));
+  assert.equal(calls[before].participant.name, "Codex", "Claude already answered round 1");
+  await settle(debates, created.id, ["done"]);
+});
+
+test("one participant failing does not stop the others, and edits are validated", async () => {
+  const { debates } = rig((call) => {
+    if (call.participant.provider === "antigravity") throw new Error("Gemini 로그인이 필요합니다.");
+    return call.prompt.includes("you are the summarizer") ? "정리" : "답\n[입장: 이견]";
+  });
+  const created = await debates.create({ hostId: "local", question: "실패 시험", settings: { maxRounds: 1 } });
+  const d = await settle(debates, created.id);
+  const failed = d.messages.find((m) => m.failed)!;
+  assert.equal(failed.speaker, "Gemini");
+  assert.match(failed.text, /로그인/);
+  assert.equal(d.participantStatus[d.participants[2].id].state, "failed");
+  assert.equal(d.messages.filter((m) => m.kind === "answer" && !m.failed).length, 2);
+  await assert.rejects(
+    debates.update(d.id, { participants: [{ provider: "claude", name: "A" }, { provider: "codex", name: "a" }] }),
+    /겹칩니다/,
+  );
+  await assert.rejects(
+    debates.update(d.id, { participants: [{ provider: "antigravity", effort: "max" }] }),
+    /쓸 수 없는 effort/,
+  );
+  // Codex models publish their own levels (max, ultra); anything else must look like one.
+  const codexMax = await debates.update(d.id, { participants: [{ provider: "codex", effort: "ultra" }] });
+  assert.equal(codexMax.participants[0].effort, "ultra");
+  await assert.rejects(
+    debates.update(d.id, { participants: [{ provider: "codex", effort: "high; rm" }] }),
+    /쓸 수 없는 effort/,
+  );
+  const updated = await debates.update(d.id, {
+    participants: [
+      ...d.participants.map(({ id, provider, name }) => ({ id, provider, name })),
+      { provider: "codex", model: "gpt-fixture", effort: "high", stance: "반대 입장에서 허점을 찾기" },
+    ],
+    settings: { order: "parallel", files: "none" },
+  });
+  const added = updated.participants.at(-1)!;
+  assert.equal(added.name, "Codex2");
+  assert.equal(added.effort, "high");
+  assert.equal(updated.participantStatus[added.id].turns, 0);
+  const prompt = debatePrompt(updated as Debate, added, { topic: 1, round: 2, phase: "answer" });
+  assert.match(prompt, /Your assigned role: 반대 입장에서 허점을 찾기/);
+  assert.match(prompt, /Do not use tools/);
+  assert.match(prompt, /Codex2: Codex CLI \(gpt-fixture · high\)/);
+});
+
+test("debates survive a restart, and one that was running comes back stopped", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harbor-debates-"));
+  const first = rig(() => "답\n[입장: 합의]", directory);
+  const created = await first.debates.create({ hostId: "local", title: "보관 시험", participants: [{ provider: "claude" }] });
+  const file = join(directory, "debates.json");
+  const saved = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(saved.debates[0].title, "보관 시험");
+  saved.debates[0].status = "running";
+  saved.debates[0].topic = 1;
+  saved.debates[0].round = 1;
+  saved.debates[0].phase = "answer";
+  saved.debates[0].participantStatus[created.participants[0].id].state = "working";
+  await writeFile(file, JSON.stringify(saved));
+  const second = rig(() => "답\n[입장: 합의]", directory);
+  const d = second.debates.get(created.id);
+  assert.equal(d.status, "stopped");
+  assert.equal(d.participantStatus[created.participants[0].id].state, "idle");
+  assert.match(d.messages.at(-1)!.text, /다시 시작되어/);
+  assert.equal(second.debates.list()[0].title, "보관 시험");
+  await writeFile(file, "{broken");
+  const third = rig(() => "", directory);
+  assert.equal(third.debates.list().length, 0);
+});

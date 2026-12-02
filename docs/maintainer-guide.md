@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.54)
+## 현재 기준 (2.0.55)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -54,6 +54,21 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
 ### 터미널 원문 보기와 rows-v2 예약
 
 `harbor-rich` 모드는 Claude 답변 행을 `~HBR:<id>:<row>~` 표식으로 예약하며 PTY에 답변 원문을 그리지 않는다. 원문 보기(`TerminalRich`의 `raw`)는 조판 층을 숨기지 않고 각 구간에 답변 원문을 터미널 글꼴·셀 높이로 그린다(`.terminal-rich-terminal-source`). 레이아웃 재요청이나 CLI 재그리기는 일으키지 않는다. 복사는 `richSelectedText`가 원문을 읽고, 드래그 없는 클릭은 터미널에 포커스를 돌려준다. Codex 카드와 그림 대체 표시는 원문 보기에서 숨긴다. `terminal-rich-raw.browser.test.ts`가 표식 행 덮기·행 높이·복사·포커스·보기 전환 시 재할당 없음을 검사한다.
+
+### 여러 AI 토론방 (2.0.55)
+
+토론은 PTY와 무관한 일회성 CLI 실행으로 진행한다. 공용 실행은 `side-question.ts`의 `cliTextReply(host, password, {provider, cwd}, {model, effort}, prompt, signal, tools)`다(옆 대화도 같은 함수를 쓴다).
+- **Claude**: `claude --print --output-format json --strict-mcp-config --no-session-persistence --tools ""`이다. 파일 읽기를 허용하면 `--tools "Read,Grep,Glob"`을 쓴다. effort는 `--effort`로 넘긴다.
+- **Codex**: `codex exec --json --ephemeral --sandbox read-only -c approval_policy="never"`이다. effort는 `-c model_reasoning_effort=...`로 넘기며, 모델마다 목록이 달라(max·ultra) 형식만 검사한다.
+- **agy**: `side-antigravity.ts`의 `withAcp`가 빈 임시 폴더와 도구 없는 agent 정의로 `agy acp --stdio`를 연다. `readAcpAnswer`가 모델을 정한 뒤 `session/set_config_option`으로 `thought_level`을 그 세션에만 적용하고, 적용된 값을 확인한다. 거부(-32602)나 생각 수준이 없는 모델은 분명한 오류로 끝낸다. settings 파일은 건드리지 않는다. 모델 목록은 `antigravityCatalog`가 `session/new`의 `configOptions`와 `models.availableModels`(`<모델>-<수준>`)로 모델별 effort를 만든다.
+
+진행은 `src/server/debates.ts`의 `Debates`가 맡고, 데이터 폴더의 `debates.json`에 원자적으로 저장한다(최대 60개, 토론마다 메시지 600개).
+- **라운드 순서**: 1라운드는 다른 참여자의 1라운드 답을 프롬프트에서 빼고 동시에 실행한다. 이후는 차례(질문받은 참여자 먼저) 또는 동시 실행이다. 이미 답한 참여자는 건너뛰므로, 멈춘 뒤 이어가기는 남은 참여자부터 한다.
+- **답의 형식**: 답 끝의 `[입장: 합의|이견|질문]`은 `debatePosition`이 떼어 낸다. `@이름:` 줄은 `debateAddressees`가 읽는다(`src/shared/debate.ts`). 2라운드부터 모두 합의하면 정리 단계로 간다.
+- **실패와 재시작**: 차례마다 6분 제한(`AbortSignal.timeout`)이 있고, 실패는 그 참여자만 표시한다. 재시작하면 running은 stopped가 된다.
+- **API**: `/api/debates`(목록·생성), `/api/debates/:id`(GET·PATCH·DELETE), `/messages`·`/next`·`/summary`·`/stop`, `/api/hosts/:id/debate-models?provider=`(10분 캐시)가 있다.
+- **화면**: `src/client/DebateRoom.tsx`·`debate-room.css`가 그린다. 사이드바 `debates` 탭과 page `debates`이며, 오른쪽 참여자 카드는 `CrewCharacter`를 쓴다. 휴대폰 화면에는 넣지 않는다.
+- **테스트**: `debates.test.ts`, `side-antigravity.test.ts`, `debate-room.browser.test.ts`(실제 `Debates`와 가짜 CLI)가 있다. 실제 CLI 확인은 격리 데이터 폴더·포트의 서버로 낮은 effort에서 했다.
 
 ### 2.0.20 이후 주요 모듈
 

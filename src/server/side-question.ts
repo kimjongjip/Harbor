@@ -104,7 +104,7 @@ export function sideAnswer(provider: "codex" | "claude", output: string) {
       if (!line.trim()) continue;
       const r = JSON.parse(line);
       if (r.type === "turn.failed" || r.type === "error")
-        throw Error("Codex 옆 질문 실행이 실패했습니다.");
+        throw Error("Codex 실행이 실패했습니다.");
       if (
         r.type === "item.completed" &&
         r.item?.type === "agent_message" &&
@@ -116,19 +116,23 @@ export function sideAnswer(provider: "codex" | "claude", output: string) {
     }
     if (completed && final?.trim()) return final;
   }
-  throw Error("옆 질문의 최종 답변을 받지 못했습니다.");
+  throw Error("CLI의 최종 답변을 받지 못했습니다.");
 }
-async function textReply(
+export type CliTarget = Pick<SideBinding, "provider" | "cwd">;
+/** One non-interactive answer from the server's CLI. Nothing is saved as a
+ * native conversation; "read" lets Claude read files, never edit them. */
+export async function cliTextReply(
   host: HostConfig,
   password: string | undefined,
-  b: SideBinding,
+  b: CliTarget,
   settings: Settings,
   prompt: string,
   signal: AbortSignal,
+  tools: "none" | "read" = "none",
 ) {
   const { model, effort } = settings;
   if (b.provider === "antigravity")
-    return askAntigravitySide(host, password, model, prompt, signal);
+    return askAntigravitySide(host, password, model, prompt, signal, effort);
   const claude = b.provider === "claude";
   const executable = claude
     ? host.kind === "local"
@@ -141,7 +145,7 @@ async function textReply(
         "--output-format",
         "json",
         "--tools",
-        "",
+        tools === "read" ? "Read,Grep,Glob" : "",
         "--strict-mcp-config",
         "--no-session-persistence",
       ]
@@ -156,8 +160,12 @@ async function textReply(
         'approval_policy="never"',
       ];
   if (model) args.push("--model", model);
-  if (!claude && effort)
-    args.push("-c", "model_reasoning_effort=" + JSON.stringify(effort));
+  if (effort && effort !== "default")
+    args.push(
+      ...(claude
+        ? ["--effort", effort]
+        : ["-c", "model_reasoning_effort=" + JSON.stringify(effort)]),
+    );
   if (!claude) args.push("-");
   const ssh =
     host.kind === "ssh" ? await passwordConnection(host, password) : undefined;
@@ -223,7 +231,7 @@ async function textReply(
     let size = 0;
     const chunks: Buffer[] = [];
     const done = new Promise<void>((resolve, reject) => {
-      const abort = () => reject(Error("옆 질문이 취소되었습니다."));
+      const abort = () => reject(Error("요청이 취소되었습니다."));
       signal.addEventListener("abort", abort, { once: true });
       const clear = () => signal.removeEventListener("abort", abort);
       closed.then(
@@ -233,7 +241,7 @@ async function textReply(
             ? resolve()
             : reject(
                 Error(
-                  "옆 질문 실행이 종료됐습니다. CLI 로그인이나 모델 설정을 확인하세요.",
+                  "CLI 실행이 실패로 끝났습니다. CLI 로그인이나 모델·effort 설정을 확인하세요.",
                 ),
               );
         },
@@ -247,7 +255,7 @@ async function textReply(
       stdout.on("data", (chunk: Buffer) => {
         size += chunk.length;
         if (size <= 4000000) chunks.push(chunk);
-        else reject(Error("옆 질문 출력이 너무 큽니다."));
+        else reject(Error("CLI 출력이 너무 큽니다."));
       });
       if (signal.aborted) abort();
       else stdin.end(prompt);
@@ -266,7 +274,7 @@ async function textReply(
     }
   }
 }
-export function createSideQuestions(deps: Dependencies, run = textReply) {
+export function createSideQuestions(deps: Dependencies, run = cliTextReply) {
   const busy = new Set<string>();
   return async (
     id: string,

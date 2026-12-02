@@ -1,0 +1,229 @@
+import type { AgentProvider } from "./agent-provider.js";
+
+/** A roundtable where several CLI agents answer one question and then discuss it. */
+export const debateProviders = ["claude", "codex", "antigravity"] as const;
+export type DebateProvider = (typeof debateProviders)[number] & AgentProvider;
+export const DEBATE_MAX_PARTICIPANTS = 6;
+export const DEBATE_MAX_ROUNDS = 8;
+export const DEBATE_TEXT_LIMIT = 20000;
+
+export const debateProviderName: Record<DebateProvider, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  antigravity: "Gemini",
+};
+export const debateProviderTool: Record<DebateProvider, string> = {
+  claude: "Claude Code",
+  codex: "Codex CLI",
+  antigravity: "Antigravity CLI",
+};
+
+export interface DebateParticipant {
+  id: string;
+  provider: DebateProvider;
+  /** Unique in one debate; other participants address it as "@name". */
+  name: string;
+  /** Empty means the CLI's default model. */
+  model?: string;
+  /** Empty means the CLI's default effort. */
+  effort?: string;
+  /** An optional role such as "반대 입장". */
+  stance?: string;
+}
+
+export type DebatePosition = "settled" | "open" | "question";
+export type DebateParticipantState =
+  | "idle"
+  | "queued"
+  | "working"
+  | "done"
+  | "failed";
+export interface DebateParticipantStatus {
+  state: DebateParticipantState;
+  startedAt?: number;
+  /** Answers this participant has given in the debate. */
+  turns: number;
+  workedMs: number;
+  characters: number;
+  /** The model the CLI reported for the last answer, when it reported one. */
+  lastModel?: string;
+  lastAnswerAt?: number;
+  position?: DebatePosition;
+  error?: string;
+}
+
+export interface DebateMessage {
+  id: string;
+  kind: "user" | "answer" | "summary" | "notice";
+  /** Each user question that starts a new discussion opens a topic. */
+  topic: number;
+  round: number;
+  at: number;
+  participantId?: string;
+  /** The speaker's display name when the message was written. */
+  speaker?: string;
+  text: string;
+  /** Participants asked a question with "@name". */
+  to?: string[];
+  position?: DebatePosition;
+  model?: string;
+  effort?: string;
+  ms?: number;
+  failed?: boolean;
+}
+
+export type DebateStatus = "draft" | "running" | "paused" | "done" | "stopped";
+export interface DebateSettings {
+  /** Rounds per topic, including the opening round. */
+  maxRounds: number;
+  /** "step" pauses after every round until the user continues. */
+  progress: "auto" | "step";
+  /** Discussion rounds either take turns or answer at the same time. */
+  order: "turns" | "parallel";
+  /** Whether Claude and Codex may read the project folder. */
+  files: "read" | "none";
+  summarizerId?: string;
+}
+
+export interface Debate {
+  id: string;
+  title: string;
+  hostId: string;
+  cwd: string;
+  createdAt: number;
+  updatedAt: number;
+  participants: DebateParticipant[];
+  status: DebateStatus;
+  topic: number;
+  round: number;
+  /** What runs next or is running now. */
+  phase?: "answer" | "summary";
+  summaryRequested?: boolean;
+  settings: DebateSettings;
+  messages: DebateMessage[];
+  participantStatus: Record<string, DebateParticipantStatus>;
+}
+
+export interface DebateSummary {
+  id: string;
+  title: string;
+  hostId: string;
+  status: DebateStatus;
+  updatedAt: number;
+  topic: number;
+  round: number;
+  participants: Pick<DebateParticipant, "id" | "provider" | "name">[];
+  working: number;
+}
+
+export interface DebateModel {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+  /** Efforts this model accepts; empty when the model has no effort choice. */
+  efforts?: string[];
+  defaultEffort?: string;
+}
+export interface DebateCatalog {
+  provider: DebateProvider;
+  models: DebateModel[];
+  /** Efforts the CLI accepts when the model list does not say. */
+  efforts: string[];
+  /** True when the list came from the server's CLI and account. */
+  verified: boolean;
+  note?: string;
+}
+
+export const debateEffortLabel: Record<string, string> = {
+  none: "없음",
+  minimal: "최소",
+  low: "낮음",
+  medium: "보통",
+  high: "높음",
+  xhigh: "매우 높음",
+  max: "최대",
+  ultra: "울트라",
+};
+export const claudeDebateEfforts = ["low", "medium", "high", "xhigh", "max"];
+export const codexDebateEfforts = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+];
+export const antigravityDebateEfforts = ["low", "medium", "high", "xhigh"];
+/**
+ * Codex models each publish their own effort list (newer ones add max and
+ * ultra), so a Codex effort only has to look like one; the CLI is the judge.
+ */
+export function debateEffortAllowed(provider: DebateProvider, effort: string) {
+  return provider === "codex"
+    ? /^[a-z][a-z0-9_-]{0,19}$/.test(effort)
+    : debateEfforts(provider).includes(effort);
+}
+export function debateEfforts(provider: DebateProvider) {
+  return provider === "claude"
+    ? claudeDebateEfforts
+    : provider === "codex"
+      ? codexDebateEfforts
+      : antigravityDebateEfforts;
+}
+
+export const debateStances = [
+  "반대 입장에서 허점을 찾기",
+  "실용성과 비용을 중시하기",
+  "사용자 입장에서 보기",
+  "근거와 출처를 엄격히 따지기",
+];
+
+export const debateStatusLabel: Record<DebateStatus, string> = {
+  draft: "준비",
+  running: "진행 중",
+  paused: "확인 대기",
+  done: "정리 완료",
+  stopped: "멈춤",
+};
+
+/** "@Name: question" lines, matched against the participants' names. */
+export function debateAddressees(
+  text: string,
+  participants: readonly Pick<DebateParticipant, "id" | "name">[],
+  speakerId?: string,
+) {
+  const found: string[] = [];
+  for (const line of text.split("\n")) {
+    const match = /^\s*(?:[-*>]\s*)?\**@([^\s:：*]+)\**\s*[:：]/.exec(line);
+    if (!match) continue;
+    const name = match[1].toLowerCase();
+    const target = participants.find(
+      (p) => p.name.toLowerCase() === name && p.id !== speakerId,
+    );
+    if (target && !found.includes(target.id)) found.push(target.id);
+  }
+  return found;
+}
+
+const positionPattern =
+  /\n?[ \t]*\[\s*(?:입장|position)\s*[:：]\s*(합의|이견|질문|settled|agree|open|disagree|question)\s*\][ \t]*\s*$/i;
+/** Split the closing "[입장: …]" line from an answer. */
+export function debatePosition(text: string): {
+  text: string;
+  position?: DebatePosition;
+} {
+  const match = positionPattern.exec(text);
+  if (!match) return { text: text.trim() };
+  const word = match[1].toLowerCase();
+  const position: DebatePosition = ["합의", "settled", "agree"].includes(word)
+    ? "settled"
+    : ["질문", "question"].includes(word)
+      ? "question"
+      : "open";
+  return { text: text.slice(0, match.index).trim(), position };
+}
+
+export function debateTitle(text: string) {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > 48 ? line.slice(0, 47) + "…" : line || "새 토론";
+}

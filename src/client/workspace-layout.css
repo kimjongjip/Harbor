@@ -132,3 +132,20 @@
     gap: 4px;
   }
 }
+/* Five tabs fit when each shows its icon above the label. */
+.harbor-app .harbor-side-switch button {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 2px;
+  padding: 6px 0 5px;
+  white-space: nowrap;
+}
+.harbor-app .harbor-side-switch .harbor-count {
+  position: absolute;
+  top: 1px;
+  right: 3px;
+  padding: 1px 4px;
+}

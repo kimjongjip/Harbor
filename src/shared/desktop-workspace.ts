@@ -11,9 +11,9 @@ export const desktopPreferenceKeys = [
 ] as const;
 export interface DesktopWorkspace {
   activeId: string;
-  page: "hosts" | "terminals" | "files";
+  page: "hosts" | "terminals" | "files" | "debates";
   workspaceView: "terminal" | "ide";
-  sidebar: "servers" | "files" | "activity" | "research";
+  sidebar: "servers" | "files" | "activity" | "research" | "debates";
   sidebarVisible: boolean;
   preferences: Partial<Record<(typeof desktopPreferenceKeys)[number], string>>;
 }

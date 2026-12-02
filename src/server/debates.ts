@@ -1,0 +1,889 @@
+import { randomUUID } from "node:crypto";
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import {
+  DEBATE_MAX_PARTICIPANTS,
+  DEBATE_MAX_ROUNDS,
+  DEBATE_TEXT_LIMIT,
+  debateAddressees,
+  debateEffortAllowed,
+  debatePosition,
+  debateProviderName,
+  debateProviders,
+  debateProviderTool,
+  debateTitle,
+  type Debate,
+  type DebateMessage,
+  type DebateParticipant,
+  type DebateParticipantStatus,
+  type DebateSummary,
+} from "../shared/debate.js";
+
+export const DEBATES_TOTAL = 60;
+const MESSAGES_PER_DEBATE = 600;
+const STORE_CHARACTERS = 6000000;
+const FILE_BYTES = 48 * 1024 * 1024;
+export const DEBATE_TURN_TIMEOUT = 6 * 60000;
+/** Every turn resends the discussion, so older turns give way to newer ones. */
+const PROMPT_CHARACTERS = 60000;
+const MESSAGE_PROMPT_CHARACTERS = 6000;
+/** Extra rounds after a finished topic stop here. */
+const ROUND_CEILING = DEBATE_MAX_ROUNDS + 4;
+
+export type DebateRunInput = {
+  hostId: string;
+  cwd: string;
+  participant: DebateParticipant;
+  files: "read" | "none";
+  prompt: string;
+};
+export type DebateRun = (
+  input: DebateRunInput,
+  signal: AbortSignal,
+) => Promise<{ text: string; model?: string }>;
+type Dependencies = {
+  run: DebateRun;
+  /** Resolves and checks a folder on the host; throws when it is unusable. */
+  resolve: (hostId: string, cwd: string) => Promise<string>;
+  timeout?: number;
+};
+
+const fail = (message: string, status: number) =>
+  Object.assign(new Error(message), { status });
+
+const nameSchema = z
+  .string()
+  .trim()
+  .min(1, "참여자 이름을 입력하세요.")
+  .max(24, "참여자 이름은 24자까지 쓸 수 있습니다.")
+  .regex(/^[^\s@:：*[\]]+$/, "참여자 이름에는 공백, @, :, *, [ ]를 쓸 수 없습니다.");
+const modelSchema = z
+  .string()
+  .trim()
+  .max(150)
+  .refine(
+    (value) => !value || /^[a-zA-Z0-9][a-zA-Z0-9._:/@+\-[\]]*$/.test(value),
+    "모델 ID에는 공백이나 셸 제어 문자를 쓸 수 없습니다.",
+  );
+const participantInput = z
+  .object({
+    id: z.string().uuid().optional(),
+    provider: z.enum(debateProviders),
+    name: nameSchema.optional(),
+    model: modelSchema.optional(),
+    effort: z.string().trim().max(20).optional(),
+    stance: z.string().trim().max(200).optional(),
+  })
+  .strict();
+const settingsInput = z
+  .object({
+    maxRounds: z.number().int().min(1).max(DEBATE_MAX_ROUNDS),
+    progress: z.enum(["auto", "step"]),
+    order: z.enum(["turns", "parallel"]),
+    files: z.enum(["read", "none"]),
+    summarizerId: z.string().uuid(),
+  })
+  .partial()
+  .strict();
+const textInput = z
+  .string()
+  .max(DEBATE_TEXT_LIMIT, `한 번에 ${DEBATE_TEXT_LIMIT}자까지 보낼 수 있습니다.`)
+  .refine((text) => Boolean(text.trim()), "내용을 입력하세요.");
+export const debateCreate = z
+  .object({
+    title: z.string().trim().max(80).optional(),
+    hostId: z.string().min(1).max(128),
+    cwd: z.string().trim().max(1024).optional(),
+    participants: z
+      .array(participantInput)
+      .min(1)
+      .max(DEBATE_MAX_PARTICIPANTS)
+      .optional(),
+    settings: settingsInput.optional(),
+    question: textInput.optional(),
+  })
+  .strict();
+export const debateUpdate = z
+  .object({
+    title: z.string().trim().max(80).optional(),
+    hostId: z.string().min(1).max(128).optional(),
+    cwd: z.string().trim().max(1024).optional(),
+    participants: z
+      .array(participantInput)
+      .min(1, "참여자는 한 명 이상이어야 합니다.")
+      .max(
+        DEBATE_MAX_PARTICIPANTS,
+        `참여자는 ${DEBATE_MAX_PARTICIPANTS}명까지 넣을 수 있습니다.`,
+      )
+      .optional(),
+    settings: settingsInput.optional(),
+  })
+  .strict();
+export const debateSend = z.object({ text: textInput }).strict();
+
+const statusSchema = z.object({
+  state: z.enum(["idle", "queued", "working", "done", "failed"]),
+  startedAt: z.number().optional(),
+  turns: z.number().int().nonnegative(),
+  workedMs: z.number().nonnegative(),
+  characters: z.number().int().nonnegative(),
+  lastModel: z.string().max(200).optional(),
+  lastAnswerAt: z.number().optional(),
+  position: z.enum(["settled", "open", "question"]).optional(),
+  error: z.string().max(500).optional(),
+});
+const messageSchema = z.object({
+  id: z.string().min(1).max(64),
+  kind: z.enum(["user", "answer", "summary", "notice"]),
+  topic: z.number().int().nonnegative(),
+  round: z.number().int().nonnegative(),
+  at: z.number(),
+  participantId: z.string().max(64).optional(),
+  speaker: z.string().max(40).optional(),
+  text: z.string().max(64000),
+  to: z.array(z.string().max(64)).max(DEBATE_MAX_PARTICIPANTS).optional(),
+  position: z.enum(["settled", "open", "question"]).optional(),
+  model: z.string().max(200).optional(),
+  effort: z.string().max(20).optional(),
+  ms: z.number().nonnegative().optional(),
+  failed: z.boolean().optional(),
+});
+const debateSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string().max(120),
+  hostId: z.string().min(1).max(128),
+  cwd: z.string().max(1024),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  participants: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        provider: z.enum(debateProviders),
+        name: z.string().min(1).max(40),
+        model: z.string().max(150).optional(),
+        effort: z.string().max(20).optional(),
+        stance: z.string().max(200).optional(),
+      }),
+    )
+    .max(DEBATE_MAX_PARTICIPANTS),
+  status: z.enum(["draft", "running", "paused", "done", "stopped"]),
+  topic: z.number().int().nonnegative(),
+  round: z.number().int().nonnegative(),
+  phase: z.enum(["answer", "summary"]).optional(),
+  summaryRequested: z.boolean().optional(),
+  settings: z.object({
+    maxRounds: z.number().int().min(1).max(DEBATE_MAX_ROUNDS),
+    progress: z.enum(["auto", "step"]),
+    order: z.enum(["turns", "parallel"]),
+    files: z.enum(["read", "none"]),
+    summarizerId: z.string().max(64).optional(),
+  }),
+  messages: z.array(messageSchema).max(MESSAGES_PER_DEBATE),
+  participantStatus: z.record(z.string(), statusSchema),
+});
+
+const characters = (d: Debate) =>
+  d.messages.reduce((n, m) => n + m.text.length, 0);
+const label = (p: DebateParticipant) =>
+  [p.model, p.effort].filter(Boolean).join(" · ");
+
+/** The text one participant receives for its turn. */
+export function debatePrompt(
+  d: Debate,
+  p: DebateParticipant,
+  at: { topic: number; round: number; phase: "answer" | "summary" },
+) {
+  const roster = d.participants
+    .map(
+      (x) =>
+        `- ${x.name}: ${debateProviderTool[x.provider]}${label(x) ? ` (${label(x)})` : ""}${x.stance ? ` · role: ${x.stance}` : ""}${x.id === p.id ? "  ← you" : ""}`,
+    )
+    .join("\n");
+  const opening = at.phase === "answer" && at.round === 1;
+  const visible = d.messages.filter(
+    (m) =>
+      m.kind !== "notice" &&
+      // Opening answers stay independent of each other.
+      !(
+        opening &&
+        m.kind === "answer" &&
+        m.topic === at.topic &&
+        m.round === 1
+      ),
+  );
+  const rows: { speaker: string; topic: number; round: number; text: string }[] =
+    [];
+  let budget = PROMPT_CHARACTERS,
+    omitted = false;
+  for (const m of [...visible].reverse()) {
+    const text = (m.failed ? "(답변 실패)" : m.text).slice(
+      0,
+      MESSAGE_PROMPT_CHARACTERS,
+    );
+    if (text.length > budget) {
+      omitted = true;
+      break;
+    }
+    budget -= text.length;
+    rows.unshift({
+      speaker:
+        m.kind === "user"
+          ? "user"
+          : (m.speaker || "participant") + (m.kind === "summary" ? " (summary)" : ""),
+      topic: m.topic,
+      round: m.round,
+      text,
+    });
+  }
+  const question = visible.find(
+    (m) => m.kind === "user" && m.topic === at.topic,
+  );
+  if (
+    question &&
+    !rows.some((r) => r.speaker === "user" && r.topic === at.topic)
+  )
+    rows.unshift({
+      speaker: "user",
+      topic: question.topic,
+      round: question.round,
+      text: question.text.slice(0, MESSAGE_PROMPT_CHARACTERS),
+    });
+  const readable = d.settings.files === "read" && p.provider !== "antigravity";
+  const rules = [
+    "Rules:",
+    "- Reply in the language the user writes in.",
+    "- Speak in the first person as yourself, like a colleague in a meeting. Stay under about 250 words unless a detail is essential. Markdown is fine.",
+    readable
+      ? `- You may read files under ${d.cwd} to check facts. Never change files or run commands that change anything. Name the files you relied on.`
+      : d.settings.files === "read"
+        ? "- You cannot open the project files in this discussion. Rely on what the others quote, and do not run commands or change files."
+        : "- Answer from the discussion and your own knowledge. Do not use tools, run commands or change files.",
+    at.phase === "answer"
+      ? `- To ask one participant something, write it on its own line as "@Name: question". Answer questions addressed to you (@${p.name}) first.`
+      : "",
+    at.phase === "answer"
+      ? "- Build on the discussion: challenge weak points, concede when convinced and do not repeat what others already said."
+      : "",
+    p.stance && at.phase === "answer"
+      ? `- Your assigned role: ${p.stance}. Hold it seriously, but stay honest about facts.`
+      : "",
+    at.phase === "answer"
+      ? "- End with one final line that is exactly one of: [입장: 합의] if you now agree with the emerging conclusion, [입장: 이견] if a real disagreement remains, or [입장: 질문] if you are waiting for an answer to your question."
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const max = d.settings.maxRounds;
+  const userSince = d.messages.some(
+    (m) =>
+      m.kind === "user" &&
+      m.topic === at.topic &&
+      m.round === at.round &&
+      at.round > 1,
+  );
+  const task =
+    at.phase === "summary"
+      ? "Your task: you are the summarizer. Write the final summary for the user in their language under these headings: 결론, 합의한 점, 남은 이견 (who holds which view and why), 확인이 필요한 것. Stay faithful to what the participants actually said and add no new arguments. Do not add an [입장] line."
+      : opening
+        ? `Your task: round 1 of ${max} (opening). Give your own independent answer to the user's latest question. The other participants answer at the same time, and you cannot see their opening answers yet.`
+        : `Your task: round ${at.round}${at.round > max ? " (extra round)" : ` of ${max}`}. Read the latest answers above. Answer questions addressed to you first, then respond to the most important disagreements, ask a clarifying question with "@Name:" if something is ambiguous, and say whether your position changed.${userSince ? " The user added a message in this round; address it." : ""}`;
+  return [
+    `You are "${p.name}", one of ${d.participants.length} AI participants in a roundtable discussion that Harbor runs for its user. The user moderates. The other participants are separate AI models, not you.`,
+    "Participants:\n" + roster,
+    rules,
+    (omitted ? "Earlier messages were omitted for length.\n" : "") +
+      "Discussion so far (oldest first, JSON):\n" +
+      JSON.stringify(rows),
+    task,
+  ].join("\n\n");
+}
+
+export class Debates {
+  private debates = new Map<string, Debate>();
+  private drivers = new Map<string, AbortController>();
+  private readonly file?: string;
+  constructor(
+    directory: string | undefined,
+    private deps: Dependencies,
+  ) {
+    if (!directory) return;
+    mkdirSync(directory, { recursive: true });
+    this.file = join(directory, "debates.json");
+    let saved: Debate[] = [];
+    try {
+      if (statSync(this.file).size > FILE_BYTES)
+        throw new Error("debate snapshot is too large");
+      saved = z
+        .object({
+          version: z.literal(1),
+          debates: z.array(debateSchema).max(DEBATES_TOTAL),
+        })
+        .parse(JSON.parse(readFileSync(this.file, "utf8"))).debates as Debate[];
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      const aside = `${this.file}.unreadable-${Date.now()}`;
+      try {
+        renameSync(this.file, aside);
+      } catch {
+        /* the next save writes a fresh file */
+      }
+      console.warn(`Debates could not be read and were moved to ${aside}`);
+      return;
+    }
+    let changed = false;
+    for (const d of saved) {
+      // Answers that were running when Harbor stopped cannot arrive any more.
+      if (d.status === "running") {
+        d.status = "stopped";
+        this.push(d, {
+          kind: "notice",
+          text: "Harbor가 다시 시작되어 토론이 멈췄습니다. 이어가기를 누르면 계속합니다.",
+        });
+        changed = true;
+      }
+      for (const status of Object.values(d.participantStatus))
+        if (status.state === "working" || status.state === "queued") {
+          status.state = "idle";
+          delete status.startedAt;
+        }
+      this.debates.set(d.id, d);
+    }
+    if (changed) this.save();
+  }
+
+  list(): DebateSummary[] {
+    return [...this.debates.values()]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((d) => ({
+        id: d.id,
+        title: d.title,
+        hostId: d.hostId,
+        status: d.status,
+        updatedAt: d.updatedAt,
+        topic: d.topic,
+        round: d.round,
+        participants: d.participants.map(({ id, provider, name }) => ({
+          id,
+          provider,
+          name,
+        })),
+        working: Object.values(d.participantStatus).filter(
+          (s) => s.state === "working",
+        ).length,
+      }));
+  }
+
+  get(id: string) {
+    const d = this.debates.get(id);
+    if (!d) throw fail("토론방을 찾지 못했습니다. 목록을 다시 확인하세요.", 404);
+    return d;
+  }
+
+  async create(input: z.infer<typeof debateCreate>) {
+    if (this.debates.size >= DEBATES_TOTAL)
+      throw fail(
+        `토론방은 ${DEBATES_TOTAL}개까지 보관합니다. 지난 토론방을 지운 뒤 만드세요.`,
+        409,
+      );
+    const cwd = await this.deps.resolve(input.hostId, input.cwd || "~");
+    const participants = this.participants(
+      input.participants || [
+        { provider: "claude" },
+        { provider: "codex" },
+        { provider: "antigravity" },
+      ],
+      [],
+    );
+    const now = Date.now();
+    const d: Debate = {
+      id: randomUUID(),
+      title: input.title || "새 토론",
+      hostId: input.hostId,
+      cwd,
+      createdAt: now,
+      updatedAt: now,
+      participants,
+      status: "draft",
+      topic: 0,
+      round: 0,
+      settings: {
+        maxRounds: 3,
+        progress: "auto",
+        order: "turns",
+        files: "read",
+        ...input.settings,
+      },
+      messages: [],
+      participantStatus: {},
+    };
+    this.statuses(d);
+    this.checkSummarizer(d);
+    this.debates.set(d.id, d);
+    if (input.question) return this.post(d.id, input.question);
+    this.touch(d);
+    return d;
+  }
+
+  async update(id: string, input: z.infer<typeof debateUpdate>) {
+    const d = this.get(id);
+    const active = d.status === "running" || d.status === "paused";
+    if ((input.hostId || input.cwd !== undefined) && active)
+      throw fail("토론이 진행 중일 때는 서버와 폴더를 바꿀 수 없습니다. 먼저 멈추세요.", 409);
+    let cwd = d.cwd;
+    if (input.hostId || input.cwd !== undefined)
+      cwd = await this.deps.resolve(input.hostId || d.hostId, input.cwd || "~");
+    let participants = d.participants;
+    if (input.participants) {
+      participants = this.participants(input.participants, d.participants);
+      for (const old of d.participants)
+        if (
+          d.participantStatus[old.id]?.state === "working" &&
+          !participants.some((p) => p.id === old.id)
+        )
+          throw fail(`${old.name}가 답변하는 중이라 지금은 뺄 수 없습니다.`, 409);
+    }
+    if (input.title !== undefined) d.title = input.title || d.title;
+    if (input.hostId) d.hostId = input.hostId;
+    d.cwd = cwd;
+    d.participants = participants;
+    if (input.settings) d.settings = { ...d.settings, ...input.settings };
+    this.statuses(d);
+    this.checkSummarizer(d);
+    this.touch(d);
+    return d;
+  }
+
+  /** A question starts a new topic; while one runs, the message joins it. */
+  post(id: string, text: string) {
+    const d = this.get(id);
+    this.capacity(d, text.length);
+    if (d.status === "running" || d.status === "paused") {
+      this.push(d, { kind: "user", text });
+      if (d.status === "paused") {
+        d.status = "running";
+        this.start(d);
+      }
+      this.touch(d);
+      return d;
+    }
+    if (!d.participants.length) throw fail("참여자를 먼저 추가하세요.", 409);
+    if (d.status === "draft" && d.title === "새 토론") d.title = debateTitle(text);
+    d.topic++;
+    d.round = 1;
+    d.phase = "answer";
+    delete d.summaryRequested;
+    for (const status of Object.values(d.participantStatus)) {
+      status.state = "idle";
+      delete status.position;
+    }
+    this.push(d, { kind: "user", text });
+    d.status = "running";
+    this.touch(d);
+    this.start(d);
+    return d;
+  }
+
+  /** Continue after a pause, resume a stopped debate or add one more round. */
+  next(id: string) {
+    const d = this.get(id);
+    if (d.status === "running") throw fail("토론이 이미 진행 중입니다.", 409);
+    if (d.status === "draft" || !d.topic)
+      throw fail("먼저 토론할 질문을 입력하세요.", 409);
+    if (d.status === "done" || !d.phase) {
+      if (d.round >= ROUND_CEILING)
+        throw fail("이 주제는 라운드를 더 늘릴 수 없습니다. 새 질문으로 이어가세요.", 409);
+      this.capacity(d, 0);
+      d.round++;
+      d.phase = "answer";
+    }
+    d.status = "running";
+    this.touch(d);
+    this.start(d);
+    return d;
+  }
+
+  summarize(id: string) {
+    const d = this.get(id);
+    if (d.status === "draft" || !d.topic)
+      throw fail("먼저 토론할 질문을 입력하세요.", 409);
+    if (d.participants.length < 2)
+      throw fail("참여자가 두 명 이상일 때 정리할 수 있습니다.", 409);
+    if (d.status === "running") d.summaryRequested = true;
+    else {
+      d.phase = "summary";
+      d.status = "running";
+      this.start(d);
+    }
+    this.touch(d);
+    return d;
+  }
+
+  stop(id: string) {
+    const d = this.get(id);
+    if (d.status !== "running" && d.status !== "paused") return d;
+    const driver = this.drivers.get(id);
+    this.drivers.delete(id);
+    driver?.abort();
+    d.status = "stopped";
+    delete d.summaryRequested;
+    for (const status of Object.values(d.participantStatus))
+      if (status.state === "working" || status.state === "queued") {
+        status.state = "idle";
+        delete status.startedAt;
+      }
+    this.push(d, {
+      kind: "notice",
+      text: "토론을 멈췄습니다. 이어가기를 누르면 이어서 진행합니다.",
+    });
+    this.touch(d);
+    return d;
+  }
+
+  remove(id: string) {
+    this.get(id);
+    const driver = this.drivers.get(id);
+    this.drivers.delete(id);
+    driver?.abort();
+    this.debates.delete(id);
+    this.save();
+  }
+
+  private participants(
+    input: z.infer<typeof participantInput>[],
+    existing: DebateParticipant[],
+  ): DebateParticipant[] {
+    const used = new Set<string>();
+    const result: DebateParticipant[] = [];
+    for (const item of input) {
+      const previous = item.id
+        ? existing.find((p) => p.id === item.id)
+        : undefined;
+      if (item.id && !previous)
+        throw fail("참여자 정보가 바뀌었습니다. 화면을 새로 고친 뒤 다시 시도하세요.", 409);
+      let name = item.name;
+      if (!name) {
+        const base = debateProviderName[item.provider];
+        name = base;
+        for (let n = 2; used.has(name.toLowerCase()); n++) name = base + n;
+      }
+      if (used.has(name.toLowerCase()))
+        throw fail(`참여자 이름 "${name}"이 겹칩니다. 다른 이름을 쓰세요.`, 400);
+      used.add(name.toLowerCase());
+      const effort = item.effort && item.effort !== "default" ? item.effort : undefined;
+      if (effort && !debateEffortAllowed(item.provider, effort))
+        throw fail(
+          `${debateProviderName[item.provider]}에서 쓸 수 없는 effort입니다: ${effort}`,
+          400,
+        );
+      result.push({
+        id: previous?.id || randomUUID(),
+        provider: item.provider,
+        name,
+        ...(item.model ? { model: item.model } : {}),
+        ...(effort ? { effort } : {}),
+        ...(item.stance ? { stance: item.stance } : {}),
+      });
+    }
+    return result;
+  }
+
+  private statuses(d: Debate) {
+    const next: Record<string, DebateParticipantStatus> = {};
+    for (const p of d.participants)
+      next[p.id] = d.participantStatus[p.id] || {
+        state: "idle",
+        turns: 0,
+        workedMs: 0,
+        characters: 0,
+      };
+    d.participantStatus = next;
+  }
+
+  private checkSummarizer(d: Debate) {
+    if (
+      !d.settings.summarizerId ||
+      !d.participants.some((p) => p.id === d.settings.summarizerId)
+    )
+      d.settings.summarizerId = d.participants[0]?.id;
+  }
+
+  private capacity(d: Debate, adding: number) {
+    if (d.messages.length + d.participants.length * 2 + 2 > MESSAGES_PER_DEBATE)
+      throw fail("이 토론방이 너무 길어졌습니다. 새 토론방에서 이어가세요.", 413);
+    let stored = adding;
+    for (const other of this.debates.values()) stored += characters(other);
+    if (stored > STORE_CHARACTERS)
+      throw fail("보관한 토론이 너무 많습니다. 지난 토론방을 지운 뒤 다시 시도하세요.", 409);
+  }
+
+  private start(d: Debate) {
+    if (this.drivers.has(d.id)) return;
+    const controller = new AbortController();
+    this.drivers.set(d.id, controller);
+    void this.drive(d.id, controller.signal)
+      .catch((error: unknown) => {
+        const current = this.debates.get(d.id);
+        if (!current || controller.signal.aborted) return;
+        current.status = "stopped";
+        this.push(current, {
+          kind: "notice",
+          text:
+            "토론 진행 중 오류가 났습니다: " +
+            String((error as Error)?.message || error).slice(0, 300),
+        });
+        this.touch(current);
+      })
+      .finally(() => {
+        if (this.drivers.get(d.id) === controller) this.drivers.delete(d.id);
+      });
+  }
+
+  private live(d: Debate, signal: AbortSignal) {
+    return (
+      !signal.aborted &&
+      this.debates.get(d.id) === d &&
+      d.status === "running"
+    );
+  }
+
+  private async drive(id: string, signal: AbortSignal) {
+    for (;;) {
+      const d = this.debates.get(id);
+      if (!d || !this.live(d, signal)) return;
+      if (d.phase === "summary" || d.summaryRequested) {
+        d.phase = "summary";
+        delete d.summaryRequested;
+        if (d.participants.length > 1) await this.summary(d, signal);
+        if (!this.live(d, signal)) return;
+        d.phase = undefined;
+        d.status = "done";
+        this.touch(d);
+        return;
+      }
+      if (d.messages.length + d.participants.length > MESSAGES_PER_DEBATE) {
+        d.status = "stopped";
+        this.push(d, {
+          kind: "notice",
+          text: "이 토론방이 너무 길어져 멈췄습니다. 새 토론방에서 이어가세요.",
+        });
+        this.touch(d);
+        return;
+      }
+      await this.round(d, signal);
+      if (!this.live(d, signal)) return;
+      const settled = d.round >= 2 && this.settled(d);
+      if (
+        d.summaryRequested ||
+        d.round >= d.settings.maxRounds ||
+        settled ||
+        d.participants.length < 2
+      ) {
+        d.phase = "summary";
+        if (settled && d.round < d.settings.maxRounds)
+          this.push(d, {
+            kind: "notice",
+            text: "모두 합의해서 남은 라운드를 건너뛰고 정리합니다.",
+          });
+      } else d.round++;
+      if (d.settings.progress === "step" && !d.summaryRequested) {
+        d.status = "paused";
+        this.touch(d);
+        return;
+      }
+      this.touch(d);
+    }
+  }
+
+  private settled(d: Debate) {
+    const answers = d.messages.filter(
+      (m) =>
+        m.kind === "answer" &&
+        !m.failed &&
+        m.topic === d.topic &&
+        m.round === d.round,
+    );
+    return (
+      answers.length >= 2 &&
+      answers.every((m) => m.position === "settled" && !m.to?.length)
+    );
+  }
+
+  private answered(d: Debate, participantId: string) {
+    return d.messages.some(
+      (m) =>
+        m.kind === "answer" &&
+        !m.failed &&
+        m.participantId === participantId &&
+        m.topic === d.topic &&
+        m.round === d.round,
+    );
+  }
+
+  private async round(d: Debate, signal: AbortSignal) {
+    // A resumed round only asks the participants that have not answered yet.
+    const people = d.participants.filter((p) => !this.answered(d, p.id));
+    for (const p of people) d.participantStatus[p.id].state = "queued";
+    this.touch(d);
+    const round = d.round;
+    if (round === 1 || d.settings.order === "parallel") {
+      await Promise.all(people.map((p) => this.turn(d, p, "answer", signal)));
+      return;
+    }
+    // Whoever was asked a question in the previous round speaks first.
+    const asked: string[] = [];
+    for (const m of d.messages)
+      if (
+        m.topic === d.topic &&
+        m.round === round - 1 &&
+        m.kind === "answer"
+      )
+        for (const target of m.to || [])
+          if (!asked.includes(target)) asked.push(target);
+    const queue = [
+      ...asked.flatMap((id) => people.filter((p) => p.id === id)),
+      ...people.filter((p) => !asked.includes(p.id)),
+    ];
+    while (queue.length) {
+      if (!this.live(d, signal)) return;
+      const p = queue.shift()!;
+      if (!d.participants.some((x) => x.id === p.id)) continue;
+      const before = d.messages.length;
+      await this.turn(d, p, "answer", signal);
+      const answer = d.messages.slice(before).find((m) => m.kind === "answer");
+      // A participant asked in this turn answers next, while the round lasts.
+      for (const target of [...(answer?.to || [])].reverse()) {
+        const index = queue.findIndex((q) => q.id === target);
+        if (index > 0) queue.unshift(...queue.splice(index, 1));
+      }
+    }
+  }
+
+  private async summary(d: Debate, signal: AbortSignal) {
+    const p =
+      d.participants.find((x) => x.id === d.settings.summarizerId) ||
+      d.participants[0];
+    if (p) await this.turn(d, p, "summary", signal);
+  }
+
+  private async turn(
+    d: Debate,
+    p: DebateParticipant,
+    phase: "answer" | "summary",
+    signal: AbortSignal,
+  ) {
+    if (!this.live(d, signal)) return;
+    const status = d.participantStatus[p.id];
+    if (!status) return;
+    const topic = d.topic,
+      round = d.round,
+      started = Date.now();
+    status.state = "working";
+    status.startedAt = started;
+    delete status.error;
+    this.touch(d);
+    const limit = this.deps.timeout ?? DEBATE_TURN_TIMEOUT;
+    const timeout = AbortSignal.timeout(limit);
+    try {
+      const reply = await this.deps.run(
+        {
+          hostId: d.hostId,
+          cwd: d.cwd,
+          participant: p,
+          files: d.settings.files,
+          prompt: debatePrompt(d, p, { topic, round, phase }),
+        },
+        AbortSignal.any([signal, timeout]),
+      );
+      if (!this.live(d, signal)) return;
+      const { text, position } =
+        phase === "answer"
+          ? debatePosition(reply.text)
+          : { text: reply.text.trim(), position: undefined };
+      if (!text) throw Error("빈 답변을 받았습니다.");
+      const to =
+        phase === "answer" ? debateAddressees(text, d.participants, p.id) : [];
+      const ms = Date.now() - started;
+      this.push(d, {
+        kind: phase === "answer" ? "answer" : "summary",
+        topic,
+        round,
+        participantId: p.id,
+        speaker: p.name,
+        text: text.slice(0, 64000),
+        ...(to.length ? { to } : {}),
+        ...(position ? { position } : {}),
+        ...(reply.model || p.model ? { model: reply.model || p.model } : {}),
+        ...(p.effort ? { effort: p.effort } : {}),
+        ms,
+      });
+      status.state = "done";
+      status.turns++;
+      status.workedMs += ms;
+      status.characters += text.length;
+      status.lastAnswerAt = Date.now();
+      if (reply.model) status.lastModel = reply.model.slice(0, 200);
+      if (phase === "answer") status.position = position;
+    } catch (error) {
+      if (!this.live(d, signal)) return;
+      const message = timeout.aborted
+        ? `${Math.round(limit / 60000)}분 안에 답이 오지 않아 이번 차례를 건너뜁니다.`
+        : String((error as Error)?.message || error).slice(0, 500) ||
+          "답변을 받지 못했습니다.";
+      status.state = "failed";
+      status.error = message;
+      status.workedMs += Date.now() - started;
+      this.push(d, {
+        kind: phase === "answer" ? "answer" : "notice",
+        topic,
+        round,
+        participantId: p.id,
+        speaker: p.name,
+        text:
+          phase === "answer" ? message : `${p.name}가 정리하지 못했습니다: ${message}`,
+        failed: true,
+        ms: Date.now() - started,
+      });
+    } finally {
+      delete status.startedAt;
+      if (this.debates.get(d.id) === d) this.touch(d);
+    }
+  }
+
+  private push(
+    d: Debate,
+    message: Omit<DebateMessage, "id" | "at" | "topic" | "round"> &
+      Partial<Pick<DebateMessage, "topic" | "round">>,
+  ) {
+    d.messages.push({
+      id: randomUUID(),
+      at: Date.now(),
+      topic: d.topic,
+      round: d.round,
+      ...message,
+    });
+  }
+
+  private touch(d: Debate) {
+    d.updatedAt = Date.now();
+    this.save();
+  }
+
+  private save() {
+    if (!this.file) return;
+    const temporary = `${this.file}.tmp`;
+    writeFileSync(
+      temporary,
+      JSON.stringify({ version: 1, debates: [...this.debates.values()] }),
+      { mode: 0o600 },
+    );
+    renameSync(temporary, this.file);
+  }
+}

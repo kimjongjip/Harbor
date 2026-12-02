@@ -56,13 +56,14 @@ async function prepareRemote(client: Client) {
     throw Error("잘못된 Gemini 임시 작업 경로입니다.");
   return path;
 }
-export async function askAntigravitySide(
+/** Runs one ACP exchange in a throwaway folder that holds only Harbor's
+ * tool-less agent definition, locally or over SSH, and removes it afterwards. */
+async function withAcp<T>(
   host: HostConfig,
   password: string | undefined,
-  model: string | undefined,
-  prompt: string,
   signal: AbortSignal,
-) {
+  use: (source: Readable, sink: Writable, dir: string) => Promise<T>,
+): Promise<T> {
   let client: Client | undefined,
     dir = "",
     stop: () => void = () => {},
@@ -111,21 +112,7 @@ export async function askAntigravitySide(
         }
       };
     }
-    let nativeId = "",
-      actualModel = "";
-    const text = await readAcpAnswer(
-      source,
-      sink,
-      dir,
-      model,
-      prompt,
-      signal,
-      (id, m) => {
-        nativeId = id;
-        actualModel = m;
-      },
-    );
-    return { text, nativeId, model: actualModel };
+    return await use(source, sink, dir);
   } finally {
     stop();
     if (client) {
@@ -163,6 +150,150 @@ export async function askAntigravitySide(
   }
 }
 
+export async function askAntigravitySide(
+  host: HostConfig,
+  password: string | undefined,
+  model: string | undefined,
+  prompt: string,
+  signal: AbortSignal,
+  effort?: string,
+) {
+  return withAcp(host, password, signal, async (source, sink, dir) => {
+    let nativeId = "",
+      actualModel = "";
+    const text = await readAcpAnswer(
+      source,
+      sink,
+      dir,
+      model,
+      prompt,
+      signal,
+      (id, m) => {
+        nativeId = id;
+        actualModel = m;
+      },
+      effort,
+    );
+    return { text, nativeId, model: actualModel };
+  });
+}
+
+type AcpOption = {
+  id?: string;
+  category?: string;
+  currentValue?: unknown;
+  options?: { value?: unknown; name?: unknown }[];
+};
+/** Models and thinking levels this server's AgY account offers. It opens an
+ * empty ACP session and never sends a prompt or changes a setting. */
+export async function antigravityCatalog(
+  host: HostConfig,
+  password: string | undefined,
+  signal: AbortSignal,
+) {
+  return withAcp(host, password, signal, async (source, sink, dir) => {
+    const reader = createInterface({ input: source });
+    let seq = 0;
+    const waiting = new Map<number, (m: any) => void>();
+    let failure: Error | undefined;
+    const fail = (error: Error) => {
+      failure = error;
+      for (const done of waiting.values()) done({ error });
+      waiting.clear();
+    };
+    const send = (m: unknown) => sink.write(JSON.stringify(m) + "\n");
+    reader.on("line", (line) => {
+      try {
+        const m = JSON.parse(line);
+        if (m.method && m.id !== undefined)
+          send({
+            jsonrpc: "2.0",
+            id: m.id,
+            error: { code: -32601, message: "Unsupported catalog capability" },
+          });
+        else if (!m.method && waiting.has(m.id)) {
+          const done = waiting.get(m.id)!;
+          waiting.delete(m.id);
+          done(m);
+        }
+      } catch {
+        fail(Error("Gemini ACP 응답 형식을 확인하세요."));
+      }
+    });
+    reader.once("close", () => fail(Error("Gemini 연결이 종료됐습니다.")));
+    const aborted = () => fail(Error("Gemini 모델 확인이 중단됐습니다."));
+    signal.addEventListener("abort", aborted, { once: true });
+    const call = (method: string, params: unknown) =>
+      new Promise<any>((ok, reject) => {
+        if (failure) return reject(failure);
+        const id = ++seq;
+        waiting.set(id, (m) =>
+          m.error
+            ? reject(
+                m.error instanceof Error
+                  ? m.error
+                  : Error(String(m.error.message || "ACP 오류").slice(0, 300)),
+              )
+            : ok(m.result),
+        );
+        send({ jsonrpc: "2.0", id, method, params });
+      });
+    try {
+      await call("initialize", {
+        protocolVersion: 1,
+        clientCapabilities: {},
+        clientInfo: { name: "harbor-debate", version: "1" },
+      });
+      const opened = await call("session/new", { cwd: dir, mcpServers: [] });
+      return antigravityModels(opened?.configOptions, opened?.models);
+    } finally {
+      signal.removeEventListener("abort", aborted);
+      reader.close();
+    }
+  });
+}
+
+/** AgY advertises base models and thinking levels as config options, and the
+ * combinations it accepts as "<model>-<level>" IDs. */
+export function antigravityModels(configOptions: unknown, models: unknown) {
+  const options = (Array.isArray(configOptions) ? configOptions : []) as AcpOption[];
+  const model = options.find((o) => o.id === "model" || o.category === "model");
+  const level = options.find(
+    (o) => o.id === "thought_level" || o.category === "thought_level",
+  );
+  const levels = (level?.options || [])
+    .map((o) => o.value)
+    .filter((v): v is string => typeof v === "string");
+  const available = (
+    Array.isArray((models as any)?.availableModels)
+      ? (models as any).availableModels
+      : []
+  )
+    .map((m: any) => m?.modelId)
+    .filter((id: unknown): id is string => typeof id === "string");
+  return {
+    models: (model?.options || []).flatMap((o) =>
+      typeof o.value === "string"
+        ? [
+            {
+              id: o.value,
+              name: typeof o.name === "string" ? o.name : o.value,
+              isDefault: o.value === model?.currentValue,
+              efforts: available.length
+                ? levels.filter((l) => available.includes(o.value + "-" + l))
+                : levels,
+              ...(o.value === model?.currentValue &&
+              typeof level?.currentValue === "string"
+                ? { defaultEffort: level.currentValue }
+                : {}),
+            },
+          ]
+        : [],
+    ),
+    efforts: levels,
+  };
+}
+
 export async function readAcpAnswer(
   source: Readable,
   sink: Writable,
@@ -171,6 +302,7 @@ export async function readAcpAnswer(
   prompt: string,
   signal: AbortSignal,
   confirmed?: (sessionId: string, model: string) => void,
+  effort?: string,
 ) {
   let seq = 0,
     sessionId = "",
@@ -263,6 +395,7 @@ export async function readAcpAnswer(
     );
     const current = opt?.currentValue || opened.models?.currentModelId;
     const model = requested || (typeof current === "string" ? current : "");
+    let options: any[] = opened.configOptions || [];
     if (model && current !== model) {
       if (!opt) throw Error("Gemini 모델 설정을 확인할 수 없습니다.");
       const set = await call("session/set_config_option", {
@@ -287,6 +420,31 @@ export async function readAcpAnswer(
         )
       )
         throw Error("요청한 Gemini 모델이 적용되지 않았습니다.");
+      options = set.configOptions || [];
+    }
+    if (effort && effort !== "default") {
+      // The thinking level is per model; AgY rejects one the model lacks.
+      const level = options.find(
+        (o: any) => o.id === "thought_level" || o.category === "thought_level",
+      );
+      if (!level)
+        throw Error(
+          "이 Gemini 모델은 effort를 고를 수 없습니다. CLI 기본 설정을 선택하세요.",
+        );
+      if (level.currentValue !== effort) {
+        const set = await call("session/set_config_option", {
+          sessionId,
+          configId: level.id,
+          value: effort,
+        }).catch((error: Error) => {
+          throw Error("Gemini effort를 적용하지 못했습니다: " + error.message);
+        });
+        if (
+          set.configOptions?.find((o: any) => o.id === level.id)
+            ?.currentValue !== effort
+        )
+          throw Error("요청한 Gemini effort가 적용되지 않았습니다.");
+      }
     }
     confirmed?.(sessionId, model);
     const result = await call("session/prompt", {
