@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.53)
+## 현재 기준 (2.0.54)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -48,6 +48,8 @@
 AgY 기본 보기의 하단 상태줄(`agyStatusFooter`)은 모드 앞의 안내 문구를 가리지 않는다(`esc to cancel`, `? for shortcuts`, `Press up to edit queued messages` 등). 상태줄을 놓치면 그 행과 커서가 머무는 빈 행이 입력 영역에 섞여, 출력이 스크롤될 때마다 입력칸 높이가 한 줄씩 바뀌고 문서가 흔들린다. 작업 중 보낸 프롬프트는 편집기 위에 `▸ … (alt+m to send immediately)` 줄로 대기하며, `agyQueuedStart`가 그 줄부터 입력 영역으로 보여 준다. `transcript_full.jsonl`은 완료된 단계만 한 줄씩 덧붙이며, 대기 프롬프트는 실제로 시작될 때 `USER_INPUT`으로 기록된다(2.0.44).
 
 허용을 먼저 묻는 기본 모드에서는 하단 줄에 모드 표시가 없다(`esc to cancel      Gemini 4 Carbon · high`). `agyStatusFooter`는 이 형태도 받되, 넓은 간격 뒤 `모델 · 강도`이고 강도가 low·minimal·medium·high·xhigh·max일 때만 인정한다. `agyComposerStart`도 이 하단 줄로 편집기를 찾는다. agy가 명령 실행 허용 등을 물으면 편집기 자리를 `Command` 가로줄, `Requesting permission for:`, `Run this command?`, 번호 선택지, `↑/↓ Navigate · tab Amend · ctrl+g edit/expand command`로 바꾼다. 이전에는 `dialogControlRow`가 `ctrl+g edit/expand command`를 몰라 선택 창으로 인식하지 못했다. 그래서 편집기를 찾지 못한 기본 보기가 직전 화면(빈 편집기)을 유지해 질문을 가렸다. 이제 `revealInsetDialog`가 agy의 `nativeChoiceDialog`를 Codex 선택 창처럼 처리해, 기본 보기를 숨기고 원래 터미널로 답하게 한다. 편집기가 돌아오면 기본 보기로 복귀한다(2.0.48). 실제 agy 1.5.20 화면으로 검증했다. 녹화 중 선택지 목록은 끝에서 처음으로 돌아가니 취소는 Esc나 정확한 횟수로 고른다.
+
+agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집기를 바꾸지 않고 그 아래, 하단 상태줄 위에 열린다. 번호 선택지가 없고 마지막 줄은 `Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back` 같은 키 안내다. agy의 메뉴 감지는 입력한 `/`로만 켜지는데(`requestedMenu`), `/model` 뒤 Enter가 이를 끄므로 선택 창이 떠도 기본 보기는 편집기를 유지해 창을 가렸다. 이제 `agyPickerPanel`이 마지막 비어 있지 않은 네 줄에서 `Keyboard:`로 시작하고 `↑/↓ Navigate`와 `esc Go Back`(또는 Back·Cancel·Close)이 있는 줄을 찾으면, `revealInsetDialog`가 허용 창과 같은 방식으로 원래 터미널을 보여 준다. 휴대폰 대화 보기의 선택 안내 카드도 같은 판정을 쓴다(2.0.54). 로컬 agy 1.5.21 화면으로 확인했고, 녹화 때는 선택 창을 Esc로만 닫았다.
 
 ### 터미널 원문 보기와 rows-v2 예약
 

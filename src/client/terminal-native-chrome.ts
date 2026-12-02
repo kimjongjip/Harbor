@@ -281,6 +281,27 @@ export function nativeChoiceDialog(
   );
 }
 
+/** AgY's own pickers (`/model` with its effort slider, and the like) open
+ * below the editor and end with a key legend such as
+ * "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back". They have
+ * no numbered options, so nativeChoiceDialog does not see them. The legend
+ * sits just above the status footer only while the picker is open. */
+export function agyPickerPanel(
+  lines: readonly string[],
+  end = lines.length,
+  start = 0,
+) {
+  const tail = lines
+    .slice(Math.max(start, end - 40), end)
+    .filter((line) => line.trim())
+    .slice(-4);
+  return tail.some((line) =>
+    /^\s*Keyboard:\s.*↑\/↓\s+Navigate\b.*\besc\s+(?:Go Back|Back|Cancel|Close)\b/i.test(
+      line,
+    ),
+  );
+}
+
 /** A CLI can spend multiple transport chunks redrawing saved commands/diffs.
  * Those recognizable transcript fragments are not a new interactive surface.
  * Unknown screens, actual dialogs and shell prompts still take the fallback. */

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   agyComposerStart,
+  agyPickerPanel,
   lastNativeBlock,
   nativeChrome,
   nativeTranscriptRepaint,
@@ -198,6 +199,56 @@ test("AgY's command permission prompt is a native choice dialog", () => {
       ">",
       rule,
       "esc to cancel                    Gemini 4 Carbon · high",
+    ]),
+    false,
+  );
+});
+test("AgY's /model picker with its effort slider is a native picker", () => {
+  // Rows AgY 1.5.21 paints after "/model" + Enter (rules shortened). The
+  // picker opens below the editor and has no numbered options.
+  const picker = [
+    rule,
+    "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+    rule,
+    "Switch Model",
+    "",
+    "  Search:  ",
+    "          ────────────────────",
+    "",
+    "> Gemini 4 Neon     (current)",
+    "  Gemini 4 Carbon",
+    "  Claude Sonnet 5.5",
+    "",
+    "  Effort  ◂      ●━━━━━━━━━━●━━━━━━━━━━◉──────────○      ▸",
+    "                low      medium      high       xhigh   ",
+    "            Deeper reasoning for complex problems — slower but stronger",
+    "",
+    "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back",
+    "",
+    "                                                  auto · Gemini 4 Neon · high",
+    "",
+  ];
+  assert.equal(agyPickerPanel(picker), true);
+  assert.equal(nativeChoiceDialog(picker), false, "not a numbered choice");
+  // After Esc (or a selection) the editor returns and the legend is gone.
+  const closed = [
+    "> /model",
+    "  ⎿  Exited /model command",
+    "",
+    rule,
+    "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+    rule,
+    "? for shortcuts                                   auto · Gemini 4 Neon · high",
+  ];
+  assert.equal(agyPickerPanel(closed), false);
+  // The same legend quoted earlier in the transcript is not a live picker.
+  assert.equal(
+    agyPickerPanel([
+      "  It shows Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back",
+      "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back",
+      "",
+      "  answer text",
+      ...closed,
     ]),
     false,
   );

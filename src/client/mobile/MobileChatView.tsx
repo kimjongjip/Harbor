@@ -3,7 +3,7 @@ import { ArrowDown, TerminalSquare } from "lucide-react";
 import type { Terminal } from "@xterm/xterm";
 import type { TerminalInfo } from "../../shared/types";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
-import { nativeChoiceDialog } from "../terminal-native-chrome";
+import { agyPickerPanel, nativeChoiceDialog } from "../terminal-native-chrome";
 import { MobileConversation } from "./MobileConversation";
 import { liveActivityLines } from "./live-activity";
 
@@ -56,7 +56,7 @@ export function MobileChatView({
     const read = () => {
       timer = undefined;
       const lines = screenLines(term);
-      setChoice(nativeChoiceDialog(lines));
+      setChoice(nativeChoiceDialog(lines) || agyPickerPanel(lines));
       setLive((old) => {
         const next = liveActivityLines(lines);
         return old.length === next.length && old.every((line, i) => line === next[i])

@@ -235,6 +235,20 @@ createRoot(document.getElementById("root")).render(<Fixture/>);`,
       await page.locator(".terminal-conversation[data-native-menu]").waitFor({state:"detached"});
       await table.waitFor();
       assert.equal(await reader.isVisible(), true);
+      // "/model" + Enter opens AgY's model and effort picker below the editor.
+      // Enter disarms the typed-"/" menu check, so the picker itself must be
+      // recognized or the reader keeps the editor and hides it.
+      const agyEditor = "────────────────────────\r\n> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\r\n────────────────────────\r\n";
+      await page.evaluate((editor)=>(window as any).repaint("\x1b[2J\x1b[H"+editor+"Switch Model\r\n\r\n  Search:  \r\n\r\n"+
+        "> Gemini 4 Neon     (current)\r\n  Gemini 4 Carbon\r\n  Claude Sonnet 5.5\r\n\r\n"+
+        "  Effort  ◂      ●━━━━━━━━━━●━━━━━━━━━━◉──────────○      ▸\r\n                low      medium      high       xhigh\r\n\r\n"+
+        "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back\r\n\r\n                                auto · Gemini 4 Neon · high"),agyEditor);
+      await page.locator(".terminal-conversation[data-native-menu]").waitFor({state:"attached"});
+      assert.equal(await reader.isVisible(), false, "the model picker is shown in the original terminal");
+      await page.evaluate((editor)=>(window as any).repaint("\x1b[2J\x1b[H> /model\r\n  ⎿  Exited /model command\r\n\r\n"+editor+"? for shortcuts    auto · Gemini 4 Neon · high"),agyEditor);
+      await page.locator(".terminal-conversation[data-native-menu]").waitFor({state:"detached"});
+      await table.waitFor();
+      assert.equal(await reader.isVisible(), true);
       await page.evaluate(()=>(window as any).repaint("\x1b[2J\x1b[H────────────────────────\r\n> \r\n────────────────────────\r\n? for shortcuts    auto · Gemini 4 Carbon · high"));
       await page.waitForTimeout(350);
       await page.evaluate(()=>{(window as any).done3=true;}); // disk update only, no PTY or browser event

@@ -47,6 +47,7 @@ import {
   agyComposerStart,
   insetChoiceDialog,
   claudeWorkTimer,
+  agyPickerPanel,
   nativeChoiceDialog,
   nativeInteractiveReplacement,
   nativeMenuVisible,
@@ -703,10 +704,14 @@ export function TerminalConversation({
           : // AgY replaces its editor with a choice (a command permission,
             // folder trust, ...) and waits for arrows and Enter. Without
             // this the reader kept the previous editor and hid the question.
+            // Its own pickers (/model and its effort slider) open below the
+            // editor after Enter, when no typed "/" arms menu detection.
             provider === "antigravity" &&
             (frame
-              ? nativeChoiceDialog(frame.lines, frame.end, frame.baseY)
-              : nativeChoiceDialog(viewportLines(term)));
+              ? nativeChoiceDialog(frame.lines, frame.end, frame.baseY) ||
+                agyPickerPanel(frame.lines, frame.end, frame.baseY)
+              : nativeChoiceDialog(viewportLines(term)) ||
+                agyPickerPanel(viewportLines(term)));
       if (!dialog) return false;
       if (!menuVisible.current) {
         menuVisible.current = true;
