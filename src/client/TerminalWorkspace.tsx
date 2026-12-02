@@ -73,6 +73,20 @@ function TerminalTitleEditor({
   const [value, setValue] = useState(info.title);
   const [saved, setSaved] = useState<string | null>(null);
   const finished = useRef(false);
+  const field = useRef<HTMLInputElement>(null);
+  const selected = useRef(false);
+  // Clicking a tab moves focus to its terminal a frame later. When that lands
+  // after the field opened, it is not the user leaving, so only a press
+  // outside the field or Tab counts as leaving.
+  const pressedOutside = useRef(false);
+  useEffect(() => {
+    const press = (event: PointerEvent) => {
+      if (!(event.target instanceof Node) || !field.current?.contains(event.target))
+        pressedOutside.current = true;
+    };
+    document.addEventListener("pointerdown", press, true);
+    return () => document.removeEventListener("pointerdown", press, true);
+  }, []);
   useEffect(() => {
     if (saved === null) return;
     if (info.title === saved) {
@@ -100,6 +114,7 @@ function TerminalTitleEditor({
   };
   return (
     <input
+      ref={field}
       className="terminal-title-input"
       aria-label={`탭 이름: ${info.title}`}
       autoFocus
@@ -107,7 +122,12 @@ function TerminalTitleEditor({
       maxLength={100}
       readOnly={saved !== null}
       size={Math.max(4, Math.min(36, value.length + 1))}
-      onFocus={(event) => event.currentTarget.select()}
+      onFocus={(event) => {
+        // Select the old name once; coming back must not select what was typed.
+        if (selected.current) return;
+        selected.current = true;
+        event.currentTarget.select();
+      }}
       onChange={(event) => setValue(event.target.value)}
       onKeyDown={(event) => {
         // Keep typing out of the terminal and away from tab shortcuts.
@@ -120,9 +140,24 @@ function TerminalTitleEditor({
           event.preventDefault();
           finished.current = true;
           onDone();
-        }
+        } else if (event.key === "Tab") void save();
       }}
-      onBlur={() => void save()}
+      onBlur={(event) => {
+        if (finished.current) return;
+        if (pressedOutside.current) {
+          void save();
+          return;
+        }
+        // Look once focus has settled. Switching windows leaves the field the
+        // active element for when the user returns; anything else that took
+        // focus without the user leaving gives it back.
+        const doc = event.currentTarget.ownerDocument;
+        setTimeout(() => {
+          const input = field.current;
+          if (finished.current || !input || doc.activeElement === input) return;
+          input.focus({ preventScroll: true });
+        }, 0);
+      }}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
@@ -941,7 +976,12 @@ export default function TerminalWorkspace({
                   <button
                     title={`${hosts.find((h) => h.id === t.hostId)?.name || "터미널"} · ${t.cwd}${t.exited ? " · 종료됨" : ""} · 더블클릭 또는 F2로 이름 바꾸기${!popoutId && window.harborDesktop?.startTabDrag ? " · 창 밖으로 끌어서 분리" : ""}`}
                     aria-pressed={focusId === t.id}
-                    onClick={() => onFocus(t.id)}
+                    onClick={(event) => {
+                      // The first click already selected the tab; the second
+                      // of a double-click would only pull focus to the terminal.
+                      if (event.detail > 1) return;
+                      onFocus(t.id);
+                    }}
                     onDoubleClick={() => setEditingTitle({ id: t.id, place: "tab" })}
                     onKeyDown={(event) => {
                       if (event.key === "F2") {

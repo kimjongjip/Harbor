@@ -30,7 +30,7 @@ if(m){const body=JSON.parse(options.body);window.renames.push([m[1],body.title])
 setTimeout(()=>setTerminals(list=>list.map(t=>t.id===m[1]?{...t,title:body.title}:t)),400);
 return new Response(JSON.stringify(terminal(m[1],body.title)),{headers:{'Content-Type':'application/json'}});}
 return new Response(JSON.stringify({blocks:[],items:[],timeline:[],notices:[],reports:[]}),{headers:{'Content-Type':'application/json'}});};
-return <TerminalWorkspace terminals={terminals} hosts={[{id:'local',name:'compiler',kind:'local',defaultCwd:'/fixture',connected:true}]} activeId={active} visible popoutId={null} ready onFocus={setActive} onCloseTerminal={()=>{}} onNew={()=>{}} onFiles={()=>{}} onError={m=>{window.lastError=m;}} onMessages={()=>{}}/>;}
+return <TerminalWorkspace terminals={terminals} hosts={[{id:'local',name:'compiler',kind:'local',defaultCwd:'/fixture',connected:true}]} activeId={active} visible popoutId={null} ready onFocus={id=>{setActive(id);requestAnimationFrame(()=>document.querySelector('[data-terminal-id="'+id+'"] .xterm-helper-textarea')?.focus({preventScroll:true}));}} onCloseTerminal={()=>{}} onNew={()=>{}} onFiles={()=>{}} onError={m=>{window.lastError=m;}} onMessages={()=>{}}/>;}
 createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyProvider><div className="harbor-app" style={{height:'100vh',display:'flex',flexDirection:'column'}}><Fixture/></div></TypographyProvider></ThemeProvider>);`;
     await build({
       stdin: {
@@ -62,7 +62,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
     const main = join(directory, "main.cjs");
     await writeFile(
       main,
-      `const{app,BrowserWindow}=require('electron');app.setPath('userData',${JSON.stringify(join(directory, "profile"))});app.whenReady().then(()=>new BrowserWindow({show:false,width:1200,height:760,webPreferences:{contextIsolation:true,sandbox:true}}).loadURL('http://127.0.0.1:${(server.address() as { port: number }).port}'));app.on('window-all-closed',()=>app.quit());`,
+      `const{app,BrowserWindow}=require('electron');app.setPath('userData',${JSON.stringify(join(directory, "profile"))});app.whenReady().then(()=>new BrowserWindow({show:false,width:1200,height:760,webPreferences:{contextIsolation:true,sandbox:true,backgroundThrottling:false}}).loadURL('http://127.0.0.1:${(server.address() as { port: number }).port}'));app.on('window-all-closed',()=>app.quit());`,
     );
     const env = Object.fromEntries(
       Object.entries(process.env).filter(

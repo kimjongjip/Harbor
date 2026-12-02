@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.57)
+## 현재 기준 (2.0.58)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -69,6 +69,8 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
 **공백 있는 문서 경로.** `plainFileMatches(text)`(`shared/links.ts`)가 터미널 링크(`terminalLinks.ts`)와 기본 보기 클릭(`terminal-native-flow.ts`)의 경로 찾기를 맡는다. 절대 경로의 마지막 이름에만 공백을 허용하고, 문서 확장자(pptx 계열·pdf·docx·xlsx)로 끝날 때만 이어 붙인다. 앞이 공백·따옴표·괄호일 때만 시작하고 URL 안은 제외한다. 기존 `plainFilePattern` 일치는 이와 겹치면 버린다.
 
 **탭 이름.** `TerminalTitleEditor`(`TerminalWorkspace.tsx`)가 탭(더블클릭·F2)과 분할 창 머리글(더블클릭)에서 기존 `/api/terminals/:id/rename`을 부른다. 서버의 새 이름이 목록에 올 때까지(최대 3초) 입력칸을 읽기 전용으로 남겨 옛 이름이 깜박이지 않게 한다. 편집 중에는 탭 끌기를 끄고 키 입력이 터미널로 가지 않게 막는다. `terminal-tab-rename.browser.test.ts`가 검사한다.
+- (2.0.58) 탭 클릭은 App의 `activateTerminalInput`이 다음 프레임에 xterm 입력으로 포커스를 옮긴다. 그래서 탭 버튼은 `event.detail > 1`(더블클릭의 두 번째 클릭)이면 `onFocus`를 부르지 않는다. 이름 칸은 칸 밖 `pointerdown`(문서 capture)·Tab·Enter일 때만 저장한다. 그 밖의 blur는 `setTimeout(0)` 뒤 활성 요소가 칸이 아니면 포커스를 되찾는다(창 전환은 칸이 활성 요소로 남는다). rAF는 숨긴 창에서 돌지 않으므로 쓰지 않는다.
+- 숨긴 Electron 창(`show:false`)에서는 rAF가 돌지 않아 포커스 경쟁이 재현되지 않는다. 테스트 fixture는 `onFocus`에서 App처럼 rAF로 xterm 입력에 포커스를 주고 `backgroundThrottling:false`를 쓴다. 실제 확인은 화면 밖에 띄운 창(`showInactive`)에서 했다.
 
 ### 여러 AI 토론방 (2.0.55)
 
