@@ -126,6 +126,12 @@ export function insetChoiceDialog(buffer: IBuffer, lines?: readonly string[]) {
 /** Interactive pickers need xterm's cursor, reverse video and mouse hit
  * targets. Inspect the current viewport only; old /commands in scrollback
  * are conversation history. Keep a picker through its partial redraws. */
+/**
+ * A composer that starts with a slash command. A pasted absolute path such as
+ * `/home/me/report.pptx` is a draft, not a command: command names never
+ * contain another slash (namespaced commands use `:`).
+ */
+const slashCommandRow = /^\s*[❯›»>]\s*\/(?!\S*\/)/;
 export function nativeMenuVisible(
   lines: readonly string[],
   end: number,
@@ -145,12 +151,12 @@ export function nativeMenuVisible(
     if (!solidRule.test(viewport[bottomRule])) continue;
     const input = viewport[bottomRule - 1];
     if (solidRule.test(viewport[bottomRule - 2]) && promptRow.test(input))
-      return /^\s*[❯›»>]\s*\//.test(input);
+      return slashCommandRow.test(input);
     break;
   }
   // A redraw can leave the cursor over an echoed path in the transcript.
   // A framed composer above has the authoritative slash-command state.
-  if (/^\s*[❯›»>]\s*\//.test(cursor)) return true;
+  if (slashCommandRow.test(cursor)) return true;
   const belowCursor = lines
     .slice(frame.cursorRow + 1, end)
     .filter((line) => line.trim());

@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.55)
+## 현재 기준 (2.0.56)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -54,6 +54,8 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
 ### 터미널 원문 보기와 rows-v2 예약
 
 `harbor-rich` 모드는 Claude 답변 행을 `~HBR:<id>:<row>~` 표식으로 예약하며 PTY에 답변 원문을 그리지 않는다. 원문 보기(`TerminalRich`의 `raw`)는 조판 층을 숨기지 않고 각 구간에 답변 원문을 터미널 글꼴·셀 높이로 그린다(`.terminal-rich-terminal-source`). 레이아웃 재요청이나 CLI 재그리기는 일으키지 않는다. 복사는 `richSelectedText`가 원문을 읽고, 드래그 없는 클릭은 터미널에 포커스를 돌려준다. Codex 카드와 그림 대체 표시는 원문 보기에서 숨긴다. `terminal-rich-raw.browser.test.ts`가 표식 행 덮기·행 높이·복사·포커스·보기 전환 시 재할당 없음을 검사한다.
+
+기본 보기의 리더가 CLI 메뉴를 위해 물러나면(`data-native-menu`) 실제 터미널이 다시 보인다. `TerminalReader`(`TerminalReader.tsx`)는 이때 `TerminalRich`의 `covered`를 풀어, 조판 층이 표식 행 위에서 다시 그려지고 CLI 재그리기를 따라가게 한다(2.0.56). 이전에는 CSS가 조판 층을 숨겨 예약 표식이 그대로 드러났다. 메뉴 중에는 `nativeMenu`로 Codex 카드와 그림 대체 표시만 숨긴다. 메뉴 판정(`nativeMenuVisible`)은 첫 낱말에 `/`가 더 있는 입력(붙여 넣은 절대 경로)을 슬래시 명령으로 보지 않는다. `terminal-reader-menu.browser.test.ts`가 이 동작을 검사한다.
 
 ### 여러 AI 토론방 (2.0.55)
 

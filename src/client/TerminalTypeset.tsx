@@ -351,10 +351,14 @@ export function TerminalRich({
   blocks,
   covered = false,
   raw = false,
+  nativeMenu = false,
 }: {
   term: Terminal;
   info: TerminalInfo;
   blocks: RichTerminalBlock[];
+  /** A native CLI menu is open on the real terminal. Reply rows stay typeset;
+   * floating cards and diagram fallbacks must not cover the menu. */
+  nativeMenu?: boolean;
   /** The conversation view hides this layer: skip per-write repositioning.
    * New answers are still measured so the CLI receives its row allocation. */
   covered?: boolean;
@@ -575,13 +579,13 @@ export function TerminalRich({
         term={term}
         info={info}
         onRendered={() => setFrame((value) => value + 1)}
-        hidden={raw || needsDiagramFallback}
+        hidden={raw || nativeMenu || needsDiagramFallback}
       />
       {info.agentKind === "codex" && currentSession && !hasDiagramCard && (
         <TerminalDiagramFallback
           key={`${info.id}:${info.hostId}:${currentSession}`}
           info={info}
-          visible={!raw && needsDiagramFallback}
+          visible={!raw && !nativeMenu && needsDiagramFallback}
         />
       )}
     </div>,

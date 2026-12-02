@@ -154,6 +154,7 @@ export function TerminalConversation({
   blocks = emptyBlocks,
   active = true,
   onLink,
+  onNativeMenu,
 }: {
   term: Terminal;
   info: TerminalInfo;
@@ -166,6 +167,8 @@ export function TerminalConversation({
   blocks?: RichTerminalBlock[];
   active?: boolean;
   onLink?(text: string): void;
+  /** The reader stepped aside so a native CLI menu uses the real terminal. */
+  onNativeMenu?(shown: boolean): void;
 }) {
   const sessionId =
     info.agentSessionId || info.resumeThreadId || historySessionId;
@@ -667,6 +670,11 @@ export function TerminalConversation({
     undefined,
   );
   const [nativeMenu, setNativeMenu] = useState(false);
+  const steppedAside = visible && nativeMenu;
+  useEffect(() => {
+    onNativeMenu?.(steppedAside);
+  }, [steppedAside, onNativeMenu]);
+  useEffect(() => () => onNativeMenu?.(false), [onNativeMenu]);
   const menuVisible = useRef(false);
   const [agyGenerating, setAgyGenerating] = useState(false);
   useEffect(() => { setAgyGenerating(false); }, [term,sessionId,provider]);

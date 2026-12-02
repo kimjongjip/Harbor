@@ -66,6 +66,28 @@ test("an already open Claude effort slider and a hidden-cursor command composer 
     nativeMenuVisible(suggestion, suggestion.length, frame, false),
     true,
   );
+  // A pasted absolute path is a draft, so the reader keeps the transcript.
+  const pasted = [
+    "  ~HBR:0123456789abcdef0123:9~",
+    rule,
+    "❯ /home/fixture/LP6/Draft Length Explorer (1).pptx 이거 양식처럼",
+    rule,
+    "  auto mode on",
+  ];
+  const cursor = { ...frame, cursorRow: 2 };
+  assert.equal(nativeMenuVisible(pasted, pasted.length, cursor, false), false);
+  assert.equal(
+    nativeMenuVisible(pasted, pasted.length, cursor, true),
+    false,
+    "typing the path's second slash closes a menu the first one opened",
+  );
+  const argument = ["  answer", rule, "❯ /compact keep src/ notes", rule, "  auto mode on"];
+  assert.equal(nativeMenuVisible(argument, argument.length, cursor, false), true);
+  assert.equal(
+    nativeMenuVisible(["❯ /home/fixture/notes.md"], 1, { ...frame, cursorRow: 0 }, false),
+    false,
+  );
+  assert.equal(nativeMenuVisible(["❯ /model"], 1, { ...frame, cursorRow: 0 }, false), true);
   const repaint = ["> /some/printed/path", rule, "> ", rule, "auto · Gemini 4 Carbon"];
   assert.equal(nativeMenuVisible(repaint, repaint.length, frame, false), false);
   const returned = [

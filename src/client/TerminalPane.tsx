@@ -53,8 +53,8 @@ import { usePreview } from "./ResourcePreview";
 import { terminalTheme, terminalColors, useTheme } from "./Theme";
 import { useTypography } from "./Typography";
 import { terminalFontFamily } from "./typography-settings";
-import { TerminalRich, richSelectedText } from "./TerminalRich";
-import { TerminalConversation } from "./TerminalConversation";
+import { richSelectedText } from "./TerminalRich";
+import { TerminalReader } from "./TerminalReader";
 import { useTerminalHistorySession } from "./useTerminalHistorySession";
 import { TerminalControlStatus } from "./TerminalControlStatus";
 import { publishTerminalControl } from "./terminal-control-events";
@@ -1931,25 +1931,14 @@ export default function TerminalPane({
         )}
       </div>
       {nativeTerminal && (
-        <TerminalRich
+        <TerminalReader
           term={nativeTerminal}
           info={info}
           blocks={richBlocks}
-          covered={!rawOutput && !!historySessionId}
-          raw={rawOutput}
-        />
-      )}
-      {nativeTerminal && historySessionId && (
-        <TerminalConversation
-          key={`${info.id}:${info.hostId}:${info.agentKind || info.program}:${historySessionId}`}
-          term={nativeTerminal}
-          info={info}
           historySessionId={historySessionId}
-          nativeWhileWorking
-          mirroredCrew={showHarborPanel ? mirroredCrew : undefined}
-          mode={rawOutput ? "terminal" : "auto"}
-          blocks={richBlocks}
+          raw={rawOutput}
           active={active}
+          mirroredCrew={showHarborPanel ? mirroredCrew : undefined}
           onLink={(href) =>
             open(href, {
               hostId: info.hostId,
