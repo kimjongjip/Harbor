@@ -13,6 +13,7 @@ import {
   type ReactElement,
 } from "react";
 import {
+  FastForward,
   FileText,
   MessagesSquare,
   Pause,
@@ -74,6 +75,10 @@ function duration(ms: number) {
   const minutes = Math.floor(seconds / 60);
   return seconds % 60 ? `${minutes}분 ${seconds % 60}초` : `${minutes}분`;
 }
+/** A turn has no time limit; a quiet CLI is only pointed out. */
+const QUIET_NOTICE = 60000;
+const quietFor = (status: { startedAt?: number; activityAt?: number }, now: number) =>
+  Math.max(0, now - (status.activityAt ?? status.startedAt ?? now));
 const effortText = (effort?: string) =>
   effort ? debateEffortLabel[effort] || effort : "기본 effort";
 const providerCharacter: Record<DebateProvider, CrewCharacterKind> = {
@@ -436,6 +441,7 @@ const Member = memo(function Member({
   editing,
   onEdit,
   onRemove,
+  onSkip,
   onSave,
 }: {
   debate: Debate;
@@ -447,6 +453,7 @@ const Member = memo(function Member({
   editing: boolean;
   onEdit(): void;
   onRemove(): void;
+  onSkip(): void;
   onSave(value: Draft): Promise<boolean>;
 }) {
   const status = debate.participantStatus[p.id];
@@ -455,9 +462,11 @@ const Member = memo(function Member({
   const state = artState(debate, p, asked, now);
   const elapsed =
     status?.startedAt !== undefined ? ` · ${duration(now - status.startedAt)}` : "";
+  const working = status?.state === "working";
+  const quiet = working ? quietFor(status, now) : 0;
   const text =
-    status?.state === "working"
-      ? `${summarizing ? "토론 정리 중" : debate.round <= 1 ? "답변 작성 중" : "의견 검토·작성 중"}${elapsed}`
+    working
+      ? `${status.activity || (summarizing ? "토론 정리 중" : debate.round <= 1 ? "답변 작성 중" : "의견 검토·작성 중")}${elapsed}`
       : status?.state === "queued"
         ? "차례를 기다리는 중"
         : status?.state === "failed"
@@ -499,6 +508,16 @@ const Member = memo(function Member({
           <span className="debate-tag">정리 담당</span>
         )}
         <span className="debate-member-actions">
+          {working && (
+            <button
+              type="button"
+              aria-label={`${p.name} 차례 건너뛰기`}
+              title="이 차례 건너뛰기 · CLI를 멈추고 다음 차례로 넘어갑니다"
+              onClick={onSkip}
+            >
+              <FastForward size={14} />
+            </button>
+          )}
           <button
             type="button"
             aria-label={`${p.name} 설정`}
@@ -527,6 +546,21 @@ const Member = memo(function Member({
         <i />
         <span title={text}>{text}</span>
       </div>
+      {working && quiet >= QUIET_NOTICE && (
+        <small
+          className="debate-member-quiet"
+          title="제한 시간은 없습니다. CLI가 끝나거나 오류를 알리거나 연결이 끊기면 바로 표시합니다."
+        >
+          {status.activityAt
+            ? `${duration(quiet)}째 새 출력 없음 · CLI 실행 중`
+            : "아직 출력 없음 · CLI 실행 중"}
+        </small>
+      )}
+      {working && status.warning && (
+        <small className="debate-member-warning" role="status" title={status.warning}>
+          CLI 경고 · {status.warning}
+        </small>
+      )}
       <dl className="debate-member-facts">
         <div>
           <dt>발언</dt>
@@ -686,7 +720,8 @@ function Transcript({
     <>
       {rows}
       {working.map((p) => {
-        const started = debate.participantStatus[p.id]?.startedAt;
+        const status = debate.participantStatus[p.id];
+        const started = status?.startedAt;
         return (
           <div className="debate-typing" data-provider={p.provider} key={"w" + p.id}>
             <span className="debate-avatar" data-provider={p.provider}>
@@ -695,6 +730,7 @@ function Transcript({
             <span>
               <b>{p.name}</b>
               {debate.phase === "summary" ? "가 토론을 정리하는 중" : "가 답변을 쓰는 중"}
+              {status?.activity ? ` · ${status.activity}` : ""}
               {started !== undefined ? ` · ${duration(now - started)}` : ""}
             </span>
             <i />
@@ -1185,6 +1221,7 @@ export function DebateRoom({
             editing={editing === p.id}
             onEdit={() => setEditing((v) => (v === p.id ? "" : p.id))}
             onRemove={() => void participants(d.participants.filter((x) => x.id !== p.id))}
+            onSkip={() => void act(`/participants/${encodeURIComponent(p.id)}/skip`)}
             onSave={(value) =>
               participants(d.participants.map((x) => (x.id === p.id ? value : x)))
             }

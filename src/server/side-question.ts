@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import type { Readable, Writable } from "node:stream";
 import { z } from "zod";
 import { installedClaudeExecutable } from "./ide-chat-claude.js";
 import { passwordConnection } from "./ssh-connect.js";
 import { remoteCodexCommand } from "./ssh.js";
 import { askAntigravitySide } from "./side-antigravity.js";
+import { CliStream, outputTail, type CliProgress } from "./cli-progress.js";
 import type { HostConfig, TerminalInfo } from "../shared/types.js";
 import type { HistoryDetail } from "../shared/history.js";
 import {
@@ -87,40 +89,17 @@ export function sidePrompt(
 
 // Only provider reply events are eligible for display or insertion into the parent.
 export function sideAnswer(provider: "codex" | "claude", output: string) {
-  if (provider === "claude") {
-    const r = JSON.parse(output);
-    if (
-      r.type === "result" &&
-      !r.is_error &&
-      r.subtype === "success" &&
-      typeof r.result === "string" &&
-      r.result.trim()
-    )
-      return r.result as string;
-  } else {
-    let final: string | undefined,
-      completed = false;
-    for (const line of output.split("\n")) {
-      if (!line.trim()) continue;
-      const r = JSON.parse(line);
-      if (r.type === "turn.failed" || r.type === "error")
-        throw Error("Codex 실행이 실패했습니다.");
-      if (
-        r.type === "item.completed" &&
-        r.item?.type === "agent_message" &&
-        r.item.phase !== "commentary" &&
-        typeof r.item.text === "string"
-      )
-        final = r.item.text;
-      if (r.type === "turn.completed") completed = true;
-    }
-    if (completed && final?.trim()) return final;
-  }
-  throw Error("CLI의 최종 답변을 받지 못했습니다.");
+  const stream = new CliStream(provider);
+  for (const line of output.split("\n")) stream.line(line);
+  return stream.answer();
 }
 export type CliTarget = Pick<SideBinding, "provider" | "cwd">;
+/** A single output line past this size is not a CLI event any more. */
+const LINE_BYTES = 16 * 1024 * 1024;
 /** One non-interactive answer from the server's CLI. Nothing is saved as a
- * native conversation; "read" lets Claude read files, never edit them. */
+ * native conversation; "read" lets Claude read files, never edit them.
+ * With `progress`, each output line reports what the CLI is doing, and an
+ * error the CLI reports ends the run at once instead of after a time limit. */
 export async function cliTextReply(
   host: HostConfig,
   password: string | undefined,
@@ -129,10 +108,19 @@ export async function cliTextReply(
   prompt: string,
   signal: AbortSignal,
   tools: "none" | "read" = "none",
+  progress?: (event: CliProgress) => void,
 ) {
   const { model, effort } = settings;
   if (b.provider === "antigravity")
-    return askAntigravitySide(host, password, model, prompt, signal, effort);
+    return askAntigravitySide(
+      host,
+      password,
+      model,
+      prompt,
+      signal,
+      effort,
+      progress,
+    );
   const claude = b.provider === "claude";
   const executable = claude
     ? host.kind === "local"
@@ -143,7 +131,9 @@ export async function cliTextReply(
     ? [
         "--print",
         "--output-format",
-        "json",
+        "stream-json",
+        "--verbose",
+        ...(progress ? ["--include-partial-messages"] : []),
         "--tools",
         tools === "read" ? "Read,Grep,Glob" : "",
         "--strict-mcp-config",
@@ -170,6 +160,7 @@ export async function cliTextReply(
   const ssh =
     host.kind === "ssh" ? await passwordConnection(host, password) : undefined;
   let kill = () => {};
+  const errors = outputTail();
   try {
     signal.throwIfAborted();
     let stdout: Readable, stdin: Writable, closed: Promise<number | null>;
@@ -183,7 +174,7 @@ export async function cliTextReply(
       );
       stdout = ch;
       stdin = ch;
-      ch.stderr.resume();
+      ch.stderr.on("data", errors.add);
       kill = () => {
         try {
           ch.signal("TERM");
@@ -214,12 +205,13 @@ export async function cliTextReply(
         {
           cwd: b.cwd || undefined,
           windowsHide: true,
-          stdio: ["pipe", "pipe", "ignore"],
+          stdio: ["pipe", "pipe", "pipe"],
           env,
         },
       );
       stdout = proc.stdout;
       stdin = proc.stdin;
+      proc.stderr.on("data", errors.add);
       kill = () => {
         proc.kill();
       };
@@ -228,8 +220,20 @@ export async function cliTextReply(
         proc.once("error", reject);
       });
     }
-    let size = 0;
-    const chunks: Buffer[] = [];
+    const stream = new CliStream(b.provider);
+    const decoder = new StringDecoder("utf8");
+    let pending = "";
+    // Throws when the CLI reported a fatal error, which ends the run now.
+    const read = (text: string) => {
+      pending += text;
+      if (pending.length > LINE_BYTES) throw Error("CLI 출력이 너무 큽니다.");
+      const lines = pending.split("\n");
+      pending = lines.pop()!;
+      for (const line of lines) {
+        const event = stream.line(line);
+        if (event) progress?.(event);
+      }
+    };
     const done = new Promise<void>((resolve, reject) => {
       const abort = () => reject(Error("요청이 취소되었습니다."));
       signal.addEventListener("abort", abort, { once: true });
@@ -237,13 +241,24 @@ export async function cliTextReply(
       closed.then(
         (code) => {
           clear();
-          code === 0
-            ? resolve()
-            : reject(
-                Error(
-                  "CLI 실행이 실패로 끝났습니다. CLI 로그인이나 모델·effort 설정을 확인하세요.",
-                ),
-              );
+          try {
+            read(decoder.end() + "\n");
+          } catch (error) {
+            reject(error);
+            return;
+          }
+          if (code === 0) {
+            resolve();
+            return;
+          }
+          const reason = stream.reason() || errors.last();
+          reject(
+            Error(
+              reason
+                ? `CLI가 오류로 끝났습니다${code === null || code === undefined ? "" : `(종료 코드 ${code})`}: ${reason}`
+                : "CLI 실행이 실패로 끝났습니다. CLI 로그인이나 모델·effort 설정을 확인하세요.",
+            ),
+          );
         },
         (e) => {
           clear();
@@ -253,19 +268,18 @@ export async function cliTextReply(
       stdout.on("error", reject);
       stdin.on("error", reject);
       stdout.on("data", (chunk: Buffer) => {
-        size += chunk.length;
-        if (size <= 4000000) chunks.push(chunk);
-        else reject(Error("CLI 출력이 너무 큽니다."));
+        try {
+          read(decoder.write(chunk));
+        } catch (error) {
+          reject(error);
+        }
       });
       if (signal.aborted) abort();
       else stdin.end(prompt);
     });
     await done;
     kill = () => {}; // A successful close already released the process or channel.
-    return {
-      text: sideAnswer(b.provider, Buffer.concat(chunks).toString("utf8")),
-      model,
-    };
+    return { text: stream.answer(), model };
   } finally {
     try {
       kill();

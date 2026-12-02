@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import type { CliProgress } from "./cli-progress.js";
 import {
   DEBATE_MAX_PARTICIPANTS,
   DEBATE_MAX_ROUNDS,
@@ -30,7 +31,6 @@ export const DEBATES_TOTAL = 60;
 const MESSAGES_PER_DEBATE = 600;
 const STORE_CHARACTERS = 6000000;
 const FILE_BYTES = 48 * 1024 * 1024;
-export const DEBATE_TURN_TIMEOUT = 6 * 60000;
 /** Every turn resends the discussion, so older turns give way to newer ones. */
 const PROMPT_CHARACTERS = 60000;
 const MESSAGE_PROMPT_CHARACTERS = 6000;
@@ -47,16 +47,25 @@ export type DebateRunInput = {
 export type DebateRun = (
   input: DebateRunInput,
   signal: AbortSignal,
+  progress: (event: CliProgress) => void,
 ) => Promise<{ text: string; model?: string }>;
 type Dependencies = {
   run: DebateRun;
   /** Resolves and checks a folder on the host; throws when it is unusable. */
   resolve: (hostId: string, cwd: string) => Promise<string>;
-  timeout?: number;
 };
 
 const fail = (message: string, status: number) =>
   Object.assign(new Error(message), { status });
+const turnKey = (debateId: string, participantId: string) =>
+  debateId + "\0" + participantId;
+/** Fields that only describe a running turn. */
+function clearLive(status: DebateParticipantStatus) {
+  delete status.startedAt;
+  delete status.activityAt;
+  delete status.activity;
+  delete status.warning;
+}
 
 const nameSchema = z
   .string()
@@ -309,6 +318,8 @@ export function debatePrompt(
 export class Debates {
   private debates = new Map<string, Debate>();
   private drivers = new Map<string, AbortController>();
+  /** The running turn of each debate participant, for skipping it. */
+  private turns = new Map<string, AbortController>();
   private readonly file?: string;
   constructor(
     directory: string | undefined,
@@ -352,7 +363,7 @@ export class Debates {
       for (const status of Object.values(d.participantStatus))
         if (status.state === "working" || status.state === "queued") {
           status.state = "idle";
-          delete status.startedAt;
+          clearLive(status);
         }
       this.debates.set(d.id, d);
     }
@@ -537,13 +548,23 @@ export class Debates {
     for (const status of Object.values(d.participantStatus))
       if (status.state === "working" || status.state === "queued") {
         status.state = "idle";
-        delete status.startedAt;
+        clearLive(status);
       }
     this.push(d, {
       kind: "notice",
       text: "토론을 멈췄습니다. 이어가기를 누르면 이어서 진행합니다.",
     });
     this.touch(d);
+    return d;
+  }
+
+  /** Ends one participant's running turn; the others go on. */
+  skip(id: string, participantId: string) {
+    const d = this.get(id);
+    const turn = this.turns.get(turnKey(id, participantId));
+    if (!turn || d.participantStatus[participantId]?.state !== "working")
+      throw fail("지금 답하고 있는 참여자가 아닙니다.", 409);
+    turn.abort();
     return d;
   }
 
@@ -789,8 +810,20 @@ export class Debates {
     status.startedAt = started;
     delete status.error;
     this.touch(d);
-    const limit = this.deps.timeout ?? DEBATE_TURN_TIMEOUT;
-    const timeout = AbortSignal.timeout(limit);
+    // No time limit: a high effort answer can take well over half an hour.
+    // The turn ends when the CLI ends, reports an error, its connection
+    // drops, or the user skips it.
+    const key = turnKey(d.id, p.id);
+    const skip = new AbortController();
+    this.turns.set(key, skip);
+    // Progress only changes memory; the room reads it while it polls.
+    const progress = (event: CliProgress) => {
+      if (d.participantStatus[p.id] !== status || status.state !== "working")
+        return;
+      status.activityAt = Date.now();
+      if (event.activity) status.activity = event.activity.slice(0, 160);
+      if (event.warning) status.warning = event.warning.slice(0, 300);
+    };
     try {
       const reply = await this.deps.run(
         {
@@ -800,7 +833,8 @@ export class Debates {
           files: d.settings.files,
           prompt: debatePrompt(d, p, { topic, round, phase }),
         },
-        AbortSignal.any([signal, timeout]),
+        AbortSignal.any([signal, skip.signal]),
+        progress,
       );
       if (!this.live(d, signal)) return;
       const { text, position } =
@@ -833,10 +867,23 @@ export class Debates {
       if (phase === "answer") status.position = position;
     } catch (error) {
       if (!this.live(d, signal)) return;
-      const message = timeout.aborted
-        ? `${Math.round(limit / 60000)}분 안에 답이 오지 않아 이번 차례를 건너뜁니다.`
-        : String((error as Error)?.message || error).slice(0, 500) ||
-          "답변을 받지 못했습니다.";
+      if (skip.signal.aborted) {
+        status.state = "idle";
+        status.workedMs += Date.now() - started;
+        this.push(d, {
+          kind: "notice",
+          topic,
+          round,
+          participantId: p.id,
+          speaker: p.name,
+          text: `${p.name}의 ${phase === "answer" ? "이번 차례" : "정리"}를 건너뛰었습니다.`,
+          ms: Date.now() - started,
+        });
+        return;
+      }
+      const message =
+        String((error as Error)?.message || error).slice(0, 500) ||
+        "답변을 받지 못했습니다.";
       status.state = "failed";
       status.error = message;
       status.workedMs += Date.now() - started;
@@ -852,7 +899,8 @@ export class Debates {
         ms: Date.now() - started,
       });
     } finally {
-      delete status.startedAt;
+      if (this.turns.get(key) === skip) this.turns.delete(key);
+      clearLive(status);
       if (this.debates.get(d.id) === d) this.touch(d);
     }
   }

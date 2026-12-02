@@ -50,6 +50,13 @@ export interface DebateParticipantStatus {
   lastAnswerAt?: number;
   position?: DebatePosition;
   error?: string;
+  /** While working: when the CLI last printed anything. A turn has no time
+   * limit; the CLI ending or reporting an error ends it. */
+  activityAt?: number;
+  /** While working: what the CLI last said it is doing. */
+  activity?: string;
+  /** While working: a problem the CLI reported and kept going after. */
+  warning?: string;
 }
 
 export interface DebateMessage {

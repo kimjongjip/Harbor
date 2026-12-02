@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import type { Client, ClientChannel } from "ssh2";
 import { findAntigravity } from "./antigravity.js";
+import { acpProgress, type CliProgress } from "./cli-progress.js";
 import { passwordConnection } from "./ssh-connect.js";
 import { remoteCodexCommand, shellQuote } from "./ssh.js";
 import type { HostConfig } from "../shared/types.js";
@@ -157,6 +158,7 @@ export async function askAntigravitySide(
   prompt: string,
   signal: AbortSignal,
   effort?: string,
+  progress?: (event: CliProgress) => void,
 ) {
   return withAcp(host, password, signal, async (source, sink, dir) => {
     let nativeId = "",
@@ -173,6 +175,7 @@ export async function askAntigravitySide(
         actualModel = m;
       },
       effort,
+      progress,
     );
     return { text, nativeId, model: actualModel };
   });
@@ -303,6 +306,7 @@ export async function readAcpAnswer(
   signal: AbortSignal,
   confirmed?: (sessionId: string, model: string) => void,
   effort?: string,
+  progress?: (event: CliProgress) => void,
 ) {
   let seq = 0,
     sessionId = "",
@@ -358,6 +362,7 @@ export async function readAcpAnswer(
         m.params?.sessionId === sessionId
       ) {
         const u = m.params.update;
+        progress?.(acpProgress(u));
         if (
           u?.sessionUpdate === "agent_message_chunk" &&
           u.content?.type === "text"

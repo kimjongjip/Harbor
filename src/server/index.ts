@@ -807,7 +807,11 @@ const debates = new Debates(store.directory, {
     const path = await files.resolvePath(host, cwd || "~", "~");
     return (await files.list(host, path)).path;
   },
-  run: async ({ hostId, cwd, participant, files: access, prompt }, signal) => {
+  run: async (
+    { hostId, cwd, participant, files: access, prompt },
+    signal,
+    progress,
+  ) => {
     const host = hub.host(hostId);
     const reply = await cliTextReply(
       host,
@@ -817,6 +821,7 @@ const debates = new Debates(store.directory, {
       prompt,
       signal,
       access,
+      progress,
     );
     return { text: reply.text, model: reply.model };
   },
@@ -851,6 +856,11 @@ app.post("/api/debates/:id/summary", (req, res) => {
 });
 app.post("/api/debates/:id/stop", (req, res) => {
   res.json({ debate: debates.stop(String(req.params.id)) });
+});
+app.post("/api/debates/:id/participants/:participant/skip", (req, res) => {
+  res.json({
+    debate: debates.skip(String(req.params.id), String(req.params.participant)),
+  });
 });
 app.delete("/api/debates/:id", (req, res) => {
   debates.remove(String(req.params.id));
@@ -1450,7 +1460,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.58" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.59" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>

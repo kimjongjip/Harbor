@@ -1,0 +1,226 @@
+/** What a running CLI last showed: what it is doing, or a problem it
+ * reported while it kept going (an API retry, say). An empty object is
+ * still a sign of life. */
+export type CliProgress = { activity?: string; warning?: string };
+
+export const shortText = (value: unknown, size = 80) => {
+  const text =
+    typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+  return text.length > size ? text.slice(0, size - 1) + "…" : text;
+};
+const fileName = (value: unknown) =>
+  shortText(String(value || "").split(/[\\/]/).pop(), 60);
+const labelled = (label: string, detail: string) =>
+  detail ? `${label} · ${detail}` : label;
+const shells = /(?:^|[\\/])(?:powershell|pwsh|bash|zsh|sh|cmd)(?:\.exe)?$/i;
+/** A command as the user would type it, without the shell Codex wraps it in. */
+function commandText(value: unknown) {
+  const text = typeof value === "string" ? value.trim() : "";
+  const run = /^(?:"([^"]+)"|(\S+))\s+([\s\S]*)$/.exec(text);
+  if (run && shells.test(run[1] || run[2])) {
+    const inner = /(?:^|\s)(?:-Command|-lc|-c|\/c)\s+([\s\S]+)$/i.exec(run[3]);
+    if (inner)
+      return shortText(inner[1].trim().replace(/^(["'])([\s\S]*)\1$/, "$2"), 80);
+  }
+  return shortText(text, 80);
+}
+
+function claudeBlock(block: any): string | undefined {
+  switch (block?.type) {
+    case "thinking":
+    case "redacted_thinking":
+      return "생각하는 중";
+    case "text":
+      return "답 작성 중";
+    case "tool_use": {
+      const input = block.input || {};
+      if (block.name === "Read")
+        return labelled("파일 읽는 중", fileName(input.file_path));
+      if (block.name === "Grep")
+        return labelled("내용 검색 중", shortText(input.pattern, 60));
+      if (block.name === "Glob")
+        return labelled("파일 찾는 중", shortText(input.pattern, 60));
+      return labelled("도구 사용 중", shortText(block.name, 40));
+    }
+  }
+}
+
+/** Reads a CLI's JSON lines as they arrive. Each line may report progress;
+ * a fatal error the CLI reports throws at once, and only the final answer is
+ * kept, so a long run never piles up its whole output. */
+export class CliStream {
+  private result: any;
+  private final?: string;
+  private completed = false;
+  /** The last problem the CLI reported, for a run that ends without an answer. */
+  private problem?: string;
+  private plain?: string;
+  constructor(private provider: "codex" | "claude") {}
+
+  line(line: string): CliProgress | undefined {
+    if (!line.trim()) return;
+    let r: any;
+    try {
+      r = JSON.parse(line);
+    } catch {
+      // A CLI may print a plain error line before it exits.
+      this.plain = shortText(line.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, ""), 300);
+      return;
+    }
+    return this.provider === "claude" ? this.claude(r) : this.codex(r);
+  }
+
+  private claude(r: any): CliProgress {
+    switch (r?.type) {
+      case "result":
+        this.result = r;
+        if (r.is_error || r.subtype !== "success")
+          this.problem = shortText(r.result, 300) || shortText(r.subtype, 80);
+        return {};
+      case "system":
+        if (r.subtype === "init") return { activity: "시작함" };
+        if (/retry/i.test(String(r.subtype))) {
+          const attempt = r.attempt
+            ? ` (${r.attempt}${r.max_retries ? "/" + r.max_retries : ""})`
+            : "";
+          const reason = shortText(
+            [r.error_status, typeof r.error === "string" ? r.error : r.error?.message]
+              .filter(Boolean)
+              .join(" "),
+            120,
+          );
+          return { warning: labelled("API 재시도 중" + attempt, reason) };
+        }
+        return {};
+      case "stream_event": {
+        const event = r.event;
+        const activity =
+          event?.type === "content_block_start"
+            ? claudeBlock(event.content_block)
+            : undefined;
+        return activity ? { activity } : {};
+      }
+      case "assistant": {
+        const blocks = r.message?.content;
+        const activity = Array.isArray(blocks)
+          ? claudeBlock(blocks.at(-1))
+          : undefined;
+        if (r.error) this.problem = shortText(String(r.error), 200);
+        return activity ? { activity } : {};
+      }
+      case "user":
+        return { activity: "도구 결과 확인 중" };
+    }
+    return {};
+  }
+
+  private codex(r: any): CliProgress {
+    const type = String(r?.type || "");
+    if (type === "turn.failed")
+      throw Error(
+        "Codex 오류: " +
+          (shortText(r.error?.message, 300) ||
+            this.problem ||
+            "실행이 실패했습니다."),
+      );
+    if (type === "error") {
+      // Codex reports dropped streams here too and then reconnects, so only
+      // a failed turn or a missing answer ends the run.
+      this.problem = shortText(r.message, 300) || "Codex가 오류를 알렸습니다.";
+      return { warning: this.problem };
+    }
+    if (type === "turn.completed") {
+      this.completed = true;
+      return {};
+    }
+    if (type === "thread.started") return { activity: "시작함" };
+    if (type === "turn.started") return { activity: "생각하는 중" };
+    if (!type.startsWith("item.")) return {};
+    const item = r.item || {};
+    if (
+      type === "item.completed" &&
+      item.type === "agent_message" &&
+      item.phase !== "commentary" &&
+      typeof item.text === "string"
+    )
+      this.final = item.text;
+    switch (item.type) {
+      case "reasoning":
+        return { activity: "생각하는 중" };
+      case "agent_message":
+        return { activity: "답 작성 중" };
+      case "command_execution":
+        return { activity: labelled("명령 실행 중", commandText(item.command)) };
+      case "web_search":
+        return { activity: labelled("웹 검색 중", shortText(item.query, 60)) };
+      case "mcp_tool_call":
+        return {
+          activity: labelled(
+            "도구 사용 중",
+            shortText([item.server, item.tool].filter(Boolean).join("."), 60),
+          ),
+        };
+      case "todo_list":
+        return { activity: "할 일 정리 중" };
+      case "error":
+        return { warning: shortText(item.message, 200) || "Codex가 경고를 알렸습니다." };
+    }
+    return {};
+  }
+
+  /** The most specific reason the CLI gave, for a failed run. */
+  reason() {
+    return this.problem || this.plain;
+  }
+
+  answer(): string {
+    if (this.provider === "claude") {
+      const r = this.result;
+      if (
+        r?.type === "result" &&
+        !r.is_error &&
+        r.subtype === "success" &&
+        typeof r.result === "string" &&
+        r.result.trim()
+      )
+        return r.result;
+    } else if (this.completed && this.final?.trim()) return this.final;
+    const reason = this.reason();
+    throw Error(
+      "CLI의 최종 답변을 받지 못했습니다." + (reason ? " " + reason : ""),
+    );
+  }
+}
+
+/** Keeps the end of a CLI's error output, for a run that fails. */
+export function outputTail(limit = 4000) {
+  let text = "";
+  return {
+    add(chunk: Buffer | string) {
+      text = (text + chunk.toString()).slice(-limit);
+    },
+    last() {
+      const lines = text
+        .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      return shortText(lines.slice(-2).join(" · "), 300);
+    },
+  };
+}
+
+/** An ACP `session/update`, as progress. */
+export function acpProgress(update: any): CliProgress {
+  switch (update?.sessionUpdate) {
+    case "agent_thought_chunk":
+      return { activity: "생각하는 중" };
+    case "agent_message_chunk":
+      return { activity: "답 작성 중" };
+    case "tool_call":
+      return { activity: labelled("도구 사용 중", shortText(update.title, 60)) };
+    case "plan":
+      return { activity: "할 일 정리 중" };
+  }
+  return {};
+}

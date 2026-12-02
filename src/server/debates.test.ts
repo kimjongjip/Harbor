@@ -10,7 +10,10 @@ import {
   type Debate,
 } from "../shared/debate.js";
 
-type Call = DebateRunInput & { signal: AbortSignal };
+type Call = DebateRunInput & {
+  signal: AbortSignal;
+  progress: (event: { activity?: string; warning?: string }) => void;
+};
 function rig(
   answer: (call: Call, calls: Call[]) => string | Promise<string>,
   directory?: string,
@@ -18,8 +21,8 @@ function rig(
   const calls: Call[] = [];
   const debates = new Debates(directory, {
     resolve: async (_host, cwd) => (cwd === "~" ? "/home/fixture" : cwd),
-    run: async (input, signal) => {
-      const call = { ...input, signal };
+    run: async (input, signal, progress) => {
+      const call = { ...input, signal, progress };
       calls.push(call);
       return { text: await answer(call, calls), model: "fixture-model" };
     },
@@ -231,6 +234,52 @@ test("one participant failing does not stop the others, and edits are validated"
   assert.match(prompt, /Your assigned role: 반대 입장에서 허점을 찾기/);
   assert.match(prompt, /Do not use tools/);
   assert.match(prompt, /Codex2: Codex CLI \(gpt-fixture · high\)/);
+});
+
+test("a turn has no time limit, shows what the CLI reports, and can be skipped alone", async () => {
+  let reading!: () => void;
+  const started = new Promise<void>((r) => (reading = r));
+  const { debates, calls } = rig(async (call) => {
+    if (call.prompt.includes("you are the summarizer")) return "정리";
+    if (call.participant.name === "Claude") {
+      call.progress({ activity: "파일 읽는 중 · notes.md" });
+      call.progress({ warning: "API 재시도 중 (1/10) · 529" });
+      reading();
+      // A long high effort answer: only the CLI or the user ends it.
+      await new Promise((_r, reject) =>
+        call.signal.addEventListener("abort", () => reject(new Error("요청이 취소되었습니다."))),
+      );
+    }
+    return "답\n[입장: 이견]";
+  });
+  const created = await debates.create({
+    hostId: "local",
+    question: "긴 차례 시험",
+    participants: [{ provider: "claude" }, { provider: "codex" }],
+    settings: { maxRounds: 1 },
+  });
+  await started;
+  let d = debates.get(created.id);
+  const [claude, codex] = d.participants;
+  const live = d.participantStatus[claude.id];
+  assert.equal(live.state, "working");
+  assert.equal(live.activity, "파일 읽는 중 · notes.md");
+  assert.equal(live.warning, "API 재시도 중 (1/10) · 529");
+  assert.ok(live.activityAt! >= live.startedAt!);
+  for (let i = 0; i < 200 && d.participantStatus[codex.id].state !== "done"; i++)
+    await new Promise((r) => setTimeout(r, 5));
+  assert.equal(d.status, "running", "the other answer does not end the round");
+  assert.throws(() => debates.skip(created.id, codex.id), /답하고 있는 참여자가 아닙니다/);
+  debates.skip(created.id, claude.id);
+  d = await settle(debates, created.id, ["done"]);
+  const skipped = d.messages.find((m) => m.kind === "notice" && m.participantId === claude.id)!;
+  assert.equal(skipped.text, "Claude의 이번 차례를 건너뛰었습니다.");
+  assert.ok(!d.messages.some((m) => m.failed));
+  const after = d.participantStatus[claude.id];
+  assert.equal(after.activity, undefined);
+  assert.equal(after.warning, undefined);
+  assert.ok(d.messages.some((m) => m.kind === "summary"));
+  assert.equal(calls.filter((c) => c.participant.name === "Claude").length, 2, "Claude still summarizes");
 });
 
 test("debates survive a restart, and one that was running comes back stopped", async () => {

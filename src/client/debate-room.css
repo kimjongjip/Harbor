@@ -615,6 +615,25 @@
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+.debate-member-quiet,
+.debate-member-warning {
+  font-size: calc(var(--ui-font-size, 14px) * 10.5 / 12);
+}
+.debate-member-quiet {
+  color: var(--muted);
+}
+.debate-member-warning {
+  padding: 3px 7px;
+  border: 1px solid var(--warning-border);
+  border-radius: 6px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .debate-editor {
   display: flex;
   flex-direction: column;
