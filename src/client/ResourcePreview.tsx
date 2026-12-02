@@ -1,5 +1,7 @@
 import {
   createContext,
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -37,6 +39,8 @@ import { resolvePreviewBase } from "./previewPath";
 import { copyPreviewImage } from "./preview-clipboard";
 import { svgImageUrl } from "./svg-image";
 import "./resource-preview.css";
+
+const SlidesPreview = lazy(() => import("./SlidesPreview"));
 
 export interface ResourceLocation {
   hostId: string;
@@ -133,7 +137,7 @@ export function PreviewProvider({
   );
 }
 interface PreviewData {
-  kind: "image" | "text" | "binary" | "directory" | "pdf" | "html";
+  kind: "image" | "text" | "binary" | "directory" | "pdf" | "html" | "slides";
   name: string;
   path: string;
   size: number;
@@ -479,6 +483,21 @@ function ResourcePreview({
             path={data.path}
             name={data.name}
           />
+        ) : data?.kind === "slides" ? (
+          <Suspense
+            fallback={
+              <div className="preview-placeholder" role="status">
+                <LoaderCircle size={25} className="spin" />
+                <p>슬라이드 보기를 준비하고 있습니다…</p>
+              </div>
+            }
+          >
+            <SlidesPreview
+              url={fileUrl(target.hostId!, data.path)}
+              name={data.name}
+              size={data.size}
+            />
+          </Suspense>
         ) : data?.kind === "pdf" ? (
           <iframe
             className="pdf-file-preview"

@@ -111,7 +111,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
       // 1. A pasted absolute path is a draft: the reader stays.
       await page.evaluate(() =>
         (window as any).paint(
-          "❯ /home/fixture/LP6/Draft Length Explorer (1).pptx 이거 양식처럼",
+          "❯ /home/fixture/decks/Quarterly Review (1).pptx 이거 양식처럼",
         ),
       );
       await page.waitForTimeout(400);

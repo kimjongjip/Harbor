@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.56)
+## 현재 기준 (2.0.57)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -56,6 +56,19 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
 `harbor-rich` 모드는 Claude 답변 행을 `~HBR:<id>:<row>~` 표식으로 예약하며 PTY에 답변 원문을 그리지 않는다. 원문 보기(`TerminalRich`의 `raw`)는 조판 층을 숨기지 않고 각 구간에 답변 원문을 터미널 글꼴·셀 높이로 그린다(`.terminal-rich-terminal-source`). 레이아웃 재요청이나 CLI 재그리기는 일으키지 않는다. 복사는 `richSelectedText`가 원문을 읽고, 드래그 없는 클릭은 터미널에 포커스를 돌려준다. Codex 카드와 그림 대체 표시는 원문 보기에서 숨긴다. `terminal-rich-raw.browser.test.ts`가 표식 행 덮기·행 높이·복사·포커스·보기 전환 시 재할당 없음을 검사한다.
 
 기본 보기의 리더가 CLI 메뉴를 위해 물러나면(`data-native-menu`) 실제 터미널이 다시 보인다. `TerminalReader`(`TerminalReader.tsx`)는 이때 `TerminalRich`의 `covered`를 풀어, 조판 층이 표식 행 위에서 다시 그려지고 CLI 재그리기를 따라가게 한다(2.0.56). 이전에는 CSS가 조판 층을 숨겨 예약 표식이 그대로 드러났다. 메뉴 중에는 `nativeMenu`로 Codex 카드와 그림 대체 표시만 숨긴다. 메뉴 판정(`nativeMenuVisible`)은 첫 낱말에 `/`가 더 있는 입력(붙여 넣은 절대 경로)을 슬래시 명령으로 보지 않는다. `terminal-reader-menu.browser.test.ts`가 이 동작을 검사한다.
+
+### 슬라이드 보기와 탭 이름 (2.0.57)
+
+**PowerPoint 보기.** `files.preview`가 `.pptx/.ppsx/.potx/.pptm`에 `kind: "slides"`를 돌려주고, `ResourcePreview`가 지연 로드한 `SlidesPreview`가 다운로드 경로(`fileUrl(..., "download")`)로 파일 전체를 받아 그린다. 외부 라이브러리는 쓰지 않는다(`pptx-preview` 추가는 검토 뒤 보류했다).
+- `src/client/pptx/zip.ts`: 중앙 디렉터리만 믿는 읽기 전용 ZIP 리더다. 압축은 `DecompressionStream("deflate-raw")`로 풀고, 선언 크기+1KB를 넘으면 중단해 압축 폭탄을 막는다. ZIP64는 거절한다.
+- `src/client/pptx/render.ts`: `openDeck(bytes)` → `Deck{width,height,slides,render(i),dispose}`. 슬라이드→레이아웃→마스터→테마 관계를 따라 clrMap·테마 색(lumMod/lumOff/tint/shade/alpha)·테마 글꼴(`+mj-lt` 등)·자리 표시자 위치와 txStyles를 이어받는다. 도형은 SVG(프리셋 일부와 custGeom), 그림은 blob: URL, 표는 HTML table로 그린다. 차트·SmartArt·OLE는 자리 표시만 한다.
+- 보안: 문서 글자는 모두 `textContent`로 넣고, 스타일 값은 계산한 숫자나 따옴표를 걸러 낸 글꼴 이름만 쓴다. External 관계(연결 그림)는 불러오지 않는다. SVG 그림도 `<img>`/SVG `image`로만 쓰여 스크립트가 실행되지 않는다. 데스크톱·휴대폰 CSP의 `img-src blob:`에 맞는다.
+- `SlidesPreview`는 슬라이드가 보일 즈음(IntersectionObserver, 800px 여유) 그린다. 150MB 초과 파일은 받지 않는다.
+- `slides-preview.browser.test.ts`가 `pptx/test-deck.ts`로 만든 합성 문서(마스터·레이아웃 상속, 표, 그룹, 차트 자리, HTML처럼 보이는 글자, 숨긴 슬라이드)로 터미널 Ctrl+클릭부터 그리기까지 검사한다.
+
+**공백 있는 문서 경로.** `plainFileMatches(text)`(`shared/links.ts`)가 터미널 링크(`terminalLinks.ts`)와 기본 보기 클릭(`terminal-native-flow.ts`)의 경로 찾기를 맡는다. 절대 경로의 마지막 이름에만 공백을 허용하고, 문서 확장자(pptx 계열·pdf·docx·xlsx)로 끝날 때만 이어 붙인다. 앞이 공백·따옴표·괄호일 때만 시작하고 URL 안은 제외한다. 기존 `plainFilePattern` 일치는 이와 겹치면 버린다.
+
+**탭 이름.** `TerminalTitleEditor`(`TerminalWorkspace.tsx`)가 탭(더블클릭·F2)과 분할 창 머리글(더블클릭)에서 기존 `/api/terminals/:id/rename`을 부른다. 서버의 새 이름이 목록에 올 때까지(최대 3초) 입력칸을 읽기 전용으로 남겨 옛 이름이 깜박이지 않게 한다. 편집 중에는 탭 끌기를 끄고 키 입력이 터미널로 가지 않게 막는다. `terminal-tab-rename.browser.test.ts`가 검사한다.
 
 ### 여러 AI 토론방 (2.0.55)
 

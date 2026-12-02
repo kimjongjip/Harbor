@@ -19,7 +19,7 @@ test(
     const directory = await mkdtemp(join(root, "run-"));
     // A synthetic server tree; no real host or file is touched.
     const tree: Record<string, Item[]> = {
-      "/home/jongjip": [
+      "/home/tester": [
         { name: "lab", kind: "directory" },
         { name: "lab2", kind: "directory" },
         { name: "my-lab", kind: "directory" },
@@ -27,13 +27,13 @@ test(
         { name: "labels.txt", kind: "file" },
         { name: "notes.md", kind: "file" },
       ],
-      "/home/jongjip/lab": [
+      "/home/tester/lab": [
         { name: "data", kind: "directory" },
         { name: "run.py", kind: "file" },
       ],
-      "/home/jongjip/lab/data": [],
-      "/home/jongjip/lab2": [],
-      "/home/jongjip/my-lab": [],
+      "/home/tester/lab/data": [],
+      "/home/tester/lab2": [],
+      "/home/tester/my-lab": [],
     };
     const deleted: string[] = [],
       downloads: string[] = [];
@@ -42,8 +42,8 @@ test(
         contents: `
 import React from'react';import{createRoot}from'react-dom/client';import DirectoryTree from'./src/client/DirectoryTree';
 import'./src/client/styles.css';import'./src/client/themes.css';import'./src/client/workspace.css';
-const host={id:'fixture',name:'Compiler',kind:'ssh',address:'example.invalid',port:22,username:'tester',defaultCwd:'/home/jongjip',status:'ready'};
-createRoot(document.getElementById('root')).render(<div style={{width:380,height:820,display:'flex'}}><DirectoryTree host={host} initialPath="/home/jongjip" onTerminal={()=>{}} onBrowse={()=>{}} onConnect={()=>{}}/></div>);`,
+const host={id:'fixture',name:'Compiler',kind:'ssh',address:'example.invalid',port:22,username:'tester',defaultCwd:'/home/tester',status:'ready'};
+createRoot(document.getElementById('root')).render(<div style={{width:380,height:820,display:'flex'}}><DirectoryTree host={host} initialPath="/home/tester" onTerminal={()=>{}} onBrowse={()=>{}} onConnect={()=>{}}/></div>);`,
         resolveDir: process.cwd(),
         sourcefile: "directory-tree-fixture.tsx",
         loader: "tsx",
@@ -57,7 +57,7 @@ createRoot(document.getElementById('root')).render(<div style={{width:380,height
     });
     const app = express();
     app.get("/api/hosts/fixture/files", (req, res) => {
-      const path = String(req.query.path || "/home/jongjip").replace(/(.)\/+$/, "$1");
+      const path = String(req.query.path || "/home/tester").replace(/(.)\/+$/, "$1");
       const items = tree[path];
       if (!items) {
         res.status(404).json({ error: "폴더가 없습니다." });
@@ -127,12 +127,12 @@ createRoot(document.getElementById('root')).render(<div style={{width:380,height
       const names = async () =>
         (await options.allInnerTexts()).map((text) => text.trim());
       // Part of a path lists that folder's matches: prefix first, then containing.
-      await address.fill("/home/jongjip/la");
+      await address.fill("/home/tester/la");
       await options.first().waitFor();
       assert.deepEqual(await names(), ["lab", "lab2", "labels.txt", "my-lab"]);
       await options.getByText("lab", { exact: true }).click();
       await row("run.py").waitFor();
-      assert.equal(await address.inputValue(), "/home/jongjip/lab");
+      assert.equal(await address.inputValue(), "/home/tester/lab");
       // A bare name looks in the folder on screen; Enter on a file selects it.
       await address.fill("ru");
       await options.getByText("run.py", { exact: true }).waitFor();
@@ -140,7 +140,7 @@ createRoot(document.getElementById('root')).render(<div style={{width:380,height
       await address.press("Enter");
       await explorer.locator(".directory-row.selected", { hasText: "run.py" }).waitFor();
       // Enter with nothing highlighted keeps the plain "go to path" behavior.
-      await address.fill("/home/jongjip");
+      await address.fill("/home/tester");
       await address.press("Enter");
       await row("notes.md").waitFor();
       // A folder downloads as one archive.
@@ -148,7 +148,7 @@ createRoot(document.getElementById('root')).render(<div style={{width:380,height
       await page.getByRole("menuitem", { name: "폴더 압축 다운로드" }).click();
       for (let i = 0; i < 50 && !downloads.length; i++)
         await page.waitForTimeout(100);
-      assert.deepEqual(downloads, ["/home/jongjip/lab2"]);
+      assert.deepEqual(downloads, ["/home/tester/lab2"]);
       // Delete only after the confirmation; cancel sends nothing.
       const dialog = page.getByRole("dialog");
       await row("notes.md").click({ button: "right" });
@@ -170,7 +170,7 @@ createRoot(document.getElementById('root')).render(<div style={{width:380,height
       await dialog.getByRole("button", { name: "삭제" }).click();
       await row("data").waitFor({ state: "detached" });
       await row("run.py").waitFor();
-      assert.deepEqual(deleted, ["/home/jongjip/notes.md", "/home/jongjip/lab/data"]);
+      assert.deepEqual(deleted, ["/home/tester/notes.md", "/home/tester/lab/data"]);
       assert.deepEqual(errors, []);
     } finally {
       await desktop?.close();

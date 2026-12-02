@@ -1,5 +1,5 @@
 import type { IBufferLine, IMarker, Terminal } from "@xterm/xterm";
-import { classifyLink, plainFilePattern } from "../shared/links";
+import { classifyLink, plainFileMatches } from "../shared/links";
 import {
   nativeRow,
   terminalContentEnd,
@@ -204,18 +204,18 @@ export function nativeFlowLinkAt(
     lines.slice(0, row - start).reduce((n, line) => n + line.length, 0) +
     offset;
   const text = lines.join("");
-  for (const pattern of [
-    /https?:\/\/[^\s<>"'`]+/gi,
-    new RegExp(plainFilePattern.source, plainFilePattern.flags),
-  ]) {
-    for (const match of text.matchAll(pattern)) {
-      const value = match[0].replace(/[),;\]}]+$/, "");
-      if (
-        position >= match.index! &&
-        position < match.index! + value.length &&
-        classifyLink(value).kind !== "blocked"
-      )
-        return value;
-    }
-  }
+  const matches = [
+    ...[...text.matchAll(/https?:\/\/[^\s<>"'`]+/gi)].map((match) => ({
+      index: match.index!,
+      value: match[0].replace(/[),;\]}]+$/, ""),
+    })),
+    ...plainFileMatches(text),
+  ];
+  for (const { index, value } of matches)
+    if (
+      position >= index &&
+      position < index + value.length &&
+      classifyLink(value).kind !== "blocked"
+    )
+      return value;
 }

@@ -6,7 +6,7 @@ import { completion, pathQuery, rankEntries } from "./path-suggest";
 const entry = (
   name: string,
   kind: FileEntry["kind"] = "directory",
-  dir = "/home/jongjip",
+  dir = "/home/user",
 ): FileEntry => ({
   name,
   path: `${dir}/${name}`,
@@ -17,13 +17,13 @@ const entry = (
 });
 
 test("a partial path lists its folder and matches the last part", () => {
-  assert.deepEqual(pathQuery("/home/jongjip/lab"), { dir: "/home/jongjip", prefix: "lab" });
-  assert.deepEqual(pathQuery("/home/jongjip/"), { dir: "/home/jongjip", prefix: "" });
+  assert.deepEqual(pathQuery("/home/user/lab"), { dir: "/home/user", prefix: "lab" });
+  assert.deepEqual(pathQuery("/home/user/"), { dir: "/home/user", prefix: "" });
   assert.deepEqual(pathQuery("/ho"), { dir: "/", prefix: "ho" });
   assert.deepEqual(pathQuery("~/la"), { dir: "~", prefix: "la" });
   // A bare name or relative path looks in the folder on screen.
-  assert.deepEqual(pathQuery("notes", "/home/jongjip/LP6"), { dir: "/home/jongjip/LP6", prefix: "notes" });
-  assert.deepEqual(pathQuery("docs/re", "/home/jongjip/LP6/"), { dir: "/home/jongjip/LP6/docs", prefix: "re" });
+  assert.deepEqual(pathQuery("notes", "/home/user/project"), { dir: "/home/user/project", prefix: "notes" });
+  assert.deepEqual(pathQuery("docs/re", "/home/user/project/"), { dir: "/home/user/project/docs", prefix: "re" });
   assert.equal(pathQuery("notes"), null);
   assert.equal(pathQuery("   "), null);
   // Windows paths on this computer.
@@ -56,8 +56,8 @@ test("names starting with the text come first, then names containing it", () => 
 });
 
 test("completing a folder continues into it", () => {
-  assert.equal(completion(entry("lab")), "/home/jongjip/lab/");
-  assert.equal(completion(entry("notes.md", "file")), "/home/jongjip/notes.md");
+  assert.equal(completion(entry("lab")), "/home/user/lab/");
+  assert.equal(completion(entry("notes.md", "file")), "/home/user/notes.md");
   assert.equal(
     completion({ ...entry("Docs"), path: "D:\\work\\Docs" }),
     "D:\\work\\Docs\\",

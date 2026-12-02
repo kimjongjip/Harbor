@@ -19,7 +19,7 @@ test(
     const directory = await mkdtemp(join(root, "run-"));
     // A synthetic server tree; no real host or file is touched.
     const tree: Record<string, Item[]> = {
-      "/home/jongjip": [
+      "/home/user": [
         { name: "lab", kind: "directory" },
         { name: "lab2", kind: "directory" },
         { name: "my-lab", kind: "directory" },
@@ -27,12 +27,12 @@ test(
         { name: "labels.txt", kind: "file" },
         { name: "notes.md", kind: "file" },
       ],
-      "/home/jongjip/lab": [
+      "/home/user/lab": [
         { name: "data", kind: "directory" },
         { name: "run.py", kind: "file" },
       ],
-      "/home/jongjip/lab2": [],
-      "/home/jongjip/my-lab": [],
+      "/home/user/lab2": [],
+      "/home/user/my-lab": [],
     };
     const listed: string[] = [],
       deleted: string[] = [],
@@ -42,8 +42,8 @@ test(
         contents: `
 import React from'react';import{createRoot}from'react-dom/client';import FilesBrowser from'./src/client/FilesBrowser';
 import'./src/client/styles.css';import'./src/client/themes.css';import'./src/client/files.css';
-const host={id:'fixture',name:'Fixture',kind:'ssh',address:'example.invalid',port:22,username:'tester',defaultCwd:'/home/jongjip'};
-createRoot(document.getElementById('root')).render(<FilesBrowser hosts={[host]} initialHostId="fixture" initialPath="/home/jongjip" onTerminal={()=>{}} onConnect={()=>{}}/>);`,
+const host={id:'fixture',name:'Fixture',kind:'ssh',address:'example.invalid',port:22,username:'tester',defaultCwd:'/home/user'};
+createRoot(document.getElementById('root')).render(<FilesBrowser hosts={[host]} initialHostId="fixture" initialPath="/home/user" onTerminal={()=>{}} onConnect={()=>{}}/>);`,
         resolveDir: process.cwd(),
         sourcefile: "files-browser-fixture.tsx",
         loader: "tsx",
@@ -57,7 +57,7 @@ createRoot(document.getElementById('root')).render(<FilesBrowser hosts={[host]} 
     });
     const app = express();
     app.get("/api/hosts/fixture/files", (req, res) => {
-      const path = String(req.query.path || "/home/jongjip").replace(/(.)\/+$/, "$1");
+      const path = String(req.query.path || "/home/user").replace(/(.)\/+$/, "$1");
       listed.push(path);
       const items = tree[path];
       if (!items) {
@@ -126,12 +126,12 @@ createRoot(document.getElementById('root')).render(<FilesBrowser hosts={[host]} 
       const names = async () =>
         (await options.allInnerTexts()).map((text) => text.trim());
       // Part of a path lists that folder's matches: prefix first, then containing.
-      await address.fill("/home/jongjip/la");
+      await address.fill("/home/user/la");
       await options.first().waitFor();
       assert.deepEqual(await names(), ["lab", "lab2", "labels.txt", "my-lab"]);
       await options.getByText("lab", { exact: true }).click();
       await rows.getByText("run.py", { exact: true }).waitFor();
-      assert.equal(await address.inputValue(), "/home/jongjip/lab");
+      assert.equal(await address.inputValue(), "/home/user/lab");
       assert.equal(await options.count(), 0);
       // A bare name looks in the folder on screen; Enter on a file selects it there.
       await address.fill("ru");
@@ -143,16 +143,16 @@ createRoot(document.getElementById('root')).render(<FilesBrowser hosts={[host]} 
         .getByText("run.py", { exact: true })
         .waitFor();
       // Tab completes into a folder and keeps listing it.
-      await address.fill("/home/jongjip/l");
+      await address.fill("/home/user/l");
       await options.first().waitFor();
       await address.press("Tab");
-      assert.equal(await address.inputValue(), "/home/jongjip/lab/");
+      assert.equal(await address.inputValue(), "/home/user/lab/");
       await options.getByText("data", { exact: true }).waitFor();
       assert.deepEqual(await names(), ["data", "run.py"]);
       await address.press("Escape");
       assert.equal(await options.count(), 0);
       // Enter with nothing highlighted keeps the plain "go to path" behavior.
-      await address.fill("/home/jongjip");
+      await address.fill("/home/user");
       await address.press("Enter");
       await rows.getByText("notes.md", { exact: true }).waitFor();
       // Folder download asks the host for one archive.
@@ -160,7 +160,7 @@ createRoot(document.getElementById('root')).render(<FilesBrowser hosts={[host]} 
       await page.getByRole("menuitem", { name: "폴더 압축 다운로드" }).click();
       for (let i = 0; i < 50 && !downloads.length; i++)
         await page.waitForTimeout(100);
-      assert.deepEqual(downloads, ["/home/jongjip/lab2"]);
+      assert.deepEqual(downloads, ["/home/user/lab2"]);
       // Delete only after the confirmation; cancel sends nothing.
       await rows.getByText("notes.md", { exact: true }).click({ button: "right" });
       await page.getByRole("menuitem", { name: "삭제" }).click();
@@ -173,13 +173,13 @@ createRoot(document.getElementById('root')).render(<FilesBrowser hosts={[host]} 
       await page.getByRole("menuitem", { name: "삭제" }).click();
       await dialog.getByRole("button", { name: "삭제" }).click();
       await rows.getByText("notes.md", { exact: true }).waitFor({ state: "detached" });
-      assert.deepEqual(deleted, ["/home/jongjip/notes.md"]);
+      assert.deepEqual(deleted, ["/home/user/notes.md"]);
       // The Delete key on a folder row asks too, and names the contents.
       await page.locator(".file-row", { hasText: "my-lab" }).focus();
       await page.keyboard.press("Delete");
       await dialog.getByText("폴더 안의 모든 파일과 하위 폴더도 함께 삭제됩니다.").waitFor();
       await dialog.getByRole("button", { name: "취소" }).click();
-      assert.deepEqual(deleted, ["/home/jongjip/notes.md"]);
+      assert.deepEqual(deleted, ["/home/user/notes.md"]);
       assert.deepEqual(errors, []);
     } finally {
       await desktop?.close();

@@ -42,6 +42,20 @@ test("SVG figures resolve from the Markdown directory and use the image endpoint
   );
 });
 
+test("PowerPoint decks preview as slides, including a path with spaces", async (t) => {
+  const { dir, host, files } = await setup(t);
+  // Starts like a ZIP; the server only names the kind, the window draws it.
+  await fs.writeFile(join(dir, "Draft Deck (1).pptx"), Buffer.from([0x50, 0x4b, 3, 4, 0]));
+  const preview = await files.preview(host, "Draft Deck (1).pptx", dir);
+  assert.equal(preview.kind, "slides");
+  assert.equal(preview.name, "Draft Deck (1).pptx");
+  assert.equal("text" in preview, false);
+  await fs.writeFile(join(dir, "show.PPSX"), Buffer.from([0x50, 0x4b, 3, 4, 0]));
+  assert.equal((await files.preview(host, "show.PPSX", dir)).kind, "slides");
+  await fs.writeFile(join(dir, "notes.docx"), Buffer.from([0x50, 0x4b, 3, 4, 0]));
+  assert.equal((await files.preview(host, "notes.docx", dir)).kind, "binary");
+});
+
 test("preview resolves repository-relative links from a nested cwd without duplicating document folders", async (t) => {
   const { dir, host, files } = await setup(t);
   await fs.mkdir(join(dir, ".git"));

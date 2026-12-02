@@ -559,6 +559,9 @@ export class Files {
     if (stat.isDirectory()) return { ...base, kind: "directory" };
     if (!stat.isFile()) throw new Error("일반 파일만 미리볼 수 있습니다.");
     if (/\.html?$/i.test(resolved)) return { ...base, kind: "html" };
+    // PowerPoint decks are drawn in the window from the downloaded file.
+    if (/\.(?:pptx|ppsx|potx|pptm)$/i.test(resolved))
+      return { ...base, kind: "slides" };
     const mediaKind = fileMediaKind(resolved);
     if (mediaKind) return { ...base, kind: mediaKind, streaming: true };
     const stream = sftp

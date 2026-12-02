@@ -1,5 +1,11 @@
 import { providerName as agentLabel } from "../shared/agent-provider";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { CSSProperties } from "react";
 import {
   Columns2,
@@ -50,6 +56,78 @@ import type { DragEvent } from "react";
 
 export function terminalLabel(info: TerminalInfo, _terminals?: TerminalInfo[]) {
   return info.title;
+}
+
+/** Renames a terminal in place: Enter or leaving the field saves, Esc cancels.
+ * The field stays until the new name comes back from the server, so the old
+ * name never flashes. */
+function TerminalTitleEditor({
+  info,
+  onDone,
+  onError,
+}: {
+  info: TerminalInfo;
+  onDone: () => void;
+  onError: (message: string) => void;
+}) {
+  const [value, setValue] = useState(info.title);
+  const [saved, setSaved] = useState<string | null>(null);
+  const finished = useRef(false);
+  useEffect(() => {
+    if (saved === null) return;
+    if (info.title === saved) {
+      onDone();
+      return;
+    }
+    const timer = setTimeout(onDone, 3000);
+    return () => clearTimeout(timer);
+  }, [saved, info.title, onDone]);
+  const save = async () => {
+    if (finished.current) return;
+    finished.current = true;
+    const title = value.trim();
+    if (!title || title === info.title) {
+      onDone();
+      return;
+    }
+    try {
+      await api(`/terminals/${info.id}/rename`, { title });
+      setSaved(title);
+    } catch (error) {
+      onError((error as Error).message);
+      onDone();
+    }
+  };
+  return (
+    <input
+      className="terminal-title-input"
+      aria-label={`탭 이름: ${info.title}`}
+      autoFocus
+      value={value}
+      maxLength={100}
+      readOnly={saved !== null}
+      size={Math.max(4, Math.min(36, value.length + 1))}
+      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => setValue(event.target.value)}
+      onKeyDown={(event) => {
+        // Keep typing out of the terminal and away from tab shortcuts.
+        event.stopPropagation();
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          void save();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          finished.current = true;
+          onDone();
+        }
+      }}
+      onBlur={() => void save()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+    />
+  );
 }
 
 export function NewTerminalDialog({
@@ -399,6 +477,11 @@ export default function TerminalWorkspace({
   const placement = placements[0];
   const [renaming, setRenaming] = useState<TerminalInfo | null>(null);
   const [renameTitle, setRenameTitle] = useState("");
+  const [editingTitle, setEditingTitle] = useState<{
+    id: string;
+    place: "tab" | "header";
+  } | null>(null);
+  const stopEditingTitle = useCallback(() => setEditingTitle(null), []);
   const { notices, read } = useNotifications();
   const detachedIds = useDetachedTerminals();
   const {
@@ -710,7 +793,7 @@ export default function TerminalWorkspace({
       <button
         className="icon-button compact"
         aria-label={`세션 이름 변경: ${info.title}`}
-        title="세션 이름 변경"
+        title="탭 이름 바꾸기 · 탭을 더블클릭하거나 F2를 눌러도 됩니다"
         onClick={() => {
           setRenaming(info);
           setRenameTitle(info.title);
@@ -828,30 +911,55 @@ export default function TerminalWorkspace({
               .catch((e) => onError(String(e)));
           }}
         >
-          {displayTerminals.map((t) => (
-            <div
-              className={`terminal-tab ${focusId === t.id ? "active" : ""} ${draggingId === t.id ? "is-dragging" : ""}`}
-              key={t.id}
-              data-terminal-tab={t.id}
-              draggable={!popoutId}
-              onDragStart={(event) => startDrag(event, t.id)}
-              onDragEnd={(event) => void endDrag(event)}
-            >
-              <button
-                title={`${hosts.find((h) => h.id === t.hostId)?.name || "터미널"} · ${t.cwd}${t.exited ? " · 종료됨" : ""}${!popoutId && window.harborDesktop?.startTabDrag ? " · 창 밖으로 끌어서 분리" : ""}`}
-                aria-pressed={focusId === t.id}
-                onClick={() => onFocus(t.id)}
+          {displayTerminals.map((t) => {
+            const dot = (
+              <span
+                className={`connection-dot ${t.exited || (t.connectionState && t.connectionState !== "connected") ? "disconnected" : "connected"}`}
+              />
+            );
+            const editing =
+              editingTitle?.id === t.id && editingTitle.place === "tab";
+            return (
+              <div
+                className={`terminal-tab ${focusId === t.id ? "active" : ""} ${draggingId === t.id ? "is-dragging" : ""}${editing ? " is-renaming" : ""}`}
+                key={t.id}
+                data-terminal-tab={t.id}
+                draggable={!popoutId && !editing}
+                onDragStart={(event) => startDrag(event, t.id)}
+                onDragEnd={(event) => void endDrag(event)}
               >
-                <span
-                  className={`connection-dot ${t.exited || (t.connectionState && t.connectionState !== "connected") ? "disconnected" : "connected"}`}
-                />
-                {terminalLabel(t, terminals)}
-                {pending(t.id) && (
-                  <span className="terminal-notice-badge">알림</span>
+                {editing ? (
+                  <span className="terminal-tab-editor">
+                    {dot}
+                    <TerminalTitleEditor
+                      info={t}
+                      onDone={stopEditingTitle}
+                      onError={onError}
+                    />
+                  </span>
+                ) : (
+                  <button
+                    title={`${hosts.find((h) => h.id === t.hostId)?.name || "터미널"} · ${t.cwd}${t.exited ? " · 종료됨" : ""} · 더블클릭 또는 F2로 이름 바꾸기${!popoutId && window.harborDesktop?.startTabDrag ? " · 창 밖으로 끌어서 분리" : ""}`}
+                    aria-pressed={focusId === t.id}
+                    onClick={() => onFocus(t.id)}
+                    onDoubleClick={() => setEditingTitle({ id: t.id, place: "tab" })}
+                    onKeyDown={(event) => {
+                      if (event.key === "F2") {
+                        event.preventDefault();
+                        setEditingTitle({ id: t.id, place: "tab" });
+                      }
+                    }}
+                  >
+                    {dot}
+                    {terminalLabel(t, terminals)}
+                    {pending(t.id) && (
+                      <span className="terminal-notice-badge">알림</span>
+                    )}
+                  </button>
                 )}
-              </button>
-            </div>
-          ))}
+              </div>
+            );
+          })}
           {!terminals.length && <span className="muted">열린 터미널 없음</span>}
         </div>
         {window.harborDesktop?.newWorkspace && (
@@ -958,7 +1066,13 @@ export default function TerminalWorkspace({
                   <header
                     className="terminal-card-header"
                     data-terminal-tab={info.id}
-                    draggable={!popoutId}
+                    draggable={
+                      !popoutId &&
+                      !(
+                        editingTitle?.id === info.id &&
+                        editingTitle.place === "header"
+                      )
+                    }
                     onDragStart={(event) => startDrag(event, info.id)}
                     onDragEnd={(event) => void endDrag(event)}
                   >
@@ -969,9 +1083,24 @@ export default function TerminalWorkspace({
                     )}
                     <div
                       className="terminal-card-title"
-                      title={`${info.title} · ${host?.name || "터미널"} · ${info.cwd}`}
+                      title={`${info.title} · ${host?.name || "터미널"} · ${info.cwd} · 이름을 더블클릭해 바꾸기`}
                     >
-                      <b>{terminalLabel(info, terminals)}</b>
+                      {editingTitle?.id === info.id &&
+                      editingTitle.place === "header" ? (
+                        <TerminalTitleEditor
+                          info={info}
+                          onDone={stopEditingTitle}
+                          onError={onError}
+                        />
+                      ) : (
+                        <b
+                          onDoubleClick={() =>
+                            setEditingTitle({ id: info.id, place: "header" })
+                          }
+                        >
+                          {terminalLabel(info, terminals)}
+                        </b>
+                      )}
                       <span>{host?.name}</span>
                     </div>
                     {renderActions(info)}
@@ -1118,8 +1247,8 @@ export default function TerminalWorkspace({
       )}
       {renaming && (
         <Modal
-          title="세션 이름 변경"
-          subtitle="다른 Codex가 알아보기 쉬운 이름을 사용하세요."
+          title="탭 이름 변경"
+          subtitle="탭과 다른 AI의 세션 목록에 보이는 이름입니다. 탭을 더블클릭해도 바꿀 수 있습니다."
           onClose={() => setRenaming(null)}
         >
           <form
@@ -1137,7 +1266,7 @@ export default function TerminalWorkspace({
           >
             <div className="modal-body">
               <label className="field">
-                세션 이름
+                탭 이름
                 <input
                   aria-label="새 세션 이름"
                   autoFocus

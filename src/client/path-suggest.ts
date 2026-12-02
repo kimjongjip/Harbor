@@ -1,7 +1,7 @@
 import type { FileEntry } from "../shared/types";
 
 /** Split typed text into the folder to list and the name to match there.
- * "/home/jongjip/lab" lists /home/jongjip for "lab"; "/home/jongjip/" lists
+ * "/home/user/lab" lists /home/user for "lab"; "/home/user/" lists
  * the folder itself; a bare name ("notes") looks in `base`. Windows paths
  * ("D:\work\Doc") work the same way. */
 export function pathQuery(

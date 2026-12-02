@@ -72,5 +72,40 @@ export function normalizeMath(text: string) {
     )
     .join("");
 }
+// A pasted absolute path to a document whose name has spaces, such as
+// "/home/me/Draft Deck (1).pptx". Folders stay space-free and only document
+// extensions end the name, so prose after an ordinary path is not swallowed.
+const spacedDocumentPattern =
+  /(?<=^|[\s("'`[{<=:])(?:[A-Za-z]:[\\/]|~\/|\/)(?:[^\s<>"'`\\/]+[\\/])+([^<>"'`\t\r\n\\/]{1,160}?)\.(?:pptx|ppsx|potx|pptm|pdf|docx|xlsx)(?=$|[\s)\]}"'`,;!?]|\.(?:\s|$))/giu;
+/** File paths in a line of plain text, left to right. */
+export function plainFileMatches(text: string) {
+  const found: { index: number; value: string }[] = [];
+  const insideUrl = (index: number) =>
+    /[a-z][\w+.-]*:\/\/\S*$/i.test(text.slice(Math.max(0, index - 200), index));
+  for (const match of text.matchAll(spacedDocumentPattern)) {
+    const name = match[1];
+    // "/tmp/a.txt and b c.pdf" is two names, not one.
+    if (!name.includes(" ") || /\.\w{1,8}$/.test(name.split(" ")[0]))
+      continue;
+    if (insideUrl(match.index!)) continue;
+    found.push({ index: match.index!, value: match[0] });
+  }
+  const spaced = [...found];
+  const pattern = new RegExp(plainFilePattern.source, plainFilePattern.flags);
+  for (const match of text.matchAll(pattern)) {
+    const index = match.index!;
+    const value = match[0].replace(/[),;\]}]+$/, "");
+    if (
+      spaced.some(
+        (f) => index < f.index + f.value.length && index + value.length > f.index,
+      )
+    )
+      continue;
+    if (/https?:\/?\/?$/i.test(text.slice(Math.max(0, index - 8), index)))
+      continue;
+    found.push({ index, value });
+  }
+  return found.sort((a, b) => a.index - b.index);
+}
 export const plainFilePattern =
-  /(?:file:\/\/[^\s<>"'`]+|(?:[A-Za-z]:[\\/]|\/|\.\.?[\\/]|~\/)[^\s<>"'`]+|(?:[\p{L}\p{N}_.-]+[\\/])+[\p{L}\p{N}_.-]+\.[\w]+(?::\d+(?::\d+)?|#L?\d+(?:C\d+)?(?:-L?\d+)?)?|[\p{L}\p{N}_.-]+\.(?:png|jpe?g|webp|gif|bmp|avif|svg|pdf|html?|txt|md|markdown|csv|tsv|json|tsx?|jsx?|py|rs|go|sh|ya?ml|toml)(?::\d+(?::\d+)?|#L?\d+(?:C\d+)?(?:-L?\d+)?)?)/giu;
+  /(?:file:\/\/[^\s<>"'`]+|(?:[A-Za-z]:[\\/]|\/|\.\.?[\\/]|~\/)[^\s<>"'`]+|(?:[\p{L}\p{N}_.-]+[\\/])+[\p{L}\p{N}_.-]+\.[\w]+(?::\d+(?::\d+)?|#L?\d+(?:C\d+)?(?:-L?\d+)?)?|[\p{L}\p{N}_.-]+\.(?:png|jpe?g|webp|gif|bmp|avif|svg|pdf|html?|txt|md|markdown|csv|tsv|json|tsx?|jsx?|py|rs|go|sh|ya?ml|toml|pptx|ppsx)(?::\d+(?::\d+)?|#L?\d+(?:C\d+)?(?:-L?\d+)?)?)/giu;

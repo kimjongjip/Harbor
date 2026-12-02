@@ -70,7 +70,7 @@ test("an already open Claude effort slider and a hidden-cursor command composer 
   const pasted = [
     "  ~HBR:0123456789abcdef0123:9~",
     rule,
-    "❯ /home/fixture/LP6/Draft Length Explorer (1).pptx 이거 양식처럼",
+    "❯ /home/fixture/decks/Quarterly Review (1).pptx 이거 양식처럼",
     rule,
     "  auto mode on",
   ];

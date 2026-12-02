@@ -1,6 +1,6 @@
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import type { Terminal, ILink } from "@xterm/xterm";
-import { classifyLink, plainFilePattern } from "../shared/links";
+import { classifyLink, plainFileMatches } from "../shared/links";
 
 export function installTerminalLinks(
   term: Terminal,
@@ -57,15 +57,11 @@ export function installTerminalLinks(
         }
       }
       const links: ILink[] = [];
-      const regex = new RegExp(plainFilePattern.source, plainFilePattern.flags);
-      for (const match of text.matchAll(regex)) {
-        const before = text.slice(Math.max(0, match.index! - 8), match.index);
-        if (/https?:\/?\/?$/i.test(before)) continue;
-        const value = match[0].replace(/[),;\]}]+$/, "");
+      for (const { index, value } of plainFileMatches(text)) {
         const target = classifyLink(value);
         if (target.kind !== "file") continue;
-        const first = positions[match.index!],
-          last = positions[match.index! + value.length - 1];
+        const first = positions[index],
+          last = positions[index + value.length - 1];
         if (!first || !last || y < first.y || y > last.y) continue;
         links.push({
           range: { start: first, end: last },
