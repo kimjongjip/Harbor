@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.68)
+## 현재 기준 (2.0.69)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -87,10 +87,26 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
 - **질문할 수 있는 상대 (2.0.65)**: `questionTargets(d, p, at)`가 지금 질문에 답할 수 있는 참여자를 정한다. 1라운드에는 아무도 없고, 중간 라운드에는 모두다. 마지막 라운드(`round >= maxRounds`)에는 차례로 발언할 때 이 라운드에 아직 답하지 않은 참여자뿐이고, 동시에 발언하면 아무도 없다. `debatePrompt`는 이것으로 질문 규칙과 `[입장: 질문]` 선택지를 바꾸고, 1라운드에는 질문·입장 줄을 넣지 않게 한다. `turn`은 `to`를 이 목록으로 거르고, 1라운드에는 position을 두지 않는다. 마지막 라운드에서 거른 뒤 질문 상대가 없는 "질문"은 "이견"으로 둔다.
 - **토론 태도 (2.0.66)**: 2라운드부터의 규칙은 공동 문제 해결을 요구한다. 지적은 맞는지 먼저 밝히고, 맞으면 받아들여 제안을 고치고, 틀리면 근거로 한 번만 반박한다. 지적에는 대안이나 판가름할 근거를 붙인다. 새 근거 없이 반복되는 이견은 한 문장으로 남기고 넘어간다. 모든 답은 "현재 제안:" 한 줄로 끝나고(1라운드는 답 끝, 이후는 입장 줄 바로 앞), 정리 프롬프트는 각자의 마지막 "현재 제안"을 바탕으로 결론을 쓴다. `debateCriticStance`인 역할에는 허점마다 고칠 방법을 쓰고 해결된 허점은 다시 꺼내지 말라고 더한다.
 - **사회자 (2.0.67)**: `Debate.moderator`(`id·provider·model·effort`)는 참여자 목록 밖에 두고, 상태는 `participantStatus[moderator.id]`에 참여자와 함께 둔다(`turn`·job 재개·건너뛰기를 그대로 쓴다). 이름은 `DEBATE_MODERATOR_NAME`("사회자")이고, 사회자·서기는 `debateReservedNames`라 참여자 이름으로 못 쓴다. 클라이언트 `createDebate`가 새 방에 Claude 사회자를 넣고, API 기본값은 사회자 없음이다.
-  - **단계**: `phase`는 `opening`·`answer`·`moderate`·`summary`다. 사회자가 있으면 `post`가 새 주제를 `opening`으로 연다. 사회자의 시작 발언은 kind `moderator`, round 0 메시지다. 라운드가 끝나고 마지막 라운드가 아니면 `moderate`로 가서 round r의 `moderator` 메시지를 쓴다. 마지막 라운드 뒤에는 바로 `summary`로 간다. step 진행은 사회자 노트 뒤에 멈춘다. `spoke`가 이미 쓴 노트를 확인해 재개할 때 다시 묻지 않는다.
+  - **단계**: `phase`는 `opening`·`answer`·`moderate`·`summary`다(2.0.69에 주제 다듬기의 `framing`). 사회자가 있으면 `post`가 새 주제를 `opening`으로 연다. 사회자의 시작 발언은 kind `moderator`, round 0 메시지다. 라운드가 끝나고 마지막 라운드가 아니면 `moderate`로 가서 round r의 `moderator` 메시지를 쓴다. 마지막 라운드 뒤에는 바로 `summary`로 간다. step 진행은 사회자 노트 뒤에 멈춘다. `spoke`가 이미 쓴 노트를 확인해 재개할 때 다시 묻지 않는다.
   - **판단**: 노트 끝 `[진행: 계속|정리]`는 `debateDecision`이 떼어 `decision`에 둔다. 정리면 summary로, 계속이면 다음 라운드로 간다. 판단이 없으면(실패·건너뜀·줄 누락) 사회자 없을 때처럼 `settled`로 정한다. 계속일 때 노트의 `@이름:` 줄이 `to`가 되고, `round`가 다음 라운드에서 사회자 과제 대상, 참여자 질문 대상 순으로 먼저 부른다.
   - **정리**: `summary`는 사회자를 먼저 부르고, 실패(state failed)하면 notice를 남기고 `summarizerId` 참여자가 정리한다. 사회자의 접근은 `moderatorAccess`로 files가 none이면 none, 아니면 read다.
   - **프롬프트**: `moderatorPrompt(d, at)`가 시작·노트·정리 과제를 만든다. `discussionRows`는 답의 입장을 `position`(합의·이견·질문)으로 넣어 사회자와 참여자가 읽는다. `debatePrompt`는 사회자 노트에서 과제를 받은 참여자에게 "First do the task the moderator gave you"를 더한다.
+- **주제 다듬기 (2.0.69)**: status·phase `framing`이다. `frame(id, text)`는 사회자가 있고 running·paused가 아닐 때 `stage: "framing"`, topic `d.topic + 1`, round 0인 user 메시지를 넣고 driver를 띄운다. 사회자가 답하는 중이면 409다. `drive`는 framing이면 사회자의 framing 차례 하나만 돈다. 차례 프롬프트는 `framingPrompt(d)`(명단·목표·권한, 지난 framing 대화 JSON, 질문 최대 3개와 `[주제안]…[/주제안]` 지시)다.
+  - 답은 `debateBrief`가 `[주제안]` 블록을 떼어 `brief`에 둔다. framing 메시지(`stage`)는 `discussionFor`·`scribePrompt`·라운드 질문 목록·`spoke`·사회자 판단 찾기에서 모두 빠진다. framing 사회자 답도 round 0이라, `spoke`가 이를 시작 발언으로 보면 시작 발언을 건너뛰었다(테스트로 막음).
+  - `begin(id, brief)`(`POST /api/debates/:id/begin`)은 주제안, `DEBATE_BRIEF_ORIGINAL`, 사용자 framing 메시지들(가로줄로 구분)을 이어 60,000자까지 `framed: true` 질문으로 연다. `post`는 framing 중이면 `endFraming`으로 사회자를 멈추고 그 글로 바로 연다. `stop`은 framing 중이면 사회자 답만 멈추고 framing 상태를 둔다. `next`·`summarize`는 framing에서 409다. 재시작 때 job이 남은 framing 사회자는 이어 받는다.
+  - 클라이언트는 사회자가 있고 진행 중이 아니면 Enter를 `/frame`, **바로 토론 시작**을 `/messages`로 보낸다. 마지막 framing 메시지가 user면 1초 간격으로 읽는다.
+- **목표 (2.0.69)**: `settings.goal`은 `explore`·`decide`이고 새 방은 explore다. 값이 없는 예전 방은 decide로 동작한다(`exploring(d)`). explore는 참여자 카드의 "How to explore" 규칙(이름표, 아이디어별 형식, 결합·좁히기, 반론에는 고칠 방법이나 확인), 시작 발언의 `@이름: 방향`(`to`를 1라운드 발언자로 거름), 1라운드 "Propose 2 or 3 distinct candidate ideas", 노트의 아이디어 보드 표, 순위형 정리 제목을 쓴다. full 권한에는 짧은 확인을 먼저 하라는 문장과 GPU를 쓰면 서버·번호를 밝히라는 문장을 더한다.
+- **질문 전문 (2.0.69)**: `discussionFor`는 그 주제의 user 질문을 맨 앞에 `<<<…>>>`로 한 번만 넣고(최대 `USER_PROMPT_CHARACTERS` 60,000자), 나머지 대화 JSON에서는 뺀다. `discussionRows`는 user 메시지를 60,000자 아래로 자르지 않는다. 2.0.68까지는 모든 메시지를 `MESSAGE_PROMPT_CHARACTERS`(당시 6,000)로 잘라 긴 질문의 뒷부분이 빠졌다.
+- **비판자 먼저 (2.0.69)**: `criticsOf(d)`는 차례로 발언할 때의 `debateCriticStance` 참여자다. `round`가 2라운드부터 이들을 맨 앞에 부르고, 그 뒤에 사회자 과제·질문 대상·나머지 순이다. 라운드 중 질문으로 순서를 바꿀 때도 앞의 비판자 뒤에 넣는다. 비판자 프롬프트는 "You speak first in this round…", 나머지는 "X reviewed the ideas first in this round; deal with its points on yours"를 받는다.
+- **GPU 표시 (2.0.69)**: `src/server/gpu-usage.ts`. `CliProgress.command`(메모리에만, 저장 안 함)로 차례가 실행한 명령을 받는다. Claude는 Bash/PowerShell tool_use, Codex는 `command_execution` 시작(없으면 완료) 때 한 번이다.
+  - `sshTargets`가 ssh 대상(user·host·port, `ssh://`, 값 있는 옵션 건너뜀, rsync `-e "ssh …"`처럼 따옴표가 닫히면 중단)을 읽고, `hostsInCommand`가 Harbor SSH 서버의 주소·이름(대소문자 무시), 주어지면 port·user와 맞춘다.
+  - `Debates`의 `gpu` 의존성(`hosts(command)`, `probe(hostId)`, `interval`)으로 answer 차례를 따라간다. 토론 서버는 처음부터, ssh로 닿은 서버는 그때부터 본다. 15초 타이머(`unref`)와 ssh 접촉 뒤 5초 안의 한 번 확인이 있다.
+  - `index.ts`는 SSH 서버에만 `files.researchCommand`로 `python3 -c` 탐침(`gpuProbeScript`, ASCII 전용)을 돌린다. 결과는 8초 캐시다. 탐침은 `nvidia-smi --query-compute-apps`와 `/proc`에서 내 uid의 프로세스와 시작 시각(btime + stat[19]/CLK_TCK)을 내고, 프로그램은 파일 이름만 낸다.
+  - `attributeGpu`는 서버 시계 차이를 `probe.now`로 보정한다. 차례 시작 3초 전 이후에 시작한 프로세스만 후보로 두고, 그 서버에 마지막으로 닿은 시각이 프로세스 시작 + 5초 이전인 차례 중 가장 최근 차례에 붙인다. live는 `status.gpu`, 차례에 쓴 GPU별 최대 메모리는 `message.gpu`다.
+- **화면 (2.0.69)**: `DebateTable.tsx`는 SVG 테이블이다. 사회자는 위, 참여자는 타원 둘레에 앉고, 가운데에 단계·라운드 점을 둔다.
+  - 화살표는 사회자 `to`(round r 노트는 r+1 라운드 과제)와 답의 `to`다. **이번 라운드**·**주제 전체**를 고른다. 받는 쪽이 그 뒤에 답하지 않았으면 pending(점 흐름·배지)이고, 처음 본 뒤 2.5초 안의 메시지는 그려지는 애니메이션이다.
+  - `data-motion`과 reduced-motion이면 멈춘다. 760px 이하나 640px 이하 창에서는 숨기고, 높이 760px 이상이면 패널 위에 sticky로 둔다.
+  - 대화는 `data-side`로 배치한다. 참여자는 left, 비판자는 right, user·사회자·정리는 center이고, framing 대화는 user right·사회자 left다. 참여자 카드는 `CrewCharacter miniature` 가로 배치다.
 - **역할 카드 (2.0.67)**: `src/server/debate-roles.ts`의 `debaterRole(d, p)`·`moderatorRole(d)`가 토론 내내 같은 규칙(정체성, 사회자 유무, 역할, 토론 원칙, 형식, 도구 권한)을 만든다. `DebateRunInput.system`으로 넘기고 `cliTextReply`의 `settings.instructions`가 받는다.
   - 전달 방식은 `cardDelivery(provider, hostKind, instructions, prompt)`가 정한다. 로컬 Claude는 `--append-system-prompt`, Codex는 `-c developer_instructions=<JSON 문자열>`(한 줄이라 SSH에서도 쓴다. TOML 기본 문자열로 읽히고 사용자의 같은 설정을 그 차례에만 덮는다), agy는 메시지 앞에 붙인다. 제어 문자는 지운다.
   - SSH의 Claude도 메시지 앞에 붙인다(2.0.68). 원격 명령 줄은 `remoteCodexCommand`가 로그인 셸용으로 한 번 더 감싸고 `shellQuote`가 줄바꿈을 거부하므로, 여러 줄 카드를 인자로 넘기면 "경로에 줄바꿈을 사용할 수 없습니다"로 바로 실패했다. 메시지는 작업 폴더의 prompt 파일이나 stdin으로 가므로 줄바꿈이 안전하다.

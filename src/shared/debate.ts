@@ -62,6 +62,21 @@ export interface DebateParticipantStatus {
   warning?: string;
   /** While working: the id of the CLI job that runs apart from Harbor. */
   job?: string;
+  /** While working: GPU jobs the turn started on a server Harbor knows. */
+  gpu?: DebateGpu[];
+}
+
+/** A GPU job a turn started: which server and which GPU, seen by Harbor
+ * on the servers the turn connected to (see gpu-usage on the server). */
+export interface DebateGpu {
+  hostId: string;
+  /** The server's name in Harbor. */
+  host: string;
+  /** The GPU index nvidia-smi reports on that server. */
+  gpu: number;
+  memoryMiB: number;
+  /** The program's file name, never its arguments. */
+  task?: string;
 }
 
 export type DebateDecision = "continue" | "conclude";
@@ -69,6 +84,16 @@ export interface DebateMessage {
   id: string;
   /** "moderator": the moderator's opening (round 0) or its note after a round. */
   kind: "user" | "answer" | "moderator" | "summary" | "notice";
+  /** "framing": the user and the moderator shaping the next topic before
+   * it starts. Debaters never see these; they get the agreed brief. */
+  stage?: "framing";
+  /** A moderator's framing reply: its proposed brief for the debate. */
+  brief?: string;
+  /** A topic question composed from the agreed brief and the user's own
+   * framing messages (see DEBATE_BRIEF_ORIGINAL). */
+  framed?: boolean;
+  /** GPU jobs the speaker started during this turn. */
+  gpu?: DebateGpu[];
   /** Each user question that starts a new discussion opens a topic. */
   topic: number;
   round: number;
@@ -88,7 +113,14 @@ export interface DebateMessage {
   failed?: boolean;
 }
 
-export type DebateStatus = "draft" | "running" | "paused" | "done" | "stopped";
+/** "framing": the user is shaping the next topic with the moderator. */
+export type DebateStatus =
+  | "draft"
+  | "framing"
+  | "running"
+  | "paused"
+  | "done"
+  | "stopped";
 /** What participants may do in the debate folder: everything (edit files,
  * run commands), read files (Claude and Codex), or only talk. */
 export const debateAccesses = ["full", "read", "none"] as const;
@@ -98,9 +130,18 @@ export const debateAccessLabel: Record<DebateAccess, string> = {
   read: "읽기만 · Claude·Codex",
   none: "대화 내용만",
 };
+/** What the roundtable is for: many distinct ideas, screened and ranked,
+ * or one well-argued conclusion. Unset (older rooms) means "decide". */
+export const debateGoals = ["explore", "decide"] as const;
+export type DebateGoal = (typeof debateGoals)[number];
+export const debateGoalLabel: Record<DebateGoal, string> = {
+  explore: "아이디어 탐색",
+  decide: "결론 내기",
+};
 export interface DebateSettings {
   /** Rounds per topic, including the opening round. */
   maxRounds: number;
+  goal?: DebateGoal;
   /** "step" pauses after every round until the user continues. */
   progress: "auto" | "step";
   /** Discussion rounds either take turns or answer at the same time. */
@@ -187,9 +228,10 @@ export interface Debate {
   status: DebateStatus;
   topic: number;
   round: number;
-  /** What runs next or is running now: the moderator's opening, the
-   * participants' answers, the moderator's note on the round, the summary. */
-  phase?: "opening" | "answer" | "moderate" | "summary";
+  /** What runs next or is running now: the moderator shaping the next
+   * topic with the user, its opening, the participants' answers, its note
+   * on the round, the summary. */
+  phase?: "framing" | "opening" | "answer" | "moderate" | "summary";
   summaryRequested?: boolean;
   settings: DebateSettings;
   messages: DebateMessage[];
@@ -273,7 +315,8 @@ export const debateStances = [
   "근거와 출처를 엄격히 따지기",
 ];
 
-/** Roles that answer others rather than open with their own answer. */
+/** Roles that answer others rather than open with their own answer. From
+ * round 2 they speak first, so the criticism is answered in the same round. */
 export function debateCriticStance(stance?: string) {
   return !!stance && /허점|반박|비판|반대 입장|devil|critic/i.test(stance);
 }
@@ -293,6 +336,7 @@ export function debateOpeningSpeakers<
 
 export const debateStatusLabel: Record<DebateStatus, string> = {
   draft: "준비",
+  framing: "주제 다듬기",
   running: "진행 중",
   paused: "확인 대기",
   done: "정리 완료",
@@ -351,6 +395,21 @@ export function debateDecision(text: string): {
     decision: ["계속", "continue"].includes(word) ? "continue" : "conclude",
   };
 }
+
+const briefPattern =
+  /(?:^|\n)[ \t]*\[\s*주제안\s*\][ \t]*\n([\s\S]*?)(?:\n[ \t]*\[\s*\/\s*주제안\s*\][ \t]*(?=\n|$)|$)/;
+/** Split the moderator's "[주제안] … [/주제안]" brief from its framing reply. */
+export function debateBrief(text: string): { text: string; brief?: string } {
+  const match = briefPattern.exec(text);
+  const brief = match?.[1].trim();
+  if (!match || !brief) return { text: text.trim() };
+  return {
+    text: (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim(),
+    brief,
+  };
+}
+/** Between the agreed brief and the user's own words in a framed question. */
+export const DEBATE_BRIEF_ORIGINAL = "\n\n---\n\n## 원래 요청 (원문)\n\n";
 
 export function debateTitle(text: string) {
   const line = text.replace(/\s+/g, " ").trim();

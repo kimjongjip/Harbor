@@ -43,7 +43,11 @@ test("Claude's streamed events report what it is doing and keep only the result"
     new CliStream("claude").line(
       JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name, input }] } }),
     );
-  assert.deepEqual(tool("Bash", { command: "npm   test" }), { activity: "명령 실행 중 · npm test" });
+  // The full command also comes along, for the debate's GPU watch only.
+  assert.deepEqual(tool("Bash", { command: "npm   test" }), {
+    activity: "명령 실행 중 · npm test",
+    command: "npm   test",
+  });
   assert.deepEqual(tool("Write", { file_path: "/w/debates/record.md" }), { activity: "파일 쓰는 중 · record.md" });
   assert.deepEqual(tool("Edit", { file_path: "C:\\w\\a.ts" }), { activity: "파일 수정 중 · a.ts" });
 
@@ -111,22 +115,32 @@ test("Codex keeps going after a reconnect notice but fails at once on a failed t
   assert.deepEqual(seen.slice(0, 5), [
     { activity: "시작함" },
     { activity: "생각하는 중" },
-    { activity: "명령 실행 중 · rg needle src" },
+    { activity: "명령 실행 중 · rg needle src", command: "rg needle   src" },
     { warning: "Reconnecting... 1/5" },
     { activity: "생각하는 중" },
   ]);
+  // A command is reported once, when it starts; a Codex that only reports
+  // the end of an item still reports it then.
+  const once = new CliStream("codex");
+  const item = { id: "c1", type: "command_execution", command: "ssh orion nvidia-smi" };
+  assert.equal(once.line(JSON.stringify({ type: "item.started", item }))?.command, item.command);
+  assert.equal(once.line(JSON.stringify({ type: "item.completed", item }))?.command, undefined);
+  assert.equal(
+    once.line(JSON.stringify({ type: "item.completed", item: { ...item, id: "c2" } }))?.command,
+    item.command,
+  );
   assert.equal(stream.answer(), "answer");
   // The shell Codex wraps a command in is left out.
   const command = (value: string) =>
     new CliStream("codex").line(
       JSON.stringify({ type: "item.started", item: { type: "command_execution", command: value } }),
-    );
+    )?.activity;
   assert.deepEqual(
     command('"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-Content package.json"'),
-    { activity: "명령 실행 중 · Get-Content package.json" },
+    "명령 실행 중 · Get-Content package.json",
   );
-  assert.deepEqual(command("/bin/bash -lc 'rg -n needle src'"), { activity: "명령 실행 중 · rg -n needle src" });
-  assert.deepEqual(command("git status --short"), { activity: "명령 실행 중 · git status --short" });
+  assert.equal(command("/bin/bash -lc 'rg -n needle src'"), "명령 실행 중 · rg -n needle src");
+  assert.equal(command("git status --short"), "명령 실행 중 · git status --short");
 
   const failing = new CliStream("codex");
   failing.line(JSON.stringify({ type: "error", message: "stream dropped" }));
@@ -256,7 +270,7 @@ setTimeout(() => {}, 60000);`,
     assert.ok(Date.now() - started < 15000, "the run ended without waiting for the process");
     assert.deepEqual(events.slice(0, 3), [
       { activity: "시작함" },
-      { activity: "명령 실행 중 · rg needle src" },
+      { activity: "명령 실행 중 · rg needle src", command: "rg needle src" },
       { warning: "Reconnecting... 1/5" },
     ]);
     const pid = Number(await readFile(failing + ".pid", "utf8"));

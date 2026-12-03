@@ -3,12 +3,13 @@
   --debate-codex: #4b88c9;
   --debate-antigravity: #3c9d7a;
   --debate-moderator: #8566c4;
+  --debate-critic: #c8504f;
   --debate-user: var(--accent);
   flex: 1;
   min-height: 0;
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(250px, 320px);
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
   background: var(--bg);
 }
 .debate-room.is-empty {
@@ -231,13 +232,29 @@
   gap: 10px;
   max-width: min(940px, 100%);
 }
-.debate-message.kind-user {
+/* Debaters speak from the left, critics from the right; what steers the
+ * debate (the question, the moderator, the summary) runs down the middle. */
+.debate-message[data-side="left"] {
+  align-self: flex-start;
+  max-width: min(860px, 90%);
+}
+.debate-message[data-side="right"] {
   align-self: flex-end;
   flex-direction: row-reverse;
-  max-width: min(760px, 92%);
+  max-width: min(860px, 90%);
 }
-.debate-message.kind-summary {
-  max-width: min(980px, 100%);
+.debate-message[data-side="center"] {
+  align-self: center;
+  width: min(900px, 96%);
+  max-width: none;
+}
+.debate-message[data-side="center"] > .debate-bubble {
+  flex: 1;
+}
+.debate-message.kind-user > .debate-bubble > header > .debate-avatar {
+  width: 22px;
+  height: 22px;
+  align-self: center;
 }
 .debate-avatar {
   width: 30px;
@@ -284,9 +301,156 @@
   border-left-color: var(--debate-antigravity);
 }
 .kind-user > .debate-bubble {
-  border-left-width: 1px;
-  border-right: 3px solid var(--debate-user);
-  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  border-left: 1px solid var(--border);
+  border-top: 3px solid var(--debate-user);
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+}
+.kind-user.is-question > .debate-bubble {
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-top: 4px solid var(--debate-user);
+  box-shadow: 0 2px 10px var(--shadow-color);
+}
+.kind-user.is-question > .debate-bubble > header > b {
+  font-size: calc(var(--ui-font-size, 14px) * 13 / 12);
+}
+.debate-message[data-side="right"] > .debate-bubble {
+  border-left: 1px solid var(--border);
+  border-right: 3px solid var(--debate-critic);
+  background: color-mix(in srgb, var(--debate-critic) 4%, var(--panel));
+}
+.debate-message[data-side="right"] > .debate-avatar {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--debate-critic);
+}
+.debate-tag.is-critic {
+  color: var(--debate-critic);
+  background: color-mix(in srgb, var(--debate-critic) 13%, transparent);
+}
+/* While shaping the topic: a chat between the user and the moderator. */
+.debate-message.is-framing[data-side="right"] > .debate-bubble {
+  border-right-color: var(--debate-user);
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+}
+.debate-message.is-framing[data-side="left"] > .debate-bubble {
+  border-left: 3px solid var(--debate-moderator);
+  background: color-mix(in srgb, var(--debate-moderator) 5%, var(--panel));
+}
+.debate-message.is-framing > .debate-avatar:not([data-provider]) {
+  background: var(--debate-moderator);
+}
+.debate-message.is-framing .debate-tag {
+  color: var(--debate-moderator);
+  background: color-mix(in srgb, var(--debate-moderator) 14%, transparent);
+}
+.debate-divider.is-framing {
+  color: var(--debate-moderator);
+}
+.debate-long[data-clipped] {
+  max-height: 280px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 70%, transparent);
+  mask-image: linear-gradient(#000 70%, transparent);
+}
+.debate-long-toggle {
+  margin-top: 4px;
+}
+.debate-original {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.debate-original > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: calc(var(--ui-font-size, 14px) * 10.5 / 12);
+  font-weight: 600;
+}
+.debate-original[open] > summary {
+  margin-bottom: 6px;
+}
+.debate-original .markdown {
+  max-height: 420px;
+  overflow-y: auto;
+}
+/* The moderator's proposed brief; the latest one starts the debate. */
+.debate-brief {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--debate-moderator) 40%, var(--border));
+  border-radius: 10px;
+  background: var(--bg);
+}
+.debate-brief[data-active] {
+  border-width: 2px;
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--debate-moderator) 18%, transparent);
+}
+.debate-brief:not([data-active]) {
+  opacity: 0.72;
+}
+.debate-brief > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-bottom: 6px;
+}
+.debate-brief > header b {
+  color: var(--debate-moderator);
+}
+.debate-brief > header small {
+  color: var(--muted);
+}
+.debate-brief textarea {
+  width: 100%;
+  min-height: 180px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.5;
+}
+.debate-brief-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.debate-brief-actions .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+/* The GPUs a turn used, on its server. */
+.debate-gpu-used {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+.debate-gpu-used span,
+.debate-member-gpu {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, #2f9e6b 45%, var(--border));
+  border-radius: 999px;
+  color: #2f9e6b;
+  background: color-mix(in srgb, #2f9e6b 9%, transparent);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-weight: 600;
+}
+.debate-member-gpu {
+  align-self: flex-start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .kind-summary > .debate-bubble {
   border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
@@ -339,7 +503,11 @@
   border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
 }
 .debate-asks {
-  margin: 0 0 4px;
+  display: inline-block;
+  margin: 0 0 6px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
   color: var(--accent);
   font-size: calc(var(--ui-font-size, 14px) * 10.5 / 12);
   font-weight: 600;
@@ -385,6 +553,13 @@
 }
 .debate-typing b {
   color: var(--text);
+}
+.debate-typing[data-side="right"] {
+  align-self: flex-end;
+  flex-direction: row-reverse;
+}
+.debate-typing[data-side="center"] {
+  align-self: center;
 }
 .debate-typing > i {
   width: 5px;
@@ -466,7 +641,22 @@
 .debate-composer .button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  white-space: nowrap;
+}
+.debate-composer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.debate-goal {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
   white-space: nowrap;
 }
 .debate-cast {
@@ -506,7 +696,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 8px 10px 10px;
+  padding: 7px 9px 8px;
   border: 1px solid var(--border);
   border-top: 3px solid var(--border);
   border-radius: 10px;
@@ -528,7 +718,23 @@
 .debate-member[data-state="waiting"] {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
 }
+/* A small character beside the name, the model and the role. */
+.debate-member-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.debate-member-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .debate-member-stage {
+  flex: none;
+  width: 62px;
   overflow: hidden;
   border-radius: 8px;
   background: color-mix(in srgb, var(--crew-accent) 5%, var(--bg));
@@ -537,18 +743,31 @@
   display: block;
   width: 100%;
   height: auto;
-  max-height: 160px;
+  max-height: 52px;
 }
 .debate-member-head {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  margin-top: 4px;
+}
+.debate-member-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.debate-member-tags:empty {
+  display: none;
+}
+.debate-member[data-role="critic"] {
+  border-right: 3px solid var(--debate-critic);
 }
 .debate-member-head > b {
-  font-size: calc(var(--ui-font-size, 14px) * 13 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12.5 / 12);
   color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .debate-member-tool {
   color: var(--muted);
@@ -562,8 +781,8 @@
 .debate-member-actions button {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border-radius: 6px;
   color: var(--muted);
@@ -576,13 +795,23 @@
   opacity: 0.4;
 }
 .debate-member-model {
-  color: var(--text);
+  color: var(--muted);
   font-family: var(--mono, ui-monospace, monospace);
-  font-size: calc(var(--ui-font-size, 14px) * 10.5 / 12);
-  overflow-wrap: anywhere;
+  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .debate-member-stance {
   color: var(--accent);
+  font-size: calc(var(--ui-font-size, 14px) * 10.5 / 12);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.debate-member[data-role="critic"] .debate-member-stance {
+  color: var(--debate-critic);
 }
 .debate-member-status {
   display: flex;
@@ -630,7 +859,11 @@
   margin: 2px 0 0;
 }
 .debate-member-facts div {
-  padding: 3px 6px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 2px 6px;
   border-radius: 6px;
   background: var(--surface);
 }
@@ -841,7 +1074,7 @@
 }
 @media (max-width: 1050px) {
   .debate-room {
-    grid-template-columns: minmax(0, 1fr) 250px;
+    grid-template-columns: minmax(0, 1fr) 270px;
   }
   .debate-where-note {
     margin-left: 0;
@@ -951,7 +1184,7 @@
 }
 @container (max-width: 900px) {
   .debate-card .debate-room {
-    grid-template-columns: minmax(0, 1fr) 230px;
+    grid-template-columns: minmax(0, 1fr) 250px;
   }
 }
 @container (max-width: 640px) {
@@ -1028,4 +1261,312 @@
   margin-top: 6px;
   padding-top: 10px;
   border-top: 1px dashed var(--border);
+}
+
+/* The roundtable from above, on top of the participants: who asked whom,
+ * and the round in the middle of the table. */
+.debate-table {
+  flex: none;
+  padding: 6px 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.debate-table > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.debate-table-top {
+  fill: color-mix(in srgb, #b07a46 16%, var(--bg));
+  stroke: color-mix(in srgb, #b07a46 45%, var(--border));
+  stroke-width: 1.5;
+}
+.debate-table-big {
+  fill: var(--text);
+  font-size: 17px;
+  font-weight: 750;
+}
+.debate-table-small {
+  fill: var(--muted);
+  font-size: 9.5px;
+}
+.debate-table-rounds circle {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+.debate-table-rounds circle[data-done] {
+  fill: var(--muted);
+}
+.debate-table-rounds circle[data-now] {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+.debate-table-chair {
+  fill: var(--surface);
+  stroke: var(--border);
+  stroke-width: 2;
+}
+.debate-table-seat[data-provider="claude"] .debate-table-chair {
+  fill: color-mix(in srgb, var(--debate-claude) 22%, var(--panel));
+  stroke: var(--debate-claude);
+}
+.debate-table-seat[data-provider="codex"] .debate-table-chair {
+  fill: color-mix(in srgb, var(--debate-codex) 22%, var(--panel));
+  stroke: var(--debate-codex);
+}
+.debate-table-seat[data-provider="antigravity"] .debate-table-chair {
+  fill: color-mix(in srgb, var(--debate-antigravity) 22%, var(--panel));
+  stroke: var(--debate-antigravity);
+}
+.debate-table-seat[data-role="moderator"] .debate-table-chair {
+  fill: color-mix(in srgb, var(--debate-moderator) 24%, var(--panel));
+  stroke: var(--debate-moderator);
+}
+.debate-table-seat[data-role="critic"] .debate-table-chair {
+  stroke: var(--debate-critic);
+  stroke-dasharray: 4 2;
+}
+.debate-table-seat[data-state="failed"] .debate-table-chair {
+  stroke: var(--red);
+}
+.debate-table-initial {
+  fill: var(--text);
+  font-size: 12px;
+  font-weight: 750;
+  pointer-events: none;
+}
+.debate-table-name {
+  fill: var(--text);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+.debate-table-seat[data-role="critic"] .debate-table-name {
+  fill: var(--debate-critic);
+}
+.debate-table-halo {
+  fill: none;
+  stroke: var(--success);
+  stroke-width: 2;
+  opacity: 0.7;
+  animation: debate-table-halo 1.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes debate-table-halo {
+  50% {
+    opacity: 0.15;
+    transform: scale(1.18);
+  }
+}
+.debate-table-badge circle {
+  fill: var(--accent);
+}
+.debate-table-badge[data-kind="task"] circle {
+  fill: var(--debate-moderator);
+}
+.debate-table-badge text {
+  fill: #fff;
+  font-size: 9px;
+  font-weight: 800;
+}
+.debate-table-gpu rect {
+  fill: #2f9e6b;
+}
+.debate-table-gpu text {
+  fill: #fff;
+  font-size: 7px;
+  font-weight: 800;
+}
+.debate-table-arrow path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: round;
+  opacity: 0.5;
+}
+.debate-table-arrow[data-tone="claude"] path {
+  stroke: var(--debate-claude);
+}
+.debate-table-arrow[data-tone="codex"] path {
+  stroke: var(--debate-codex);
+}
+.debate-table-arrow[data-tone="antigravity"] path {
+  stroke: var(--debate-antigravity);
+}
+.debate-table-arrow[data-kind="task"] path {
+  stroke: var(--debate-moderator);
+  stroke-dasharray: 5 3;
+}
+.debate-table-arrow[data-pending] path {
+  opacity: 0.95;
+}
+.debate-table-arrow[data-pending][data-kind="question"] path {
+  stroke-dasharray: 6 4;
+  animation: debate-table-flow 0.9s linear infinite;
+}
+@keyframes debate-table-flow {
+  to {
+    stroke-dashoffset: -10;
+  }
+}
+/* A new arrow is drawn from the asker to whom it asks. */
+.debate-table-arrow[data-fresh] path {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: debate-table-draw 0.9s ease-out forwards;
+}
+@keyframes debate-table-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.debate-table-head {
+  fill: var(--accent);
+}
+.debate-table-head.tone-claude {
+  fill: var(--debate-claude);
+}
+.debate-table-head.tone-codex {
+  fill: var(--debate-codex);
+}
+.debate-table-head.tone-antigravity {
+  fill: var(--debate-antigravity);
+}
+.debate-table-head.tone-moderator {
+  fill: var(--debate-moderator);
+}
+.debate-table-spark {
+  fill: var(--text);
+  opacity: 0.85;
+}
+.debate-table-count {
+  fill: var(--text);
+  font-size: 8.5px;
+  font-weight: 750;
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 3px;
+}
+.debate-table[data-motion="off"] *,
+.debate-table[data-motion="off"] .debate-table-arrow path {
+  animation: none !important;
+}
+.debate-table[data-motion="off"] .debate-table-arrow[data-fresh] path {
+  stroke-dashoffset: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .debate-table * {
+    animation: none !important;
+  }
+  .debate-table .debate-table-arrow[data-fresh] path {
+    stroke-dashoffset: 0;
+  }
+  .debate-table-spark {
+    display: none;
+  }
+}
+.debate-table-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-top: 2px;
+  padding: 0 4px;
+}
+.debate-table-scope {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.debate-table-scope button {
+  padding: 1px 8px;
+  border-radius: 0;
+  color: var(--muted);
+  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+}
+.debate-table-scope button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
+  font-weight: 650;
+}
+.debate-table-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: calc(var(--ui-font-size, 14px) * 9.5 / 12);
+}
+.debate-table-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  margin-left: 4px;
+  border-top: 2px solid var(--accent);
+}
+.debate-table-legend i[data-kind="task"] {
+  border-top: 2px dashed var(--debate-moderator);
+}
+.debate-table-legend i[data-kind="pending"] {
+  border-top: 2px dotted var(--text);
+}
+.debate-table-now {
+  margin: 4px 4px 0;
+  color: var(--muted);
+  font-size: calc(var(--ui-font-size, 14px) * 10.5 / 12);
+}
+.debate-table-now b {
+  color: var(--success);
+}
+.debate-table-gpus {
+  margin: 6px 2px 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.debate-table-gpus li {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, #2f9e6b 9%, transparent);
+  color: #2f9e6b;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.debate-table-gpus b {
+  color: var(--text);
+  font-family: inherit;
+}
+.debate-table-gpus small {
+  color: var(--muted);
+}
+/* The table stays in sight above the cards when the panel is tall enough;
+ * the small layouts keep only the cards. */
+@media (min-height: 760px) {
+  .debate-cast > .debate-table {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    /* Cover the panel's top padding, where the cards would show through. */
+    box-shadow:
+      0 -13px 0 0 var(--surface),
+      0 6px 12px -8px var(--shadow-color);
+  }
+}
+@media (max-width: 760px) {
+  .debate-table {
+    display: none;
+  }
+}
+@container (max-width: 640px) {
+  .debate-card .debate-table {
+    display: none;
+  }
 }

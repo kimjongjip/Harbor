@@ -1,6 +1,13 @@
 import { cliTextReply, createSideQuestions } from "./side-question.js";
 import { SideChats, sideChatSend } from "./side-chats.js";
-import { Debates, debateCreate, debateSend, debateUpdate } from "./debates.js";
+import {
+  Debates,
+  debateBegin,
+  debateCreate,
+  debateSend,
+  debateUpdate,
+} from "./debates.js";
+import { gpuProbeScript, hostsInCommand, parseGpuProbe } from "./gpu-usage.js";
 import { antigravityCatalog } from "./side-antigravity.js";
 import {
   claudeDebateEfforts,
@@ -106,7 +113,7 @@ import { HtmlPreviews } from "./html-preview.js";
 import { UPLOAD_ENTRY_LIMIT } from "../shared/upload-tree.js";
 import { pipeline } from "node:stream/promises";
 import { allowedHost, allowedOrigin, validToken } from "./security.js";
-import { sshAliases } from "./ssh.js";
+import { shellQuote, sshAliases } from "./ssh.js";
 import type { ServerEvent } from "../shared/types.js";
 
 const port = Number(process.env.HARBOR_PORT || process.env.PORT || 4317);
@@ -802,7 +809,31 @@ app.delete("/api/terminals/:id/side-chats/:chat", (req, res) => {
 });
 // Roundtable debates run one non-interactive CLI answer per turn, the same
 // way side chats do, and never type into a user's terminal.
+const gpuLooks = new Map<string, { at: number; look: Promise<string> }>();
 const debates = new Debates(store.directory, {
+  // Which server and GPU a debater's jobs use: only servers Harbor already
+  // knows and has a saved password for, read-only (nvidia-smi and /proc).
+  gpu: {
+    hosts: (command) => hostsInCommand(command, [...hub.hosts.values()]),
+    probe: async (hostId) => {
+      const host = hub.hosts.get(hostId);
+      if (!host || host.kind !== "ssh") return undefined;
+      let cached = gpuLooks.get(hostId);
+      if (!cached || Date.now() - cached.at > 8000) {
+        cached = {
+          at: Date.now(),
+          look: files.researchCommand(
+            host,
+            `python3 -c ${shellQuote(`exec(${JSON.stringify(gpuProbeScript)})`)}`,
+          ),
+        };
+        gpuLooks.set(hostId, cached);
+        cached.look.catch(() => gpuLooks.delete(hostId));
+      }
+      const probe = parseGpuProbe(await cached.look);
+      return probe && { host: host.name, probe };
+    },
+  },
   resolve: async (hostId, cwd) => {
     const host = hub.host(hostId);
     await passwordFor(hostId);
@@ -851,6 +882,16 @@ app.patch("/api/debates/:id", async (req, res) => {
 app.post("/api/debates/:id/messages", (req, res) => {
   res.json({
     debate: debates.post(String(req.params.id), debateSend.parse(req.body).text),
+  });
+});
+app.post("/api/debates/:id/frame", (req, res) => {
+  res.json({
+    debate: debates.frame(String(req.params.id), debateSend.parse(req.body).text),
+  });
+});
+app.post("/api/debates/:id/begin", (req, res) => {
+  res.json({
+    debate: debates.begin(String(req.params.id), debateBegin.parse(req.body).brief),
   });
 });
 app.post("/api/debates/:id/next", (req, res) => {
@@ -1471,7 +1512,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.68" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.69" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>

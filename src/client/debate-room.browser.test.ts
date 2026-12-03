@@ -10,6 +10,7 @@ import { _electron } from "playwright";
 import { z } from "zod";
 import {
   Debates,
+  debateBegin,
   debateCreate,
   debateSend,
   debateUpdate,
@@ -25,7 +26,7 @@ test(
     const directory = await mkdtemp(join(root, "run-"));
     await build({
       stdin: {
-        contents: `import React,{useState}from'react';import{createRoot}from'react-dom/client';import{DebateRoom,DebateSidebar,createDebate}from'./src/client/DebateRoom';import'./src/client/themes.css';import'./src/client/styles.css';import'./src/client/harbor.css';
+        contents: `import React,{useState}from'react';import{createRoot}from'react-dom/client';import{DebateRoom,DebateSidebar,createDebate}from'./src/client/DebateRoom';import'./src/client/styles.css';import'./src/client/harbor.css';import'./src/client/themes.css';
 const hosts=[{id:'local',name:'이 PC',kind:'local',defaultCwd:'C:/work/project'}];
 function App(){const[id,setId]=useState('');const[creating,setCreating]=useState(false);const[error,setError]=useState('');
 const create=async()=>{setCreating(true);try{const d=await createDebate('local','C:/work/project');setId(d.id)}catch(e){setError(e.message)}finally{setCreating(false)}};
@@ -42,19 +43,41 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       logLevel: "silent",
     });
     const calls: DebateRunInput[] = [];
+    // A GPU job Claude starts on a server over ssh in round 2.
+    const gpuNow = () => Date.now() / 1000;
     const debates = new Debates(join(directory, "data"), {
+      gpu: {
+        interval: 100,
+        hosts: (command) => (/gpu1/.test(command) ? ["gpu1"] : []),
+        probe: async (hostId) =>
+          hostId === "gpu1"
+            ? {
+                host: "Gpu1",
+                probe: {
+                  now: gpuNow(),
+                  jobs: [{ pid: 9, gpu: 1, memoryMiB: 9011, task: "python sweep.py", startedAt: gpuNow() - 0.2 }],
+                },
+              }
+            : { host: "이 PC", probe: { now: gpuNow(), jobs: [] } },
+      },
       resolve: async (_host, cwd) => cwd,
-      run: async (input) => {
+      run: async (input, _signal, progress) => {
         calls.push(input);
         const name = input.agent.name;
         const task = input.prompt.split("Your task:")[1] || "";
         const round = /round (\d+)/i.exec(task)?.[1];
+        if (name === "Claude" && round === "2")
+          progress({ activity: "명령 실행 중", command: "ssh gpu1 'CUDA_VISIBLE_DEVICES=1 python sweep.py'" });
         await new Promise((r) =>
           setTimeout(r, 450 + 120 * input.agent.name.length),
         );
         if (name === "사회자") {
+          if (/has not started this topic yet/.test(input.prompt))
+            return {
+              text: "탭 상태 표시 방식을 고르고 싶으신 것으로 이해했습니다.\n1. 색맹 사용자도 고려할까요?\n[주제안]\n**목표:** 탭 상태 표시 방식 정하기\n**좋은 답의 기준:** 한눈에 보임\n[/주제안]",
+            };
           if (/open the discussion/.test(task))
-            return { text: "질문: 탭 상태를 무엇으로 보일까\n쟁점: 눈에 띄는가, 정보를 담는가" };
+            return { text: "쟁점: 눈에 띄는가, 정보를 담는가\n@Claude: 눈에 띄는 쪽\n@Codex: 정보를 담는 쪽" };
           if (/has ended/.test(task))
             return { text: "현재 입장: 모두 첫 의견을 냈습니다\n다음 라운드:\n- @Claude: Codex 의견에 답해 주세요\n[진행: 계속]" };
           return {
@@ -90,6 +113,12 @@ createRoot(document.getElementById('root')).render(<App/>);`,
     });
     app.post("/api/debates/:id/messages", (req, res) => {
       res.json({ debate: debates.post(req.params.id, debateSend.parse(req.body).text) });
+    });
+    app.post("/api/debates/:id/frame", (req, res) => {
+      res.json({ debate: debates.frame(req.params.id, debateSend.parse(req.body).text) });
+    });
+    app.post("/api/debates/:id/begin", (req, res) => {
+      res.json({ debate: debates.begin(req.params.id, debateBegin.parse(req.body).brief) });
     });
     for (const action of ["next", "summary", "stop"] as const)
       app.post(`/api/debates/:id/${action}`, (req, res) => {
@@ -173,7 +202,14 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       // A new room has a moderator above the participants, who also summarizes.
       const chair = page.locator(".debate-moderator");
       assert.match(await chair.locator(".debate-member-head").innerText(), /사회자[\s\S]*Claude Code[\s\S]*정리 담당/);
-      assert.match(await chair.locator(".debate-member-status").innerText(), /준비됨 · 쟁점을 정리하며 시작합니다/);
+      assert.match(await chair.locator(".debate-member-status").innerText(), /준비됨 · 주제를 함께 다듬고 토론을 엽니다/);
+      // The roundtable on top: the moderator's seat and three debaters.
+      const table = page.locator(".debate-table");
+      assert.deepEqual(
+        await table.locator(".debate-table-seat").evaluateAll((items) => items.map((e) => e.getAttribute("data-seat"))),
+        ["사회자", "Claude", "Codex", "Gemini"],
+      );
+      assert.match(await table.locator("svg").getAttribute("aria-label") || "", /준비/);
       assert.equal(await chair.locator(".crew-human").count(), 1);
       assert.equal(await page.locator(".debate-member[data-participant] .debate-tag", { hasText: "정리 담당" }).count(), 0);
       await page.getByRole("button", { name: "사회자 설정" }).click();
@@ -212,7 +248,8 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       const reviewer = page.locator('.debate-member[data-participant="검토자"]');
       assert.match(await reviewer.innerText(), /gpt-a · 높음/);
       assert.match(await reviewer.innerText(), /역할 · 반대 입장에서 허점을 찾기/);
-      assert.match(await reviewer.locator(".debate-member-head").innerText(), /2라운드부터/);
+      assert.match(await reviewer.locator(".debate-member-tags").innerText(), /허점 찾기 · 먼저 발언[\s\S]*2라운드부터/);
+      assert.equal(await page.locator('.debate-table-seat[data-seat="검토자"][data-role="critic"]').count(), 1);
       assert.match(await reviewer.locator(".debate-member-status").innerText(), /준비됨 · 2라운드부터 발언/);
       assert.match(
         await page.locator(".debate-intro").innerText(),
@@ -270,13 +307,45 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       await page.keyboard.press("ArrowUp");
       assert.equal(Math.round((await composer.boundingBox())!.height), Math.round(before) + 20);
       await page.keyboard.press("Home");
+      // Enter talks the topic over with the moderator first.
       await composer.fill("탭 상태 표시는 점이 좋을까요, 배지가 좋을까요?");
       await composer.press("Enter");
+      await page.locator(".debate-brief[data-active]").waitFor({ timeout: 15000 });
+      assert.match(await page.locator(".debate-title .debate-chip").innerText(), /주제 다듬기/);
+      assert.match(await page.locator(".debate-divider.is-framing").innerText(), /주제 다듬기/);
+      const framed = page.locator(".debate-message.is-framing");
+      assert.deepEqual(await framed.evaluateAll((items) => items.map((e) => e.getAttribute("data-side"))), ["right", "left"]);
+      assert.match(await framed.nth(1).innerText(), /색맹 사용자도 고려할까요/);
+      assert.doesNotMatch(await framed.nth(1).innerText(), /\[주제안\]/);
+      assert.match(await page.locator(".debate-brief").innerText(), /탭 상태 표시 방식 정하기/);
+      assert.match(await table.locator("svg").getAttribute("aria-label") || "", /주제/);
+      assert.match(await composer.getAttribute("placeholder") || "", /사회자에게 답하거나/);
+      await page.screenshot({ path: join(directory, "framing.png") });
+      // Correct the brief and start on it.
+      await page.getByRole("button", { name: "고쳐서 시작" }).click();
+      const briefText = page.getByLabel("주제안 고치기");
+      await briefText.fill("**목표:** 탭 상태 표시 방식 정하기\n**정한 것:** 색맹 사용자도 고려");
+      await page.getByRole("button", { name: "고친 내용으로 토론 시작" }).click();
       await page.waitForSelector('.debate-member[data-state="working"] .crew-art[data-state="working"]');
       await page.waitForSelector(".debate-typing");
       assert.match(await page.locator(".debate-title .debate-chip").innerText(), /진행 중/);
       assert.match(await page.locator(".debate-list .debate-chip").innerText(), /명 답변 중/);
+      // The question card: the corrected brief, and the user's own words.
+      const question = page.locator(".debate-message.kind-user.is-question");
+      assert.equal(await question.getAttribute("data-side"), "center");
+      assert.match(await question.locator("header").innerText(), /주제[\s\S]*사회자와 다듬은 주제/);
+      assert.match(await question.innerText(), /정한 것:? ?색맹 사용자도 고려/);
+      assert.match(await question.locator(".debate-original summary").innerText(), /내가 쓴 글 원문/);
       await page.screenshot({ path: join(directory, "running.png") });
+      // Claude's GPU job on Gpu1 shows on the table and its card while it runs.
+      await page.waitForSelector(".debate-table-gpus li", { timeout: 30000 });
+      assert.match(await page.locator(".debate-table-gpus").innerText(), /Claude Gpu1 · GPU 1 · 8\.8 GiB/);
+      assert.match(
+        await page.locator('.debate-member[data-participant="Claude"] .debate-member-gpu').innerText(),
+        /GPU · Gpu1 · GPU 1 · 8\.8 GiB/,
+      );
+      assert.equal(await page.locator('.debate-table-seat[data-seat="Claude"] .debate-table-gpu').count(), 1);
+      await page.locator(".debate-cast").screenshot({ path: join(directory, "table-running.png") });
       await page.waitForFunction(
         () => document.querySelector(".debate-title .debate-chip")?.textContent?.includes("정리 완료"),
         undefined,
@@ -285,32 +354,69 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       await page.screenshot({ path: join(directory, "done.png") });
       const dividers = await page.locator(".debate-divider").allTextContents();
       assert.deepEqual(dividers, [
-        "1라운드 · 서로 보지 않고 각자 답변",
-        "2라운드 · 서로의 답을 읽고 토론",
+        "주제 다듬기 · 사회자와 대화",
+        "1라운드 · 각자 아이디어 내기",
+        "2라운드 · 허점 찾기 먼저, 이어서 답변·보완",
         "정리",
       ]);
+      // Debaters on the left, the critic on the right, the moderator in the middle.
+      const sides = await page
+        .locator(".debate-message.kind-answer")
+        .evaluateAll((items) => items.map((e) => [e.querySelector("header b")?.textContent, e.getAttribute("data-side")]));
+      assert.deepEqual(
+        sides.filter(([, side]) => side === "right").map(([name]) => name),
+        ["검토자"],
+      );
+      assert.equal(sides.filter(([, side]) => side === "left").length, 6);
+      assert.ok(
+        (await page.locator(".debate-message.kind-moderator:not(.is-framing)").evaluateAll((items) => items.map((e) => e.getAttribute("data-side")))).every(
+          (side) => side === "center",
+        ),
+      );
       // The reviewer sat out the opening: 3 opening answers, then 4.
       assert.equal(await page.locator(".debate-message.kind-answer").count(), 7);
       const claude2 = page.locator(".debate-message.kind-answer", { hasText: "Codex 의견을 반박합니다" });
       assert.match(await claude2.locator(".debate-asks").innerText(), /Gemini에게 질문/);
       assert.equal(await claude2.locator(".debate-position").innerText(), "질문");
+      assert.match(await claude2.locator(".debate-gpu-used").innerText(), /GPU · Gpu1 · GPU 1 · 8\.8 GiB/);
+      assert.equal(await page.locator(".debate-gpu-used").count(), 1, "only Claude used a GPU");
+      // The table: this round's question and task, then the whole topic.
+      assert.match(await table.locator("svg").getAttribute("aria-label") || "", /완료/);
+      const arrows = async () =>
+        (
+          await table.locator(".debate-table-arrow").evaluateAll((items) =>
+            items.map((e) => `${e.getAttribute("data-kind")}:${e.querySelector("title")?.textContent}`),
+          )
+        ).sort();
+      assert.deepEqual(await arrows(), [
+        "question:Claude → Gemini · 질문",
+        "task:사회자 → Claude · 과제",
+      ]);
+      await table.getByRole("button", { name: "주제 전체" }).click();
+      assert.deepEqual(await arrows(), [
+        "question:Claude → Gemini · 질문",
+        "task:사회자 → Claude · 과제 2번",
+        "task:사회자 → Codex · 과제",
+      ]);
+      await table.screenshot({ path: join(directory, "table.png") });
       assert.match(await page.locator(".debate-message.kind-summary").innerText(), /사회자[\s\S]*결론[\s\S]*점과 배지를 함께/);
       // The moderator opened with the issues and gave Claude a task after
       // round 1; after the last round it went straight to the summary.
-      const notes = page.locator(".debate-message.kind-moderator");
+      const notes = page.locator(".debate-message.kind-moderator:not(.is-framing)");
       assert.equal(await notes.count(), 2);
-      assert.match(await notes.nth(0).locator("header").innerText(), /사회자[\s\S]*쟁점 정리/);
+      assert.match(await notes.nth(0).locator("header").innerText(), /사회자[\s\S]*탐색 방향/);
       assert.match(await notes.nth(0).innerText(), /눈에 띄는가, 정보를 담는가/);
+      assert.match(await notes.nth(0).locator(".debate-asks").innerText(), /Claude, Codex에게 탐색 방향/);
       assert.match(await notes.nth(1).locator("header").innerText(), /1라운드 정리[\s\S]*→ 다음 라운드/);
       assert.match(await notes.nth(1).locator(".debate-asks").innerText(), /Claude에게 과제/);
       assert.doesNotMatch(await notes.nth(1).innerText(), /\[진행/);
       assert.match(await chair.locator(".debate-member-status").innerText(), /최종 정리를 씀/);
-      assert.match(await chair.locator(".debate-member-facts").innerText(), /진행\s*3회/);
-      assert.equal(await page.locator('.debate-message[data-role="moderator"]').count(), 3);
+      assert.match(await chair.locator(".debate-member-facts").innerText(), /진행\s*4회/);
+      assert.equal(await page.locator('.debate-message[data-role="moderator"]:not(.is-framing)').count(), 3);
       await chair.screenshot({ path: join(directory, "moderator.png") });
       await notes.nth(1).scrollIntoViewIfNeeded();
       await page.locator(".debate-transcript").screenshot({ path: join(directory, "notes.png") });
-      assert.equal(await page.locator(".debate-message.kind-user").count(), 1);
+      assert.equal(await page.locator(".debate-message.kind-user:not(.is-framing)").count(), 1);
       assert.match(await page.locator(".debate-list button").first().innerText(), /탭 상태 표시는 점이/);
 
       // Each participant ran with its own settings, and opening answers stayed independent.
@@ -330,9 +436,18 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       assert.deepEqual(settingsOf("Gemini"), ["antigravity", "gemini-4-neon", "low", undefined]);
       for (const c of opening) assert.doesNotMatch(c.prompt, /의 첫 의견입니다/);
       const second = debaters.filter((c) => /round 2 of/.test(c.prompt.split("Your task:")[1] || ""));
-      assert.equal(second[0].agent.name, "Claude", "the moderator's task comes first");
-      assert.match(second[0].prompt, /First do the task the moderator gave you \(@Claude\)/);
-      assert.equal(second[1].agent.name, "Gemini", "the participant asked a question answers next");
+      assert.equal(second[0].agent.name, "검토자", "the critic speaks first");
+      assert.match(second[0].prompt, /You speak first in this round/);
+      assert.equal(second[1].agent.name, "Claude", "then the moderator's task");
+      assert.match(second[1].prompt, /First do the task the moderator gave you \(@Claude\)/);
+      assert.match(second[1].prompt, /검토자 reviewed the ideas first in this round/);
+      assert.equal(second[2].agent.name, "Gemini", "the participant asked a question answers next");
+      // The debaters got the corrected brief and the user's words, not the framing chat.
+      for (const c of debaters) {
+        assert.match(c.prompt, /색맹 사용자도 고려/);
+        assert.match(c.prompt, /탭 상태 표시는 점이 좋을까요/);
+        assert.doesNotMatch(c.prompt, /색맹 사용자도 고려할까요/);
+      }
       // Every turn carried its role card as the system prompt.
       for (const c of calls)
         assert.match(c.system || "", c.agent.name === "사회자" ? /^# Role card: moderator/ : /^# Role card: debater/);

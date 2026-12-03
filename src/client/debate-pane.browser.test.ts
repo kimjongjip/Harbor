@@ -165,7 +165,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
         .locator(".debate-room")
         .evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(" ").map(parseFloat));
       assert.equal(columns.length, 2);
-      assert.ok(columns[1] <= 231, `a narrow participant column, got ${columns}`);
+      assert.ok(columns[1] <= 251, `a narrow participant column, got ${columns}`);
       // Narrower still, the participants go under the conversation and never
       // take the whole pane.
       const stacked = await pane.evaluate((card) => {

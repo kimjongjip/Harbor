@@ -5,8 +5,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { debaterRole } from "./debate-roles.js";
 import { Debates, debatePrompt, debateUpdate, type DebateRunInput } from "./debates.js";
+import type { GpuProbe } from "./gpu-usage.js";
 import {
+  DEBATE_BRIEF_ORIGINAL,
   debateAddressees,
+  debateBrief,
   debateDecision,
   debatePosition,
   type Debate,
@@ -14,14 +17,16 @@ import {
 
 type Call = DebateRunInput & {
   signal: AbortSignal;
-  progress: (event: { activity?: string; warning?: string }) => void;
+  progress: (event: { activity?: string; warning?: string; command?: string }) => void;
 };
 function rig(
   answer: (call: Call, calls: Call[]) => string | Promise<string>,
   directory?: string,
+  gpu?: ConstructorParameters<typeof Debates>[1]["gpu"],
 ) {
   const calls: Call[] = [];
   const debates = new Debates(directory, {
+    gpu,
     resolve: async (_host, cwd) => (cwd === "~" ? "/home/fixture" : cwd),
     run: async (input, signal, progress) => {
       const call = { ...input, signal, progress };
@@ -565,7 +570,7 @@ test("questions go only to who can answer: none in the opening, and in the last 
       { provider: "claude", name: "Third" },
     ],
     question: "질문 규칙",
-    settings: { maxRounds: 3, order: "turns" },
+    settings: { maxRounds: 3, order: "turns", goal: "decide" },
   });
   const d = await settle(debates, created.id);
   const answers = (r: number) => d.messages.filter((m) => m.kind === "answer" && m.round === r);
@@ -622,7 +627,9 @@ test("questions go only to who can answer: none in the opening, and in the last 
     { ...d, participants: d.participants.map((p, i) => (i ? p : { ...p, stance: "반대 입장에서 허점을 찾기" })) } as Debate,
     { ...d.participants[0], stance: "반대 입장에서 허점을 찾기" },
   );
-  assert.match(critic, /For each weakness you raise, say how it could be fixed/);
+  assert.match(critic, /the strongest objection to each, with how it could be fixed or the cheapest check/);
+  assert.match(critic, /From round 2 you speak first in every round/);
+  assert.match(critic, /Say so when a weakness you raised has been addressed/);
   // The last speaker is told nobody can answer a new question.
   const lastCall = last.at(-1)!;
   assert.match(lastCall.prompt, /nobody can answer a new question now, so do not ask any/);
@@ -654,7 +661,7 @@ test("a moderator opens the topic, sums up each round, gives tasks, calls the en
     ],
     moderator: { provider: "codex", effort: "low" },
     question: "캐시를 어떻게 나눌까?",
-    settings: { maxRounds: 3, order: "turns" },
+    settings: { maxRounds: 3, order: "turns", goal: "decide" },
   });
   const d = await settle(debates, created.id);
   assert.equal(d.status, "done");
@@ -762,4 +769,310 @@ test("the moderator's closing line is split from its note", () => {
   assert.deepEqual(debateDecision("[진행: 계속] 이라고 쓰면 안 됩니다"), {
     text: "[진행: 계속] 이라고 쓰면 안 됩니다",
   });
+});
+
+test("the user's whole question reaches every turn, however long", async () => {
+  // An 8,900-character research request once lost its answer format and
+  // its list of rejected ideas past 6,000 characters.
+  const question = "# 요청\n" + "고정 조건과 숫자. ".repeat(900) + "\n## 7. 아이디어마다 적어 줄 것\n끝 표시 END-OF-QUESTION";
+  assert.ok(question.length > 9000);
+  const { debates, calls } = rig((call) =>
+    call.agent.name === "사회자"
+      ? call.prompt.includes("has ended")
+        ? "정리\n[진행: 계속]"
+        : "쟁점"
+      : `${call.agent.name}\n현재 제안: 안\n[입장: 이견]`,
+  );
+  const created = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "codex", name: "Codex" },
+    ],
+    moderator: { provider: "claude" },
+    question,
+    settings: { maxRounds: 2 },
+  });
+  await settle(debates, created.id);
+  assert.ok(calls.length >= 6);
+  for (const c of calls) {
+    assert.match(c.prompt, /END-OF-QUESTION/, `${c.agent.name} saw the end of the question`);
+    // Once, on its own, not again inside the discussion JSON.
+    assert.equal(c.prompt.split("END-OF-QUESTION").length, 2);
+    assert.match(c.prompt, /The user's question for this discussion, in full/);
+  }
+});
+
+test("a critic speaks first in every round from round 2, before those the moderator gives tasks", async () => {
+  const { debates, calls } = rig((call) => {
+    if (call.agent.name === "사회자") {
+      if (call.prompt.includes("has ended"))
+        return "보드\n@Codex: 근거를 대세요\n@Claude: 다시 계산하세요\n[진행: 계속]";
+      if (call.prompt.includes("the discussion is over")) return "정리";
+      return "쟁점\n@Claude: 알고리즘 쪽\n@Codex: 런타임 쪽";
+    }
+    const r = round(call.prompt);
+    // The critic asks Claude something each round.
+    if (call.agent.name === "Critic") return `Critic ${r}라운드 검토\n@Claude: 근거는?\n[입장: 질문]`;
+    return `${call.agent.name} ${r}라운드\n현재 제안: ${call.agent.name}-1\n[입장: 이견]`;
+  });
+  const created = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "codex", name: "Codex" },
+      { provider: "claude", name: "Critic", stance: "반대 입장에서 허점을 찾기" },
+    ],
+    moderator: { provider: "claude" },
+    question: "아이디어를 내 줘",
+    settings: { maxRounds: 3, order: "turns" },
+  });
+  const d = await settle(debates, created.id);
+  assert.equal(d.settings.goal, "explore", "a new room explores ideas");
+  const order = (r: number) =>
+    d.messages.filter((m) => m.kind === "answer" && m.round === r).map((m) => m.speaker);
+  assert.deepEqual(order(1).sort(), ["Claude", "Codex"]);
+  // The critic first; then whom it asked; then the moderator's order.
+  assert.deepEqual(order(2), ["Critic", "Claude", "Codex"]);
+  assert.deepEqual(order(3), ["Critic", "Claude", "Codex"]);
+  const codex2 = calls.find((c) => c.agent.name === "Codex" && round(c.prompt) === "2")!;
+  assert.match(codex2.prompt, /Critic reviewed the ideas first in this round; deal with its points on yours/);
+  assert.match(codex2.prompt, /First do the task the moderator gave you \(@Codex\)/);
+  const critic3 = calls.find((c) => c.agent.name === "Critic" && round(c.prompt) === "3")!;
+  assert.match(critic3.prompt, /You speak first in this round/);
+  assert.doesNotMatch(critic3.prompt, /reviewed the ideas first/);
+  const note = calls.find((c) => c.agent.name === "사회자" && c.prompt.includes("round 1 of 3 has ended"))!;
+  assert.match(note.prompt, /Critic \(critic role\) speaks first in every round anyway/);
+  assert.match(note.prompt, /Critic \(critic role\) speaks first in every round from round 2/);
+});
+
+test("exploring ideas: directions in the opening, an idea board after each round, a ranked summary", async () => {
+  const { debates, calls } = rig((call) => {
+    if (call.agent.name === "사회자") {
+      if (call.prompt.includes("Your task: open the discussion"))
+        return "쟁점: 이득의 크기\n@Claude: 판단을 바꾸는 쪽\n@Codex: 구조를 바꾸는 쪽";
+      if (call.prompt.includes("has ended"))
+        return "| 아이디어 | 낸 쪽 | 상태 | 근거와 남은 질문 |\n|---|---|---|---|\n| Claude-1 | Claude | 유망 | 재생 |\n[진행: 정리]";
+      return "## 유망한 아이디어\n1. Claude-1";
+    }
+    const r = round(call.prompt);
+    return r === "1"
+      ? `${call.agent.name}-1, ${call.agent.name}-2\n현재 제안: ${call.agent.name}-1`
+      : `${call.agent.name} ${r}\n현재 제안: Claude-1\n[입장: 합의]`;
+  });
+  const created = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "codex", name: "Codex" },
+    ],
+    moderator: { provider: "claude" },
+    question: "논문이 될 아이디어를 내 줘",
+    settings: { maxRounds: 3 },
+  });
+  const d = await settle(debates, created.id);
+  const opening = d.messages.find((m) => m.kind === "moderator" && m.round === 0)!;
+  const name = (id: string) => d.participants.find((p) => p.id === id)!.name;
+  assert.deepEqual(opening.to?.map(name), ["Claude", "Codex"], "each opener got a direction");
+  const openCall = calls.find((c) => c.prompt.includes("Your task: open the discussion"))!;
+  assert.match(openCall.prompt, /give each first-round debater \(Claude, Codex\) a different direction/);
+  assert.match(openCall.prompt, /Do not restate the user's question/);
+  assert.match(openCall.system!, /This roundtable explores ideas/);
+  const claude1 = calls.find((c) => c.agent.name === "Claude" && round(c.prompt) === "1")!;
+  assert.match(claude1.prompt, /Propose 2 or 3 distinct candidate ideas/);
+  assert.match(claude1.prompt, /starting from the direction the moderator gave you \(@Claude\)/);
+  assert.match(claude1.prompt, /the idea you now find most promising, by its label/);
+  assert.match(claude1.system!, /## How to explore/);
+  assert.match(claude1.system!, /Give each idea a short label with your name and a number/);
+  assert.match(claude1.system!, /the cheapest experiment that could prove it wrong/);
+  assert.match(claude1.system!, /If you use a GPU on a server, say which server and which GPU/);
+  const noteCall = calls.find((c) => c.prompt.includes("round 2 of 3 has ended") || c.prompt.includes("round 1 of 3 has ended"))!;
+  assert.match(noteCall.prompt, /아이디어 보드: a Markdown table/);
+  assert.match(noteCall.prompt, /If fewer than two ideas are 유망 or 보완 중, make round \d widen the field/);
+  const summaryCall = calls.find((c) => c.prompt.includes("the discussion is over"))!;
+  assert.match(summaryCall.prompt, /유망한 아이디어, 보완하면 살아날 아이디어, 기각된 아이디어, 남은 이견, 다음에 해 볼 것/);
+  assert.match(summaryCall.prompt, /not by who proposed an idea, how many back it or which model said it/);
+  // Deciding rooms keep the old wording.
+  const decide = debatePrompt({ ...d, settings: { ...d.settings, goal: "decide" } }, d.participants[0], {
+    topic: 1,
+    round: 2,
+    phase: "answer",
+  });
+  assert.match(decide, /your current proposal in one line/);
+});
+
+test("the user shapes the topic with the moderator, then the debaters get the brief and the user's own words", async () => {
+  let release: () => void = () => {};
+  const { debates, calls } = rig(async (call) => {
+    if (call.agent.name === "사회자") {
+      if (call.prompt.includes("has not started this topic yet")) {
+        const turn = calls.filter((c) => c.prompt.includes("has not started this topic yet")).length;
+        if (turn === 3) await new Promise<void>((r) => (release = r));
+        return turn === 1
+          ? "NPU+PIM 아이디어를 원하시는군요.\n1. 비교 기준은 무엇인가요?\n[주제안]\n**목표:** 아이디어\n[/주제안]"
+          : "좋습니다.\n[주제안]\n**목표:** 논문 기여가 될 아이디어\n**정한 것:** NPU AR 대비\n[/주제안]";
+      }
+      if (call.prompt.includes("has ended")) return "보드\n[진행: 정리]";
+      if (call.prompt.includes("the discussion is over")) return "정리";
+      return "쟁점";
+    }
+    return `${call.agent.name}\n현재 제안: 안\n[입장: 합의]`;
+  });
+  const created = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "codex", name: "Codex" },
+    ],
+    moderator: { provider: "claude" },
+    settings: { maxRounds: 2 },
+  });
+  const id = created.id;
+  assert.throws(() => debates.begin(id, "주제"), /다듬고 있는 주제가 없습니다/);
+  debates.frame(id, "NPU+PIM 연구 아이디어 좀 같이 생각해 줘. 고정 조건: 가중치 한 벌.");
+  let d = await settle(debates, id, ["framing"]);
+  for (let i = 0; i < 200 && !d.messages.some((m) => m.kind === "moderator"); i++)
+    await new Promise((r) => setTimeout(r, 5));
+  assert.equal(d.status, "framing");
+  assert.equal(d.topic, 0, "the topic starts only when the user says so");
+  assert.equal(d.title, "NPU+PIM 연구 아이디어 좀 같이 생각해 줘. 고정 조건: 가중치 한 벌.");
+  const reply = d.messages.find((m) => m.kind === "moderator")!;
+  assert.equal(reply.stage, "framing");
+  assert.equal(reply.topic, 1);
+  assert.equal(reply.brief, "**목표:** 아이디어");
+  assert.doesNotMatch(reply.text, /주제안/);
+  const first = calls[0];
+  assert.match(first.prompt, /Ask at most 3 short questions/);
+  assert.match(first.prompt, /between a line "\[주제안\]" and a line "\[\/주제안\]"/);
+  assert.match(first.prompt, /Claude: Claude Code/);
+  assert.equal(first.access, "read", "the moderator may read the project to understand it");
+  assert.throws(() => debates.next(id), /다듬고 있는 주제가 있습니다/);
+
+  // The second message carries the first exchange, brief included.
+  debates.frame(id, "NPU AR 대비로 비교해 줘.");
+  for (let i = 0; i < 200 && d.messages.filter((m) => m.kind === "moderator").length < 2; i++)
+    await new Promise((r) => setTimeout(r, 5));
+  const second = calls[1];
+  assert.match(second.prompt, /비교 기준은 무엇인가요/);
+  assert.match(second.prompt, /"brief":"\*\*목표:\*\* 아이디어"/);
+  assert.match(second.prompt, /NPU AR 대비로 비교해 줘/);
+
+  // Sending while the moderator writes is refused; stopping it keeps the topic.
+  debates.frame(id, "하나 더");
+  for (let i = 0; i < 200 && debates.get(id).participantStatus[d.moderator!.id].state !== "working"; i++)
+    await new Promise((r) => setTimeout(r, 5));
+  assert.throws(() => debates.frame(id, "또"), /사회자가 답하는 중입니다/);
+  debates.stop(id);
+  release();
+  d = debates.get(id);
+  assert.equal(d.status, "framing");
+  assert.match(d.messages.at(-1)!.text, /사회자의 답을 멈췄습니다/);
+  assert.equal(d.messages.at(-1)!.stage, "framing");
+
+  // Starting: the brief the user may have edited, then their own words.
+  debates.begin(id, "**목표:** 논문 기여가 될 아이디어 (고침)");
+  d = await settle(debates, id);
+  const question = d.messages.find((m) => m.kind === "user" && !m.stage)!;
+  assert.equal(question.framed, true);
+  // The framing replies share round 0 with the opening but do not replace it.
+  assert.equal(
+    d.messages.filter((m) => m.kind === "moderator" && !m.stage && m.topic === 1 && m.round === 0).length,
+    1,
+    "the moderator still opens the debate",
+  );
+  assert.equal(question.topic, 1);
+  assert.equal(
+    question.text,
+    "**목표:** 논문 기여가 될 아이디어 (고침)" +
+      DEBATE_BRIEF_ORIGINAL +
+      "NPU+PIM 연구 아이디어 좀 같이 생각해 줘. 고정 조건: 가중치 한 벌.\n\n---\n\nNPU AR 대비로 비교해 줘.\n\n---\n\n하나 더",
+  );
+  const debater = calls.find((c) => c.agent.name === "Claude")!;
+  assert.match(debater.prompt, /논문 기여가 될 아이디어 \(고침\)/);
+  assert.match(debater.prompt, /원래 요청 \(원문\)/);
+  assert.doesNotMatch(debater.prompt, /비교 기준은 무엇인가요/, "the framing talk stays out");
+  const later = calls.filter((c) => c.agent.name === "사회자" && !c.prompt.includes("has not started"));
+  assert.ok(later.every((c) => !c.prompt.includes("비교 기준은 무엇인가요")));
+
+  // A question sent while framing starts the debate with the user's words.
+  debates.frame(id, "다음 주제");
+  for (let i = 0; i < 200 && debates.get(id).participantStatus[d.moderator!.id].state === "working"; i++)
+    await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 20));
+  debates.post(id, "바로 시작할게");
+  d = await settle(debates, id);
+  assert.equal(d.topic, 2);
+  assert.equal(d.messages.find((m) => m.kind === "user" && m.topic === 2 && !m.stage)?.text, "바로 시작할게");
+  // Without a moderator there is nobody to shape the topic with.
+  const solo = await debates.create({ hostId: "local", participants: [{ provider: "claude" }] });
+  assert.throws(() => debates.frame(solo.id, "주제"), /사회자를 먼저 두세요/);
+});
+
+test("a GPU job a debater starts shows its server and GPU while it runs and stays on the answer", async () => {
+  const startedAt = Date.now();
+  const looked: string[] = [];
+  const { debates } = rig(
+    async (call) => {
+      if (call.agent.name !== "Claude") return `${call.agent.name}\n현재 제안: 안`;
+      call.progress({ activity: "명령 실행 중", command: "sshpass -e ssh -p 2222 me@192.0.2.9 'CUDA_VISIBLE_DEVICES=2 python probe.py'" });
+      // Wait until the room shows the job.
+      for (let i = 0; i < 300; i++) {
+        const d = debates.get(debates.list()[0].id);
+        if (d.participantStatus[d.participants[0].id].gpu?.length) break;
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      return "Claude\n현재 제안: 안";
+    },
+    undefined,
+    {
+      interval: 10,
+      hosts: (command) => (command.includes("192.0.2.9") ? ["gpu1"] : []),
+      probe: async (hostId): Promise<{ host: string; probe: GpuProbe } | undefined> => {
+        looked.push(hostId);
+        // The server's clock runs an hour ahead of Harbor's.
+        const now = Date.now() / 1000 + 3600;
+        if (hostId === "gpu1")
+          return {
+            host: "Gpu1",
+            probe: {
+              now,
+              jobs: [
+                { pid: 7, gpu: 2, memoryMiB: 9000, task: "python probe.py", startedAt: now - 0.5 },
+                // Someone's older job of the user, from before the turn.
+                { pid: 8, gpu: 0, memoryMiB: 500, task: "python train.py", startedAt: startedAt / 1000 + 3600 - 600 },
+              ],
+            },
+          };
+        return { host: "Local", probe: { now, jobs: [] } };
+      },
+    },
+  );
+  const created = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "codex", name: "Codex" },
+    ],
+    question: "GPU",
+    settings: { maxRounds: 1 },
+  });
+  const d = await settle(debates, created.id);
+  const claude = d.messages.find((m) => m.speaker === "Claude" && m.kind === "answer")!;
+  assert.deepEqual(claude.gpu, [
+    { hostId: "gpu1", host: "Gpu1", gpu: 2, memoryMiB: 9000, task: "python probe.py" },
+  ]);
+  const codex = d.messages.find((m) => m.speaker === "Codex" && m.kind === "answer")!;
+  assert.equal(codex.gpu, undefined, "Codex never connected to Gpu1");
+  assert.ok(looked.includes("local"), "the debate's own server is watched from the start");
+  assert.equal(d.participantStatus[d.participants[0].id].gpu, undefined, "live usage ends with the turn");
+});
+
+test("a framing reply's brief is split from what the moderator says", () => {
+  assert.deepEqual(debateBrief("이해한 것\n1. 질문?\n[주제안]\n**목표:** X\n- 정한 것\n[/주제안]"), {
+    text: "이해한 것\n1. 질문?",
+    brief: "**목표:** X\n- 정한 것",
+  });
+  // A missing closing line still keeps the brief; no brief keeps the text.
+  assert.deepEqual(debateBrief("말\n[ 주제안 ]\n목표"), { text: "말", brief: "목표" });
+  assert.deepEqual(debateBrief("주제안이라는 말만"), { text: "주제안이라는 말만" });
 });

@@ -1,7 +1,21 @@
 /** What a running CLI last showed: what it is doing, or a problem it
  * reported while it kept going (an API retry, say). An empty object is
  * still a sign of life. */
-export type CliProgress = { activity?: string; warning?: string };
+export type CliProgress = {
+  activity?: string;
+  warning?: string;
+  /** A shell command the CLI started, in full. Only read in memory (the
+   * debate's GPU watch looks for ssh in it) and never stored: it may hold
+   * secrets. */
+  command?: string;
+};
+/** The full command of a Claude tool call that runs a shell. */
+function claudeCommand(block: any): string | undefined {
+  if (block?.type !== "tool_use") return;
+  if (block.name !== "Bash" && block.name !== "PowerShell") return;
+  const command = block.input?.command;
+  return typeof command === "string" && command ? command.slice(0, 4000) : undefined;
+}
 
 export const shortText = (value: unknown, size = 80) => {
   const text =
@@ -119,13 +133,34 @@ export class CliStream {
         const activity = Array.isArray(blocks)
           ? claudeBlock(blocks.at(-1))
           : undefined;
+        const command = Array.isArray(blocks)
+          ? claudeCommand(blocks.at(-1))
+          : undefined;
         if (r.error) this.problem = shortText(String(r.error), 200);
-        return activity ? { activity } : {};
+        return {
+          ...(activity ? { activity } : {}),
+          ...(command ? { command } : {}),
+        };
       }
       case "user":
         return { activity: "도구 결과 확인 중" };
     }
     return {};
+  }
+
+  /** Codex commands already reported when they started. */
+  private commands = new Set<string>();
+  /** A command reported once: when it starts, or when it ends for a Codex
+   * that only reports the end. */
+  private newCommand(type: string, item: any) {
+    if (typeof item.command !== "string" || !item.command) return false;
+    const id = String(item.id || "");
+    if (type === "item.started") {
+      if (id) this.commands.add(id);
+      if (this.commands.size > 200) this.commands.delete(this.commands.values().next().value!);
+      return true;
+    }
+    return type === "item.completed" && !!id && !this.commands.has(id);
   }
 
   private codex(r: any): CliProgress {
@@ -164,7 +199,12 @@ export class CliStream {
       case "agent_message":
         return { activity: "답 작성 중" };
       case "command_execution":
-        return { activity: labelled("명령 실행 중", commandText(item.command)) };
+        return {
+          activity: labelled("명령 실행 중", commandText(item.command)),
+          ...(this.newCommand(type, item)
+            ? { command: item.command.slice(0, 4000) }
+            : {}),
+        };
       case "web_search":
         return { activity: labelled("웹 검색 중", shortText(item.query, 60)) };
       case "mcp_tool_call":
