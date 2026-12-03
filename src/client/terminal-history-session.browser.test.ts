@@ -37,7 +37,7 @@ test(
     const markdown = `## Rendered shared answer\n\n| Item | State |\n| --- | --- |\n| Reader | Ready |\n\n${ending}`;
     let shell = false;
     const output = () => shell ? "\x1b[?1049l\x1b[2J\x1b[Huser@fixture:~$ " :
-      `\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[HRendered shared answer\r\nItem State\r\nReader Ready\r\n${ending}\x1b[${dimensions.rows - 6};1H  Worked for 1m 2s\x1b[${dimensions.rows - 3};1H› UNSENT DRAFT\x1b[${dimensions.rows - 1};1H  GPT-6-Astra xhigh · ~ · ${title.slice(0, 18)}…\x1b[${dimensions.rows};1H  ← for agents · ? for shortcuts    Goal achieved (6h 40m) · ⚠ 1 warning · f2 to view\x1b[${dimensions.rows - 3};15H`;
+      `\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[HRendered shared answer\r\nItem State\r\nReader Ready\r\n${ending}\x1b[${dimensions.rows - 6};1H  Worked for 1m 2s\x1b[${dimensions.rows - 3};1H› UNSENT DRAFT\x1b[${dimensions.rows - 1};1H  GPT-6-Astra xhigh · ~ · ${title.slice(0, 18)}… · Main [default]\x1b[${dimensions.rows};1H  ← for agents · ? for shortcuts    Goal paused (/goal resume) · ⚠ 1 warning · f2 to view\x1b[${dimensions.rows - 3};15H`;
     screen.resize(dimensions.cols, dimensions.rows);
     screen.append(output());
     await build({

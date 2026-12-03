@@ -218,10 +218,12 @@ export function claudeElapsedFooter(line: string) {
 const codexStatusRow =
   /^\s{0,2}•\s+(?:Working|Waiting|Running|Thinking|Exploring|Planning)\b|esc to interrupt|^\s{0,2}(?:•\s+)?(?:Worked|Waited) for\b/;
 const codexPromptRow = /^ {0,2}[›»](?: |$)/;
-// Codex may append its warning counter after the shortcuts, separated by
-// spaces or a middle dot. Accept that known UI suffix, not arbitrary output.
+// Codex may append its goal state and warning counter after the shortcuts,
+// separated by spaces or a middle dot. Accept those known UI suffixes, not
+// arbitrary output. Goal states: "Pursuing goal (…)", "Goal achieved (…)",
+// "Goal paused/stalled/hit usage limits (/goal resume)".
 const codexFooterRow =
-  /^ {2,}(?:.*(\? for shortcuts|← for agents|tab to queue(?: message)?|\d+% context left)(?:\s+(?:[·•]\s*)?Goal achieved\s*\([^()]*\))?(?:\s+(?:[·•]\s*)?⚠\s+\d+\s+warnings?(?:\s*[·•]\s*f\d+\s+to view)?)?|gpt-[\w.-]+\b.*)$/i;
+  /^ {2,}(?:.*(\? for shortcuts|← for agents|tab to queue(?: message)?|\d+% context left)(?:\s+(?:[·•]\s*)?(?:Pursuing goal|Goal(?: [a-z]+){1,3})\s*\([^()]*\))?(?:\s+(?:[·•]\s*)?⚠\s+\d+\s+warnings?(?:\s*[·•]\s*f\d+\s+to view)?)?|gpt-[\w.-]+\b.*)$/i;
 
 /** Require the shortcuts line for history lookup; a model/status line alone is insufficient. */
 export const codexShortcutsFooter = (line: string) =>

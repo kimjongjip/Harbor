@@ -269,3 +269,57 @@ test("a native session change while history is loading rejects the late result",
     f.native.dispose();
   }
 });
+test("the active agent after the title and a paused goal still recover the conversation", async () => {
+  // Codex 0.17x: "GPT-6.2-Astra high · ~/project · <title>… · Main [default]",
+  // with "Goal paused (/goal resume)" beside the shortcuts.
+  const f = screen(),
+    h = history();
+  const prefix = "/home/fixture/project/docs/research/state.md 읽고";
+  h.detail.thread.title = prefix + " 다음 실험을 정리해 줘";
+  h.page.data[0].title = h.detail.thread.title;
+  const paint = async (label: string, goal: string) => {
+    await f.seed(answer, label);
+    await new Promise<void>((done) =>
+      f.native.write(
+        `\x1b[44;1H\x1b[2K  ← for agents · ? for shortcuts     ${goal}⚠ 1 warning · f2 to view\x1b[41;15H`,
+        done,
+      ),
+    );
+  };
+  try {
+    for (const goal of [
+      "",
+      "Goal paused (/goal resume) · ",
+      "Goal stalled (/goal resume) · ",
+      "Goal hit usage limits (/goal resume) · ",
+      "Pursuing goal (12m) · ",
+    ]) {
+      await paint(`${prefix}… · Main [default]`, goal);
+      assert.equal(codexHistoryTitle(f.term), prefix + "…", goal || "no goal");
+    }
+    const searched: string[] = [];
+    const result = await recoverTerminalHistorySession(
+      f.term,
+      "fixture",
+      prefix + "…",
+      async <T>(path: string) => {
+        if (path.includes(`/${id}?`)) return h.detail as T;
+        searched.push(new URL(path, "https://fixture.test").searchParams.get("search") || "");
+        return h.page as T;
+      },
+    );
+    assert.equal(result, id);
+    assert.deepEqual(searched, [prefix]);
+    // An agent label with no title is not a title.
+    await paint("Main [default]", "");
+    assert.equal(codexHistoryTitle(f.term), undefined);
+    // A full title keeps its own text.
+    await paint(`${title} · Main [default]`, "");
+    assert.equal(codexHistoryTitle(f.term), title);
+    // Unknown text beside the shortcuts is still not a footer.
+    await paint(title, "Goal: rewrite everything now ");
+    assert.equal(codexHistoryTitle(f.term), undefined);
+  } finally {
+    f.native.dispose();
+  }
+});

@@ -22,7 +22,13 @@ export function codexHistoryTitle(term: Terminal): string | undefined {
     /^ {2,}(?:gpt-[\w.-]+|o\d[\w.-]*|codex[\w.-]*)(?: [\w-]+)? · [^\r\n]+? · (.+)$/i.exec(
       line(last - 1),
     );
-  const title = status?.[1].trim();
+  // Codex 0.17x ends the line with the active agent, "Main [default]";
+  // without a title the agent alone follows the folder.
+  const agent = /^[^·[\]]{1,40} \[[\w .-]{1,40}\]$/;
+  const title = status?.[1]
+    .trim()
+    .replace(/ · [^·[\]]{1,40} \[[\w .-]{1,40}\]$/, "");
+  if (title && agent.test(title)) return;
   if (
     title &&
     title.length <= 180 &&

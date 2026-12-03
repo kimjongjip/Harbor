@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.69)
+## 현재 기준 (2.0.70)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -321,6 +321,8 @@ Codex 배경 보완은 `cursorComposer`로 실제 커서·입력 모드·들여�
 공유 daemon으로 재개한 Codex는 터미널별 SessionStart 훅을 다시 보내지 않을 수 있다. 이때 agentKind는 Codex인데 agentSessionId·resumeThreadId가 모두 없어 TerminalConversation이 생성되지 않았다. `useTerminalHistorySession`은 이런 활성 화면에서만 원래 alternate buffer 하단의 모델·대화 제목·shortcuts와 bracketed paste 상태를 확인한다. 기존 인증 history API로 같은 호스트의 정확한 제목을 검색하고, 결과가 하나이며 추가 페이지가 없고 완료 답변의 충분히 긴 끝부분이 실제 본문에 있을 때만 reader의 ID를 복구한다.
 
 2.0.45부터 agentKind가 비어 있는 터미널도 같은 복구 대상이다. wrapper·launcher·MCP 신호가 하나도 Harbor에 도착하지 않은 Codex는 agentKind·agentConnected가 모두 없어 `canSwitchView`가 거짓이 되고 기본 보기와 **터미널 원문** 버튼이 함께 사라졌다. Claude·AgY로 표시된 터미널은 대상이 아니며, 셸 화면은 alternate buffer·Codex 하단 줄 검사에서 걸러져 기록 검색을 만들지 않는다.
+
+2.0.70부터 상태 줄 끝의 에이전트 표시(`· Main [default]`처럼 `· 이름 [역할]`)는 떼고 제목을 읽는다. 에이전트 표시만 있으면 제목이 없는 것으로 본다. 단축키 줄(`codexFooterRow`)은 goal 상태 `Pursuing goal (…)`·`Goal achieved (…)`·`Goal paused|stalled|hit usage limits (/goal resume)`를 받아들인다. 그 밖의 글이 붙은 줄은 하단 줄로 보지 않는다.
 
 복구 ID는 `TerminalConversation.historySessionId`에만 전달하며 TerminalInfo·입력·peer runtime을 수정하지 않는다. 원래 훅 ID가 있으면 우선한다. 제목이 잘리거나 중복되거나 답변을 확인할 수 없으면 원래 CLI를 유지한다. 제목 변경·탭 숨김·원문 보기·제공자 변경 시 이전 요청을 취소한다. 출력은 250ms 단위로 하단 6행만 확인하고 검색 재시도는 최소 30초 간격이다. 복구 후 같은 제목의 출력·입력은 추가 검색이나 React 상태 갱신을 만들지 않는다.
 
