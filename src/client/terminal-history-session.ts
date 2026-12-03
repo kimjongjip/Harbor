@@ -39,8 +39,14 @@ export function codexHistoryTitle(term: Terminal): string | undefined {
     return title;
 }
 
-/** A clipped footer can narrow the search, but only one matching catalog
- * title plus completed-answer evidence can identify the conversation. */
+/** Codex names a new thread after the start of its first message, so several
+ * conversations opened with the same text share one footer title. Read at
+ * most this many of them; more stays ambiguous. */
+const maxCandidates = 6;
+const sessionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+/** A footer title narrows the catalog. The conversation is identified only when
+ * exactly one candidate's latest completed answer is on the screen. */
 export async function recoverTerminalHistorySession(
   term: Terminal,
   hostId: string,
@@ -57,31 +63,42 @@ export async function recoverTerminalHistorySession(
   const matches = page.data.filter((thread) =>
     clipped ? thread.title.startsWith(search) : thread.title === title,
   );
-  if (matches.length !== 1) return;
-  const thread = matches[0];
   if (
-    thread.hostId !== hostId ||
-    (thread.provider && thread.provider !== "codex") ||
-    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(thread.id) ||
-    codexHistoryTitle(term) !== title
-  )
-    return;
-  const detail = await read<HistoryDetail>(
-    `${path}/${encodeURIComponent(thread.id)}?provider=codex&includeActivity=1`,
-  );
-  if (
-    detail.thread.id !== thread.id ||
-    detail.thread.hostId !== hostId ||
-    detail.thread.title !== thread.title ||
-    (detail.thread.provider && detail.thread.provider !== "codex") ||
-    codexHistoryTitle(term) !== title
-  )
-    return;
-  if (
-    hasNativeCompletedAnswer(
-      conversationTurns(expandTimeline(detail)),
-      nativeFlowFrame(term),
+    !matches.length ||
+    matches.length > maxCandidates ||
+    matches.some(
+      (thread) =>
+        thread.hostId !== hostId ||
+        (thread.provider && thread.provider !== "codex") ||
+        !sessionId.test(thread.id),
     )
   )
-    return thread.id;
+    return;
+  let found: string | undefined;
+  for (const thread of matches) {
+    if (codexHistoryTitle(term) !== title) return;
+    const detail = await read<HistoryDetail>(
+      `${path}/${encodeURIComponent(thread.id)}?provider=codex&includeActivity=1`,
+    );
+    if (
+      detail.thread?.id !== thread.id ||
+      detail.thread.hostId !== hostId ||
+      detail.thread.title !== thread.title ||
+      (detail.thread.provider && detail.thread.provider !== "codex") ||
+      codexHistoryTitle(term) !== title
+    )
+      return;
+    if (
+      !hasNativeCompletedAnswer(
+        conversationTurns(expandTimeline(detail)),
+        nativeFlowFrame(term),
+      )
+    )
+      continue;
+    // Two conversations ending in the same visible answer (a fresh fork)
+    // cannot be told apart from the screen.
+    if (found) return;
+    found = thread.id;
+  }
+  return found;
 }

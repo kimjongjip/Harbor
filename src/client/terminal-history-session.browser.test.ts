@@ -22,8 +22,13 @@ test(
       session = "11111111-2222-4333-8444-555555555555";
     const control = new TerminalControl(() => undefined),
       screen = new TerminalScreen();
+    // Codex names threads after their first message, so a second conversation
+    // shares the title: a fresh fork ends in the same answer, another opened
+    // with the same message ends elsewhere.
+    const fork = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     let title = "Ambiguous shared conversation",
       ambiguous = true,
+      sibling: "same" | "other" = "same",
       hold = false;
     let release: () => void = () => {},
       socketsOpened = 0,
@@ -119,9 +124,29 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         data: ambiguous
           ? [
               thread(),
-              { ...thread(), id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" },
+              { ...thread(), id: fork },
             ]
           : [thread()],
+        nextCursor: null,
+      }),
+    );
+    app.get(`/api/hosts/fixture/history/${fork}`, (_req, res) =>
+      res.json({
+        thread: { ...thread(), id: fork },
+        items: [
+          { id: "q", kind: "user", text: "Show the shared conversation", turnId: "one" },
+          {
+            id: "a",
+            kind: "assistant",
+            text:
+              sibling === "same"
+                ? markdown
+                : "Another conversation opened with the same message and finished with a long, different answer that is not on this screen.",
+            turnId: "one",
+            phase: "final_answer",
+            turnStatus: "completed",
+          },
+        ],
         nextCursor: null,
       }),
     );
@@ -221,19 +246,27 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       )
         await page.waitForTimeout(100);
       assert.ok(requests.some((r) => r.path === "/api/hosts/fixture/history"));
+      for (let i = 0; i < 40 && !requests.some((r) => r.path.endsWith(fork)); i++)
+        await page.waitForTimeout(100);
+      assert.ok(
+        requests.some((r) => r.path.endsWith(session)) &&
+          requests.some((r) => r.path.endsWith(fork)),
+        "each same-named conversation is checked against the screen",
+      );
+      await page.waitForTimeout(200);
       assert.equal(
         await page.locator(".terminal-conversation").count(),
         0,
-        "duplicate titles preserve the original CLI",
+        "a fork ending in the same answer preserves the original CLI",
       );
-      assert.equal(requests.filter((r) => r.path.endsWith(session)).length, 0);
       await page.getByText("대화 기록 미연결 · 원문 표시", { exact: true }).waitFor();
       await page.getByRole("button", { name: "터미널 원문", exact: true }).click();
       // Raw view replaces reservation markers with each reply's own text.
       assert.equal(await page.locator(".terminal-rich-layer").getAttribute("data-terminal-source"), "true");
       await page.getByRole("button", { name: "기본 표시로", exact: true }).click();
       assert.equal(await page.locator(".terminal-rich-layer").getAttribute("data-terminal-source"), null);
-      ambiguous = false;
+      // Same name, but only this conversation's answer is on the screen.
+      sibling = "other";
       title = "Recovered shared conversation";
       repaint();
       await page
@@ -331,6 +364,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       await page.waitForTimeout(400);
       title = "Ambiguous replacement conversation";
       ambiguous = true;
+      sibling = "same";
       repaint();
       await page.waitForTimeout(400);
       release();

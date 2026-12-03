@@ -196,6 +196,52 @@ test("duplicates, unread pages, wrong host/provider/ID, and foreign details fail
     f.native.dispose();
   }
 });
+test("same-named conversations recover only the one whose answer is on the screen", async () => {
+  // Codex names a thread after the start of its first message, so every
+  // conversation opened with the same text shows the same footer title.
+  const f = screen();
+  const other = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const make = (otherAnswer: string) => {
+    const mine = history(),
+      theirs = history(otherAnswer);
+    theirs.detail.thread = { ...theirs.detail.thread, id: other };
+    return {
+      page: { data: [{ ...theirs.detail.thread }, mine.page.data[0]], nextCursor: null as string | null },
+      details: { [id]: mine.detail, [other]: theirs.detail } as Record<string, unknown>,
+    };
+  };
+  const run = (h: ReturnType<typeof make>, reads: string[] = []) =>
+    recoverTerminalHistorySession(f.term, "fixture", title, async <T>(path: string) => {
+      reads.push(path);
+      const thread = /\/history\/([^?]+)\?/.exec(path)?.[1];
+      return (thread ? h.details[decodeURIComponent(thread)] : h.page) as T;
+    });
+  try {
+    await f.seed();
+    const reads: string[] = [];
+    assert.equal(
+      await run(
+        make("A different completed answer that the other same-named conversation ended with, long enough to compare."),
+        reads,
+      ),
+      id,
+    );
+    assert.equal(reads.length, 3);
+    // A fresh fork ending in the same answer cannot be told apart.
+    assert.equal(await run(make(answer)), undefined);
+    // A crowd of same-named conversations is not read at all.
+    const crowd = make("Another long completed answer that is nowhere on this screen at all, for the crowd case.");
+    crowd.page.data = Array.from({ length: 7 }, (_, n) => ({
+      ...crowd.page.data[1],
+      id: `${n}aaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee`,
+    }));
+    const crowdReads: string[] = [];
+    assert.equal(await run(crowd, crowdReads), undefined);
+    assert.equal(crowdReads.length, 1);
+  } finally {
+    f.native.dispose();
+  }
+});
 test("same title without a long completed answer cannot select history or match the draft", async () => {
   const f = screen();
   try {

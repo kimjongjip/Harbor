@@ -43,7 +43,10 @@ export function useTerminalHistorySession(
     let stopped = false,
       title: string | undefined = retained ? recovered.title : undefined,
       found = !!retained,
-      attemptedAt = 0;
+      attemptedAt = 0,
+      // Same-named conversations cost one saved-history read each; back off
+      // while the screen has no completed answer to identify one.
+      wait = 30000;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let request: AbortController | undefined;
     const inspect = async () => {
@@ -55,11 +58,13 @@ export function useTerminalHistorySession(
         request?.abort();
         request = undefined;
         attemptedAt = 0;
+        wait = 30000;
         if (found) setRecovered(null);
         found = false;
       }
-      if (!title || found || request || Date.now() - attemptedAt < 30000)
+      if (!title || found || request || Date.now() - attemptedAt < wait)
         return;
+      if (attemptedAt) wait = Math.min(wait * 2, 120000);
       attemptedAt = Date.now();
       const expected = title,
         controller = new AbortController();
