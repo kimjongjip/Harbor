@@ -69,6 +69,30 @@ const announce = () => window.dispatchEvent(new Event(changed));
 const message = (error: unknown) =>
   (error as Error)?.message || String(error);
 
+/** The debate list for tabs: titles and who is answering. */
+export function useDebateSummaries(enabled: boolean) {
+  const [list, setList] = useState<DebateSummary[]>();
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    const refresh = () =>
+      void api<{ debates: DebateSummary[] }>("/debates", undefined, "GET")
+        .then((result) => active && setList(result.debates))
+        .catch(() => {
+          /* the next refresh retries */
+        });
+    refresh();
+    const timer = setInterval(refresh, 4000);
+    window.addEventListener(changed, refresh);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener(changed, refresh);
+    };
+  }, [enabled]);
+  return list;
+}
+
 export async function createDebate(hostId: string, cwd: string) {
   const { debate } = await api<{ debate: Debate }>("/debates", { hostId, cwd });
   announce();

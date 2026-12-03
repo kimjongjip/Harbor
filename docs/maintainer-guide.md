@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.61)
+## 현재 기준 (2.0.62)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -104,8 +104,12 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
   - **토론**: `turn`과 서기의 `writeRecord`는 실행마다 `status.job`(UUID)을 저장하고 끝나면 지운다. 시작할 때 running 토론에 job을 가진 working 참여자가 있으면 멈추지 않고 `start`로 이어서 같은 job을 읽으며, 시작 시각을 유지한다. 서기도 같다. agy는 ACP라 job을 쓰지 않아 처음부터 다시 답한다.
   - **종료**: 서버 `shutdown`은 토론을 취소하지 않는다. 작업을 끝내는 것은 `signal` 취소(멈춤·건너뛰기·삭제)뿐이며, 성공·실패 뒤에는 작업 폴더를 지운다.
 - **API**: `/api/debates`(목록·생성), `/api/debates/:id`(GET·PATCH·DELETE, PATCH의 `scribe`는 객체 또는 null), `/messages`·`/next`·`/summary`·`/stop`, `/api/debates/:id/participants/:participant/skip`, `/api/debates/:id/scribe`(지금 기록)·`/scribe/skip`, `/api/hosts/:id/debate-models?provider=`(10분 캐시)가 있다.
-- **화면**: `src/client/DebateRoom.tsx`·`debate-room.css`가 그린다. 사이드바 `debates` 탭과 page `debates`이며, 오른쪽 참여자 카드는 `CrewCharacter`를 쓴다. 휴대폰 화면에는 넣지 않는다.
-- **테스트**: `debates.test.ts`, `side-antigravity.test.ts`, `cli-progress.test.ts`(가짜 Codex 스크립트로 빠른 실패·프로세스 종료·나뉜 UTF-8), `debate-room.browser.test.ts`·`debate-turn-progress.browser.test.ts`·`debate-scribe.browser.test.ts`(실제 `Debates`와 가짜 CLI), `cli-jobs.test.ts`(시작한 프로세스가 끝나도 이어지는 로컬 작업, 중지, 이 PC의 `sh`로 원격 스크립트의 끊김·재연결)가 있다. 실제 CLI 확인은 격리 데이터 폴더·포트의 서버로 낮은 effort에서 했다.
+- **화면**: `src/client/DebateRoom.tsx`·`debate-room.css`가 그린다. 오른쪽 참여자 카드는 `CrewCharacter`를 쓴다. 휴대폰 화면에는 넣지 않는다.
+  - **터미널 옆 탭 (2.0.62)**: App이 창마다 `harbor.debateTabs[.<workspace>]`에 열린 토론 id(최대 8개)를 두고 `TerminalWorkspace`에 `debates`·`debateFocus`·`renderDebate`로 넘긴다. 분할 트리의 잎은 `debate:<id>`라서 `terminal-tree.ts`는 그대로 쓰고 `reconcileTree`의 available에 토론 잎을 더한다. 잎이 available에서 빠지면 트리에서 지워지므로 IDE 단일 터미널 보기에서도 토론 잎은 available에 남긴다(탭·창만 숨김).
+  - 토론에 포커스가 있으면 `focusId`가 `debate:<id>`이고 App의 `activeId`(터미널)는 그대로다. 터미널을 고르면 `focus`가 `debatePane`을 비운다.
+  - 탭 끌기는 `application/x-harbor-debate-pane`만 쓰고 `data-terminal-tab`을 달지 않아 데스크톱 탭 분리 IPC를 타지 않는다. 카드는 `.terminal-card.debate-card`이며 `container-type: inline-size`라 창 너비에 맞춰 `@container`로 참여자 열을 줄이거나 아래로 내린다. 아래로 내릴 때 행은 `fit-content(40%)`로 제한한다(그리드 행을 잴 때는 % max-height가 걸리지 않는다).
+  - 목록 요약은 `useDebateSummaries`가 4초마다 읽고, 다른 곳에서 지운 토론의 탭은 닫는다(방금 연 탭은 15초 유예). IDE 보기는 page `debates`를 계속 쓴다.
+- **테스트**: `debates.test.ts`, `side-antigravity.test.ts`, `cli-progress.test.ts`(가짜 Codex 스크립트로 빠른 실패·프로세스 종료·나뉜 UTF-8), `debate-room.browser.test.ts`·`debate-turn-progress.browser.test.ts`·`debate-scribe.browser.test.ts`(실제 `Debates`와 가짜 CLI), `debate-pane.browser.test.ts`(탭·분할 끌어 놓기·좁은 창·새로 고침 뒤 배치·탭 닫기), `cli-jobs.test.ts`(시작한 프로세스가 끝나도 이어지는 로컬 작업, 중지, 이 PC의 `sh`로 원격 스크립트의 끊김·재연결)가 있다. 실제 CLI 확인은 격리 데이터 폴더·포트의 서버로 낮은 effort에서 했다.
 
 ### 2.0.20 이후 주요 모듈
 

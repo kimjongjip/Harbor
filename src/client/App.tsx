@@ -53,7 +53,12 @@ import CodexHistory from "./CodexHistory";
 import ServerTreeHost from "./ServerTreeHost";
 import ResizableSidebar from "./ResizableSidebar";
 import { ResearchSidebar, ResearchDetails } from "./ResearchLab";
-import { DebateRoom, DebateSidebar, createDebate } from "./DebateRoom";
+import {
+  DebateRoom,
+  DebateSidebar,
+  createDebate,
+  useDebateSummaries,
+} from "./DebateRoom";
 import { useServerOrder } from "./server-order";
 import {
   focusTerminalWindow,
@@ -92,6 +97,12 @@ const initialFocusId = new URLSearchParams(location.search).get("focus");
 const nativeWindowKey = window.harborDesktop?.workspaceTabs
   ? new URLSearchParams(location.search).get("workspace") || "main"
   : null;
+/** Debate tabs this window shows beside its terminals. */
+const debateTabsKey = nativeWindowKey
+  ? "harbor.debateTabs." + nativeWindowKey
+  : "harbor.debateTabs";
+const DEBATE_TABS = 8;
+const uuidLike = /^[0-9a-f-]{36}$/i;
 type HistoryDrop = {
   provider?: import("../shared/agent-provider").AgentProvider;
   sshSessionMode?: "direct" | "tmux";
@@ -174,6 +185,53 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
     try {
       localStorage.setItem("harbor.debateSelected", id);
     } catch {}
+  }
+  // Debate rooms open as tabs beside the terminals, one list per window.
+  const [openDebates, setOpenDebates] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(debateTabsKey) || "[]");
+      return Array.isArray(saved)
+        ? saved
+            .filter((id): id is string => typeof id === "string" && uuidLike.test(id))
+            .slice(-DEBATE_TABS)
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const [debatePane, setDebatePane] = useState("");
+  const debateOpenedAt = useRef(new Map<string, number>());
+  useEffect(() => {
+    try {
+      localStorage.setItem(debateTabsKey, JSON.stringify(openDebates));
+    } catch {}
+  }, [openDebates]);
+  const debateList = useDebateSummaries(
+    !popoutId && (openDebates.length > 0 || sidebar === "debates"),
+  );
+  useEffect(() => {
+    if (!debateList) return;
+    // A tab whose debate was deleted elsewhere closes; one opened a moment
+    // ago may not be in this list yet.
+    setOpenDebates((previous) => {
+      const next = previous.filter(
+        (id) =>
+          debateList.some((d) => d.id === id) ||
+          Date.now() - (debateOpenedAt.current.get(id) || 0) < 15000,
+      );
+      return next.length === previous.length ? previous : next;
+    });
+  }, [debateList]);
+  function closeDebate(id: string) {
+    setOpenDebates((previous) => previous.filter((x) => x !== id));
+    setDebatePane((previous) => (previous === id ? "" : previous));
+  }
+  function focusDebate(id: string) {
+    ++focusRequest.current;
+    pendingSelection.current = null;
+    selectDebate(id);
+    setDebatePane(id);
+    setPage("terminals");
   }
   const [inboxTab, setInboxTab] = useState<InboxTab>("requests");
   const [researchId, setResearchId] = useState(() => {
@@ -544,6 +602,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
         return;
       }
     }
+    setDebatePane("");
     setActiveId(id);
     setIdeNewChat(false);
     setPage("terminals");
@@ -707,9 +766,27 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
     ++focusRequest.current;
     setPage(next);
   }
+  /** The IDE view keeps the debate as a page of its own. */
+  function openDebate(id: string) {
+    if (workspaceView === "ide") {
+      selectDebate(id);
+      setPage("debates");
+      return;
+    }
+    debateOpenedAt.current.set(id, Date.now());
+    setOpenDebates((previous) =>
+      previous.includes(id) ? previous : [...previous, id].slice(-DEBATE_TABS),
+    );
+    focusDebate(id);
+  }
   function showDebates() {
     setSidebar("debates");
-    setPage("debates");
+    if (workspaceView === "ide") {
+      setPage("debates");
+      return;
+    }
+    setPage("terminals");
+    if (!openDebates.length && debateId) openDebate(debateId);
   }
   async function newDebate() {
     const target =
@@ -723,8 +800,8 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
           target.defaultCwd ||
           "~",
       );
-      selectDebate(debate.id);
-      showDebates();
+      setSidebar("debates");
+      openDebate(debate.id);
     } catch (error) {
       onError((error as Error).message || String(error));
     } finally {
@@ -1011,13 +1088,10 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               />
             ) : sidebar === "debates" ? (
               <DebateSidebar
-                selectedId={debateId}
+                selectedId={debatePane || debateId}
                 creating={creatingDebate}
                 onNew={() => void newDebate()}
-                onSelect={(id) => {
-                  selectDebate(id);
-                  setPage("debates");
-                }}
+                onSelect={openDebate}
               />
             ) : (
               <WorkspaceInbox
@@ -1565,6 +1639,31 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                       onFiles={(id, cwd) => files(id, cwd)}
                       onError={onError}
                       onMessages={(id) => openInbox("messages", id)}
+                      debates={openDebates.map((id) => {
+                        const summary = debateList?.find((d) => d.id === id);
+                        return {
+                          id,
+                          title: summary?.title || "토론",
+                          working: summary?.working || 0,
+                        };
+                      })}
+                      debateFocus={debatePane}
+                      onFocusDebate={focusDebate}
+                      onCloseDebate={closeDebate}
+                      renderDebate={(id, shown) => (
+                        <DebateRoom
+                          id={id}
+                          hosts={orderedHosts}
+                          visible={shown}
+                          creating={creatingDebate}
+                          onError={onError}
+                          onNew={() => void newDebate()}
+                          onDeleted={() => {
+                            closeDebate(id);
+                            if (debateId === id) selectDebate("");
+                          }}
+                        />
+                      )}
                     />
                   </TerminalControlToolbar.Provider>
                 </div>

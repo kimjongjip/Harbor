@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
+import { PassThrough } from "node:stream";
 import { localJob, remoteJob, type JobProcess, type RemoteExec } from "./cli-jobs.js";
 import { shellQuote } from "./ssh.js";
 import { cliTextReply } from "./side-question.js";
@@ -158,9 +159,27 @@ test("a remote job survives a dropped connection and is read again from where it
     const child = spawn("sh", ["-c", command], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const closed = new Promise((r) => child.once("close", r));
     child.stdin.end(input ?? "");
-    // The first follower drops right after its first output, like a lost link.
-    if (command.includes("HARBOR-EXIT") && ++follows === 1)
-      child.stdout.once("data", () => setTimeout(() => child.kill(), 20));
+    // The first follower drops right after its first output, like a lost
+    // link. Its pipes close instead of killing it: TerminateProcess on an
+    // MSYS shell can stall the shells started after it.
+    if (command.includes("HARBOR-EXIT") && ++follows === 1) {
+      const stdout = new PassThrough(),
+        stderr = new PassThrough();
+      let drop = () => {};
+      const dropped = new Promise<void>((r) => (drop = r));
+      child.unref();
+      child.stdout.once("data", (chunk: Buffer) => {
+        stdout.write(chunk);
+        setTimeout(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+          stdout.end();
+          stderr.end();
+          drop();
+        }, 20);
+      });
+      return { stdout, stderr, closed: dropped, close: drop };
+    }
     return { stdout: child.stdout, stderr: child.stderr, closed, close: () => child.kill() };
   };
   const connect = async () => ({ exec, end() {} });

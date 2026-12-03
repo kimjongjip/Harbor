@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import {
   Columns2,
   ExternalLink,
@@ -18,6 +18,7 @@ import {
   Plus,
   Pencil,
   MessageSquare,
+  MessagesSquare,
   Square,
   Terminal,
   X,
@@ -438,6 +439,10 @@ export function NewTerminalDialog({
   );
 }
 
+/** A debate tab dragged within the workspace. Not a terminal tab, so the
+ * desktop never tears it off into a window. */
+const debatePaneType = "application/x-harbor-debate-pane";
+
 const workspaceKey = window.harborDesktop?.workspaceTabs
   ? new URLSearchParams(location.search).get("workspace")
   : null;
@@ -464,6 +469,17 @@ function savedTree(): TerminalTree {
   return { tree: null, focusedId: "" };
 }
 
+export type DebateTab = {
+  id: string;
+  title: string;
+  /** Participants answering right now. */
+  working?: number;
+};
+const debatePrefix = "debate:";
+export const debatePaneId = (id: string) => debatePrefix + id;
+const debateOf = (paneId: string) =>
+  paneId.startsWith(debatePrefix) ? paneId.slice(debatePrefix.length) : "";
+
 export default function TerminalWorkspace({
   terminals,
   hosts,
@@ -480,6 +496,11 @@ export default function TerminalWorkspace({
   onFiles,
   onError,
   onMessages,
+  debates = [],
+  debateFocus = "",
+  onFocusDebate = () => {},
+  onCloseDebate = () => {},
+  renderDebate,
 }: {
   terminals: TerminalInfo[];
   hosts: HostView[];
@@ -497,6 +518,13 @@ export default function TerminalWorkspace({
   onFiles: (hostId: string, cwd: string) => void;
   onError: (message: string) => void;
   onMessages: (id: string) => void;
+  /** Debate rooms open as tabs. Their panes are "debate:<id>" in the tree. */
+  debates?: DebateTab[];
+  /** The debate that has focus instead of a terminal, or "". */
+  debateFocus?: string;
+  onFocusDebate?: (id: string) => void;
+  onCloseDebate?: (id: string) => void;
+  renderDebate?: (id: string, visible: boolean) => ReactNode;
 }) {
   const [panes, setPanes] = useState<TerminalTree>(savedTree);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -532,9 +560,24 @@ export default function TerminalWorkspace({
     notices.find(
       (n) => n.target === "terminal" && n.targetId === id && !n.read,
     );
-  const current = attachedTerminals.find(
-    (t) => t.id === (popoutId || activeId),
-  );
+  // Kept in the saved layout even while the IDE shows one terminal.
+  const debatePanes =
+    popoutId || !renderDebate ? [] : debates.map((d) => debatePaneId(d.id));
+  const debateTabs = singleTerminalId ? [] : debates;
+  const focusedDebate =
+    !singleTerminalId &&
+    debateFocus &&
+    debatePanes.includes(debatePaneId(debateFocus))
+      ? debatePaneId(debateFocus)
+      : "";
+  const focusPane = (id: string) => {
+    const debate = debateOf(id);
+    if (debate) onFocusDebate(debate);
+    else if (id) onFocus(id);
+  };
+  const current = focusedDebate
+    ? undefined
+    : attachedTerminals.find((t) => t.id === (popoutId || activeId));
   const resolvedPanes = popoutId
     ? presetTree(
         terminals.some((t) => t.id === popoutId) ? [popoutId] : [],
@@ -542,8 +585,8 @@ export default function TerminalWorkspace({
       )
     : reconcileTree(
         panes,
-        attachedTerminals.map((t) => t.id),
-        singleTerminalId ? panes.focusedId : activeId,
+        [...attachedTerminals.map((t) => t.id), ...debatePanes],
+        focusedDebate || (singleTerminalId ? panes.focusedId : activeId),
       );
   const paneKey = JSON.stringify(resolvedPanes);
   useLayoutEffect(() => {
@@ -566,12 +609,14 @@ export default function TerminalWorkspace({
       )
     : resolvedPanes;
   const shownIds = paneIds(displayedTree.tree);
-  const focusId = current?.id || resolvedPanes.focusedId || shownIds[0];
+  const focusId =
+    focusedDebate || current?.id || resolvedPanes.focusedId || shownIds[0];
   const shown = terminals.filter((t) => shownIds.includes(t.id));
+  const shownDebates = debatePanes.filter((id) => shownIds.includes(id));
   const displayTerminals = popoutId
     ? terminals.filter((t) => t.id === popoutId)
     : attachedTerminals;
-  const hasGrid = displayTerminals.length > 0;
+  const hasGrid = displayTerminals.length + debateTabs.length > 0;
   useEffect(() => {
     const element = gridRef.current;
     if (!element) return;
@@ -602,7 +647,11 @@ export default function TerminalWorkspace({
       count === 1
         ? [focusId]
         : [
-            ...new Set([...shownIds, ...displayTerminals.map((t) => t.id)]),
+            ...new Set([
+              ...shownIds,
+              ...displayTerminals.map((t) => t.id),
+              ...debatePanes,
+            ]),
           ].slice(0, count);
     setPanes(presetTree(ids.filter(Boolean), focusId));
   }
@@ -663,7 +712,8 @@ export default function TerminalWorkspace({
     return (
       !popoutId &&
       (event.dataTransfer.types.includes("application/x-harbor-history") ||
-        event.dataTransfer.types.includes("application/x-harbor-terminal-tab"))
+        event.dataTransfer.types.includes("application/x-harbor-terminal-tab") ||
+        event.dataTransfer.types.includes(debatePaneType))
     );
   }
   function dropLocation(event: DragEvent, targetTerminalId?: string) {
@@ -733,6 +783,22 @@ export default function TerminalWorkspace({
     event.stopPropagation();
     const location = dropLocation(event, id);
     setDropTarget(null);
+    const debatePane = event.dataTransfer.getData(debatePaneType);
+    if (debatePane) {
+      if (debatePanes.includes(debatePane)) {
+        setPanes(
+          placeInTree(
+            resolvedPanes,
+            debatePane,
+            location.targetTerminalId,
+            location.edge,
+            location.scope,
+          ),
+        );
+        focusPane(debatePane);
+      }
+      return;
+    }
     const terminalId = event.dataTransfer.getData(
       "application/x-harbor-terminal-tab",
     );
@@ -784,7 +850,7 @@ export default function TerminalWorkspace({
   }
   function nextPane() {
     const index = shownIds.indexOf(focusId);
-    onFocus(shownIds[(index + 1) % shownIds.length]);
+    focusPane(shownIds[(index + 1) % shownIds.length]);
   }
   const renderActions = (info: TerminalInfo) => (
     <>
@@ -1000,7 +1066,48 @@ export default function TerminalWorkspace({
               </div>
             );
           })}
-          {!terminals.length && <span className="muted">열린 터미널 없음</span>}
+          {debateTabs
+            .filter((d) => debatePanes.includes(debatePaneId(d.id)))
+            .map((d) => {
+              const paneId = debatePaneId(d.id);
+              return (
+                <div
+                  className={`terminal-tab debate-tab ${focusId === paneId ? "active" : ""}`}
+                  key={paneId}
+                  data-debate-tab={d.id}
+                  draggable
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData(debatePaneType, paneId);
+                    event.dataTransfer.effectAllowed = "move";
+                  }}
+                >
+                  <button
+                    title={`토론 · ${d.title}${d.working ? ` · ${d.working}명 답하는 중` : ""} · 끌어서 분할 창에 놓기`}
+                    aria-pressed={focusId === paneId}
+                    onClick={() => onFocusDebate(d.id)}
+                  >
+                    <MessagesSquare
+                      size={13}
+                      className="debate-tab-icon"
+                      data-working={d.working ? "" : undefined}
+                      aria-hidden
+                    />
+                    <span className="debate-tab-title">{d.title}</span>
+                  </button>
+                  <button
+                    className="debate-tab-close"
+                    aria-label={`${d.title} 토론 탭 닫기`}
+                    title="탭 닫기 · 토론은 왼쪽 토론 목록에 남습니다"
+                    onClick={() => onCloseDebate(d.id)}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              );
+            })}
+          {!terminals.length && !debateTabs.length && (
+            <span className="muted">열린 터미널 없음</span>
+          )}
         </div>
         {window.harborDesktop?.newWorkspace && (
           <button
@@ -1017,7 +1124,7 @@ export default function TerminalWorkspace({
             새 창
           </button>
         )}
-        {shown.length === 1 && (
+        {shownIds.length === 1 && shown.length === 1 && (
           <div
             className="terminal-toolbar-actions"
             onPointerDown={() => {
@@ -1064,7 +1171,7 @@ export default function TerminalWorkspace({
           </div>
         )}
       </div>
-      {displayTerminals.length ? (
+      {hasGrid ? (
         <div
           ref={gridRef}
           className={"terminal-grid terminal-tree-grid"}
@@ -1102,7 +1209,7 @@ export default function TerminalWorkspace({
                     onFocus(info.id);
                 }}
               >
-                {shown.length > 1 && (
+                {shownIds.length > 1 && (
                   <header
                     className="terminal-card-header"
                     data-terminal-tab={info.id}
@@ -1164,6 +1271,35 @@ export default function TerminalWorkspace({
                     showHarborPanel={showHarborPanel}
                   />
                 </div>
+              </article>
+            );
+          })}
+          {(singleTerminalId ? [] : debatePanes).map((paneId) => {
+            const id = debateOf(paneId);
+            const isShown = shownIds.includes(paneId);
+            return (
+              <article
+                key={paneId}
+                className={`terminal-card debate-card ${focusId === paneId ? "focused" : ""}`}
+                style={{
+                  display: isShown ? "flex" : "none",
+                  left: geometry.panes[paneId]?.x,
+                  top: geometry.panes[paneId]?.y,
+                  width: geometry.panes[paneId]?.width,
+                  height: geometry.panes[paneId]?.height,
+                }}
+                data-debate-pane={id}
+                aria-label={`토론 · ${debates.find((d) => d.id === id)?.title || ""}`}
+                onDragOverCapture={(event) => dragOver(event, paneId)}
+                onDropCapture={(event) => drop(event, paneId)}
+                onPointerDown={() => {
+                  if (focusId !== paneId) onFocusDebate(id);
+                }}
+                onFocusCapture={() => {
+                  if (visible && isShown && focusId !== paneId) onFocusDebate(id);
+                }}
+              >
+                {renderDebate?.(id, visible && isShown)}
               </article>
             );
           })}
