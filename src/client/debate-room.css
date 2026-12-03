@@ -2,6 +2,7 @@
   --debate-claude: #c9824f;
   --debate-codex: #4b88c9;
   --debate-antigravity: #3c9d7a;
+  --debate-moderator: #8566c4;
   --debate-user: var(--accent);
   flex: 1;
   min-height: 0;
@@ -972,4 +973,59 @@
   .debate-tab-icon[data-working] {
     animation: none;
   }
+}
+
+/* The moderator chairs the rounds: its notes span the transcript in its own
+ * colour, whatever AI runs it, and its card sits above the participants. */
+.debate-message.kind-moderator {
+  max-width: min(980px, 100%);
+}
+.debate-message[data-role="moderator"] > .debate-avatar,
+.debate-typing[data-role="moderator"] > .debate-avatar {
+  background: var(--debate-moderator);
+}
+.debate-message.kind-moderator > .debate-bubble {
+  border-color: color-mix(in srgb, var(--debate-moderator) 35%, var(--border));
+  border-left: 4px solid var(--debate-moderator);
+  background: color-mix(in srgb, var(--debate-moderator) 6%, var(--panel));
+}
+.debate-message.kind-moderator .debate-tag {
+  color: var(--debate-moderator);
+  background: color-mix(in srgb, var(--debate-moderator) 14%, transparent);
+}
+.debate-message.kind-moderator .debate-asks {
+  color: var(--debate-moderator);
+}
+.debate-decision {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: calc(var(--ui-font-size, 14px) * 9.5 / 12);
+  font-weight: 650;
+  border: 1px solid color-mix(in srgb, var(--debate-moderator) 50%, var(--border));
+  color: var(--debate-moderator);
+}
+.debate-decision[data-decision="conclude"] {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 50%, var(--border));
+}
+.debate-moderator {
+  border-color: color-mix(in srgb, var(--debate-moderator) 45%, var(--border));
+  background: color-mix(in srgb, var(--debate-moderator) 5%, var(--panel));
+}
+.debate-moderator-icon {
+  flex: none;
+  color: var(--debate-moderator);
+}
+.debate-moderator .debate-tag {
+  color: var(--debate-moderator);
+  background: color-mix(in srgb, var(--debate-moderator) 14%, transparent);
+}
+/* A dashed line between the moderator and the participants. */
+.debate-moderator + .debate-cast-heading,
+.debate-moderator-heading + .debate-cast-note + .debate-cast-heading,
+.debate-moderator-heading + .debate-editor + .debate-cast-heading {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
 }

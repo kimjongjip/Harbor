@@ -37,7 +37,10 @@ export const sideInput = z
   })
   .strict();
 type Input = z.infer<typeof sideInput>;
-type Settings = { model?: string; effort?: string };
+/** `instructions` goes in as the CLI's system prompt: Claude appends it to
+ * its own, Codex reads it as developer instructions, and AgY, which has no
+ * such option, gets it at the top of the message. */
+type Settings = { model?: string; effort?: string; instructions?: string };
 type Dependencies = {
   terminal: (id: string) => TerminalInfo | undefined;
   host: (id: string) => HostConfig;
@@ -131,13 +134,13 @@ export async function cliTextReply(
   /** Which of several Claude results is the answer (see CliStream.answer). */
   prefer?: (text: string) => boolean,
 ) {
-  const { model, effort } = settings;
+  const { model, effort, instructions } = settings;
   if (b.provider === "antigravity")
     return askAntigravitySide(
       host,
       password,
       model,
-      prompt,
+      instructions ? `${instructions}\n\n---\n\n${prompt}` : prompt,
       signal,
       effort,
       progress,
@@ -178,6 +181,12 @@ export async function cliTextReply(
       ...(claude
         ? ["--effort", effort]
         : ["-c", "model_reasoning_effort=" + JSON.stringify(effort)]),
+    );
+  if (instructions)
+    args.push(
+      ...(claude
+        ? ["--append-system-prompt", instructions]
+        : ["-c", "developer_instructions=" + JSON.stringify(instructions)]),
     );
   if (!claude) args.push("-");
   const ssh =

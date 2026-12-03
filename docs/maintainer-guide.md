@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.66)
+## 현재 기준 (2.0.67)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -86,9 +86,19 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
 - **Claude의 여러 result (2.0.64)**: Claude가 백그라운드 작업을 남긴 채 답하면, print 모드는 첫 `result`(답) 뒤에 작업이 끝날 때 `system task_notification`과 새 `init`으로 한 차례를 더 돌고 두 번째 `result`("작업이 끝났습니다" 같은 한 줄)를 낸다. `CliStream`은 성공한 result를 순서대로 모두 두고 `answer(prefer)`가 고른다. prefer가 받아들이는 마지막 것을 먼저 쓰고(토론은 `[입장: …]` 줄이 있는 답), 없으면 첫 result를 쓴다. 다만 뒤의 것이 두 배 이상 길면 그쪽을 쓴다. 모든 권한의 토론 규칙은 명령을 포그라운드로 실행하고 답할 때 백그라운드 작업·모니터를 남기지 말라고 한다.
 - **질문할 수 있는 상대 (2.0.65)**: `questionTargets(d, p, at)`가 지금 질문에 답할 수 있는 참여자를 정한다. 1라운드에는 아무도 없고, 중간 라운드에는 모두다. 마지막 라운드(`round >= maxRounds`)에는 차례로 발언할 때 이 라운드에 아직 답하지 않은 참여자뿐이고, 동시에 발언하면 아무도 없다. `debatePrompt`는 이것으로 질문 규칙과 `[입장: 질문]` 선택지를 바꾸고, 1라운드에는 질문·입장 줄을 넣지 않게 한다. `turn`은 `to`를 이 목록으로 거르고, 1라운드에는 position을 두지 않는다. 마지막 라운드에서 거른 뒤 질문 상대가 없는 "질문"은 "이견"으로 둔다.
 - **토론 태도 (2.0.66)**: 2라운드부터의 규칙은 공동 문제 해결을 요구한다. 지적은 맞는지 먼저 밝히고, 맞으면 받아들여 제안을 고치고, 틀리면 근거로 한 번만 반박한다. 지적에는 대안이나 판가름할 근거를 붙인다. 새 근거 없이 반복되는 이견은 한 문장으로 남기고 넘어간다. 모든 답은 "현재 제안:" 한 줄로 끝나고(1라운드는 답 끝, 이후는 입장 줄 바로 앞), 정리 프롬프트는 각자의 마지막 "현재 제안"을 바탕으로 결론을 쓴다. `debateCriticStance`인 역할에는 허점마다 고칠 방법을 쓰고 해결된 허점은 다시 꺼내지 말라고 더한다.
+- **사회자 (2.0.67)**: `Debate.moderator`(`id·provider·model·effort`)는 참여자 목록 밖에 두고, 상태는 `participantStatus[moderator.id]`에 참여자와 함께 둔다(`turn`·job 재개·건너뛰기를 그대로 쓴다). 이름은 `DEBATE_MODERATOR_NAME`("사회자")이고, 사회자·서기는 `debateReservedNames`라 참여자 이름으로 못 쓴다. 클라이언트 `createDebate`가 새 방에 Claude 사회자를 넣고, API 기본값은 사회자 없음이다.
+  - **단계**: `phase`는 `opening`·`answer`·`moderate`·`summary`다. 사회자가 있으면 `post`가 새 주제를 `opening`으로 연다. 사회자의 시작 발언은 kind `moderator`, round 0 메시지다. 라운드가 끝나고 마지막 라운드가 아니면 `moderate`로 가서 round r의 `moderator` 메시지를 쓴다. 마지막 라운드 뒤에는 바로 `summary`로 간다. step 진행은 사회자 노트 뒤에 멈춘다. `spoke`가 이미 쓴 노트를 확인해 재개할 때 다시 묻지 않는다.
+  - **판단**: 노트 끝 `[진행: 계속|정리]`는 `debateDecision`이 떼어 `decision`에 둔다. 정리면 summary로, 계속이면 다음 라운드로 간다. 판단이 없으면(실패·건너뜀·줄 누락) 사회자 없을 때처럼 `settled`로 정한다. 계속일 때 노트의 `@이름:` 줄이 `to`가 되고, `round`가 다음 라운드에서 사회자 과제 대상, 참여자 질문 대상 순으로 먼저 부른다.
+  - **정리**: `summary`는 사회자를 먼저 부르고, 실패(state failed)하면 notice를 남기고 `summarizerId` 참여자가 정리한다. 사회자의 접근은 `moderatorAccess`로 files가 none이면 none, 아니면 read다.
+  - **프롬프트**: `moderatorPrompt(d, at)`가 시작·노트·정리 과제를 만든다. `discussionRows`는 답의 입장을 `position`(합의·이견·질문)으로 넣어 사회자와 참여자가 읽는다. `debatePrompt`는 사회자 노트에서 과제를 받은 참여자에게 "First do the task the moderator gave you"를 더한다.
+- **역할 카드 (2.0.67)**: `src/server/debate-roles.ts`의 `debaterRole(d, p)`·`moderatorRole(d)`가 토론 내내 같은 규칙(정체성, 사회자 유무, 역할, 토론 원칙, 형식, 도구 권한)을 만든다. `DebateRunInput.system`으로 넘기고 `cliTextReply`의 `settings.instructions`가 받는다.
+  - 전달 방식은 Claude `--append-system-prompt`, Codex `-c developer_instructions=<JSON 문자열>`(TOML 기본 문자열로 읽히고 사용자의 같은 설정을 그 차례에만 덮는다), agy는 메시지 앞에 붙인다. 제어 문자는 지운다.
+  - 차례 메시지(`debatePrompt`)에는 라운드 규칙(1라운드 독립, 질문 대상, 현재 제안 줄, 입장 줄), 대화 JSON, 과제만 남는다. 2.0.66의 태도 규칙과 권한 문장은 카드로 옮겼다.
+  - 참고한 연구: Multi-Agents-Debate(EMNLP 2024, 토론을 관리·종료하는 진행자), ChatEval(라운드 요약을 참여자에게 돌려줌), ChatArena ModeratedConversation(진행자가 상태와 종료를 정함), Stay Focused: Problem Drift(EACL 2026 Findings, 이탈을 되돌리는 피드백), 토론의 아첨·동조 연구(다수에 따라 정답을 버림 → 근거로만 입장 변경, 성급한 합의 경계).
+  - `index.ts`의 `prefer`는 `[입장]` 줄이나 `[진행]` 줄이 있는 Claude result를 답으로 고른다.
 - **답의 형식**: 답 끝의 `[입장: 합의|이견|질문]`은 `debatePosition`이 떼어 낸다. `@이름:` 줄은 `debateAddressees`가 읽는다(`src/shared/debate.ts`). 2라운드부터 모두 합의하면 정리 단계로 간다.
 - **실패와 재시작**: 실패는 그 참여자만 표시한다. 재시작하면 running은 stopped가 된다.
-- **참여자 권한 (2.0.60)**: `settings.files`가 `full`·`read`·`none`이고 새 토론은 `full`이다. `debatePrompt`의 규칙 줄이 권한에 맞춰 바뀐다. full은 같은 폴더의 다른 참여자 변경을 되돌리지 말고 바꾼 파일·실행한 명령을 밝히라고 한다. `DebateRunInput`은 `{hostId, cwd, agent, access, prompt}`다.
+- **참여자 권한 (2.0.60)**: `settings.files`가 `full`·`read`·`none`이고 새 토론은 `full`이다. 역할 카드의 도구 줄(2.0.67부터 `debaterRole`)이 권한에 맞춰 바뀐다. full은 같은 폴더의 다른 참여자 변경을 되돌리지 말고 바꾼 파일·실행한 명령을 밝히라고 한다. `DebateRunInput`은 `{hostId, cwd, agent, access, system, prompt, job}`다(2.0.67에 system).
 - **서기 (2.0.60)**: `Debate.scribe`(`provider·model·effort·file`)와 `scribeStatus`(`recorded` = 기록에 들어간 메시지 수)를 저장한다.
   - **기록 시점**: `drive`가 라운드를 마칠 때와 토론이 done이 될 때 `scribe(d)`를 부르고 기다리지 않는다. 실행 중이면 `again`만 세워 끝난 뒤 한 번 더 돈다. 토론 멈춤은 서기를 멈추지 않으며, 토론방 삭제와 서기 빼기는 멈춘다.
   - **실행**: `scribePrompt`는 `recorded` 이후의 새 메시지(notice 제외)와 기록 파일 전체 경로를 주고, 파일을 읽어 제자리에서 고치게 한다. access는 `edit`다. 파일이 비어 있으면 첫 기록 때 `debateRecordFile(title)`(`debates/YYYY-MM-DD-제목.md`)로 정한다. 사용자가 고른 경로는 `debateRecordFileValid`(폴더 안 상대 경로, `..` 없음, .md)로 검사한다.

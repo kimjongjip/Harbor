@@ -64,9 +64,11 @@ export interface DebateParticipantStatus {
   job?: string;
 }
 
+export type DebateDecision = "continue" | "conclude";
 export interface DebateMessage {
   id: string;
-  kind: "user" | "answer" | "summary" | "notice";
+  /** "moderator": the moderator's opening (round 0) or its note after a round. */
+  kind: "user" | "answer" | "moderator" | "summary" | "notice";
   /** Each user question that starts a new discussion opens a topic. */
   topic: number;
   round: number;
@@ -78,6 +80,8 @@ export interface DebateMessage {
   /** Participants asked a question with "@name". */
   to?: string[];
   position?: DebatePosition;
+  /** The moderator's call after a round: one more round or the summary. */
+  decision?: DebateDecision;
   model?: string;
   effort?: string;
   ms?: number;
@@ -133,6 +137,20 @@ export interface DebateScribeStatus {
 }
 export const DEBATE_SCRIBE_NAME = "서기";
 
+/** An agent that runs the discussion without arguing in it, like the chair
+ * of a panel: it opens with the issues to settle, sums up each round, gives
+ * the next round's tasks, decides when to wrap up and writes the summary.
+ * Its turns are kept with the participants' (participantStatus[id]). */
+export interface DebateModerator {
+  id: string;
+  provider: DebateProvider;
+  model?: string;
+  effort?: string;
+}
+export const DEBATE_MODERATOR_NAME = "사회자";
+/** Names the roles use, which participants cannot take. */
+export const debateReservedNames = [DEBATE_MODERATOR_NAME, DEBATE_SCRIBE_NAME];
+
 /** A record file the user may choose: a relative Markdown path in the folder. */
 export function debateRecordFileValid(file: string) {
   return (
@@ -169,14 +187,16 @@ export interface Debate {
   status: DebateStatus;
   topic: number;
   round: number;
-  /** What runs next or is running now. */
-  phase?: "answer" | "summary";
+  /** What runs next or is running now: the moderator's opening, the
+   * participants' answers, the moderator's note on the round, the summary. */
+  phase?: "opening" | "answer" | "moderate" | "summary";
   summaryRequested?: boolean;
   settings: DebateSettings;
   messages: DebateMessage[];
   participantStatus: Record<string, DebateParticipantStatus>;
   scribe?: DebateScribe;
   scribeStatus?: DebateScribeStatus;
+  moderator?: DebateModerator;
 }
 
 export interface DebateSummary {
@@ -314,6 +334,22 @@ export function debatePosition(text: string): {
       ? "question"
       : "open";
   return { text: text.slice(0, match.index).trim(), position };
+}
+
+const decisionPattern =
+  /\n?[ \t]*\[\s*(?:진행|next)\s*[:：]\s*(계속|정리|continue|conclude|summary|summarize)\s*\][ \t]*\s*$/i;
+/** Split the moderator's closing "[진행: 계속|정리]" line from its note. */
+export function debateDecision(text: string): {
+  text: string;
+  decision?: DebateDecision;
+} {
+  const match = decisionPattern.exec(text);
+  if (!match) return { text: text.trim() };
+  const word = match[1].toLowerCase();
+  return {
+    text: text.slice(0, match.index).trim(),
+    decision: ["계속", "continue"].includes(word) ? "continue" : "conclude",
+  };
 }
 
 export function debateTitle(text: string) {

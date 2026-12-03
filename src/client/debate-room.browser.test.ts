@@ -52,6 +52,16 @@ createRoot(document.getElementById('root')).render(<App/>);`,
         await new Promise((r) =>
           setTimeout(r, 450 + 120 * input.agent.name.length),
         );
+        if (name === "사회자") {
+          if (/open the discussion/.test(task))
+            return { text: "질문: 탭 상태를 무엇으로 보일까\n쟁점: 눈에 띄는가, 정보를 담는가" };
+          if (/has ended/.test(task))
+            return { text: "현재 입장: 모두 첫 의견을 냈습니다\n다음 라운드:\n- @Claude: Codex 의견에 답해 주세요\n[진행: 계속]" };
+          return {
+            text: "## 결론\n점과 배지를 함께 씁니다.\n\n## 남은 이견\n- 검토자는 배지만 쓰자고 봅니다.",
+            model: "claude-fixture",
+          };
+        }
         if (/you are the summarizer/.test(task))
           return {
             text: "## 결론\n점과 배지를 함께 씁니다.\n\n## 남은 이견\n- 검토자는 배지만 쓰자고 봅니다.",
@@ -157,9 +167,22 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       await page.getByRole("button", { name: "새 토론방 만들기" }).click();
       await page.waitForSelector(".debate-member");
       assert.deepEqual(
-        await page.locator(".debate-member").evaluateAll((items) => items.map((e) => e.getAttribute("data-participant"))),
+        await page.locator(".debate-member[data-participant]").evaluateAll((items) => items.map((e) => e.getAttribute("data-participant"))),
         ["Claude", "Codex", "Gemini"],
       );
+      // A new room has a moderator above the participants, who also summarizes.
+      const chair = page.locator(".debate-moderator");
+      assert.match(await chair.locator(".debate-member-head").innerText(), /사회자[\s\S]*Claude Code[\s\S]*정리 담당/);
+      assert.match(await chair.locator(".debate-member-status").innerText(), /준비됨 · 쟁점을 정리하며 시작합니다/);
+      assert.equal(await chair.locator(".crew-human").count(), 1);
+      assert.equal(await page.locator(".debate-member[data-participant] .debate-tag", { hasText: "정리 담당" }).count(), 0);
+      await page.getByRole("button", { name: "사회자 설정" }).click();
+      const chairForm = page.getByRole("form", { name: "사회자 설정" });
+      await chairForm.getByRole("radio", { name: "Claude" }).waitFor();
+      assert.equal(await chairForm.getByLabel("이름").count(), 0);
+      assert.equal(await chairForm.getByLabel("역할").count(), 0);
+      await chairForm.getByText(/편을 들지 않고 토론을 이끕니다/).waitFor();
+      await chairForm.getByRole("button", { name: "취소" }).click();
       assert.equal(await page.locator(".debate-member .crew-cat").count(), 1);
       assert.equal(await page.locator(".debate-member .crew-robot").count(), 1);
       assert.equal(await page.locator(".debate-member .crew-fox").count(), 1);
@@ -271,12 +294,28 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       const claude2 = page.locator(".debate-message.kind-answer", { hasText: "Codex 의견을 반박합니다" });
       assert.match(await claude2.locator(".debate-asks").innerText(), /Gemini에게 질문/);
       assert.equal(await claude2.locator(".debate-position").innerText(), "질문");
-      assert.match(await page.locator(".debate-message.kind-summary").innerText(), /결론[\s\S]*점과 배지를 함께/);
+      assert.match(await page.locator(".debate-message.kind-summary").innerText(), /사회자[\s\S]*결론[\s\S]*점과 배지를 함께/);
+      // The moderator opened with the issues and gave Claude a task after
+      // round 1; after the last round it went straight to the summary.
+      const notes = page.locator(".debate-message.kind-moderator");
+      assert.equal(await notes.count(), 2);
+      assert.match(await notes.nth(0).locator("header").innerText(), /사회자[\s\S]*쟁점 정리/);
+      assert.match(await notes.nth(0).innerText(), /눈에 띄는가, 정보를 담는가/);
+      assert.match(await notes.nth(1).locator("header").innerText(), /1라운드 정리[\s\S]*→ 다음 라운드/);
+      assert.match(await notes.nth(1).locator(".debate-asks").innerText(), /Claude에게 과제/);
+      assert.doesNotMatch(await notes.nth(1).innerText(), /\[진행/);
+      assert.match(await chair.locator(".debate-member-status").innerText(), /최종 정리를 씀/);
+      assert.match(await chair.locator(".debate-member-facts").innerText(), /진행\s*3회/);
+      assert.equal(await page.locator('.debate-message[data-role="moderator"]').count(), 3);
+      await chair.screenshot({ path: join(directory, "moderator.png") });
+      await notes.nth(1).scrollIntoViewIfNeeded();
+      await page.locator(".debate-transcript").screenshot({ path: join(directory, "notes.png") });
       assert.equal(await page.locator(".debate-message.kind-user").count(), 1);
       assert.match(await page.locator(".debate-list button").first().innerText(), /탭 상태 표시는 점이/);
 
       // Each participant ran with its own settings, and opening answers stayed independent.
-      const opening = calls.filter((c) => /round 1 of/.test(c.prompt.split("Your task:")[1] || ""));
+      const debaters = calls.filter((c) => c.agent.name !== "사회자");
+      const opening = debaters.filter((c) => /round 1 of/.test(c.prompt.split("Your task:")[1] || ""));
       assert.equal(opening.length, 3);
       assert.ok(!opening.some((c) => c.agent.name === "검토자"));
       const settingsOf = (name: string) => {
@@ -290,12 +329,17 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       assert.deepEqual(settingsOf("검토자"), ["codex", "gpt-a", "high", "반대 입장에서 허점을 찾기"]);
       assert.deepEqual(settingsOf("Gemini"), ["antigravity", "gemini-4-neon", "low", undefined]);
       for (const c of opening) assert.doesNotMatch(c.prompt, /의 첫 의견입니다/);
-      const second = calls.filter((c) => /round 2 of/.test(c.prompt.split("Your task:")[1] || ""));
+      const second = debaters.filter((c) => /round 2 of/.test(c.prompt.split("Your task:")[1] || ""));
+      assert.equal(second[0].agent.name, "Claude", "the moderator's task comes first");
+      assert.match(second[0].prompt, /First do the task the moderator gave you \(@Claude\)/);
       assert.equal(second[1].agent.name, "Gemini", "the participant asked a question answers next");
+      // Every turn carried its role card as the system prompt.
+      for (const c of calls)
+        assert.match(c.system || "", c.agent.name === "사회자" ? /^# Role card: moderator/ : /^# Role card: debater/);
 
-      // Facts on each member card.
+      // Facts on each member card; the moderator, not Claude, summarized.
       const claudeCard = page.locator('.debate-member[data-participant="Claude"]');
-      assert.match(await claudeCard.locator(".debate-member-facts").innerText(), /발언\s*3회/);
+      assert.match(await claudeCard.locator(".debate-member-facts").innerText(), /발언\s*2회/);
       assert.match(await page.locator('.debate-member[data-participant="Codex"] .debate-member-facts').innerText(), /발언\s*2회/);
 
       // One more round, then delete with the two-step button.

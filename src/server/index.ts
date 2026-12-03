@@ -5,6 +5,7 @@ import { antigravityCatalog } from "./side-antigravity.js";
 import {
   claudeDebateEfforts,
   codexDebateEfforts,
+  debateDecision,
   debatePosition,
   debateProviders,
   type DebateCatalog,
@@ -808,22 +809,24 @@ const debates = new Debates(store.directory, {
     const path = await files.resolvePath(host, cwd || "~", "~");
     return (await files.list(host, path)).path;
   },
-  run: async ({ hostId, cwd, agent, access, prompt, job }, signal, progress) => {
+  run: async ({ hostId, cwd, agent, access, system, prompt, job }, signal, progress) => {
     const host = hub.host(hostId);
     const reply = await cliTextReply(
       host,
       await passwordFor(hostId),
       { provider: agent.provider, cwd },
-      { model: agent.model, effort: agent.effort },
+      { model: agent.model, effort: agent.effort, instructions: system },
       prompt,
       signal,
       access,
       progress,
       // Claude and Codex answers keep running when Harbor stops.
       { id: job, root: join(store.directory, "debate-turns") },
-      // The answer ends with its position line; a note Claude adds after a
-      // background task ends does not.
-      (text) => debatePosition(text).position !== undefined,
+      // An answer ends with its position line and the moderator's note with
+      // its call; a note Claude adds after a background task ends does not.
+      (text) =>
+        debatePosition(text).position !== undefined ||
+        debateDecision(text).decision !== undefined,
     );
     return { text: reply.text, model: reply.model };
   },
@@ -1468,7 +1471,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.66" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.67" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>

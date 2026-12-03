@@ -252,6 +252,27 @@ setTimeout(() => {
     );
     const reply = await run(answering);
     assert.equal(reply.text, "한국어 답");
+
+    // A role card reaches Codex intact as its developer instructions.
+    const echoing = await fakeCodex(
+      directory,
+      "echoing",
+      `out({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify(process.argv.slice(2)) } });
+out({ type: "turn.completed" });`,
+    );
+    const card = '# Role card: moderator\n- "따옴표"와 \\ 역슬래시\n- 둘째 줄';
+    const echoed = await cliTextReply(
+      { id: "local", name: "local", kind: "local", codexPath: echoing } as HostConfig,
+      undefined,
+      { provider: "codex", cwd: "" },
+      { instructions: card },
+      "question",
+      AbortSignal.timeout(30000),
+    );
+    const argv: string[] = JSON.parse(echoed.text);
+    const instructions = argv.find((a) => a.startsWith("developer_instructions="))!;
+    assert.equal(JSON.parse(instructions.slice("developer_instructions=".length)), card);
+    assert.equal(argv.at(-1), "-", "the message still comes on stdin");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

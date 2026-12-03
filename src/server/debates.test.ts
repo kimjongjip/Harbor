@@ -3,9 +3,11 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { Debates, debatePrompt, type DebateRunInput } from "./debates.js";
+import { debaterRole } from "./debate-roles.js";
+import { Debates, debatePrompt, debateUpdate, type DebateRunInput } from "./debates.js";
 import {
   debateAddressees,
+  debateDecision,
   debatePosition,
   type Debate,
 } from "../shared/debate.js";
@@ -104,16 +106,21 @@ test("a three-way debate answers independently, takes turns, follows questions a
   assert.equal(status.turns, 3);
   assert.equal(status.state, "done");
   assert.equal(status.lastModel, "fixture-model");
-  // With every permission each participant may change files and run commands.
-  for (const c of opening)
-    assert.match(c.prompt, /You may read and change files under \/home\/fixture and run commands/);
-  // Read only: Gemini cannot open files, and its prompt says so.
-  const at = { topic: 1, round: 1, phase: "answer" as const };
+  // Each debater's role card is its system prompt, and with every
+  // permission it may change files and run commands.
+  for (const c of opening) {
+    assert.match(c.system!, /^# Role card: debater/);
+    assert.ok(c.system!.includes(`You are "${c.agent.name}", a debater`));
+    assert.match(c.system!, /You may read and change files under \/home\/fixture and run commands/);
+    assert.match(c.system!, /The user runs the discussion/);
+    assert.doesNotMatch(c.prompt, /Role card/);
+  }
+  // Read only: Gemini cannot open files, and its card says so.
   const reading = { ...d, settings: { ...d.settings, files: "read" as const } };
-  assert.match(debatePrompt(reading, d.participants[2], at), /cannot open the project files/);
-  assert.match(debatePrompt(reading, d.participants[1], at), /You may read files under \/home\/fixture to check/);
+  assert.match(debaterRole(reading, d.participants[2]), /cannot open the project files/);
+  assert.match(debaterRole(reading, d.participants[1]), /You may read files under \/home\/fixture to check/);
   assert.match(
-    debatePrompt({ ...d, settings: { ...d.settings, files: "none" } }, d.participants[0], at),
+    debaterRole({ ...d, settings: { ...d.settings, files: "none" } }, d.participants[0]),
     /Do not use tools, run commands or change files/,
   );
 });
@@ -240,8 +247,9 @@ test("one participant failing does not stop the others, and edits are validated"
   assert.equal(added.effort, "high");
   assert.equal(updated.participantStatus[added.id].turns, 0);
   const prompt = debatePrompt(updated as Debate, added, { topic: 1, round: 2, phase: "answer" });
-  assert.match(prompt, /Your assigned role: 반대 입장에서 허점을 찾기/);
-  assert.match(prompt, /Do not use tools/);
+  const card = debaterRole(updated as Debate, added);
+  assert.match(card, /Your assigned role: 반대 입장에서 허점을 찾기/);
+  assert.match(card, /Do not use tools/);
   assert.match(prompt, /Codex2: Codex CLI \(gpt-fixture · high\)/);
 });
 
@@ -592,26 +600,166 @@ test("questions go only to who can answer: none in the opening, and in the last 
   assert.equal(claude.to, undefined);
   assert.equal(claude.position, "open");
   // Later rounds take criticism in or answer it once, and move forward.
-  const middle = calls.find((c) => round(c.prompt) === "2")!.prompt;
-  assert.match(middle, /When someone criticizes your proposal, first say whether the point holds/);
-  assert.match(middle, /accept it plainly and revise your proposal/);
-  assert.match(middle, /rebut it once with concrete evidence/);
-  assert.match(middle, /Each criticism you make comes with what you would do instead/);
-  assert.match(middle, /name it as an open disagreement in one sentence and move on/);
+  const middleCall = calls.find((c) => round(c.prompt) === "2")!;
+  const middle = middleCall.prompt;
+  const card = middleCall.system!;
+  assert.match(card, /When someone criticizes your proposal, first say whether the point holds/);
+  assert.match(card, /accept it plainly and revise your proposal/);
+  assert.match(card, /rebut it once with concrete evidence/);
+  assert.match(card, /Each criticism you make comes with what you would do instead/);
+  assert.match(card, /name it as an open disagreement in one sentence and move on/);
+  // Peer pressure alone does not change a debater's mind.
+  assert.match(card, /never because the others agree or because you are outnumbered/);
+  // The card stays the same across rounds; the turn message carries the round.
+  assert.equal(calls.find((c) => round(c.prompt) === "1" && c.agent.name === middleCall.agent.name)!.system, card);
   assert.match(middle, /Just before the position line, give your current proposal in one line that starts with "현재 제안:"/);
   assert.match(opening[0].prompt, /End your answer with your current proposal in one line that starts with "현재 제안:"/);
   assert.doesNotMatch(opening[0].prompt, /criticizes your proposal/);
   const summary = calls.find((c) => c.prompt.includes("you are the summarizer"))!.prompt;
   assert.match(summary, /latest proposal \(their last "현재 제안" line\)/);
   // A critic says how to fix what it finds and lets go of what was fixed.
-  const critic = debatePrompt(
+  const critic = debaterRole(
     { ...d, participants: d.participants.map((p, i) => (i ? p : { ...p, stance: "반대 입장에서 허점을 찾기" })) } as Debate,
     { ...d.participants[0], stance: "반대 입장에서 허점을 찾기" },
-    { topic: 1, round: 2, phase: "answer" },
   );
   assert.match(critic, /For each weakness you raise, say how it could be fixed/);
   // The last speaker is told nobody can answer a new question.
   const lastCall = last.at(-1)!;
   assert.match(lastCall.prompt, /nobody can answer a new question now, so do not ask any/);
   assert.doesNotMatch(lastCall.prompt, /\[입장: 질문\]/);
+});
+
+test("a moderator opens the topic, sums up each round, gives tasks, calls the end and writes the summary", async () => {
+  const { debates, calls } = rig((call) => {
+    if (call.agent.name === "사회자") {
+      if (call.prompt.includes("Your task: open the discussion")) return "질문: 캐시를 어떻게 나눌까\n쟁점: 1) 무효화 2) 비용";
+      if (call.prompt.includes("round 1 of 3 has ended"))
+        return "현재 입장: Claude는 A, Codex는 B\n쟁점: 비용 근거가 없음\n다음 라운드:\n- @Codex: 비용 근거를 대 주세요\n[진행: 계속]";
+      if (call.prompt.includes("round 2 of 3 has ended"))
+        return "현재 입장: 둘 다 A\n@Claude: 더 볼 것\n[진행: 정리]";
+      if (call.prompt.includes("the discussion is over")) return "## 결론\nA안";
+      return "?";
+    }
+    if (call.prompt.includes("you are the summarizer")) return "참여자 정리";
+    const r = round(call.prompt);
+    return r === "1"
+      ? `${call.agent.name} 1라운드\n현재 제안: ${call.agent.name}안`
+      : `${call.agent.name} ${r}라운드\n현재 제안: A안\n[입장: 이견]`;
+  });
+  const created = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "codex", name: "Codex" },
+    ],
+    moderator: { provider: "codex", effort: "low" },
+    question: "캐시를 어떻게 나눌까?",
+    settings: { maxRounds: 3, order: "turns" },
+  });
+  const d = await settle(debates, created.id);
+  assert.equal(d.status, "done");
+  const moderatorCalls = calls.filter((c) => c.agent.name === "사회자");
+  // Opening, a note after rounds 1 and 2, then the summary. The note after
+  // round 2 wraps up, so round 3 never runs, although nobody said 합의.
+  assert.equal(moderatorCalls.length, 4);
+  assert.equal(calls[0].agent.name, "사회자", "the moderator speaks before round 1");
+  assert.ok(!calls.some((c) => round(c.prompt) === "3"));
+  for (const c of moderatorCalls) {
+    assert.match(c.system!, /^# Role card: moderator/);
+    assert.match(c.system!, /never by who made them, which model they come from or how many hold them/);
+    assert.equal(c.access, "read", "the moderator reads to check, never changes files");
+    assert.equal(c.agent.provider, "codex");
+    assert.equal(c.agent.effort, "low");
+  }
+  const notes = d.messages.filter((m) => m.kind === "moderator");
+  assert.deepEqual(notes.map((m) => [m.round, m.decision, m.to?.length || 0]), [
+    [0, undefined, 0],
+    [1, "continue", 1],
+    [2, "conclude", 0],
+  ]);
+  assert.deepEqual(notes[1].to, [d.participants[1].id], "the task goes to Codex");
+  assert.doesNotMatch(notes[1].text, /진행/, "the call line is kept apart from the note");
+  assert.equal(notes[0].speaker, "사회자");
+  // The opening frames round 1 for every debater, who knows who chairs.
+  const opening = calls.filter((c) => c.agent.name !== "사회자" && round(c.prompt) === "1");
+  assert.equal(opening.length, 2);
+  for (const c of opening) {
+    assert.match(c.prompt, /쟁점: 1\) 무효화 2\) 비용/);
+    assert.match(c.prompt, /keeping in mind the issues the moderator listed/);
+    assert.match(c.prompt, /Moderator: 사회자 · Codex CLI \(low\)/);
+    assert.match(c.system!, /A moderator \(사회자\) runs the discussion/);
+  }
+  // Codex got the task, so it speaks first in round 2 and is told to do it.
+  const second = calls.filter((c) => c.agent.name !== "사회자" && round(c.prompt) === "2");
+  assert.deepEqual(second.map((c) => c.agent.name), ["Codex", "Claude"]);
+  assert.match(second[0].prompt, /First do the task the moderator gave you \(@Codex\)/);
+  assert.doesNotMatch(second[1].prompt, /First do the task the moderator gave you/);
+  assert.match(second[0].prompt, /and the moderator's note above/);
+  // The moderator reads everyone's position and writes the summary.
+  assert.match(moderatorCalls[2].prompt, /"position":"이견"/);
+  assert.match(moderatorCalls[2].prompt, /Round 3 is the last round before the summary/);
+  assert.match(moderatorCalls[3].prompt, /not on how many hold a view or which model said it/);
+  const summary = d.messages.find((m) => m.kind === "summary")!;
+  assert.equal(summary.speaker, "사회자");
+  assert.equal(summary.text, "## 결론\nA안");
+  assert.ok(!calls.some((c) => c.prompt.includes("you are the summarizer")));
+  assert.equal(d.participantStatus[d.moderator!.id].turns, 4);
+  assert.equal(d.participantStatus[d.moderator!.id].state, "done");
+});
+
+test("without the moderator's call the positions decide, and a summarizer steps in when it fails", async () => {
+  const { debates, calls } = rig((call) => {
+    if (call.agent.name === "사회자") throw new Error("moderator offline");
+    if (call.prompt.includes("you are the summarizer")) return "참여자 정리";
+    return round(call.prompt) === "1" ? "첫 의견" : "동의\n[입장: 합의]";
+  });
+  const created = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "codex", name: "Codex" },
+    ],
+    moderator: { provider: "claude" },
+    question: "어느 쪽?",
+    settings: { maxRounds: 3 },
+  });
+  const d = await settle(debates, created.id);
+  assert.equal(d.status, "done");
+  // Round 2 ends in agreement, so the debate wraps up without round 3.
+  assert.ok(!calls.some((c) => round(c.prompt) === "3"));
+  const notices = d.messages.filter((m) => m.kind === "notice").map((m) => m.text);
+  assert.ok(notices.some((t) => /사회자의 시작 발언를 받지 못했습니다: moderator offline/.test(t)));
+  assert.ok(notices.includes("사회자 대신 Claude가 정리합니다."));
+  const summary = d.messages.find((m) => m.kind === "summary")!;
+  assert.equal(summary.speaker, "Claude");
+
+  // The moderator can be added, changed and removed; its name is reserved.
+  const plain = await debates.create({ hostId: "local", participants: [{ provider: "claude" }] });
+  assert.equal(plain.moderator, undefined);
+  const added = await debates.update(plain.id, { moderator: { provider: "codex", model: "gpt-fixture" } });
+  const id = added.moderator!.id;
+  assert.equal(added.participantStatus[id].turns, 0);
+  const changed = await debates.update(plain.id, { moderator: { provider: "claude" } });
+  assert.equal(changed.moderator!.id, id, "an edit keeps the moderator's id");
+  assert.equal(changed.moderator!.model, undefined);
+  const removed = await debates.update(plain.id, { moderator: null });
+  assert.equal(removed.moderator, undefined);
+  assert.equal(removed.participantStatus[id], undefined);
+  assert.throws(
+    () => debateUpdate.parse({ participants: [{ provider: "claude", name: "사회자" }] }),
+    /역할 이름이라 참여자 이름으로 쓸 수 없습니다/,
+  );
+});
+
+test("the moderator's closing line is split from its note", () => {
+  assert.deepEqual(debateDecision("정리\n@Codex: 근거\n[진행: 계속]"), {
+    text: "정리\n@Codex: 근거",
+    decision: "continue",
+  });
+  assert.deepEqual(debateDecision("끝\n[ 진행 ： 정리 ]  \n"), { text: "끝", decision: "conclude" });
+  assert.equal(debateDecision("[next: conclude]").decision, "conclude");
+  // Only the last line counts.
+  assert.deepEqual(debateDecision("[진행: 계속] 이라고 쓰면 안 됩니다"), {
+    text: "[진행: 계속] 이라고 쓰면 안 됩니다",
+  });
 });
