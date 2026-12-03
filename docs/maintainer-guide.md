@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.64)
+## 현재 기준 (2.0.65)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -84,6 +84,7 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
 - **2라운드부터 참여 (2.0.63)**: 참여자의 `afterOpening`이 true면 1라운드를 쉰다. 값이 없으면 `debateCriticStance`(역할에 허점·반박·비판·반대 입장 등)를 따른다. `debateOpeningSpeakers`가 1라운드 발언자를 정하며, 라운드가 1개거나 남는 사람이 없으면 모두가 답한다. `round`가 1라운드에 이 목록만 부르고, `debatePrompt`는 명단에 "joins from round 2"를 붙인다. 그 주제에서 첫 답인 2라운드 이상 차례에는 첫 답을 읽고 역할대로 답하라는 문장을 더한다.
 - **입력칸 높이 (2.0.63)**: `ComposerGrip`(role=separator)을 위로 끌면 textarea 높이가 커진다. 최대는 `.debate-main` 높이의 66%이고 `harbor.debateComposerHeight`에 저장한다. 두 번 누르거나 Home을 누르면 기본 76px로, ↑↓는 20px(Shift 80px)씩 바뀐다.
 - **Claude의 여러 result (2.0.64)**: Claude가 백그라운드 작업을 남긴 채 답하면, print 모드는 첫 `result`(답) 뒤에 작업이 끝날 때 `system task_notification`과 새 `init`으로 한 차례를 더 돌고 두 번째 `result`("작업이 끝났습니다" 같은 한 줄)를 낸다. `CliStream`은 성공한 result를 순서대로 모두 두고 `answer(prefer)`가 고른다. prefer가 받아들이는 마지막 것을 먼저 쓰고(토론은 `[입장: …]` 줄이 있는 답), 없으면 첫 result를 쓴다. 다만 뒤의 것이 두 배 이상 길면 그쪽을 쓴다. 모든 권한의 토론 규칙은 명령을 포그라운드로 실행하고 답할 때 백그라운드 작업·모니터를 남기지 말라고 한다.
+- **질문할 수 있는 상대 (2.0.65)**: `questionTargets(d, p, at)`가 지금 질문에 답할 수 있는 참여자를 정한다. 1라운드에는 아무도 없고, 중간 라운드에는 모두다. 마지막 라운드(`round >= maxRounds`)에는 차례로 발언할 때 이 라운드에 아직 답하지 않은 참여자뿐이고, 동시에 발언하면 아무도 없다. `debatePrompt`는 이것으로 질문 규칙과 `[입장: 질문]` 선택지를 바꾸고, 1라운드에는 질문·입장 줄을 넣지 않게 한다. `turn`은 `to`를 이 목록으로 거르고, 1라운드에는 position을 두지 않는다. 마지막 라운드에서 거른 뒤 질문 상대가 없는 "질문"은 "이견"으로 둔다.
 - **답의 형식**: 답 끝의 `[입장: 합의|이견|질문]`은 `debatePosition`이 떼어 낸다. `@이름:` 줄은 `debateAddressees`가 읽는다(`src/shared/debate.ts`). 2라운드부터 모두 합의하면 정리 단계로 간다.
 - **실패와 재시작**: 실패는 그 참여자만 표시한다. 재시작하면 running은 stopped가 된다.
 - **참여자 권한 (2.0.60)**: `settings.files`가 `full`·`read`·`none`이고 새 토론은 `full`이다. `debatePrompt`의 규칙 줄이 권한에 맞춰 바뀐다. full은 같은 폴더의 다른 참여자 변경을 되돌리지 말고 바꾼 파일·실행한 명령을 밝히라고 한다. `DebateRunInput`은 `{hostId, cwd, agent, access, prompt}`다.

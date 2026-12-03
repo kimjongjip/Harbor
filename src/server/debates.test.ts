@@ -539,3 +539,60 @@ test("a hole-finding critic sits out the opening and speaks first in round 2 on 
   const one = await settle(debates, single.id);
   assert.equal(one.messages.filter((m) => m.kind === "answer").length, 2);
 });
+
+test("questions go only to who can answer: none in the opening, and in the last round only who speaks later", async () => {
+  const { debates, calls } = rig((call) => {
+    const r = round(call.prompt);
+    const who = call.agent.name;
+    if (call.prompt.includes("you are the summarizer")) return "정리";
+    // Everyone tries to ask in every round, as a CLI sometimes does.
+    const target = who === "Claude" ? "Codex" : "Claude";
+    return `${who} ${r}라운드\n@${target}: 근거가 있나요?\n[입장: 질문]`;
+  });
+  const created = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "codex", name: "Codex" },
+      { provider: "claude", name: "Third" },
+    ],
+    question: "질문 규칙",
+    settings: { maxRounds: 3, order: "turns" },
+  });
+  const d = await settle(debates, created.id);
+  const answers = (r: number) => d.messages.filter((m) => m.kind === "answer" && m.round === r);
+  const name = (id: string) => d.participants.find((p) => p.id === id)!.name;
+
+  // Opening: no routing and no position, and the prompt says not to ask.
+  for (const m of answers(1)) {
+    assert.equal(m.to, undefined);
+    assert.equal(m.position, undefined);
+    assert.match(m.text, /@/, "the text itself stays as written");
+  }
+  const opening = calls.filter((c) => round(c.prompt) === "1");
+  for (const c of opening) {
+    assert.match(c.prompt, /This is the opening round/);
+    assert.doesNotMatch(c.prompt, /To ask one participant something/);
+    assert.doesNotMatch(c.prompt, /\[입장: 합의\]/);
+  }
+  // A middle round routes questions as before.
+  assert.ok(answers(2).every((m) => m.to?.length === 1 && m.position === "question"));
+  // Round 3 is the last. Codex was asked first in round 2, so it opens it
+  // and may ask Claude and Third, who still speak after it.
+  const last = calls.filter((c) => round(c.prompt) === "3");
+  assert.deepEqual(last.map((c) => c.agent.name), ["Codex", "Claude", "Third"]);
+  assert.match(last[0].prompt, /Only Claude, Third still speak after you in this round/);
+  assert.match(last[0].prompt, /\[입장: 질문\]/);
+  const final = answers(3);
+  const codex = final.find((m) => m.speaker === "Codex")!;
+  assert.deepEqual(codex.to?.map(name), ["Claude"]);
+  assert.equal(codex.position, "question");
+  // Claude then asks Codex, who already spoke: not routed, and not "waiting".
+  const claude = final.find((m) => m.speaker === "Claude")!;
+  assert.equal(claude.to, undefined);
+  assert.equal(claude.position, "open");
+  // The last speaker is told nobody can answer a new question.
+  const lastCall = last.at(-1)!;
+  assert.match(lastCall.prompt, /nobody can answer a new question now, so do not ask any/);
+  assert.doesNotMatch(lastCall.prompt, /\[입장: 질문\]/);
+});

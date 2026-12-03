@@ -338,6 +338,32 @@ export function scribePrompt(d: Debate, file: string, from: number) {
   ].join("\n\n");
 }
 
+/** Who can still answer a question `p` asks in this turn. Nobody in the
+ * opening, where everyone answers at once without seeing the others. In the
+ * last round only those who still speak after `p` (turn order); otherwise
+ * anyone, in this round or first in the next. */
+export function questionTargets(
+  d: Debate,
+  p: DebateParticipant,
+  at: { topic: number; round: number; phase: "answer" | "summary" },
+) {
+  if (at.phase !== "answer" || at.round <= 1) return [];
+  const others = d.participants.filter((x) => x.id !== p.id);
+  if (at.round < d.settings.maxRounds) return others;
+  if (d.settings.order !== "turns") return [];
+  return others.filter(
+    (x) =>
+      !d.messages.some(
+        (m) =>
+          m.kind === "answer" &&
+          !m.failed &&
+          m.participantId === x.id &&
+          m.topic === at.topic &&
+          m.round === at.round,
+      ),
+  );
+}
+
 /** The text one participant receives for its turn. */
 export function debatePrompt(
   d: Debate,
@@ -391,6 +417,9 @@ export function debatePrompt(
     });
   const access = d.settings.files;
   const readable = access === "read" && p.provider !== "antigravity";
+  const max = d.settings.maxRounds;
+  const final = at.phase === "answer" && !opening && at.round >= max;
+  const targets = questionTargets(d, p, at);
   const rules = [
     "Rules:",
     "- Reply in the language the user writes in.",
@@ -402,22 +431,28 @@ export function debatePrompt(
         : access === "read"
           ? "- You cannot open the project files in this discussion. Rely on what the others quote, and do not run commands or change files."
           : "- Answer from the discussion and your own knowledge. Do not use tools, run commands or change files.",
-    at.phase === "answer"
-      ? `- To ask one participant something, write it on its own line as "@Name: question". Answer questions addressed to you (@${p.name}) first.`
+    opening
+      ? "- This is the opening round. Give your own answer and do not address the other participants: they answer at the same time and see your answer only in round 2. Do not ask them questions yet; note open questions in your answer instead, and do not add an [입장] line."
       : "",
-    at.phase === "answer"
+    at.phase === "answer" && !opening
+      ? !final
+        ? `- To ask one participant something, write it on its own line as "@Name: question". Answer questions addressed to you (@${p.name}) first.`
+        : targets.length
+          ? `- This is the last round before the summary. Only ${targets.map((x) => x.name).join(", ")} still speak${targets.length === 1 ? "s" : ""} after you in this round, so ask a question ("@Name: question" on its own line) only to ${targets.length === 1 ? "that participant" : "them"}; nobody else can answer before the summary. Answer questions addressed to you (@${p.name}) first.`
+          : `- This is the last round before the summary and nobody can answer a new question now, so do not ask any. Answer questions addressed to you (@${p.name}) first and give your final view.`
+      : "",
+    at.phase === "answer" && !opening
       ? "- Build on the discussion: challenge weak points, concede when convinced and do not repeat what others already said."
       : "",
     p.stance && at.phase === "answer"
       ? `- Your assigned role: ${p.stance}. Hold it seriously, but stay honest about facts.`
       : "",
-    at.phase === "answer"
-      ? "- End with one final line that is exactly one of: [입장: 합의] if you now agree with the emerging conclusion, [입장: 이견] if a real disagreement remains, or [입장: 질문] if you are waiting for an answer to your question."
+    at.phase === "answer" && !opening
+      ? `- End with one final line that is exactly one of: [입장: 합의] if you now agree with the emerging conclusion${targets.length ? ", [입장: 이견] if a real disagreement remains, or [입장: 질문] if you are waiting for an answer to your question." : " or [입장: 이견] if a real disagreement remains."}`
       : "",
   ]
     .filter(Boolean)
     .join("\n");
-  const max = d.settings.maxRounds;
   const userSince = d.messages.some(
     (m) =>
       m.kind === "user" &&
@@ -430,7 +465,7 @@ export function debatePrompt(
       ? "Your task: you are the summarizer. Write the final summary for the user in their language under these headings: 결론, 합의한 점, 남은 이견 (who holds which view and why), 확인이 필요한 것. Stay faithful to what the participants actually said and add no new arguments. Do not add an [입장] line."
       : opening
         ? `Your task: round 1 of ${max} (opening). Give your own independent answer to the user's latest question. The other participants answer at the same time, and you cannot see their opening answers yet.`
-        : `Your task: round ${at.round}${at.round > max ? " (extra round)" : ` of ${max}`}.${joining ? ` You sat out the opening round on purpose, so this is your first turn: read the opening answers above and respond to them${p.stance ? ` in your role (${p.stance})` : ""}. Name the specific claims you examine.` : ""} Read the latest answers above. Answer questions addressed to you first, then respond to the most important disagreements, ask a clarifying question with "@Name:" if something is ambiguous, and say whether your position changed.${userSince ? " The user added a message in this round; address it." : ""}`;
+        : `Your task: round ${at.round}${at.round > max ? " (extra round)" : ` of ${max}`}.${joining ? ` You sat out the opening round on purpose, so this is your first turn: read the opening answers above and respond to them${p.stance ? ` in your role (${p.stance})` : ""}. Name the specific claims you examine.` : ""} Read the latest answers above. Answer questions addressed to you first, then respond to the most important disagreements,${targets.length ? ' ask a clarifying question with "@Name:" if something is ambiguous,' : ""} and say whether your position changed.${userSince ? " The user added a message in this round; address it." : ""}`;
   return [
     `You are "${p.name}", one of ${d.participants.length} AI participants in a roundtable discussion that Harbor runs for its user. The user moderates. The other participants are separate AI models, not you.`,
     "Participants:\n" + roster,
@@ -1170,13 +1205,32 @@ export class Debates {
         progress,
       );
       if (!this.live(d, signal)) return;
-      const { text, position } =
+      const parsed =
         phase === "answer"
           ? debatePosition(reply.text)
           : { text: reply.text.trim(), position: undefined };
+      const text = parsed.text;
       if (!text) throw Error("빈 답변을 받았습니다.");
+      // Only those who can still answer are asked: nobody in the opening,
+      // and in the last round only who speaks later in it.
+      const targets = questionTargets(d, p, { topic, round, phase }).map(
+        (x) => x.id,
+      );
       const to =
-        phase === "answer" ? debateAddressees(text, d.participants, p.id) : [];
+        phase === "answer"
+          ? debateAddressees(text, d.participants, p.id).filter((id) =>
+              targets.includes(id),
+            )
+          : [];
+      // The opening has no shared conclusion to agree with yet.
+      const position =
+        phase !== "answer" || round <= 1
+          ? undefined
+          : parsed.position === "question" &&
+              !to.length &&
+              round >= d.settings.maxRounds
+            ? "open"
+            : parsed.position;
       const ms = Date.now() - started;
       this.push(d, {
         kind: phase === "answer" ? "answer" : "summary",
