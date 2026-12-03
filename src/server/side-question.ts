@@ -96,6 +96,21 @@ export function sideAnswer(provider: "codex" | "claude", output: string) {
 export type CliTarget = Pick<SideBinding, "provider" | "cwd">;
 /** A single output line past this size is not a CLI event any more. */
 const LINE_BYTES = 16 * 1024 * 1024;
+/** What a one-off CLI answer may do in its folder: nothing, read files,
+ * read and edit files, or everything the CLI can do (commands included). */
+export type CliAccess = "none" | "read" | "edit" | "full";
+const claudeAccess: Record<CliAccess, string[]> = {
+  none: ["--tools", ""],
+  read: ["--tools", "Read,Grep,Glob"],
+  edit: ["--tools", "Read,Grep,Glob,Edit,Write", "--permission-mode", "acceptEdits"],
+  full: ["--permission-mode", "bypassPermissions"],
+};
+const codexSandbox: Record<CliAccess, string> = {
+  none: "read-only",
+  read: "read-only",
+  edit: "workspace-write",
+  full: "danger-full-access",
+};
 /** One non-interactive answer from the server's CLI. Nothing is saved as a
  * native conversation; "read" lets Claude read files, never edit them.
  * With `progress`, each output line reports what the CLI is doing, and an
@@ -107,7 +122,7 @@ export async function cliTextReply(
   settings: Settings,
   prompt: string,
   signal: AbortSignal,
-  tools: "none" | "read" = "none",
+  tools: CliAccess = "none",
   progress?: (event: CliProgress) => void,
 ) {
   const { model, effort } = settings;
@@ -120,6 +135,9 @@ export async function cliTextReply(
       signal,
       effort,
       progress,
+      tools === "edit" || tools === "full"
+        ? { cwd: b.cwd, access: tools }
+        : undefined,
     );
   const claude = b.provider === "claude";
   const executable = claude
@@ -134,8 +152,7 @@ export async function cliTextReply(
         "stream-json",
         "--verbose",
         ...(progress ? ["--include-partial-messages"] : []),
-        "--tools",
-        tools === "read" ? "Read,Grep,Glob" : "",
+        ...claudeAccess[tools],
         "--strict-mcp-config",
         "--no-session-persistence",
       ]
@@ -144,7 +161,7 @@ export async function cliTextReply(
         "--json",
         "--ephemeral",
         "--sandbox",
-        "read-only",
+        codexSandbox[tools],
         "--skip-git-repo-check",
         "-c",
         'approval_policy="never"',

@@ -40,6 +40,12 @@ function claudeBlock(block: any): string | undefined {
         return labelled("내용 검색 중", shortText(input.pattern, 60));
       if (block.name === "Glob")
         return labelled("파일 찾는 중", shortText(input.pattern, 60));
+      if (block.name === "Bash" || block.name === "PowerShell")
+        return labelled("명령 실행 중", commandText(input.command));
+      if (block.name === "Write")
+        return labelled("파일 쓰는 중", fileName(input.file_path));
+      if (block.name === "Edit" || block.name === "MultiEdit")
+        return labelled("파일 수정 중", fileName(input.file_path));
       return labelled("도구 사용 중", shortText(block.name, 40));
     }
   }

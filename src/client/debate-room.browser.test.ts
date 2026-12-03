@@ -46,11 +46,11 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       resolve: async (_host, cwd) => cwd,
       run: async (input) => {
         calls.push(input);
-        const name = input.participant.name;
+        const name = input.agent.name;
         const task = input.prompt.split("Your task:")[1] || "";
         const round = /round (\d+)/i.exec(task)?.[1];
         await new Promise((r) =>
-          setTimeout(r, 450 + 120 * input.participant.name.length),
+          setTimeout(r, 450 + 120 * input.agent.name.length),
         );
         if (/you are the summarizer/.test(task))
           return {
@@ -58,7 +58,7 @@ createRoot(document.getElementById('root')).render(<App/>);`,
             model: "claude-fixture",
           };
         if (round === "1")
-          return { text: `**${name}**의 첫 의견입니다.\n[입장: 이견]`, model: input.participant.model };
+          return { text: `**${name}**의 첫 의견입니다.\n[입장: 이견]`, model: input.agent.model };
         if (name === "Claude" && round === "2")
           return { text: "Codex 의견을 반박합니다.\n@Gemini: 색 대비 근거가 있나요?\n[입장: 질문]" };
         return { text: `${name}의 ${round}라운드 의견입니다.\n[입장: 합의]` };
@@ -241,14 +241,14 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       const opening = calls.filter((c) => /round 1 of/.test(c.prompt.split("Your task:")[1] || ""));
       assert.equal(opening.length, 4);
       const settingsOf = (name: string) => {
-        const p = opening.find((c) => c.participant.name === name)!.participant;
+        const p = opening.find((c) => c.agent.name === name)!.agent as { provider: string; model?: string; effort?: string; stance?: string };
         return [p.provider, p.model, p.effort, p.stance];
       };
       assert.deepEqual(settingsOf("검토자"), ["codex", "gpt-a", "high", "반대 입장에서 허점을 찾기"]);
       assert.deepEqual(settingsOf("Gemini"), ["antigravity", "gemini-4-neon", "low", undefined]);
       for (const c of opening) assert.doesNotMatch(c.prompt, /의 첫 의견입니다/);
       const second = calls.filter((c) => /round 2 of/.test(c.prompt.split("Your task:")[1] || ""));
-      assert.equal(second[1].participant.name, "Gemini", "the participant asked a question answers next");
+      assert.equal(second[1].agent.name, "Gemini", "the participant asked a question answers next");
 
       // Facts on each member card.
       const claudeCard = page.locator('.debate-member[data-participant="Claude"]');

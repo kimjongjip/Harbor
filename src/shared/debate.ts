@@ -80,6 +80,15 @@ export interface DebateMessage {
 }
 
 export type DebateStatus = "draft" | "running" | "paused" | "done" | "stopped";
+/** What participants may do in the debate folder: everything (edit files,
+ * run commands), read files (Claude and Codex), or only talk. */
+export const debateAccesses = ["full", "read", "none"] as const;
+export type DebateAccess = (typeof debateAccesses)[number];
+export const debateAccessLabel: Record<DebateAccess, string> = {
+  full: "모든 권한 · 파일 수정·명령 실행",
+  read: "읽기만 · Claude·Codex",
+  none: "대화 내용만",
+};
 export interface DebateSettings {
   /** Rounds per topic, including the opening round. */
   maxRounds: number;
@@ -87,9 +96,60 @@ export interface DebateSettings {
   progress: "auto" | "step";
   /** Discussion rounds either take turns or answer at the same time. */
   order: "turns" | "parallel";
-  /** Whether Claude and Codex may read the project folder. */
-  files: "read" | "none";
+  files: DebateAccess;
   summarizerId?: string;
+}
+
+/** An agent that keeps the debate's written record. It does not speak in
+ * the rounds; after each round it updates a Markdown file in the folder. */
+export interface DebateScribe {
+  provider: DebateProvider;
+  model?: string;
+  effort?: string;
+  /** The record, relative to the debate folder. Chosen at the first update
+   * when empty. */
+  file?: string;
+}
+export interface DebateScribeStatus {
+  state: "idle" | "working" | "done" | "failed";
+  startedAt?: number;
+  activityAt?: number;
+  activity?: string;
+  warning?: string;
+  error?: string;
+  /** Messages already in the record. */
+  recorded: number;
+  recordedAt?: number;
+  /** The scribe's own one-line report of its last update. */
+  note?: string;
+  runs: number;
+  workedMs: number;
+}
+export const DEBATE_SCRIBE_NAME = "서기";
+
+/** A record file the user may choose: a relative Markdown path in the folder. */
+export function debateRecordFileValid(file: string) {
+  return (
+    file.length <= 200 &&
+    /\.md$/i.test(file) &&
+    !/^[\\/]|^[a-zA-Z]:|[\0<>:"|?*]/.test(file) &&
+    !file.split(/[\\/]/).some((part) => part === ".." || part === "")
+  );
+}
+/** debates/2026-12-03-제목.md */
+export function debateRecordFile(title: string, at = new Date()) {
+  const day = [
+    at.getFullYear(),
+    String(at.getMonth() + 1).padStart(2, "0"),
+    String(at.getDate()).padStart(2, "0"),
+  ].join("-");
+  const name =
+    title
+      .replace(/[\\/:*?"<>|#%\0\s.]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40)
+      .replace(/-+$/, "") || "토론";
+  return `debates/${day}-${name === "새-토론" ? "토론" : name}.md`;
 }
 
 export interface Debate {
@@ -109,6 +169,8 @@ export interface Debate {
   settings: DebateSettings;
   messages: DebateMessage[];
   participantStatus: Record<string, DebateParticipantStatus>;
+  scribe?: DebateScribe;
+  scribeStatus?: DebateScribeStatus;
 }
 
 export interface DebateSummary {

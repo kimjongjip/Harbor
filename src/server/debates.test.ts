@@ -62,7 +62,7 @@ test("answers and positions parse addressed questions and the closing line", () 
 test("a three-way debate answers independently, takes turns, follows questions and summarizes", async () => {
   const { debates, calls } = rig((call) => {
     const r = round(call.prompt);
-    const who = call.participant.name;
+    const who = call.agent.name;
     if (call.prompt.includes("you are the summarizer")) return "## 결론\nA안";
     if (r === "1") return `${who}의 첫 답변\n[입장: 이견]`;
     if (who === "Claude" && r === "2") return "Codex 의견에 반대합니다.\n@Gemini: 비용 근거가 있나요?\n[입장: 질문]";
@@ -86,11 +86,11 @@ test("a three-way debate answers independently, takes turns, follows questions a
     assert.match(c.prompt, /탭 상태 표시를/);
     assert.doesNotMatch(c.prompt, /의 첫 답변/, "opening answers stay independent");
     assert.equal(c.cwd, "/home/fixture");
-    assert.equal(c.files, "read");
+    assert.equal(c.access, "full", "new debates give every permission");
   }
   const second = calls.filter((c) => round(c.prompt) === "2");
   // Claude asks Gemini in round 2, so Gemini speaks right after Claude.
-  assert.deepEqual(second.map((c) => c.participant.name), ["Claude", "Gemini", "Codex"]);
+  assert.deepEqual(second.map((c) => c.agent.name), ["Claude", "Gemini", "Codex"]);
   assert.match(second[0].prompt, /Codex의 첫 답변/);
   assert.match(second[1].prompt, /@Gemini: 비용 근거가 있나요/);
   const summary = d.messages.at(-1)!;
@@ -104,9 +104,18 @@ test("a three-way debate answers independently, takes turns, follows questions a
   assert.equal(status.turns, 3);
   assert.equal(status.state, "done");
   assert.equal(status.lastModel, "fixture-model");
-  // Gemini cannot read files, and its prompt says so.
-  assert.match(opening.find((c) => c.participant.provider === "antigravity")!.prompt, /cannot open the project files/);
-  assert.match(opening.find((c) => c.participant.provider === "codex")!.prompt, /You may read files under \/home\/fixture/);
+  // With every permission each participant may change files and run commands.
+  for (const c of opening)
+    assert.match(c.prompt, /You may read and change files under \/home\/fixture and run commands/);
+  // Read only: Gemini cannot open files, and its prompt says so.
+  const at = { topic: 1, round: 1, phase: "answer" as const };
+  const reading = { ...d, settings: { ...d.settings, files: "read" as const } };
+  assert.match(debatePrompt(reading, d.participants[2], at), /cannot open the project files/);
+  assert.match(debatePrompt(reading, d.participants[1], at), /You may read files under \/home\/fixture to check/);
+  assert.match(
+    debatePrompt({ ...d, settings: { ...d.settings, files: "none" } }, d.participants[0], at),
+    /Do not use tools, run commands or change files/,
+  );
 });
 
 test("agreement ends a topic early, and step mode waits for the user between rounds", async () => {
@@ -138,7 +147,7 @@ test("agreement ends a topic early, and step mode waits for the user between rou
   assert.equal(d.status, "running");
   d = await settle(debates, step.id);
   assert.equal(d.status, "paused");
-  const reviewer = calls.filter((c) => c.participant.name === "리뷰어").at(-1)!;
+  const reviewer = calls.filter((c) => c.agent.name === "리뷰어").at(-1)!;
   assert.match(reviewer.prompt, /보안은 어떻게 보나요/);
   assert.match(reviewer.prompt, /The user added a message in this round/);
   // Everyone agreed in round 2, so the next step is the summary.
@@ -164,12 +173,12 @@ test("stopping aborts the running answers and resuming asks only who has not ans
   let release!: () => void;
   const hold = new Promise<void>((r) => (release = r));
   const { debates, calls } = rig(async (call) => {
-    if (call.participant.name === "Codex" && calls.filter((c) => c.participant.name === "Codex").length === 1) {
+    if (call.agent.name === "Codex" && calls.filter((c) => c.agent.name === "Codex").length === 1) {
       await new Promise((_r, reject) =>
         call.signal.addEventListener("abort", () => reject(new Error("aborted"))),
       );
     }
-    if (call.participant.name === "Claude") await hold;
+    if (call.agent.name === "Claude") await hold;
     return "답\n[입장: 이견]";
   });
   const created = await debates.create({
@@ -182,19 +191,19 @@ test("stopping aborts the running answers and resuming asks only who has not ans
     await new Promise((r) => setTimeout(r, 5));
   let d = debates.stop(created.id);
   assert.equal(d.status, "stopped");
-  assert.ok(calls[1].signal.aborted || calls.find((c) => c.participant.name === "Codex")!.signal.aborted);
+  assert.ok(calls[1].signal.aborted || calls.find((c) => c.agent.name === "Codex")!.signal.aborted);
   assert.equal(d.participantStatus[d.participants[1].id].state, "idle");
   const before = calls.length;
   d = debates.next(created.id);
   for (let i = 0; i < 200 && calls.length === before; i++)
     await new Promise((r) => setTimeout(r, 5));
-  assert.equal(calls[before].participant.name, "Codex", "Claude already answered round 1");
+  assert.equal(calls[before].agent.name, "Codex", "Claude already answered round 1");
   await settle(debates, created.id, ["done"]);
 });
 
 test("one participant failing does not stop the others, and edits are validated", async () => {
   const { debates } = rig((call) => {
-    if (call.participant.provider === "antigravity") throw new Error("Gemini 로그인이 필요합니다.");
+    if (call.agent.provider === "antigravity") throw new Error("Gemini 로그인이 필요합니다.");
     return call.prompt.includes("you are the summarizer") ? "정리" : "답\n[입장: 이견]";
   });
   const created = await debates.create({ hostId: "local", question: "실패 시험", settings: { maxRounds: 1 } });
@@ -241,7 +250,7 @@ test("a turn has no time limit, shows what the CLI reports, and can be skipped a
   const started = new Promise<void>((r) => (reading = r));
   const { debates, calls } = rig(async (call) => {
     if (call.prompt.includes("you are the summarizer")) return "정리";
-    if (call.participant.name === "Claude") {
+    if (call.agent.name === "Claude") {
       call.progress({ activity: "파일 읽는 중 · notes.md" });
       call.progress({ warning: "API 재시도 중 (1/10) · 529" });
       reading();
@@ -279,7 +288,7 @@ test("a turn has no time limit, shows what the CLI reports, and can be skipped a
   assert.equal(after.activity, undefined);
   assert.equal(after.warning, undefined);
   assert.ok(d.messages.some((m) => m.kind === "summary"));
-  assert.equal(calls.filter((c) => c.participant.name === "Claude").length, 2, "Claude still summarizes");
+  assert.equal(calls.filter((c) => c.agent.name === "Claude").length, 2, "Claude still summarizes");
 });
 
 test("debates survive a restart, and one that was running comes back stopped", async () => {
@@ -304,4 +313,109 @@ test("debates survive a restart, and one that was running comes back stopped", a
   await writeFile(file, "{broken");
   const third = rig(() => "", directory);
   assert.equal(third.debates.list().length, 0);
+});
+
+test("a scribe records each round in the background while the next round runs", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let failNext = false;
+  const { debates, calls } = rig(async (call) => {
+    if (call.agent.name === "서기") {
+      const index = calls.filter((c) => c.agent.name === "서기").length;
+      if (index === 1) await held;
+      if (failNext) {
+        failNext = false;
+        throw new Error("CLI가 오류로 끝났습니다(종료 코드 1): quota");
+      }
+      return "작업 내용\n1~2라운드를 기록했습니다.";
+    }
+    if (call.prompt.includes("you are the summarizer")) return "## 결론\n정리";
+    return `${call.agent.name} ${round(call.prompt)}라운드\n[입장: 이견]`;
+  });
+  const created = await debates.create({
+    hostId: "local",
+    title: "기록 시험",
+    participants: [{ provider: "claude" }, { provider: "codex" }],
+    settings: { maxRounds: 2 },
+  });
+  // Bad record paths are refused before they reach the store.
+  const { debateUpdate } = await import("./debates.js");
+  for (const file of ["../out.md", "/etc/x.md", "C:/x.md", "notes.txt", "a//b.md"])
+    assert.equal(debateUpdate.safeParse({ scribe: { provider: "codex", file } }).success, false, file);
+  await debates.update(created.id, { scribe: { provider: "codex", model: "gpt-scribe", effort: "low" } });
+  assert.deepEqual(debates.get(created.id).scribeStatus, { state: "idle", recorded: 0, runs: 0, workedMs: 0 });
+  debates.post(created.id, "기록할 질문");
+  // Round 2 runs while the first record update is still held.
+  for (let i = 0; i < 400 && !calls.some((c) => round(c.prompt) === "2"); i++)
+    await new Promise((r) => setTimeout(r, 5));
+  const scribeCalls = () => calls.filter((c) => c.agent.name === "서기");
+  assert.equal(scribeCalls().length, 1);
+  assert.equal(debates.get(created.id).scribeStatus!.state, "working");
+  const first = scribeCalls()[0];
+  assert.equal(first.access, "edit");
+  assert.deepEqual([first.agent.provider, first.agent.model, first.agent.effort], ["codex", "gpt-scribe", "low"]);
+  const file = debates.get(created.id).scribe!.file!;
+  assert.match(file, /^debates\/\d{4}-\d{2}-\d{2}-기록-시험\.md$/);
+  assert.match(first.prompt, new RegExp("Record file: /home/fixture/" + file.replace(/[.]/g, "\.")));
+  assert.match(first.prompt, /This is the first update/);
+  assert.match(first.prompt, /Claude 1라운드/);
+  release();
+  const d = await settle(debates, created.id);
+  for (let i = 0; i < 400 && (d.scribeStatus!.state === "working" || scribeCalls().length < 2); i++)
+    await new Promise((r) => setTimeout(r, 5));
+  // The rounds that ended while it worked were recorded in one more update.
+  assert.equal(scribeCalls().length, 2);
+  const second = scribeCalls()[1];
+  assert.match(second.prompt, /Earlier messages are already in the record file/);
+  assert.doesNotMatch(second.prompt, /Claude 1라운드/);
+  assert.match(second.prompt, /Claude 2라운드/);
+  assert.match(second.prompt, /정리/);
+  assert.equal(d.scribeStatus!.state, "done");
+  assert.equal(d.scribeStatus!.recorded, d.messages.length);
+  assert.equal(d.scribeStatus!.runs, 2);
+  assert.equal(d.scribeStatus!.note, "1~2라운드를 기록했습니다.");
+  assert.ok(!d.messages.some((m) => m.speaker === "서기"), "a good update adds nothing to the discussion");
+  assert.throws(() => debates.record(created.id), /새 내용이 없습니다/);
+
+  // A failed update is a notice; the debate is unaffected and the next one catches up.
+  failNext = true;
+  debates.post(created.id, "두 번째 질문");
+  await settle(debates, created.id);
+  for (let i = 0; i < 400 && debates.get(created.id).scribeStatus!.state === "working"; i++)
+    await new Promise((r) => setTimeout(r, 5));
+  const after = debates.get(created.id);
+  assert.equal(after.status, "done");
+  const notice = after.messages.find((m) => m.speaker === "서기");
+  assert.match(notice?.text || "", /서기가 기록하지 못했습니다: .*quota/);
+  // The rounds after the failure were recorded again.
+  for (let i = 0; i < 400 && after.scribeStatus!.state !== "done"; i++)
+    await new Promise((r) => setTimeout(r, 5));
+  assert.equal(after.scribeStatus!.recorded, after.messages.length);
+  // The update after the failed one still starts from the new question.
+  assert.match(scribeCalls()[2].prompt, /두 번째 질문/);
+  assert.match(scribeCalls()[3].prompt, /두 번째 질문/);
+
+  // The scribe's running update can be stopped, and the scribe removed.
+  const { debates: other, calls: otherCalls } = rig((call) =>
+    call.agent.name === "서기"
+      ? new Promise<string>((_, reject) =>
+          call.signal.addEventListener("abort", () => reject(new Error("aborted"))),
+        )
+      : "답\n[입장: 합의]",
+  );
+  const quiet = await other.create({ hostId: "local", participants: [{ provider: "claude" }], question: "q" });
+  await settle(other, quiet.id);
+  await other.update(quiet.id, { scribe: { provider: "claude", file: "notes/record.md" } });
+  other.record(quiet.id);
+  assert.equal(other.get(quiet.id).scribeStatus!.state, "working");
+  assert.match(otherCalls.at(-1)!.prompt, /Record file: \/home\/fixture\/notes\/record\.md/);
+  other.skipScribe(quiet.id);
+  for (let i = 0; i < 100 && other.get(quiet.id).scribeStatus!.state === "working"; i++)
+    await new Promise((r) => setTimeout(r, 5));
+  assert.equal(other.get(quiet.id).scribeStatus!.state, "idle");
+  assert.ok(!other.get(quiet.id).messages.some((m) => m.speaker === "서기"), "a stopped update is not a failure");
+  assert.throws(() => other.skipScribe(quiet.id), /기록하고 있지 않습니다/);
+  await other.update(quiet.id, { scribe: null });
+  assert.equal(other.get(quiet.id).scribe, undefined);
+  assert.equal(other.get(quiet.id).scribeStatus, undefined);
 });

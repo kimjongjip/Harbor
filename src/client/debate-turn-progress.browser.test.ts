@@ -37,7 +37,7 @@ createRoot(document.getElementById('root')).render(<App/>);`,
     const debates = new Debates(join(directory, "data"), {
       resolve: async (_host, cwd) => cwd,
       run: async (input, signal, progress) => {
-        if (input.participant.name === "Codex") {
+        if (input.agent.name === "Codex") {
           await new Promise((r) => setTimeout(r, 200));
           return { text: "Codex의 의견입니다.\n[입장: 이견]" };
         }

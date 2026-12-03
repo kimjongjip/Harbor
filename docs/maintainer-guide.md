@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.59)
+## 현재 기준 (2.0.60)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -74,15 +74,20 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
 
 ### 여러 AI 토론방 (2.0.55)
 
-토론은 PTY와 무관한 일회성 CLI 실행으로 진행한다. 공용 실행은 `side-question.ts`의 `cliTextReply(host, password, {provider, cwd}, {model, effort}, prompt, signal, tools)`다(옆 대화도 같은 함수를 쓴다).
-- **Claude**: `claude --print --output-format stream-json --verbose --strict-mcp-config --no-session-persistence --tools ""`이다. 파일 읽기를 허용하면 `--tools "Read,Grep,Glob"`을 쓴다. effort는 `--effort`로 넘긴다.
-- **Codex**: `codex exec --json --ephemeral --sandbox read-only -c approval_policy="never"`이다. effort는 `-c model_reasoning_effort=...`로 넘기며, 모델마다 목록이 달라(max·ultra) 형식만 검사한다.
-- **agy**: `side-antigravity.ts`의 `withAcp`가 빈 임시 폴더와 도구 없는 agent 정의로 `agy acp --stdio`를 연다. `readAcpAnswer`가 모델을 정한 뒤 `session/set_config_option`으로 `thought_level`을 그 세션에만 적용하고, 적용된 값을 확인한다. 거부(-32602)나 생각 수준이 없는 모델은 분명한 오류로 끝낸다. settings 파일은 건드리지 않는다. 모델 목록은 `antigravityCatalog`가 `session/new`의 `configOptions`와 `models.availableModels`(`<모델>-<수준>`)로 모델별 effort를 만든다.
+토론은 PTY와 무관한 일회성 CLI 실행으로 진행한다. 공용 실행은 `side-question.ts`의 `cliTextReply(host, password, {provider, cwd}, {model, effort}, prompt, signal, access)`다(옆 대화도 같은 함수를 쓴다). `access`(`CliAccess`)는 `none`·`read`·`edit`·`full`이다(2.0.60).
+- **Claude**: `claude --print --output-format stream-json --verbose --strict-mcp-config --no-session-persistence`에 권한 인자를 더한다. none은 `--tools ""`, read는 `--tools "Read,Grep,Glob"`, edit는 `--tools "Read,Grep,Glob,Edit,Write" --permission-mode acceptEdits`, full은 `--permission-mode bypassPermissions`(기본 도구 전부)다. root로 실행하는 원격 서버에서는 Claude가 bypassPermissions를 거부할 수 있고, 그 오류가 그대로 표시된다. effort는 `--effort`로 넘긴다.
+- **Codex**: `codex exec --json --ephemeral --sandbox <모드> -c approval_policy="never"`이다. none·read는 `read-only`, edit는 `workspace-write`(명령은 돌지만 쓰기는 폴더 안으로 제한), full은 `danger-full-access`다. effort는 `-c model_reasoning_effort=...`로 넘기며, 모델마다 목록이 달라(max·ultra) 형식만 검사한다.
+- **agy**: `side-antigravity.ts`의 `withAcp`가 빈 임시 폴더와 도구 없는 agent 정의로 `agy acp --stdio`를 연다. `readAcpAnswer`가 모델을 정한 뒤 `session/set_config_option`으로 `thought_level`을 그 세션에만 적용하고, 적용된 값을 확인한다. 거부(-32602)나 생각 수준이 없는 모델은 분명한 오류로 끝낸다. settings 파일은 건드리지 않는다. edit·full은 임시 폴더 대신 토론 폴더에서 `agy acp --stdio --dangerously-skip-permissions`(edit는 `--sandbox` 추가)로 agy 자체 도구를 쓰고, 남은 `session/request_permission`은 `permissionGrant`로 allow_once를 고른다. agy는 사용 한도가 차면 "⚠ Individual quota reached…"를 답으로 보내므로 `antigravityLimit`가 실패로 바꾼다. 모델 목록은 `antigravityCatalog`가 `session/new`의 `configOptions`와 `models.availableModels`(`<모델>-<수준>`)로 모델별 effort를 만든다.
 
 진행은 `src/server/debates.ts`의 `Debates`가 맡고, 데이터 폴더의 `debates.json`에 원자적으로 저장한다(최대 60개, 토론마다 메시지 600개).
 - **라운드 순서**: 1라운드는 다른 참여자의 1라운드 답을 프롬프트에서 빼고 동시에 실행한다. 이후는 차례(질문받은 참여자 먼저) 또는 동시 실행이다. 이미 답한 참여자는 건너뛰므로, 멈춘 뒤 이어가기는 남은 참여자부터 한다.
 - **답의 형식**: 답 끝의 `[입장: 합의|이견|질문]`은 `debatePosition`이 떼어 낸다. `@이름:` 줄은 `debateAddressees`가 읽는다(`src/shared/debate.ts`). 2라운드부터 모두 합의하면 정리 단계로 간다.
 - **실패와 재시작**: 실패는 그 참여자만 표시한다. 재시작하면 running은 stopped가 된다.
+- **참여자 권한 (2.0.60)**: `settings.files`가 `full`·`read`·`none`이고 새 토론은 `full`이다. `debatePrompt`의 규칙 줄이 권한에 맞춰 바뀐다. full은 같은 폴더의 다른 참여자 변경을 되돌리지 말고 바꾼 파일·실행한 명령을 밝히라고 한다. `DebateRunInput`은 `{hostId, cwd, agent, access, prompt}`다.
+- **서기 (2.0.60)**: `Debate.scribe`(`provider·model·effort·file`)와 `scribeStatus`(`recorded` = 기록에 들어간 메시지 수)를 저장한다.
+  - **기록 시점**: `drive`가 라운드를 마칠 때와 토론이 done이 될 때 `scribe(d)`를 부르고 기다리지 않는다. 실행 중이면 `again`만 세워 끝난 뒤 한 번 더 돈다. 토론 멈춤은 서기를 멈추지 않으며, 토론방 삭제와 서기 빼기는 멈춘다.
+  - **실행**: `scribePrompt`는 `recorded` 이후의 새 메시지(notice 제외)와 기록 파일 전체 경로를 주고, 파일을 읽어 제자리에서 고치게 한다. access는 `edit`다. 파일이 비어 있으면 첫 기록 때 `debateRecordFile(title)`(`debates/YYYY-MM-DD-제목.md`)로 정한다. 사용자가 고른 경로는 `debateRecordFileValid`(폴더 안 상대 경로, `..` 없음, .md)로 검사한다.
+  - **결과**: 성공은 `recorded`·`recordedAt`·마지막 줄 `note`만 남기고 대화에는 아무것도 넣지 않는다. 실패는 "서기가 기록하지 못했습니다" notice다. `skipScribe`는 이번 기록과 대기 중인 한 번을 멈추고, 다음 라운드나 `record`(지금 기록)가 빠진 내용까지 기록한다. 재시작하면 working은 idle이 된다.
 - **시간 제한 없음과 진행 표시 (2.0.59)**: 차례에 시간 제한이 없다(예전 6분 `AbortSignal.timeout`은 최대 effort 답을 버렸다).
   - **끝나는 경우**: CLI 종료, CLI가 알린 치명적 오류, SSH keepalive 끊김(15초×3), 사용자의 건너뛰기다.
   - **진행 읽기**: `cliTextReply`의 마지막 인자 `progress`를 주면 출력을 줄 단위로 `src/server/cli-progress.ts`의 `CliStream`이 읽어 `{activity, warning}`을 넘긴다. 최종 답만 남기므로 출력 크기 제한이 없고, 한 줄만 16MB로 제한한다.
@@ -93,9 +98,9 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
   - **저장하지 않는 상태**: `Debates.turn`은 progress를 `participantStatus`의 `activityAt`·`activity`·`warning`에 메모리로만 적고 저장하지 않는다(방은 1초마다 다시 읽는다). 차례가 끝나면 지운다.
   - **건너뛰기**: 차례마다 `AbortController`를 두고 `skip(id, participantId)`로 그 차례만 취소한다. 실패가 아닌 notice로 남는다.
   - **화면**: 카드에 현재 동작과 "CLI 경고"를 보여 준다. 새 출력이 60초 넘게 없으면 조용한 시간을 알리고, ⏩ 버튼으로 건너뛴다.
-- **API**: `/api/debates`(목록·생성), `/api/debates/:id`(GET·PATCH·DELETE), `/messages`·`/next`·`/summary`·`/stop`, `/api/debates/:id/participants/:participant/skip`, `/api/hosts/:id/debate-models?provider=`(10분 캐시)가 있다.
+- **API**: `/api/debates`(목록·생성), `/api/debates/:id`(GET·PATCH·DELETE, PATCH의 `scribe`는 객체 또는 null), `/messages`·`/next`·`/summary`·`/stop`, `/api/debates/:id/participants/:participant/skip`, `/api/debates/:id/scribe`(지금 기록)·`/scribe/skip`, `/api/hosts/:id/debate-models?provider=`(10분 캐시)가 있다.
 - **화면**: `src/client/DebateRoom.tsx`·`debate-room.css`가 그린다. 사이드바 `debates` 탭과 page `debates`이며, 오른쪽 참여자 카드는 `CrewCharacter`를 쓴다. 휴대폰 화면에는 넣지 않는다.
-- **테스트**: `debates.test.ts`, `side-antigravity.test.ts`, `cli-progress.test.ts`(가짜 Codex 스크립트로 빠른 실패·프로세스 종료·나뉜 UTF-8), `debate-room.browser.test.ts`·`debate-turn-progress.browser.test.ts`(실제 `Debates`와 가짜 CLI)가 있다. 실제 CLI 확인은 격리 데이터 폴더·포트의 서버로 낮은 effort에서 했다.
+- **테스트**: `debates.test.ts`, `side-antigravity.test.ts`, `cli-progress.test.ts`(가짜 Codex 스크립트로 빠른 실패·프로세스 종료·나뉜 UTF-8), `debate-room.browser.test.ts`·`debate-turn-progress.browser.test.ts`·`debate-scribe.browser.test.ts`(실제 `Debates`와 가짜 CLI)가 있다. 실제 CLI 확인은 격리 데이터 폴더·포트의 서버로 낮은 effort에서 했다.
 
 ### 2.0.20 이후 주요 모듈
 

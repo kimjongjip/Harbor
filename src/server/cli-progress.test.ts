@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { CliStream, acpProgress, outputTail, type CliProgress } from "./cli-progress.js";
 import { cliTextReply } from "./side-question.js";
+import { antigravityLimit, permissionGrant } from "./side-antigravity.js";
 import type { HostConfig } from "../shared/types.js";
 
 const lines = (...events: unknown[]) => events.map((e) => JSON.stringify(e));
@@ -37,6 +38,13 @@ test("Claude's streamed events report what it is doing and keep only the result"
     {},
   ]);
   assert.equal(stream.answer(), "final answer");
+  const tool = (name: string, input: unknown) =>
+    new CliStream("claude").line(
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name, input }] } }),
+    );
+  assert.deepEqual(tool("Bash", { command: "npm   test" }), { activity: "명령 실행 중 · npm test" });
+  assert.deepEqual(tool("Write", { file_path: "/w/debates/record.md" }), { activity: "파일 쓰는 중 · record.md" });
+  assert.deepEqual(tool("Edit", { file_path: "C:\\w\\a.ts" }), { activity: "파일 수정 중 · a.ts" });
 
   // An error result names its reason; the single-object format still works.
   const failed = new CliStream("claude");
@@ -94,6 +102,22 @@ test("ACP updates and error output become short progress lines", () => {
     activity: "도구 사용 중 · Read file",
   });
   assert.deepEqual(acpProgress({ sessionUpdate: "tool_call_update" }), {});
+  // A used-up AgY quota arrives as the answer; it is a failure.
+  assert.equal(
+    antigravityLimit("\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 126h27m27s.\n"),
+    "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 126h27m27s.",
+  );
+  assert.equal(antigravityLimit("The quota reached its limit in the test, so we retried."), undefined);
+  // With a workspace, AgY's permission requests are granted once.
+  assert.equal(
+    permissionGrant([
+      { optionId: "always", kind: "allow_always" },
+      { optionId: "once", kind: "allow_once" },
+      { optionId: "no", kind: "reject_once" },
+    ]),
+    "once",
+  );
+  assert.equal(permissionGrant([{ optionId: "no", kind: "reject_once" }]), undefined);
   const tail = outputTail(60);
   tail.add("x".repeat(100) + "\n");
   tail.add("\x1b[33mwarn\x1b[0m: first\r\n\nlast line\n");

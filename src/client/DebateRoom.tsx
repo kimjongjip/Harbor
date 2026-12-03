@@ -14,6 +14,7 @@ import {
 } from "react";
 import {
   FastForward,
+  FilePenLine,
   FileText,
   MessagesSquare,
   Pause,
@@ -39,12 +40,16 @@ import type { HostView } from "../shared/types";
 import {
   DEBATE_MAX_PARTICIPANTS,
   DEBATE_MAX_ROUNDS,
+  DEBATE_SCRIBE_NAME,
   DEBATE_TEXT_LIMIT,
+  debateAccesses,
+  debateAccessLabel,
   debateEffortLabel,
   debateEfforts,
   debateProviderName,
   debateProviders,
   debateProviderTool,
+  debateRecordFile,
   debateStances,
   debateStatusLabel,
   type Debate,
@@ -52,6 +57,7 @@ import {
   type DebateMessage,
   type DebateParticipant,
   type DebateProvider,
+  type DebateScribe,
   type DebateSettings,
   type DebateSummary,
 } from "../shared/debate";
@@ -224,15 +230,18 @@ function useCatalog(hostId: string, provider: DebateProvider) {
   };
 }
 
-type Draft = Omit<DebateParticipant, "id"> & { id?: string };
+type Draft = Omit<DebateParticipant, "id"> & { id?: string; file?: string };
+/** Adds or edits a participant, or with `scribe` the debate's scribe. */
 function ParticipantEditor({
   hostId,
   initial,
+  scribe,
   onSave,
   onCancel,
 }: {
   hostId: string;
-  initial?: DebateParticipant;
+  initial?: Draft;
+  scribe?: { suggested: string };
   onSave(value: Draft): Promise<boolean>;
   onCancel(): void;
 }) {
@@ -244,6 +253,7 @@ function ParticipantEditor({
   const [model, setModel] = useState(initial?.model || "");
   const [effort, setEffort] = useState(initial?.effort || "");
   const [stance, setStance] = useState(initial?.stance || "");
+  const [file, setFile] = useState(initial?.file || "");
   const [saving, setSaving] = useState(false);
   const { catalog, error, reload } = useCatalog(hostId, provider);
   const chosen = model
@@ -256,12 +266,13 @@ function ParticipantEditor({
     event.preventDefault();
     setSaving(true);
     const ok = await onSave({
-      ...(initial ? { id: initial.id } : {}),
+      ...(initial?.id ? { id: initial.id } : {}),
       provider,
       name: name.trim(),
       ...(model.trim() ? { model: model.trim() } : {}),
       ...(effort ? { effort } : {}),
       ...(stance.trim() ? { stance: stance.trim() } : {}),
+      ...(scribe ? { file: file.trim() } : {}),
     });
     setSaving(false);
     if (ok) onCancel();
@@ -270,9 +281,17 @@ function ParticipantEditor({
     <form
       className="debate-editor"
       onSubmit={submit}
-      aria-label={initial ? `${initial.name} 설정` : "참여자 추가"}
+      aria-label={
+        scribe
+          ? initial
+            ? `${DEBATE_SCRIBE_NAME} 설정`
+            : `${DEBATE_SCRIBE_NAME} 두기`
+          : initial
+            ? `${initial.name} 설정`
+            : "참여자 추가"
+      }
     >
-      {!initial && (
+      {(!initial || scribe) && (
         <div className="debate-provider-pick" role="radiogroup" aria-label="AI 종류">
           {debateProviders.map((value) => (
             <button
@@ -292,6 +311,7 @@ function ParticipantEditor({
           ))}
         </div>
       )}
+      {!scribe && (
       <label>
         이름
         <input
@@ -301,6 +321,7 @@ function ParticipantEditor({
           onChange={(e) => setName(e.target.value.replace(/[\s@:：*[\]]/g, ""))}
         />
       </label>
+      )}
       <label>
         모델
         {free ? (
@@ -372,6 +393,18 @@ function ParticipantEditor({
       {!!chosen && !efforts.length && (
         <p className="debate-editor-note">이 모델은 effort를 고를 수 없습니다.</p>
       )}
+      {scribe ? (
+        <label>
+          기록 파일
+          <input
+            aria-label="기록 파일"
+            value={file}
+            maxLength={200}
+            placeholder={scribe.suggested}
+            onChange={(e) => setFile(e.target.value)}
+          />
+        </label>
+      ) : (
       <label>
         역할
         <input
@@ -387,6 +420,14 @@ function ParticipantEditor({
           ))}
         </datalist>
       </label>
+      )}
+      {scribe && (
+        <p className="debate-editor-note">
+          라운드가 끝날 때마다 다음 라운드와 함께 백그라운드에서 이 Markdown 파일을 고쳐 씁니다.
+          경로는 토론 폴더 기준이며, 비워 두면 첫 기록 때 위 이름으로 정합니다. 서기는 파일만
+          고치고 토론에는 끼어들지 않습니다.
+        </p>
+      )}
       <p className="debate-editor-note" role="status">
         {error
           ? `모델 목록을 확인하지 못했습니다. 모델 ID를 직접 입력할 수 있습니다. (${error})`
@@ -396,7 +437,8 @@ function ParticipantEditor({
               ? `이 서버의 ${debateProviderTool[provider]} 계정에서 모델 ${catalog.models.length}개를 확인했습니다.`
               : catalog.note}
         {provider === "antigravity" &&
-          " Gemini는 프로젝트 파일을 읽지 않고 대화 내용으로 참여합니다."}
+          !scribe &&
+          " Gemini는 '모든 권한'일 때만 프로젝트 파일을 열고, 그 밖에는 대화 내용으로 참여합니다."}
         {(catalog || error) && (
           <button type="button" className="debate-link" onClick={reload}>
             <RefreshCw size={11} /> 다시 확인
@@ -592,6 +634,136 @@ const Member = memo(function Member({
   );
 });
 
+const clock = (at: number) =>
+  new Date(at).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+
+/** The scribe keeps the record file; it never speaks in the rounds. */
+function ScribeCard({
+  debate,
+  scribe,
+  now,
+  editing,
+  onEdit,
+  onSave,
+  onRemove,
+  onSkip,
+  onRecord,
+}: {
+  debate: Debate;
+  scribe: DebateScribe;
+  now: number;
+  editing: boolean;
+  onEdit(): void;
+  onSave(value: Draft): Promise<boolean>;
+  onRemove(): void;
+  onSkip(): void;
+  onRecord(): void;
+}) {
+  const status = debate.scribeStatus;
+  const working = status?.state === "working";
+  const quiet = working ? quietFor(status, now) : 0;
+  const file = scribe.file || debateRecordFile(debate.title);
+  const unrecorded = debate.messages
+    .slice(status?.recorded || 0)
+    .some((m) => m.kind !== "notice");
+  const text = working
+    ? `${status.activity || "기록 작성 중"}${
+        status.startedAt !== undefined ? ` · ${duration(now - status.startedAt)}` : ""
+      }`
+    : status?.state === "failed"
+      ? `실패 · ${status.error || "기록하지 못했습니다"}`
+      : status?.recordedAt
+        ? `${clock(status.recordedAt)}에 기록함${unrecorded ? " · 새 내용 있음" : ""}`
+        : unrecorded
+          ? "아직 기록 전 · 새 내용 있음"
+          : "라운드가 끝나면 기록합니다";
+  return (
+    <div
+      className="debate-member debate-scribe"
+      data-provider={scribe.provider}
+      data-state={working ? "working" : status?.state === "failed" ? "failed" : "idle"}
+      aria-label={DEBATE_SCRIBE_NAME}
+    >
+      <div className="debate-member-head">
+        <FilePenLine size={14} className="debate-scribe-icon" aria-hidden />
+        <b>{DEBATE_SCRIBE_NAME}</b>
+        <span className="debate-member-tool">{debateProviderTool[scribe.provider]}</span>
+        <span className="debate-member-actions">
+          {working ? (
+            <button
+              type="button"
+              aria-label="서기 기록 멈추기"
+              title="이번 기록을 멈춥니다 · 다음 라운드가 끝나면 빠진 내용까지 다시 기록합니다"
+              onClick={onSkip}
+            >
+              <FastForward size={14} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              aria-label="지금 기록"
+              title={unrecorded ? "지금까지의 토론을 바로 기록합니다" : "기록할 새 내용이 없습니다"}
+              disabled={!unrecorded}
+              onClick={onRecord}
+            >
+              <RefreshCw size={14} />
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="서기 설정"
+            title="AI · 모델 · effort · 기록 파일"
+            aria-expanded={editing}
+            onClick={onEdit}
+          >
+            <Settings2 size={14} />
+          </button>
+          <button type="button" aria-label="서기 빼기" title="서기 빼기 · 기록 파일은 남습니다" onClick={onRemove}>
+            <X size={14} />
+          </button>
+        </span>
+      </div>
+      <div className="debate-member-model">
+        {scribe.model || "기본 모델"} · {effortText(scribe.effort)}
+      </div>
+      <div className="debate-scribe-file" title={debate.cwd.replace(/[\\/]+$/, "") + "/" + file}>
+        <FileText size={12} aria-hidden /> {file}
+        {!scribe.file && <small> · 첫 기록 때 정해짐</small>}
+      </div>
+      <div className="debate-member-status" data-state={status?.state}>
+        <i />
+        <span title={text}>{text}</span>
+      </div>
+      {working && quiet >= QUIET_NOTICE && (
+        <small className="debate-member-quiet">
+          {status.activityAt
+            ? `${duration(quiet)}째 새 출력 없음 · CLI 실행 중`
+            : "아직 출력 없음 · CLI 실행 중"}
+        </small>
+      )}
+      {working && status.warning && (
+        <small className="debate-member-warning" role="status" title={status.warning}>
+          CLI 경고 · {status.warning}
+        </small>
+      )}
+      {!working && status?.note && (
+        <small className="debate-member-reported" title="서기가 남긴 마지막 기록 메모">
+          {status.note}
+        </small>
+      )}
+      {editing && (
+        <ParticipantEditor
+          hostId={debate.hostId}
+          initial={{ ...scribe, name: DEBATE_SCRIBE_NAME }}
+          scribe={{ suggested: debateRecordFile(debate.title) }}
+          onSave={onSave}
+          onCancel={onEdit}
+        />
+      )}
+    </div>
+  );
+}
+
 function DebateSettingsPanel({
   debate,
   onChange,
@@ -639,14 +811,17 @@ function DebateSettingsPanel({
         </select>
       </label>
       <label>
-        프로젝트 파일
+        권한
         <select
-          aria-label="프로젝트 파일 접근"
+          aria-label="참여자 권한"
           value={s.files}
           onChange={(e) => onChange({ files: e.target.value as DebateSettings["files"] })}
         >
-          <option value="read">읽기 허용 (Claude·Codex)</option>
-          <option value="none">대화 내용만</option>
+          {debateAccesses.map((value) => (
+            <option key={value} value={value}>
+              {debateAccessLabel[value]}
+            </option>
+          ))}
         </select>
       </label>
       <label>
@@ -665,8 +840,12 @@ function DebateSettingsPanel({
       </label>
       <p>
         첫 라운드는 서로의 답을 보지 않고 동시에 답합니다. 이후 라운드에서 서로의 답을
-        읽고 반박·질문하며, 모두 합의하면 남은 라운드를 건너뛰고 정리합니다. 파일은
-        읽기만 하며 수정·명령 실행은 하지 않습니다.
+        읽고 반박·질문하며, 모두 합의하면 남은 라운드를 건너뛰고 정리합니다.{" "}
+        {s.files === "full"
+          ? "모든 권한이면 참여자가 토론 폴더에서 파일을 고치고 명령·시뮬레이터를 실행할 수 있습니다. 1라운드는 동시에 답하므로 같은 파일을 함께 고칠 수 있으니, 맡길 일을 질문에서 나눠 주세요."
+          : s.files === "read"
+            ? "Claude·Codex는 파일을 읽기만 하며 수정·명령 실행은 하지 않습니다. Gemini는 대화 내용으로 참여합니다."
+            : "참여자는 파일을 열지 않고 대화 내용만으로 답합니다."}
       </p>
     </div>
   );
@@ -900,6 +1079,15 @@ export function DebateRoom({
     }
   };
   const patch = (body: Record<string, unknown>) => act("", body, "PATCH");
+  const saveScribe = (value: Draft) =>
+    patch({
+      scribe: {
+        provider: value.provider,
+        ...(value.model ? { model: value.model } : {}),
+        ...(value.effort ? { effort: value.effort } : {}),
+        file: value.file || "",
+      },
+    });
   const participants = (list: Draft[]) =>
     patch({
       participants: list.map((p) => ({
@@ -1115,9 +1303,11 @@ export function DebateRoom({
               />
             </label>
             <span className="debate-where-note">
-              {d.settings.files === "read"
-                ? "Claude·Codex가 읽기만 할 수 있음"
-                : "파일 없이 대화로만"}
+              {d.settings.files === "full"
+                ? "모든 권한 · 파일 수정·명령 실행"
+                : d.settings.files === "read"
+                  ? "Claude·Codex가 읽기만 할 수 있음"
+                  : "파일 없이 대화로만"}
               {" · "}
               {d.settings.order === "turns" ? "차례로 발언" : "동시에 발언"}
               {" · "}
@@ -1229,6 +1419,47 @@ export function DebateRoom({
         ))}
         {d.participants.length >= DEBATE_MAX_PARTICIPANTS && (
           <p className="debate-cast-note">참여자는 {DEBATE_MAX_PARTICIPANTS}명까지입니다.</p>
+        )}
+        <div className="debate-cast-heading debate-scribe-heading">
+          <b>
+            {DEBATE_SCRIBE_NAME} <small>{d.scribe ? "Markdown 기록" : "없음"}</small>
+          </b>
+          {!d.scribe && (
+            <button
+              type="button"
+              className="button secondary small"
+              aria-expanded={editing === "scribe"}
+              onClick={() => setEditing((v) => (v === "scribe" ? "" : "scribe"))}
+            >
+              <FilePenLine size={13} /> 서기 두기
+            </button>
+          )}
+        </div>
+        {!d.scribe && editing === "scribe" && (
+          <ParticipantEditor
+            hostId={d.hostId}
+            scribe={{ suggested: debateRecordFile(d.title) }}
+            onSave={saveScribe}
+            onCancel={() => setEditing("")}
+          />
+        )}
+        {d.scribe && (
+          <ScribeCard
+            debate={d}
+            scribe={d.scribe}
+            now={now}
+            editing={editing === "scribe"}
+            onEdit={() => setEditing((v) => (v === "scribe" ? "" : "scribe"))}
+            onSave={saveScribe}
+            onRemove={() => void patch({ scribe: null })}
+            onSkip={() => void act("/scribe/skip")}
+            onRecord={() => void act("/scribe")}
+          />
+        )}
+        {!d.scribe && editing !== "scribe" && (
+          <p className="debate-cast-note">
+            서기를 두면 라운드마다 누가 어떤 의견을 냈는지 토론 폴더의 Markdown 문서로 남깁니다.
+          </p>
         )}
         <p className="debate-cast-note">
           참여자 설정은 다음 차례부터 적용됩니다. 각 답변은 CLI를 한 번씩 실행해 받으며, 터미널이나

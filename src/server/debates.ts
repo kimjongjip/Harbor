@@ -12,18 +12,24 @@ import type { CliProgress } from "./cli-progress.js";
 import {
   DEBATE_MAX_PARTICIPANTS,
   DEBATE_MAX_ROUNDS,
+  DEBATE_SCRIBE_NAME,
   DEBATE_TEXT_LIMIT,
+  debateAccesses,
   debateAddressees,
   debateEffortAllowed,
   debatePosition,
   debateProviderName,
   debateProviders,
   debateProviderTool,
+  debateRecordFile,
+  debateRecordFileValid,
   debateTitle,
   type Debate,
   type DebateMessage,
   type DebateParticipant,
   type DebateParticipantStatus,
+  type DebateScribe,
+  type DebateScribeStatus,
   type DebateSummary,
 } from "../shared/debate.js";
 
@@ -40,8 +46,10 @@ const ROUND_CEILING = DEBATE_MAX_ROUNDS + 4;
 export type DebateRunInput = {
   hostId: string;
   cwd: string;
-  participant: DebateParticipant;
-  files: "read" | "none";
+  /** A participant, or the scribe under its own name. */
+  agent: Pick<DebateParticipant, "provider" | "model" | "effort" | "name">;
+  /** "edit" is the scribe's: files only, no commands. */
+  access: "full" | "read" | "edit" | "none";
   prompt: string;
 };
 export type DebateRun = (
@@ -60,12 +68,24 @@ const fail = (message: string, status: number) =>
 const turnKey = (debateId: string, participantId: string) =>
   debateId + "\0" + participantId;
 /** Fields that only describe a running turn. */
-function clearLive(status: DebateParticipantStatus) {
+function clearLive(
+  status: Pick<
+    DebateParticipantStatus,
+    "startedAt" | "activityAt" | "activity" | "warning"
+  >,
+) {
   delete status.startedAt;
   delete status.activityAt;
   delete status.activity;
   delete status.warning;
 }
+
+const scribeIdle = (): DebateScribeStatus => ({
+  state: "idle",
+  recorded: 0,
+  runs: 0,
+  workedMs: 0,
+});
 
 const nameSchema = z
   .string()
@@ -96,10 +116,26 @@ const settingsInput = z
     maxRounds: z.number().int().min(1).max(DEBATE_MAX_ROUNDS),
     progress: z.enum(["auto", "step"]),
     order: z.enum(["turns", "parallel"]),
-    files: z.enum(["read", "none"]),
+    files: z.enum(debateAccesses),
     summarizerId: z.string().uuid(),
   })
   .partial()
+  .strict();
+const recordFile = z
+  .string()
+  .trim()
+  .max(200)
+  .refine(
+    (file) => !file || debateRecordFileValid(file),
+    "기록 파일은 토론 폴더 안의 상대 경로이고 .md로 끝나야 합니다.",
+  );
+const scribeInput = z
+  .object({
+    provider: z.enum(debateProviders),
+    model: modelSchema.optional(),
+    effort: z.string().trim().max(20).optional(),
+    file: recordFile.optional(),
+  })
   .strict();
 const textInput = z
   .string()
@@ -133,6 +169,8 @@ export const debateUpdate = z
       )
       .optional(),
     settings: settingsInput.optional(),
+    /** null removes the scribe. */
+    scribe: scribeInput.nullable().optional(),
   })
   .strict();
 export const debateSend = z.object({ text: textInput }).strict();
@@ -192,47 +230,46 @@ const debateSchema = z.object({
     maxRounds: z.number().int().min(1).max(DEBATE_MAX_ROUNDS),
     progress: z.enum(["auto", "step"]),
     order: z.enum(["turns", "parallel"]),
-    files: z.enum(["read", "none"]),
+    files: z.enum(debateAccesses),
     summarizerId: z.string().max(64).optional(),
   }),
   messages: z.array(messageSchema).max(MESSAGES_PER_DEBATE),
   participantStatus: z.record(z.string(), statusSchema),
+  scribe: z
+    .object({
+      provider: z.enum(debateProviders),
+      model: z.string().max(150).optional(),
+      effort: z.string().max(20).optional(),
+      file: z.string().max(200).optional(),
+    })
+    .optional(),
+  scribeStatus: z
+    .object({
+      state: z.enum(["idle", "working", "done", "failed"]),
+      startedAt: z.number().optional(),
+      error: z.string().max(500).optional(),
+      recorded: z.number().int().nonnegative(),
+      recordedAt: z.number().optional(),
+      note: z.string().max(300).optional(),
+      runs: z.number().int().nonnegative(),
+      workedMs: z.number().nonnegative(),
+    })
+    .optional(),
 });
 
 const characters = (d: Debate) =>
   d.messages.reduce((n, m) => n + m.text.length, 0);
-const label = (p: DebateParticipant) =>
+const label = (p: Pick<DebateParticipant, "model" | "effort">) =>
   [p.model, p.effort].filter(Boolean).join(" · ");
-
-/** The text one participant receives for its turn. */
-export function debatePrompt(
-  d: Debate,
-  p: DebateParticipant,
-  at: { topic: number; round: number; phase: "answer" | "summary" },
-) {
-  const roster = d.participants
-    .map(
-      (x) =>
-        `- ${x.name}: ${debateProviderTool[x.provider]}${label(x) ? ` (${label(x)})` : ""}${x.stance ? ` · role: ${x.stance}` : ""}${x.id === p.id ? "  ← you" : ""}`,
-    )
-    .join("\n");
-  const opening = at.phase === "answer" && at.round === 1;
-  const visible = d.messages.filter(
-    (m) =>
-      m.kind !== "notice" &&
-      // Opening answers stay independent of each other.
-      !(
-        opening &&
-        m.kind === "answer" &&
-        m.topic === at.topic &&
-        m.round === 1
-      ),
-  );
-  const rows: { speaker: string; topic: number; round: number; text: string }[] =
-    [];
+const rosterLine = (x: DebateParticipant) =>
+  `- ${x.name}: ${debateProviderTool[x.provider]}${label(x) ? ` (${label(x)})` : ""}${x.stance ? ` · role: ${x.stance}` : ""}`;
+type Row = { speaker: string; topic: number; round: number; text: string };
+/** The newest messages that fit, oldest first. */
+function discussionRows(messages: readonly DebateMessage[]) {
+  const rows: Row[] = [];
   let budget = PROMPT_CHARACTERS,
     omitted = false;
-  for (const m of [...visible].reverse()) {
+  for (const m of [...messages].reverse()) {
     const text = (m.failed ? "(답변 실패)" : m.text).slice(
       0,
       MESSAGE_PROMPT_CHARACTERS,
@@ -252,6 +289,62 @@ export function debatePrompt(
       text,
     });
   }
+  return { rows, omitted };
+}
+
+/** The record file's full path on the debate's host. */
+export const debateRecordPath = (d: Debate, file: string) =>
+  d.cwd.replace(/[\\/]+$/, "") + "/" + file.replace(/\\/g, "/");
+
+/** The text the scribe receives: what is new since its last update. */
+export function scribePrompt(d: Debate, file: string, from: number) {
+  const fresh = d.messages.slice(from).filter((m) => m.kind !== "notice");
+  const { rows, omitted } = discussionRows(fresh);
+  return [
+    `You are the scribe (${DEBATE_SCRIBE_NAME}) of a roundtable discussion that Harbor runs for its user. You do not take part in the discussion; you keep its written record.`,
+    `Discussion title: ${d.title}`,
+    "Participants:\n" + d.participants.map(rosterLine).join("\n"),
+    `Record file: ${debateRecordPath(d, file)}`,
+    [
+      "Rules:",
+      "- Read the record file first if it exists, then update it in place so that it covers the whole discussion up to now. Create it, and its folder, if it does not exist yet.",
+      "- Write Markdown in the language the user writes in.",
+      "- Layout: a title line, then a short header with the date and the participants (their CLI, model and effort). For each topic a section with the user's question, then one section per round with one bullet per participant: their main points, the evidence or files they relied on, files they changed or commands they ran, questions they asked (@Name) and answers they gave, and whether their position changed. End each round with one line on where things stand (agreement, disagreement, open questions). User messages added during a round belong to that round. When a summary exists, add its conclusion under the topic.",
+      "- Record faithfully what was said. Do not add your own opinions or new arguments. Keep the earlier sections as they are, except to correct a mistake.",
+      "- Change no other file and run no commands.",
+      "- When you are done, reply with one short line saying what you recorded.",
+    ].join("\n"),
+    (from
+      ? "Earlier messages are already in the record file. "
+      : "This is the first update. ") +
+      (omitted ? "Some older new messages were omitted for length. " : "") +
+      "New since the last update (oldest first, JSON):\n" +
+      JSON.stringify(rows),
+  ].join("\n\n");
+}
+
+/** The text one participant receives for its turn. */
+export function debatePrompt(
+  d: Debate,
+  p: DebateParticipant,
+  at: { topic: number; round: number; phase: "answer" | "summary" },
+) {
+  const roster = d.participants
+    .map((x) => rosterLine(x) + (x.id === p.id ? "  ← you" : ""))
+    .join("\n");
+  const opening = at.phase === "answer" && at.round === 1;
+  const visible = d.messages.filter(
+    (m) =>
+      m.kind !== "notice" &&
+      // Opening answers stay independent of each other.
+      !(
+        opening &&
+        m.kind === "answer" &&
+        m.topic === at.topic &&
+        m.round === 1
+      ),
+  );
+  const { rows, omitted } = discussionRows(visible);
   const question = visible.find(
     (m) => m.kind === "user" && m.topic === at.topic,
   );
@@ -265,16 +358,19 @@ export function debatePrompt(
       round: question.round,
       text: question.text.slice(0, MESSAGE_PROMPT_CHARACTERS),
     });
-  const readable = d.settings.files === "read" && p.provider !== "antigravity";
+  const access = d.settings.files;
+  const readable = access === "read" && p.provider !== "antigravity";
   const rules = [
     "Rules:",
     "- Reply in the language the user writes in.",
     "- Speak in the first person as yourself, like a colleague in a meeting. Stay under about 250 words unless a detail is essential. Markdown is fine.",
-    readable
-      ? `- You may read files under ${d.cwd} to check facts. Never change files or run commands that change anything. Name the files you relied on.`
-      : d.settings.files === "read"
-        ? "- You cannot open the project files in this discussion. Rely on what the others quote, and do not run commands or change files."
-        : "- Answer from the discussion and your own knowledge. Do not use tools, run commands or change files.",
+    access === "full"
+      ? `- You may read and change files under ${d.cwd} and run commands there (tests, builds, simulators, scripts) when it helps the discussion. Other participants may work in the same folder at the same time: do not undo or overwrite their changes, keep changes focused, and say which files you changed and which commands you ran.`
+      : readable
+        ? `- You may read files under ${d.cwd} to check facts. Never change files or run commands that change anything. Name the files you relied on.`
+        : access === "read"
+          ? "- You cannot open the project files in this discussion. Rely on what the others quote, and do not run commands or change files."
+          : "- Answer from the discussion and your own knowledge. Do not use tools, run commands or change files.",
     at.phase === "answer"
       ? `- To ask one participant something, write it on its own line as "@Name: question". Answer questions addressed to you (@${p.name}) first.`
       : "",
@@ -320,6 +416,11 @@ export class Debates {
   private drivers = new Map<string, AbortController>();
   /** The running turn of each debate participant, for skipping it. */
   private turns = new Map<string, AbortController>();
+  /** Each debate's running scribe update; `again` asks for one more. */
+  private scribes = new Map<
+    string,
+    { controller: AbortController; again: boolean }
+  >();
   private readonly file?: string;
   constructor(
     directory: string | undefined,
@@ -365,6 +466,12 @@ export class Debates {
           status.state = "idle";
           clearLive(status);
         }
+      if (d.scribeStatus?.state === "working") {
+        d.scribeStatus.state = "idle";
+        clearLive(d.scribeStatus);
+        changed = true;
+      }
+      if (d.scribe && !d.scribeStatus) d.scribeStatus = scribeIdle();
       this.debates.set(d.id, d);
     }
     if (changed) this.save();
@@ -429,7 +536,7 @@ export class Debates {
         maxRounds: 3,
         progress: "auto",
         order: "turns",
-        files: "read",
+        files: "full",
         ...input.settings,
       },
       messages: [],
@@ -466,10 +573,154 @@ export class Debates {
     d.cwd = cwd;
     d.participants = participants;
     if (input.settings) d.settings = { ...d.settings, ...input.settings };
+    if (input.scribe === null) {
+      this.scribes.get(id)?.controller.abort();
+      this.scribes.delete(id);
+      delete d.scribe;
+      delete d.scribeStatus;
+    } else if (input.scribe) d.scribe = this.scribeConfig(input.scribe, d.scribe);
+    if (d.scribe && !d.scribeStatus) d.scribeStatus = scribeIdle();
     this.statuses(d);
     this.checkSummarizer(d);
     this.touch(d);
     return d;
+  }
+
+  private scribeConfig(
+    input: z.infer<typeof scribeInput>,
+    previous?: DebateScribe,
+  ): DebateScribe {
+    const effort =
+      input.effort && input.effort !== "default" ? input.effort : undefined;
+    if (effort && !debateEffortAllowed(input.provider, effort))
+      throw fail(
+        `${debateProviderName[input.provider]}에서 쓸 수 없는 effort입니다: ${effort}`,
+        400,
+      );
+    const file = input.file !== undefined ? input.file : previous?.file;
+    return {
+      provider: input.provider,
+      ...(input.model ? { model: input.model } : {}),
+      ...(effort ? { effort } : {}),
+      ...(file ? { file } : {}),
+    };
+  }
+
+  /** Updates the record now when something is missing from it. */
+  record(id: string) {
+    const d = this.get(id);
+    if (!d.scribe) throw fail("서기를 먼저 두세요.", 409);
+    if (!this.unrecorded(d))
+      throw fail("기록할 새 내용이 없습니다.", 409);
+    this.scribe(d);
+    return d;
+  }
+
+  /** Stops the scribe's running update; the next round's update catches up. */
+  skipScribe(id: string) {
+    const d = this.get(id);
+    const job = this.scribes.get(id);
+    if (!job || d.scribeStatus?.state !== "working")
+      throw fail("서기가 지금 기록하고 있지 않습니다.", 409);
+    job.controller.abort();
+    return d;
+  }
+
+  private unrecorded(d: Debate) {
+    return d.messages
+      .slice(d.scribeStatus?.recorded || 0)
+      .some((m) => m.kind !== "notice");
+  }
+
+  /** Starts a scribe update in the background, or queues one more after the
+   * running one; it never holds up the rounds. */
+  private scribe(d: Debate) {
+    if (!d.scribe) return;
+    const running = this.scribes.get(d.id);
+    if (running) {
+      running.again = true;
+      return;
+    }
+    const job = { controller: new AbortController(), again: false };
+    this.scribes.set(d.id, job);
+    void (async () => {
+      try {
+        do {
+          job.again = false;
+          await this.writeRecord(d, job.controller.signal);
+        } while (
+          job.again &&
+          !job.controller.signal.aborted &&
+          this.debates.get(d.id) === d
+        );
+      } finally {
+        if (this.scribes.get(d.id) === job) this.scribes.delete(d.id);
+      }
+    })();
+  }
+
+  private async writeRecord(d: Debate, signal: AbortSignal) {
+    const scribe = d.scribe;
+    if (!scribe || !this.unrecorded(d) || signal.aborted) return;
+    const status = (d.scribeStatus ||= scribeIdle());
+    const from = status.recorded,
+      upto = d.messages.length,
+      started = Date.now();
+    if (!scribe.file) scribe.file = debateRecordFile(d.title);
+    const file = scribe.file;
+    status.state = "working";
+    status.startedAt = started;
+    delete status.error;
+    this.touch(d);
+    const progress = (event: CliProgress) => {
+      if (d.scribeStatus !== status || status.state !== "working") return;
+      status.activityAt = Date.now();
+      if (event.activity) status.activity = event.activity.slice(0, 160);
+      if (event.warning) status.warning = event.warning.slice(0, 300);
+    };
+    try {
+      const reply = await this.deps.run(
+        {
+          hostId: d.hostId,
+          cwd: d.cwd,
+          agent: { ...scribe, name: DEBATE_SCRIBE_NAME },
+          access: "edit",
+          prompt: scribePrompt(d, file, from),
+        },
+        signal,
+        progress,
+      );
+      if (d.scribeStatus !== status) return;
+      status.state = "done";
+      status.recorded = Math.max(status.recorded, upto);
+      status.recordedAt = Date.now();
+      status.runs++;
+      const note = reply.text.trim().split("\n").at(-1)?.trim();
+      if (note) status.note = note.slice(0, 300);
+      else delete status.note;
+    } catch (error) {
+      if (d.scribeStatus !== status) return;
+      if (signal.aborted) {
+        status.state = "idle";
+        return;
+      }
+      const message =
+        String((error as Error)?.message || error).slice(0, 500) ||
+        "기록하지 못했습니다.";
+      status.state = "failed";
+      status.error = message;
+      this.push(d, {
+        kind: "notice",
+        speaker: DEBATE_SCRIBE_NAME,
+        text: `${DEBATE_SCRIBE_NAME}가 기록하지 못했습니다: ${message}`,
+        failed: true,
+        ms: Date.now() - started,
+      });
+    } finally {
+      status.workedMs += Date.now() - started;
+      clearLive(status);
+      if (this.debates.get(d.id) === d) this.touch(d);
+    }
   }
 
   /** A question starts a new topic; while one runs, the message joins it. */
@@ -573,6 +824,8 @@ export class Debates {
     const driver = this.drivers.get(id);
     this.drivers.delete(id);
     driver?.abort();
+    this.scribes.get(id)?.controller.abort();
+    this.scribes.delete(id);
     this.debates.delete(id);
     this.save();
   }
@@ -687,6 +940,7 @@ export class Debates {
         d.phase = undefined;
         d.status = "done";
         this.touch(d);
+        this.scribe(d);
         return;
       }
       if (d.messages.length + d.participants.length > MESSAGES_PER_DEBATE) {
@@ -700,6 +954,8 @@ export class Debates {
       }
       await this.round(d, signal);
       if (!this.live(d, signal)) return;
+      // The record of this round is written while the next one runs.
+      this.scribe(d);
       const settled = d.round >= 2 && this.settled(d);
       if (
         d.summaryRequested ||
@@ -829,8 +1085,8 @@ export class Debates {
         {
           hostId: d.hostId,
           cwd: d.cwd,
-          participant: p,
-          files: d.settings.files,
+          agent: p,
+          access: d.settings.files,
           prompt: debatePrompt(d, p, { topic, round, phase }),
         },
         AbortSignal.any([signal, skip.signal]),
