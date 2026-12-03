@@ -8,6 +8,24 @@ import { codexShortcutsFooter } from "./terminal-native-chrome";
 const clippedEnd = /(?:…|\.\.\.)$/;
 const titlePrefix = (title: string) => title.replace(clippedEnd, "").trimEnd();
 
+const statusModel = String.raw`^ {2,}(?:gpt-[\w.-]+|o\d[\w.-]*|codex[\w.-]*)(?: [\w-]+)? · `;
+const titledStatus = new RegExp(statusModel + String.raw`[^\r\n]+? · (.+)$`, "i");
+const untitledStatus = new RegExp(statusModel + String.raw`[^·\r\n]+$`, "i");
+// Codex 0.17x ends the line with the active agent, "Main [default]";
+// without a title the agent alone follows the folder.
+const agentLabel = /^[^·[\]]{1,40} \[[\w .-]{1,40}\]$/;
+
+/** The title on Codex's status line `model · folder · title`; "" for a status
+ * line without one; undefined when the row is not a status line. */
+function statusTitle(line: string): string | undefined {
+  const status = titledStatus.exec(line);
+  if (!status) return untitledStatus.test(line) ? "" : undefined;
+  const title = status[1]
+    .trim()
+    .replace(/ · [^·[\]]{1,40} \[[\w .-]{1,40}\]$/, "");
+  return agentLabel.test(title) ? "" : title;
+}
+
 /** Inspect only the live footer, never scrollback, prompts or shell commands. */
 export function codexHistoryTitle(term: Terminal): string | undefined {
   const buffer = term.buffer.active;
@@ -18,17 +36,7 @@ export function codexHistoryTitle(term: Terminal): string | undefined {
     buffer.getLine(row)?.translateToString(true) || "";
   while (last >= floor && !line(last).trim()) last--;
   if (!codexShortcutsFooter(line(last))) return;
-  const status =
-    /^ {2,}(?:gpt-[\w.-]+|o\d[\w.-]*|codex[\w.-]*)(?: [\w-]+)? · [^\r\n]+? · (.+)$/i.exec(
-      line(last - 1),
-    );
-  // Codex 0.17x ends the line with the active agent, "Main [default]";
-  // without a title the agent alone follows the folder.
-  const agent = /^[^·[\]]{1,40} \[[\w .-]{1,40}\]$/;
-  const title = status?.[1]
-    .trim()
-    .replace(/ · [^·[\]]{1,40} \[[\w .-]{1,40}\]$/, "");
-  if (title && agent.test(title)) return;
+  const title = statusTitle(line(last - 1));
   if (
     title &&
     title.length <= 180 &&
@@ -37,6 +45,21 @@ export function codexHistoryTitle(term: Terminal): string | undefined {
       titlePrefix(title).replace(/\s/g, "").length >= 12)
   )
     return title;
+}
+
+/** For a conversation already verified on this screen only. Codex drops the
+ * shortcuts hint while the composer holds a draft, and while a task runs it
+ * replaces the status line with the queue hint. undefined: not a live Codex
+ * screen; null: no status line visible; "": a status line without a title. */
+export function codexStatusTitle(term: Terminal): string | null | undefined {
+  const buffer = term.buffer.active;
+  if (buffer.type !== "alternate" || !term.modes.bracketedPasteMode) return;
+  const floor = buffer.baseY + Math.max(0, term.rows - 6);
+  for (let row = buffer.baseY + term.rows - 1; row >= floor; row--) {
+    const title = statusTitle(buffer.getLine(row)?.translateToString(true) || "");
+    if (title !== undefined) return title;
+  }
+  return null;
 }
 
 /** Codex names a new thread after the start of its first message, so several

@@ -4,6 +4,7 @@ import headless from "@xterm/headless";
 import type { Terminal } from "@xterm/xterm";
 import {
   codexHistoryTitle,
+  codexStatusTitle,
   recoverTerminalHistorySession,
 } from "./terminal-history-session";
 
@@ -365,6 +366,40 @@ test("the active agent after the title and a paused goal still recover the conve
     // Unknown text beside the shortcuts is still not a footer.
     await paint(title, "Goal: rewrite everything now ");
     assert.equal(codexHistoryTitle(f.term), undefined);
+  } finally {
+    f.native.dispose();
+  }
+});
+test("a typed draft hides Codex's footer hints but the verified title stays readable", async () => {
+  // Codex 0.17x: a draft drops "← for agents · ? for shortcuts"; a draft while a
+  // task runs shows the queue hint instead of the status line.
+  const f = screen();
+  const label = `${title} · Main [default]`;
+  const bottom = (status: string, last: string) =>
+    new Promise<void>((done) =>
+      f.native.write(
+        `\x1b[43;1H\x1b[2K${status}\x1b[44;1H\x1b[2K${last}\x1b[41;15H`,
+        done,
+      ),
+    );
+  try {
+    await f.seed(answer, label);
+    assert.equal(codexHistoryTitle(f.term), title);
+    assert.equal(codexStatusTitle(f.term), title);
+    await bottom(`  GPT-6-Astra xhigh · ~ · ${label}`, `${" ".repeat(200)}⚠ 1 warning · f2 to view`);
+    assert.equal(codexHistoryTitle(f.term), undefined, "draft: no shortcuts hint");
+    assert.equal(codexStatusTitle(f.term), title);
+    await bottom("", "  tab to queue message    ⚠ 1 warning · f2 to view");
+    assert.equal(codexHistoryTitle(f.term), undefined, "working draft: no status line");
+    assert.equal(codexStatusTitle(f.term), null);
+    // A conversation without a name yet, with or without the agent label.
+    await bottom("  GPT-6-Astra xhigh · ~ · Main [default]", "  ← for agents · ? for shortcuts");
+    assert.equal(codexStatusTitle(f.term), "");
+    await bottom("  GPT-6-Astra xhigh · ~", "  ? for shortcuts");
+    assert.equal(codexStatusTitle(f.term), "");
+    // Back at the shell, nothing is a live Codex screen.
+    await new Promise<void>((done) => f.native.write("\x1b[?1049l", done));
+    assert.equal(codexStatusTitle(f.term), undefined);
   } finally {
     f.native.dispose();
   }

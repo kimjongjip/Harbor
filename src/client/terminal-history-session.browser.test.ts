@@ -41,8 +41,20 @@ test(
       "This completed response has a distinctive ending that must match the actual native terminal before its saved conversation can be displayed safely. The native input stays in the same place and keeps the current unsent draft while the saved Markdown answer appears in the reader above it.";
     const markdown = `## Rendered shared answer\n\n| Item | State |\n| --- | --- |\n| Reader | Ready |\n\n${ending}`;
     let shell = false;
+    // Codex 0.17x footers: an empty composer shows the shortcuts hint; a draft
+    // hides it; a draft while a task runs shows the queue hint instead of the
+    // status line; a conversation without a name has no title.
+    let footer: "empty" | "draft" | "queued" | "untitled" = "empty";
+    const bottom = () => {
+      const status = `  GPT-6-Astra xhigh · ~ · ${footer === "untitled" ? "" : `${title.slice(0, 18)}… · `}Main [default]`;
+      if (footer === "draft")
+        return [status, `${" ".repeat(Math.max(2, dimensions.cols - 30))}⚠ 1 warning · f2 to view`];
+      if (footer === "queued")
+        return ["", "  tab to queue message    ⚠ 1 warning · f2 to view"];
+      return [status, "  ← for agents · ? for shortcuts    Goal paused (/goal resume) · ⚠ 1 warning · f2 to view"];
+    };
     const output = () => shell ? "\x1b[?1049l\x1b[2J\x1b[Huser@fixture:~$ " :
-      `\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[HRendered shared answer\r\nItem State\r\nReader Ready\r\n${ending}\x1b[${dimensions.rows - 6};1H  Worked for 1m 2s\x1b[${dimensions.rows - 3};1H› UNSENT DRAFT\x1b[${dimensions.rows - 1};1H  GPT-6-Astra xhigh · ~ · ${title.slice(0, 18)}… · Main [default]\x1b[${dimensions.rows};1H  ← for agents · ? for shortcuts    Goal paused (/goal resume) · ⚠ 1 warning · f2 to view\x1b[${dimensions.rows - 3};15H`;
+      `\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[HRendered shared answer\r\nItem State\r\nReader Ready\r\n${ending}\x1b[${dimensions.rows - 6};1H  Worked for 1m 2s\x1b[${dimensions.rows - 3};1H› UNSENT DRAFT\x1b[${dimensions.rows - 1};1H${bottom()[0]}\x1b[${dimensions.rows};1H${bottom()[1]}\x1b[${dimensions.rows - 3};15H`;
     screen.resize(dimensions.cols, dimensions.rows);
     screen.append(output());
     await build({
@@ -327,6 +339,15 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         await page.evaluate(() => (window as any).renders),
         baseline.renders,
       );
+      // Typing a draft (and typing while Codex works) changes only the footer.
+      // It is still the verified conversation: keep the rendered view.
+      for (const state of ["draft", "queued"] as const) {
+        footer = state;
+        repaint();
+        await page.waitForTimeout(400);
+        assert.equal(await page.locator(".terminal-conversation table").count(), 1,
+          `${state}: typing keeps the rendered conversation`);
+      }
       await page.evaluate(() => {
         (window as any).savedReader = document.querySelector(".terminal-conversation");
         (window as any).savedTable = document.querySelector(".terminal-conversation table");
@@ -351,6 +372,11 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       assert.equal(socketsOpened, baseline.sockets);
       assert.equal(await page.evaluate(() => (window as any).mounts), 1);
       assert.equal(sizes.length, baseline.sizes);
+      // A conversation without a name yet is not the verified one.
+      footer = "untitled";
+      repaint();
+      await page.locator(".terminal-conversation").waitFor({ state: "detached" });
+      footer = "empty";
       // A different conversation while hidden must invalidate the retained ID.
       await page.evaluate(() => (window as any).setActive(false));
       hold = true;

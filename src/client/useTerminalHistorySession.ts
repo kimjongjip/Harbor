@@ -4,8 +4,20 @@ import type { TerminalInfo } from "../shared/types";
 import { api } from "./api";
 import {
   codexHistoryTitle,
+  codexStatusTitle,
   recoverTerminalHistorySession,
 } from "./terminal-history-session";
+
+/** The footer title, or for an already verified conversation the same title
+ * while Codex hides its shortcuts hint or status line for a draft. The
+ * conversation changes only when the screen leaves Codex or the status line
+ * shows another or no title. */
+function liveTitle(term: Terminal, verified?: string) {
+  const strict = codexHistoryTitle(term);
+  if (strict !== undefined || !verified) return strict;
+  const status = codexStatusTitle(term);
+  return status === null || status === verified ? verified : undefined;
+}
 
 /** Some shared-daemon resumes never emit SessionStart to this terminal's hook,
  * and a Codex whose launch never reached Harbor leaves the terminal with no AI
@@ -38,7 +50,7 @@ export function useTerminalHistorySession(
     const retained =
       recovered?.scope === scope &&
       recovered.term === term &&
-      recovered.title === codexHistoryTitle(term);
+      recovered.title === liveTitle(term, recovered.title);
     if (!retained) setRecovered(null);
     let stopped = false,
       title: string | undefined = retained ? recovered.title : undefined,
@@ -52,7 +64,7 @@ export function useTerminalHistorySession(
     const inspect = async () => {
       timer = undefined;
       if (stopped) return;
-      const next = codexHistoryTitle(term);
+      const next = liveTitle(term, found ? title : undefined);
       if (next !== title) {
         title = next;
         request?.abort();
@@ -86,7 +98,7 @@ export function useTerminalHistorySession(
           id &&
           !stopped &&
           !controller.signal.aborted &&
-          codexHistoryTitle(term) === expected
+          liveTitle(term, expected) === expected
         ) {
           found = true;
           setRecovered({ scope, id, title: expected, term });
