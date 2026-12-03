@@ -53,6 +53,49 @@ test("Claude's streamed events report what it is doing and keep only the result"
   assert.equal(failed.reason(), "API Error: 401 login");
 });
 
+test("a note Claude adds after its background task ends does not replace the answer", () => {
+  // The order the real CLI prints when a background task outlives the answer.
+  const run = (results: string[]) => {
+    const stream = new CliStream("claude");
+    const events: unknown[] = [
+      { type: "system", subtype: "init" },
+      { type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "sleep 8", run_in_background: true } }] } },
+      { type: "system", subtype: "task_started" },
+      { type: "user", message: { content: [{ type: "tool_result", content: "Command running in background" }] } },
+    ];
+    results.forEach((result, i) => {
+      if (i) events.push({ type: "system", subtype: "task_notification" }, { type: "system", subtype: "init" });
+      events.push(
+        { type: "assistant", message: { content: [{ type: "text", text: result }] } },
+        { type: "result", subtype: "success", is_error: false, result },
+      );
+    });
+    for (const line of lines(...events)) stream.line(line);
+    return stream;
+  };
+  const answer = "Opening answer with the numbers and the proposal. ".repeat(6) + "\n[입장: 이견]";
+  const note = "The monitor timed out; the results are already in the answer above.";
+  assert.equal(run([answer, note]).answer(), answer);
+  assert.equal(
+    run([answer, note]).answer((t) => /\[입장:/.test(t)),
+    answer,
+    "the debate keeps the answer with its position line",
+  );
+  // A short "waiting for the job" first, the real answer once it ends.
+  const waiting = "Started the simulation; I will report when it ends.";
+  const full = "The simulation finished: 3.1x faster. Here is what it means for the design. ".repeat(4) + "\n[입장: 합의]";
+  assert.equal(run([waiting, full]).answer(), full);
+  assert.equal(run([waiting, full]).answer((t) => /\[입장:/.test(t)), full);
+  // A later turn that failed does not discard a good answer.
+  const failedLater = new CliStream("claude");
+  for (const line of lines(
+    { type: "result", subtype: "success", is_error: false, result: answer },
+    { type: "result", subtype: "error_during_execution", is_error: true, result: "" },
+  ))
+    failedLater.line(line);
+  assert.equal(failedLater.answer(), answer);
+});
+
 test("Codex keeps going after a reconnect notice but fails at once on a failed turn", () => {
   const stream = new CliStream("codex");
   const seen = lines(

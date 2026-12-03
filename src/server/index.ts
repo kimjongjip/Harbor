@@ -5,6 +5,7 @@ import { antigravityCatalog } from "./side-antigravity.js";
 import {
   claudeDebateEfforts,
   codexDebateEfforts,
+  debatePosition,
   debateProviders,
   type DebateCatalog,
 } from "../shared/debate.js";
@@ -820,6 +821,9 @@ const debates = new Debates(store.directory, {
       progress,
       // Claude and Codex answers keep running when Harbor stops.
       { id: job, root: join(store.directory, "debate-turns") },
+      // The answer ends with its position line; a note Claude adds after a
+      // background task ends does not.
+      (text) => debatePosition(text).position !== undefined,
     );
     return { text: reply.text, model: reply.model };
   },
@@ -1464,7 +1468,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.63" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.64" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>

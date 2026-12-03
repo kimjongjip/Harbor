@@ -128,6 +128,8 @@ export async function cliTextReply(
   /** Runs Claude or Codex apart from Harbor so the answer survives a
    * restart; the same job id picks a running answer up again. */
   job?: CliJob,
+  /** Which of several Claude results is the answer (see CliStream.answer). */
+  prefer?: (text: string) => boolean,
 ) {
   const { model, effort } = settings;
   if (b.provider === "antigravity")
@@ -337,7 +339,7 @@ export async function cliTextReply(
     });
     await done;
     kill = () => {}; // A successful close already released the process or channel.
-    return { text: stream.answer(), model };
+    return { text: stream.answer(prefer), model };
   } finally {
     try {
       await kill();

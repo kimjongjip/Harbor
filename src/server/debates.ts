@@ -396,7 +396,7 @@ export function debatePrompt(
     "- Reply in the language the user writes in.",
     "- Speak in the first person as yourself, like a colleague in a meeting. Stay under about 250 words unless a detail is essential. Markdown is fine.",
     access === "full"
-      ? `- You may read and change files under ${d.cwd} and run commands there (tests, builds, simulators, scripts) when it helps the discussion. Other participants may work in the same folder at the same time: do not undo or overwrite their changes, keep changes focused, and say which files you changed and which commands you ran.`
+      ? `- You may read and change files under ${d.cwd} and run commands there (tests, builds, simulators, scripts) when it helps the discussion. Other participants may work in the same folder at the same time: do not undo or overwrite their changes, keep changes focused, and say which files you changed and which commands you ran. Run commands in the foreground and wait for the results you need. Do not leave background jobs or monitors running when you answer: your answer ends your turn, and anything still running delays the discussion.`
       : readable
         ? `- You may read files under ${d.cwd} to check facts. Never change files or run commands that change anything. Name the files you relied on.`
         : access === "read"

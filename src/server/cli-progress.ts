@@ -51,11 +51,16 @@ function claudeBlock(block: any): string | undefined {
   }
 }
 
+const RESULTS_KEPT = 8;
+
 /** Reads a CLI's JSON lines as they arrive. Each line may report progress;
  * a fatal error the CLI reports throws at once, and only the final answer is
  * kept, so a long run never piles up its whole output. */
 export class CliStream {
-  private result: any;
+  /** Claude's successful results in order. A background task that ends
+   * after the answer starts another turn with a result of its own, often
+   * just "the task finished", so the last result is not always the answer. */
+  private results: string[] = [];
   private final?: string;
   private completed = false;
   /** The last problem the CLI reported, for a run that ends without an answer. */
@@ -79,9 +84,12 @@ export class CliStream {
   private claude(r: any): CliProgress {
     switch (r?.type) {
       case "result":
-        this.result = r;
         if (r.is_error || r.subtype !== "success")
           this.problem = shortText(r.result, 300) || shortText(r.subtype, 80);
+        else if (typeof r.result === "string" && r.result.trim()) {
+          this.results.push(r.result);
+          if (this.results.length > RESULTS_KEPT) this.results.shift();
+        }
         return {};
       case "system":
         if (r.subtype === "init") return { activity: "시작함" };
@@ -179,17 +187,21 @@ export class CliStream {
     return this.problem || this.plain;
   }
 
-  answer(): string {
+  /** The answer to the prompt. With several Claude results, the last one
+   * `prefer` accepts. Otherwise the first, unless a later one is at least
+   * twice as long: a "task finished" note after the answer does not replace
+   * it, and a short "waiting for the job" gives way to the answer that
+   * followed. */
+  answer(prefer?: (text: string) => boolean): string {
     if (this.provider === "claude") {
-      const r = this.result;
-      if (
-        r?.type === "result" &&
-        !r.is_error &&
-        r.subtype === "success" &&
-        typeof r.result === "string" &&
-        r.result.trim()
-      )
-        return r.result;
+      const texts = this.results;
+      if (texts.length)
+        return (
+          (prefer && [...texts].reverse().find(prefer)) ||
+          texts.reduce((best, text) =>
+            text.trim().length >= 2 * best.trim().length ? text : best,
+          )
+        );
     } else if (this.completed && this.final?.trim()) return this.final;
     const reason = this.reason();
     throw Error(
