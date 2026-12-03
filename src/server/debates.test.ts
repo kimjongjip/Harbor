@@ -419,3 +419,54 @@ test("a scribe records each round in the background while the next round runs", 
   assert.equal(other.get(quiet.id).scribe, undefined);
   assert.equal(other.get(quiet.id).scribeStatus, undefined);
 });
+
+test("after a restart a running debate picks up the same CLI jobs instead of stopping", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harbor-debates-"));
+  // The first Harbor starts both answers and the scribe, then goes away.
+  const first = rig(() => new Promise<string>(() => {}), directory);
+  const created = await first.debates.create({
+    hostId: "local",
+    participants: [{ provider: "claude" }, { provider: "codex" }],
+    settings: { maxRounds: 1 },
+  });
+  await first.debates.update(created.id, { scribe: { provider: "claude" } });
+  first.debates.post(created.id, "재시작 시험");
+  for (let i = 0; i < 200 && first.calls.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+  const jobs = new Map(first.calls.map((c) => [c.agent.name, c.job]));
+  assert.equal(jobs.size, 2);
+  for (const job of jobs.values()) assert.match(job, /^[0-9a-f-]{36}$/);
+  const saved = JSON.parse(await readFile(join(directory, "debates.json"), "utf8")).debates[0];
+  const claude = created.participants[0].id;
+  assert.equal(saved.participantStatus[claude].job, jobs.get("Claude"));
+  const startedAt = saved.participantStatus[claude].startedAt;
+  // The scribe was mid-update too.
+  saved.scribeStatus = { ...saved.scribeStatus, state: "working", job: "11111111-2222-3333-4444-555555555555", startedAt };
+  await writeFile(join(directory, "debates.json"), JSON.stringify({ version: 1, debates: [saved] }));
+
+  const second = rig((call) =>
+    call.agent.name === "서기"
+      ? "기록함"
+      : call.prompt.includes("you are the summarizer")
+        ? "## 결론\n정리"
+        : `${call.agent.name}의 답\n[입장: 합의]`,
+    directory,
+  );
+  const resumed = second.debates.get(created.id);
+  assert.equal(resumed.status, "running");
+  assert.match(resumed.messages.at(-1)!.text, /실행 중이던 CLI의 답을 이어서 받습니다/);
+  const d = await settle(second.debates, created.id);
+  assert.equal(d.status, "done");
+  const answers = second.calls.filter((c) => round(c.prompt) === "1");
+  assert.deepEqual(
+    answers.map((c) => [c.agent.name, c.job]).sort(),
+    [...jobs.entries()].sort(),
+    "the same jobs are followed again",
+  );
+  assert.ok(second.calls.some((c) => c.agent.name === "서기" && c.job === "11111111-2222-3333-4444-555555555555"));
+  assert.ok(d.messages.some((m) => m.kind === "answer" && m.text === "Claude의 답"));
+  const status = d.participantStatus[claude];
+  assert.equal(status.job, undefined);
+  assert.ok(status.workedMs >= Date.now() - startedAt - 5000, "the time counts from the original start");
+  // A new turn gets a new job.
+  assert.ok(second.calls.filter((c) => c.prompt.includes("you are the summarizer")).every((c) => ![...jobs.values()].includes(c.job)));
+});

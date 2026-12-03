@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import type { Readable, Writable } from "node:stream";
+import { PassThrough, type Readable, type Writable } from "node:stream";
 import { z } from "zod";
 import { installedClaudeExecutable } from "./ide-chat-claude.js";
 import { passwordConnection } from "./ssh-connect.js";
 import { remoteCodexCommand } from "./ssh.js";
 import { askAntigravitySide } from "./side-antigravity.js";
 import { CliStream, outputTail, type CliProgress } from "./cli-progress.js";
+import { localJob, remoteJob, type CliJob, type RemoteExec } from "./cli-jobs.js";
 import type { HostConfig, TerminalInfo } from "../shared/types.js";
 import type { HistoryDetail } from "../shared/history.js";
 import {
@@ -124,6 +125,9 @@ export async function cliTextReply(
   signal: AbortSignal,
   tools: CliAccess = "none",
   progress?: (event: CliProgress) => void,
+  /** Runs Claude or Codex apart from Harbor so the answer survives a
+   * restart; the same job id picks a running answer up again. */
+  job?: CliJob,
 ) {
   const { model, effort } = settings;
   if (b.provider === "antigravity")
@@ -175,13 +179,62 @@ export async function cliTextReply(
     );
   if (!claude) args.push("-");
   const ssh =
-    host.kind === "ssh" ? await passwordConnection(host, password) : undefined;
-  let kill = () => {};
+    host.kind === "ssh" && !job
+      ? await passwordConnection(host, password)
+      : undefined;
+  let kill: () => void | Promise<void> = () => {};
+  let cleanup = async () => {};
   const errors = outputTail();
+  const js = /\.(?:js|cjs|mjs)$/i.test(executable);
+  const env = { ...process.env };
+  for (const key of [
+    "CLAUDECODE",
+    "CODEX_THREAD_ID",
+    "HARBOR_SESSION_TOKEN",
+    "HARBOR_HOOK_TOKEN",
+    "HARBOR_HOOK_URL",
+    "HARBOR_AGY_BRIDGE",
+  ])
+    delete env[key];
+  if (js) env.ELECTRON_RUN_AS_NODE = "1";
   try {
     signal.throwIfAborted();
     let stdout: Readable, stdin: Writable, closed: Promise<number | null>;
-    if (ssh) {
+    if (job) {
+      const proc =
+        host.kind === "ssh"
+          ? await remoteJob(
+              job.id,
+              async () => {
+                const client = await passwordConnection(host, password);
+                client.on("error", () => {});
+                return { exec: sshExec(client), end: () => client.end() };
+              },
+              remoteCodexCommand({ codexPath: executable }, args, b.cwd),
+              prompt,
+              (attempt) =>
+                progress?.({
+                  warning: `SSH 연결이 끊겨 다시 연결하는 중 (${attempt}번째) · CLI는 서버에서 계속 실행됩니다`,
+                }),
+            )
+          : await localJob(job, {
+              command: js ? process.execPath : executable,
+              args: js ? [executable, ...args] : args,
+              cwd: b.cwd || undefined,
+              env,
+              prompt,
+            });
+      if (proc.attached) progress?.({ activity: "실행 중인 CLI에 다시 연결함" });
+      stdout = proc.stdout;
+      // The prompt is already in the job folder.
+      stdin = new PassThrough().resume();
+      closed = proc.closed.then((code) => {
+        errors.add(proc.errors());
+        return code;
+      });
+      kill = () => proc.kill();
+      cleanup = () => proc.cleanup();
+    } else if (ssh) {
       const ch = await new Promise<import("ssh2").ClientChannel>(
         (resolve, reject) =>
           ssh.exec(
@@ -204,18 +257,6 @@ export async function cliTextReply(
         ch.once("error", reject);
       });
     } else {
-      const js = /\.(?:js|cjs|mjs)$/i.test(executable);
-      const env = { ...process.env };
-      for (const key of [
-        "CLAUDECODE",
-        "CODEX_THREAD_ID",
-        "HARBOR_SESSION_TOKEN",
-        "HARBOR_HOOK_TOKEN",
-        "HARBOR_HOOK_URL",
-        "HARBOR_AGY_BRIDGE",
-      ])
-        delete env[key];
-      if (js) env.ELECTRON_RUN_AS_NODE = "1";
       const proc = spawn(
         js ? process.execPath : executable,
         js ? [executable, ...args] : args,
@@ -299,11 +340,34 @@ export async function cliTextReply(
     return { text: stream.answer(), model };
   } finally {
     try {
-      kill();
+      await kill();
     } finally {
       ssh?.end();
+      await cleanup().catch(() => {});
     }
   }
+}
+
+/** SSH exec as a job's remote shell. */
+function sshExec(client: import("ssh2").Client): RemoteExec {
+  return (command, input) =>
+    new Promise((resolve, reject) =>
+      client.exec(command, (err, channel) => {
+        if (err) return reject(err);
+        const closed = new Promise((done, failed) => {
+          channel.once("close", done);
+          channel.once("error", failed);
+        });
+        closed.catch(() => {});
+        channel.end(input);
+        resolve({
+          stdout: channel,
+          stderr: channel.stderr,
+          closed,
+          close: () => channel.close(),
+        });
+      }),
+    );
 }
 export function createSideQuestions(deps: Dependencies, run = cliTextReply) {
   const busy = new Set<string>();

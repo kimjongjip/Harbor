@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.60)
+## 현재 기준 (2.0.61)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -98,9 +98,14 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
   - **저장하지 않는 상태**: `Debates.turn`은 progress를 `participantStatus`의 `activityAt`·`activity`·`warning`에 메모리로만 적고 저장하지 않는다(방은 1초마다 다시 읽는다). 차례가 끝나면 지운다.
   - **건너뛰기**: 차례마다 `AbortController`를 두고 `skip(id, participantId)`로 그 차례만 취소한다. 실패가 아닌 notice로 남는다.
   - **화면**: 카드에 현재 동작과 "CLI 경고"를 보여 준다. 새 출력이 60초 넘게 없으면 조용한 시간을 알리고, ⏩ 버튼으로 건너뛴다.
+- **Harbor와 따로 실행 (2.0.61)**: `cliTextReply`의 마지막 인자 `job: {id, root}`를 주면 Claude·Codex를 `src/server/cli-jobs.ts`의 작업으로 실행한다. 같은 id로 다시 부르면 실행 중이거나 끝난 작업을 이어서 읽는다(`attached`).
+  - **이 PC**: `localJob`이 `<데이터>/debate-turns/<id>/`에 prompt.txt·job.json(명령·인자·폴더만, 환경 변수는 넣지 않음)·runner.mjs를 쓰고, `process.execPath`로 runner를 `detached`로 띄운다. runner는 CLI를 파이프로 실행해(Windows에서 숨긴 콘솔) out.jsonl·err.log에 덧붙이고, 끝나면 exit 파일을 마지막에 쓴다. 5초마다 alive를 갱신하며, exit 없이 30초 넘게 갱신이 없으면 끝난 것으로 본다. 중지는 Windows `taskkill /T /F`, 그 밖은 프로세스 그룹 SIGTERM이다.
+  - **SSH**: `remoteJob`이 `/tmp/harbor-turn-<id>/`에 prompt·run.sh를 쓰고 `setsid sh run.sh`(없으면 nohup)로 띄운다. `remoteFollowScript`가 오프셋부터 새 출력을 보내고 끝나면 stderr에 `HARBOR-EXIT:<code>` 또는 `HARBOR-GONE`과 err 끝부분을 보낸다. 연결이 끊기면 다시 연결해 받은 바이트 수부터 읽는다.
+  - **토론**: `turn`과 서기의 `writeRecord`는 실행마다 `status.job`(UUID)을 저장하고 끝나면 지운다. 시작할 때 running 토론에 job을 가진 working 참여자가 있으면 멈추지 않고 `start`로 이어서 같은 job을 읽으며, 시작 시각을 유지한다. 서기도 같다. agy는 ACP라 job을 쓰지 않아 처음부터 다시 답한다.
+  - **종료**: 서버 `shutdown`은 토론을 취소하지 않는다. 작업을 끝내는 것은 `signal` 취소(멈춤·건너뛰기·삭제)뿐이며, 성공·실패 뒤에는 작업 폴더를 지운다.
 - **API**: `/api/debates`(목록·생성), `/api/debates/:id`(GET·PATCH·DELETE, PATCH의 `scribe`는 객체 또는 null), `/messages`·`/next`·`/summary`·`/stop`, `/api/debates/:id/participants/:participant/skip`, `/api/debates/:id/scribe`(지금 기록)·`/scribe/skip`, `/api/hosts/:id/debate-models?provider=`(10분 캐시)가 있다.
 - **화면**: `src/client/DebateRoom.tsx`·`debate-room.css`가 그린다. 사이드바 `debates` 탭과 page `debates`이며, 오른쪽 참여자 카드는 `CrewCharacter`를 쓴다. 휴대폰 화면에는 넣지 않는다.
-- **테스트**: `debates.test.ts`, `side-antigravity.test.ts`, `cli-progress.test.ts`(가짜 Codex 스크립트로 빠른 실패·프로세스 종료·나뉜 UTF-8), `debate-room.browser.test.ts`·`debate-turn-progress.browser.test.ts`·`debate-scribe.browser.test.ts`(실제 `Debates`와 가짜 CLI)가 있다. 실제 CLI 확인은 격리 데이터 폴더·포트의 서버로 낮은 effort에서 했다.
+- **테스트**: `debates.test.ts`, `side-antigravity.test.ts`, `cli-progress.test.ts`(가짜 Codex 스크립트로 빠른 실패·프로세스 종료·나뉜 UTF-8), `debate-room.browser.test.ts`·`debate-turn-progress.browser.test.ts`·`debate-scribe.browser.test.ts`(실제 `Debates`와 가짜 CLI), `cli-jobs.test.ts`(시작한 프로세스가 끝나도 이어지는 로컬 작업, 중지, 이 PC의 `sh`로 원격 스크립트의 끊김·재연결)가 있다. 실제 CLI 확인은 격리 데이터 폴더·포트의 서버로 낮은 effort에서 했다.
 
 ### 2.0.20 이후 주요 모듈
 

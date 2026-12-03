@@ -51,6 +51,9 @@ export type DebateRunInput = {
   /** "edit" is the scribe's: files only, no commands. */
   access: "full" | "read" | "edit" | "none";
   prompt: string;
+  /** Runs the answer apart from Harbor under this id; a restarted Harbor
+   * passes the same id to pick it up again. */
+  job: string;
 };
 export type DebateRun = (
   input: DebateRunInput,
@@ -67,6 +70,13 @@ const fail = (message: string, status: number) =>
   Object.assign(new Error(message), { status });
 const turnKey = (debateId: string, participantId: string) =>
   debateId + "\0" + participantId;
+/** After a restart: keep when the answer started, forget what the CLI
+ * last printed. */
+function settleLive(status: { activityAt?: number; activity?: string; warning?: string }) {
+  delete status.activityAt;
+  delete status.activity;
+  delete status.warning;
+}
 /** Fields that only describe a running turn. */
 function clearLive(
   status: Pick<
@@ -185,6 +195,7 @@ const statusSchema = z.object({
   lastAnswerAt: z.number().optional(),
   position: z.enum(["settled", "open", "question"]).optional(),
   error: z.string().max(500).optional(),
+  job: z.string().max(64).optional(),
 });
 const messageSchema = z.object({
   id: z.string().min(1).max(64),
@@ -253,6 +264,7 @@ const debateSchema = z.object({
       note: z.string().max(300).optional(),
       runs: z.number().int().nonnegative(),
       workedMs: z.number().nonnegative(),
+      job: z.string().max(64).optional(),
     })
     .optional(),
 });
@@ -451,30 +463,60 @@ export class Debates {
       return;
     }
     let changed = false;
+    const resume: Debate[] = [],
+      records: Debate[] = [];
     for (const d of saved) {
-      // Answers that were running when Harbor stopped cannot arrive any more.
+      // Claude and Codex answers run apart from Harbor and are picked up
+      // again; without one, a running debate stops and waits for the user.
+      const carried = Object.values(d.participantStatus).some(
+        (s) => s.state === "working" && s.job,
+      );
       if (d.status === "running") {
-        d.status = "stopped";
+        if (carried) resume.push(d);
+        else d.status = "stopped";
+        // AgY answers over ACP with Harbor, so its turn starts over.
+        const again = d.participants
+          .filter(
+            (p) =>
+              p.provider === "antigravity" &&
+              d.participantStatus[p.id]?.state === "working",
+          )
+          .map((p) => p.name);
         this.push(d, {
           kind: "notice",
-          text: "Harbor가 다시 시작되어 토론이 멈췄습니다. 이어가기를 누르면 계속합니다.",
+          text: carried
+            ? "Harbor가 다시 시작됐습니다. 실행 중이던 CLI의 답을 이어서 받습니다." +
+              (again.length ? ` ${again.join(", ")}는 처음부터 다시 답합니다.` : "")
+            : "Harbor가 다시 시작되어 토론이 멈췄습니다. 이어가기를 누르면 계속합니다.",
         });
         changed = true;
       }
-      for (const status of Object.values(d.participantStatus))
-        if (status.state === "working" || status.state === "queued") {
+      for (const status of Object.values(d.participantStatus)) {
+        const keep = carried && status.state === "working" && status.job;
+        if (status.state === "working" || status.state === "queued")
           status.state = "idle";
+        if (keep) settleLive(status);
+        else {
           clearLive(status);
+          delete status.job;
         }
-      if (d.scribeStatus?.state === "working") {
-        d.scribeStatus.state = "idle";
-        clearLive(d.scribeStatus);
-        changed = true;
       }
+      const scribe = d.scribeStatus;
+      if (scribe?.state === "working") {
+        scribe.state = "idle";
+        changed = true;
+        if (scribe.job && d.scribe) {
+          settleLive(scribe);
+          records.push(d);
+        } else clearLive(scribe);
+      }
+      if (scribe && !records.includes(d)) delete scribe.job;
       if (d.scribe && !d.scribeStatus) d.scribeStatus = scribeIdle();
       this.debates.set(d.id, d);
     }
     if (changed) this.save();
+    for (const d of resume) this.start(d);
+    for (const d of records) this.scribe(d);
   }
 
   list(): DebateSummary[] {
@@ -663,9 +705,11 @@ export class Debates {
     const scribe = d.scribe;
     if (!scribe || !this.unrecorded(d) || signal.aborted) return;
     const status = (d.scribeStatus ||= scribeIdle());
+    const resumed = !!status.job;
     const from = status.recorded,
       upto = d.messages.length,
-      started = Date.now();
+      started = resumed && status.startedAt ? status.startedAt : Date.now();
+    status.job ||= randomUUID();
     if (!scribe.file) scribe.file = debateRecordFile(d.title);
     const file = scribe.file;
     status.state = "working";
@@ -686,6 +730,7 @@ export class Debates {
           agent: { ...scribe, name: DEBATE_SCRIBE_NAME },
           access: "edit",
           prompt: scribePrompt(d, file, from),
+          job: status.job,
         },
         signal,
         progress,
@@ -718,6 +763,7 @@ export class Debates {
       });
     } finally {
       status.workedMs += Date.now() - started;
+      delete status.job;
       clearLive(status);
       if (this.debates.get(d.id) === d) this.touch(d);
     }
@@ -1059,9 +1105,12 @@ export class Debates {
     if (!this.live(d, signal)) return;
     const status = d.participantStatus[p.id];
     if (!status) return;
+    // A job that outlived a restart keeps its id and start time.
+    const resumed = !!status.job;
     const topic = d.topic,
       round = d.round,
-      started = Date.now();
+      started = resumed && status.startedAt ? status.startedAt : Date.now();
+    status.job ||= randomUUID();
     status.state = "working";
     status.startedAt = started;
     delete status.error;
@@ -1088,6 +1137,7 @@ export class Debates {
           agent: p,
           access: d.settings.files,
           prompt: debatePrompt(d, p, { topic, round, phase }),
+          job: status.job,
         },
         AbortSignal.any([signal, skip.signal]),
         progress,
@@ -1156,6 +1206,7 @@ export class Debates {
       });
     } finally {
       if (this.turns.get(key) === skip) this.turns.delete(key);
+      delete status.job;
       clearLive(status);
       if (this.debates.get(d.id) === d) this.touch(d);
     }

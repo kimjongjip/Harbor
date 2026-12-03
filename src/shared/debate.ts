@@ -57,6 +57,8 @@ export interface DebateParticipantStatus {
   activity?: string;
   /** While working: a problem the CLI reported and kept going after. */
   warning?: string;
+  /** While working: the id of the CLI job that runs apart from Harbor. */
+  job?: string;
 }
 
 export interface DebateMessage {
@@ -124,6 +126,7 @@ export interface DebateScribeStatus {
   note?: string;
   runs: number;
   workedMs: number;
+  job?: string;
 }
 export const DEBATE_SCRIBE_NAME = "서기";
 

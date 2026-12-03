@@ -807,7 +807,7 @@ const debates = new Debates(store.directory, {
     const path = await files.resolvePath(host, cwd || "~", "~");
     return (await files.list(host, path)).path;
   },
-  run: async ({ hostId, cwd, agent, access, prompt }, signal, progress) => {
+  run: async ({ hostId, cwd, agent, access, prompt, job }, signal, progress) => {
     const host = hub.host(hostId);
     const reply = await cliTextReply(
       host,
@@ -818,6 +818,8 @@ const debates = new Debates(store.directory, {
       signal,
       access,
       progress,
+      // Claude and Codex answers keep running when Harbor stops.
+      { id: job, root: join(store.directory, "debate-turns") },
     );
     return { text: reply.text, model: reply.model };
   },
@@ -1462,7 +1464,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.60" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.61" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
