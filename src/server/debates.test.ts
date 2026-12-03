@@ -591,6 +591,25 @@ test("questions go only to who can answer: none in the opening, and in the last 
   const claude = final.find((m) => m.speaker === "Claude")!;
   assert.equal(claude.to, undefined);
   assert.equal(claude.position, "open");
+  // Later rounds take criticism in or answer it once, and move forward.
+  const middle = calls.find((c) => round(c.prompt) === "2")!.prompt;
+  assert.match(middle, /When someone criticizes your proposal, first say whether the point holds/);
+  assert.match(middle, /accept it plainly and revise your proposal/);
+  assert.match(middle, /rebut it once with concrete evidence/);
+  assert.match(middle, /Each criticism you make comes with what you would do instead/);
+  assert.match(middle, /name it as an open disagreement in one sentence and move on/);
+  assert.match(middle, /Just before the position line, give your current proposal in one line that starts with "현재 제안:"/);
+  assert.match(opening[0].prompt, /End your answer with your current proposal in one line that starts with "현재 제안:"/);
+  assert.doesNotMatch(opening[0].prompt, /criticizes your proposal/);
+  const summary = calls.find((c) => c.prompt.includes("you are the summarizer"))!.prompt;
+  assert.match(summary, /latest proposal \(their last "현재 제안" line\)/);
+  // A critic says how to fix what it finds and lets go of what was fixed.
+  const critic = debatePrompt(
+    { ...d, participants: d.participants.map((p, i) => (i ? p : { ...p, stance: "반대 입장에서 허점을 찾기" })) } as Debate,
+    { ...d.participants[0], stance: "반대 입장에서 허점을 찾기" },
+    { topic: 1, round: 2, phase: "answer" },
+  );
+  assert.match(critic, /For each weakness you raise, say how it could be fixed/);
   // The last speaker is told nobody can answer a new question.
   const lastCall = last.at(-1)!;
   assert.match(lastCall.prompt, /nobody can answer a new question now, so do not ask any/);

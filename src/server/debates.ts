@@ -17,6 +17,7 @@ import {
   debateAccesses,
   debateAddressees,
   debateEffortAllowed,
+  debateCriticStance,
   debateOpeningSpeakers,
   debatePosition,
   debateProviderName,
@@ -441,11 +442,23 @@ export function debatePrompt(
           ? `- This is the last round before the summary. Only ${targets.map((x) => x.name).join(", ")} still speak${targets.length === 1 ? "s" : ""} after you in this round, so ask a question ("@Name: question" on its own line) only to ${targets.length === 1 ? "that participant" : "them"}; nobody else can answer before the summary. Answer questions addressed to you (@${p.name}) first.`
           : `- This is the last round before the summary and nobody can answer a new question now, so do not ask any. Answer questions addressed to you (@${p.name}) first and give your final view.`
       : "",
+    // The discussion moves toward a better answer instead of a contest of
+    // objections: criticism is taken in or answered once, and comes with
+    // an alternative.
     at.phase === "answer" && !opening
-      ? "- Build on the discussion: challenge weak points, concede when convinced and do not repeat what others already said."
+      ? "- Work on the problem together; this is not a contest. When someone criticizes your proposal, first say whether the point holds. If it does, accept it plainly and revise your proposal or offer a better one. If it does not, rebut it once with concrete evidence or reasoning, and do not repeat that rebuttal in later rounds."
+      : "",
+    at.phase === "answer" && !opening
+      ? "- Do not spend your turn only on flaws in other proposals. Each criticism you make comes with what you would do instead, or with the evidence that would settle it. Acknowledge what is good in a proposal you build on."
+      : "",
+    at.phase === "answer" && !opening
+      ? "- Move the discussion forward with a new idea, a refinement or new evidence, and do not repeat what was already said. If a disagreement has gone back and forth without new evidence, name it as an open disagreement in one sentence and move on; the summary records it."
+      : "",
+    at.phase === "answer"
+      ? `- ${opening ? "End your answer with" : "Just before the position line, give"} your current proposal in one line that starts with "현재 제안:" (or the same words in the user's language).${opening ? "" : " It may be your own, revised, or another participant's that you now support."}`
       : "",
     p.stance && at.phase === "answer"
-      ? `- Your assigned role: ${p.stance}. Hold it seriously, but stay honest about facts.`
+      ? `- Your assigned role: ${p.stance}. Hold it seriously, but stay honest about facts.${debateCriticStance(p.stance) ? " For each weakness you raise, say how it could be fixed or what would settle it, and say so when a weakness you raised has been addressed instead of raising it again." : ""}`
       : "",
     at.phase === "answer" && !opening
       ? `- End with one final line that is exactly one of: [입장: 합의] if you now agree with the emerging conclusion${targets.length ? ", [입장: 이견] if a real disagreement remains, or [입장: 질문] if you are waiting for an answer to your question." : " or [입장: 이견] if a real disagreement remains."}`
@@ -462,10 +475,10 @@ export function debatePrompt(
   );
   const task =
     at.phase === "summary"
-      ? "Your task: you are the summarizer. Write the final summary for the user in their language under these headings: 결론, 합의한 점, 남은 이견 (who holds which view and why), 확인이 필요한 것. Stay faithful to what the participants actually said and add no new arguments. Do not add an [입장] line."
+      ? "Your task: you are the summarizer. Write the final summary for the user in their language under these headings: 결론, 합의한 점, 남은 이견 (who holds which view and why), 확인이 필요한 것. Base the conclusion on each participant's latest proposal (their last \"현재 제안\" line) and note criticism that changed a proposal. Stay faithful to what the participants actually said and add no new arguments. Do not add an [입장] line."
       : opening
         ? `Your task: round 1 of ${max} (opening). Give your own independent answer to the user's latest question. The other participants answer at the same time, and you cannot see their opening answers yet.`
-        : `Your task: round ${at.round}${at.round > max ? " (extra round)" : ` of ${max}`}.${joining ? ` You sat out the opening round on purpose, so this is your first turn: read the opening answers above and respond to them${p.stance ? ` in your role (${p.stance})` : ""}. Name the specific claims you examine.` : ""} Read the latest answers above. Answer questions addressed to you first, then respond to the most important disagreements,${targets.length ? ' ask a clarifying question with "@Name:" if something is ambiguous,' : ""} and say whether your position changed.${userSince ? " The user added a message in this round; address it." : ""}`;
+        : `Your task: round ${at.round}${at.round > max ? " (extra round)" : ` of ${max}`}.${joining ? ` You sat out the opening round on purpose, so this is your first turn: read the opening answers above and respond to them${p.stance ? ` in your role (${p.stance})` : ""}. Name the specific claims you examine.` : ""} Read the latest answers above. Answer questions addressed to you first. Then deal with the criticism of your proposal: accept and revise, or rebut once with evidence. Then take the discussion further with your current best proposal: new, revised, or another participant's that you now support and improve.${targets.length ? ' Ask a clarifying question with "@Name:" only if something is truly ambiguous.' : ""} Say briefly whether and why your proposal changed.${userSince ? " The user added a message in this round; address it." : ""}`;
   return [
     `You are "${p.name}", one of ${d.participants.length} AI participants in a roundtable discussion that Harbor runs for its user. The user moderates. The other participants are separate AI models, not you.`,
     "Participants:\n" + roster,
