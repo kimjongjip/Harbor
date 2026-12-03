@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.67)
+## 현재 기준 (2.0.68)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -92,7 +92,8 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
   - **정리**: `summary`는 사회자를 먼저 부르고, 실패(state failed)하면 notice를 남기고 `summarizerId` 참여자가 정리한다. 사회자의 접근은 `moderatorAccess`로 files가 none이면 none, 아니면 read다.
   - **프롬프트**: `moderatorPrompt(d, at)`가 시작·노트·정리 과제를 만든다. `discussionRows`는 답의 입장을 `position`(합의·이견·질문)으로 넣어 사회자와 참여자가 읽는다. `debatePrompt`는 사회자 노트에서 과제를 받은 참여자에게 "First do the task the moderator gave you"를 더한다.
 - **역할 카드 (2.0.67)**: `src/server/debate-roles.ts`의 `debaterRole(d, p)`·`moderatorRole(d)`가 토론 내내 같은 규칙(정체성, 사회자 유무, 역할, 토론 원칙, 형식, 도구 권한)을 만든다. `DebateRunInput.system`으로 넘기고 `cliTextReply`의 `settings.instructions`가 받는다.
-  - 전달 방식은 Claude `--append-system-prompt`, Codex `-c developer_instructions=<JSON 문자열>`(TOML 기본 문자열로 읽히고 사용자의 같은 설정을 그 차례에만 덮는다), agy는 메시지 앞에 붙인다. 제어 문자는 지운다.
+  - 전달 방식은 `cardDelivery(provider, hostKind, instructions, prompt)`가 정한다. 로컬 Claude는 `--append-system-prompt`, Codex는 `-c developer_instructions=<JSON 문자열>`(한 줄이라 SSH에서도 쓴다. TOML 기본 문자열로 읽히고 사용자의 같은 설정을 그 차례에만 덮는다), agy는 메시지 앞에 붙인다. 제어 문자는 지운다.
+  - SSH의 Claude도 메시지 앞에 붙인다(2.0.68). 원격 명령 줄은 `remoteCodexCommand`가 로그인 셸용으로 한 번 더 감싸고 `shellQuote`가 줄바꿈을 거부하므로, 여러 줄 카드를 인자로 넘기면 "경로에 줄바꿈을 사용할 수 없습니다"로 바로 실패했다. 메시지는 작업 폴더의 prompt 파일이나 stdin으로 가므로 줄바꿈이 안전하다.
   - 차례 메시지(`debatePrompt`)에는 라운드 규칙(1라운드 독립, 질문 대상, 현재 제안 줄, 입장 줄), 대화 JSON, 과제만 남는다. 2.0.66의 태도 규칙과 권한 문장은 카드로 옮겼다.
   - 참고한 연구: Multi-Agents-Debate(EMNLP 2024, 토론을 관리·종료하는 진행자), ChatEval(라운드 요약을 참여자에게 돌려줌), ChatArena ModeratedConversation(진행자가 상태와 종료를 정함), Stay Focused: Problem Drift(EACL 2026 Findings, 이탈을 되돌리는 피드백), 토론의 아첨·동조 연구(다수에 따라 정답을 버림 → 근거로만 입장 변경, 성급한 합의 경계).
   - `index.ts`의 `prefer`는 `[입장]` 줄이나 `[진행]` 줄이 있는 Claude result를 답으로 고른다.

@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { CliStream, acpProgress, outputTail, type CliProgress } from "./cli-progress.js";
-import { cliTextReply } from "./side-question.js";
+import { cardDelivery, cliTextReply } from "./side-question.js";
+import { remoteCodexCommand } from "./ssh.js";
 import { antigravityLimit, permissionGrant } from "./side-antigravity.js";
 import type { HostConfig } from "../shared/types.js";
 
@@ -137,6 +138,39 @@ test("Codex keeps going after a reconnect notice but fails at once on a failed t
   const plain = new CliStream("codex");
   assert.equal(plain.line("\x1b[31mError:\x1b[0m not logged in"), undefined);
   assert.throws(() => plain.answer(), /Error: not logged in/);
+});
+
+test("a multi-line role card reaches each CLI without a line break on a remote command line", () => {
+  const card = "# Role card: debater\n- 첫 줄\n- \"따옴표\"와 '작은따옴표'";
+  // Locally Claude takes the card as its own system prompt option.
+  assert.deepEqual(cardDelivery("claude", "local", card, "질문"), {
+    args: ["--append-system-prompt", card],
+    prompt: "질문",
+  });
+  // Over SSH the command line is quoted again for the login shell and
+  // refuses line breaks, so Claude reads the card at the top of the message.
+  const claude = cardDelivery("claude", "ssh", card, "질문");
+  assert.deepEqual(claude.args, []);
+  assert.equal(claude.prompt, card + "\n\n---\n\n질문");
+  assert.doesNotThrow(() =>
+    remoteCodexCommand({ codexPath: "claude" }, ["--print", "--output-format", "stream-json", ...claude.args], "~/work"),
+  );
+  assert.throws(
+    () => remoteCodexCommand({ codexPath: "claude" }, ["--append-system-prompt", card]),
+    /줄바꿈/,
+    "the reason Claude's option is not used over SSH",
+  );
+  // Codex's developer instructions are one JSON line, so they cross SSH.
+  for (const kind of ["local", "ssh"] as const) {
+    const codex = cardDelivery("codex", kind, card, "질문");
+    assert.equal(codex.prompt, "질문");
+    assert.doesNotMatch(codex.args.join(" "), /\n/);
+    assert.equal(JSON.parse(codex.args[1].slice("developer_instructions=".length)), card);
+    assert.doesNotThrow(() => remoteCodexCommand({ codexPath: "codex" }, ["exec", ...codex.args, "-"], "~/work"));
+  }
+  // AgY has no such option; without a card nothing changes.
+  assert.equal(cardDelivery("antigravity", "local", card, "질문").prompt, card + "\n\n---\n\n질문");
+  assert.deepEqual(cardDelivery("claude", "ssh", undefined, "질문"), { args: [], prompt: "질문" });
 });
 
 test("ACP updates and error output become short progress lines", () => {

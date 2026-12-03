@@ -115,6 +115,32 @@ const codexSandbox: Record<CliAccess, string> = {
   edit: "workspace-write",
   full: "danger-full-access",
 };
+/**
+ * Where a role card (`instructions`) goes. Locally Claude gets it as its
+ * system prompt option and Codex as developer instructions; Codex's value is
+ * one JSON line, so it also crosses SSH. Over SSH Claude's card has line
+ * breaks, and a remote command line is quoted again for the login shell,
+ * which cannot carry them (shellQuote refuses), so there the card heads the
+ * message, which reaches the CLI through a file or stdin. AgY has no such
+ * option and always reads it at the top of the message.
+ */
+export function cardDelivery(
+  provider: CliTarget["provider"],
+  hostKind: HostConfig["kind"],
+  instructions: string | undefined,
+  prompt: string,
+): { args: string[]; prompt: string } {
+  if (!instructions) return { args: [], prompt };
+  if (provider === "codex")
+    return {
+      args: ["-c", "developer_instructions=" + JSON.stringify(instructions)],
+      prompt,
+    };
+  if (provider === "claude" && hostKind === "local")
+    return { args: ["--append-system-prompt", instructions], prompt };
+  return { args: [], prompt: `${instructions}\n\n---\n\n${prompt}` };
+}
+
 /** One non-interactive answer from the server's CLI. Nothing is saved as a
  * native conversation; "read" lets Claude read files, never edit them.
  * With `progress`, each output line reports what the CLI is doing, and an
@@ -140,7 +166,7 @@ export async function cliTextReply(
       host,
       password,
       model,
-      instructions ? `${instructions}\n\n---\n\n${prompt}` : prompt,
+      cardDelivery(b.provider, host.kind, instructions, prompt).prompt,
       signal,
       effort,
       progress,
@@ -182,12 +208,9 @@ export async function cliTextReply(
         ? ["--effort", effort]
         : ["-c", "model_reasoning_effort=" + JSON.stringify(effort)]),
     );
-  if (instructions)
-    args.push(
-      ...(claude
-        ? ["--append-system-prompt", instructions]
-        : ["-c", "developer_instructions=" + JSON.stringify(instructions)]),
-    );
+  const card = cardDelivery(b.provider, host.kind, instructions, prompt);
+  args.push(...card.args);
+  prompt = card.prompt;
   if (!claude) args.push("-");
   const ssh =
     host.kind === "ssh" && !job
