@@ -51,6 +51,8 @@ import {
   debateProviderTool,
   debateRecordFile,
   debateStances,
+  debateCriticStance,
+  debateOpeningSpeakers,
   debateStatusLabel,
   type Debate,
   type DebateCatalog,
@@ -65,6 +67,89 @@ import "./terminal-crew.css";
 import "./debate-room.css";
 
 const changed = "harbor:debates-changed";
+const COMPOSER_KEY = "harbor.debateComposerHeight";
+const COMPOSER_DEFAULT = 76;
+const COMPOSER_MIN = 48;
+function savedComposerHeight() {
+  try {
+    const value = Number(localStorage.getItem(COMPOSER_KEY));
+    return Number.isFinite(value) && value >= COMPOSER_MIN
+      ? Math.round(value)
+      : COMPOSER_DEFAULT;
+  } catch {
+    return COMPOSER_DEFAULT;
+  }
+}
+
+/** The bar on top of the input: drag it up to write longer prompts. */
+function ComposerGrip({
+  height,
+  onChange,
+}: {
+  height: number;
+  onChange(height: number, done: boolean): void;
+}) {
+  const [dragging, setDragging] = useState(false);
+  // The conversation keeps at least a third of the room.
+  const limit = (element: Element) =>
+    Math.max(
+      COMPOSER_MIN + 40,
+      Math.round(
+        (element.closest(".debate-main")?.clientHeight || 600) * 0.66,
+      ),
+    );
+  const clamp = (value: number, element: Element) =>
+    Math.round(Math.min(limit(element), Math.max(COMPOSER_MIN, value)));
+  return (
+    <div
+      className="debate-composer-grip"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="입력칸 높이"
+      aria-valuenow={height}
+      aria-valuemin={COMPOSER_MIN}
+      tabIndex={0}
+      title="끌어서 입력칸 높이 조절 · 두 번 누르면 기본 크기"
+      data-dragging={dragging || undefined}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        const element = event.currentTarget;
+        const startY = event.clientY,
+          startHeight = height;
+        element.setPointerCapture(event.pointerId);
+        setDragging(true);
+        const move = (e: PointerEvent) =>
+          onChange(clamp(startHeight + startY - e.clientY, element), false);
+        const end = (e: PointerEvent) => {
+          element.removeEventListener("pointermove", move);
+          element.removeEventListener("pointerup", end);
+          element.removeEventListener("pointercancel", end);
+          setDragging(false);
+          onChange(clamp(startHeight + startY - e.clientY, element), true);
+        };
+        element.addEventListener("pointermove", move);
+        element.addEventListener("pointerup", end);
+        element.addEventListener("pointercancel", end);
+      }}
+      onDoubleClick={() => onChange(COMPOSER_DEFAULT, true)}
+      onKeyDown={(event) => {
+        const step = event.shiftKey ? 80 : 20;
+        const next =
+          event.key === "ArrowUp"
+            ? height + step
+            : event.key === "ArrowDown"
+              ? height - step
+              : event.key === "Home"
+                ? COMPOSER_DEFAULT
+                : undefined;
+        if (next === undefined) return;
+        event.preventDefault();
+        onChange(clamp(next, event.currentTarget), true);
+      }}
+    />
+  );
+}
 const announce = () => window.dispatchEvent(new Event(changed));
 const message = (error: unknown) =>
   (error as Error)?.message || String(error);
@@ -277,6 +362,11 @@ function ParticipantEditor({
   const [model, setModel] = useState(initial?.model || "");
   const [effort, setEffort] = useState(initial?.effort || "");
   const [stance, setStance] = useState(initial?.stance || "");
+  // Follows the role until the user picks it themselves.
+  const [afterOpening, setAfterOpening] = useState<boolean | undefined>(
+    initial?.afterOpening,
+  );
+  const waits = afterOpening ?? debateCriticStance(stance);
   const [file, setFile] = useState(initial?.file || "");
   const [saving, setSaving] = useState(false);
   const { catalog, error, reload } = useCatalog(hostId, provider);
@@ -296,6 +386,7 @@ function ParticipantEditor({
       ...(model.trim() ? { model: model.trim() } : {}),
       ...(effort ? { effort } : {}),
       ...(stance.trim() ? { stance: stance.trim() } : {}),
+      ...(!scribe && afterOpening !== undefined ? { afterOpening } : {}),
       ...(scribe ? { file: file.trim() } : {}),
     });
     setSaving(false);
@@ -445,6 +536,24 @@ function ParticipantEditor({
         </datalist>
       </label>
       )}
+      {!scribe && (
+        <label className="debate-editor-check">
+          <input
+            aria-label="1라운드는 쉬고 2라운드부터 참여"
+            aria-describedby={id + "-later"}
+            type="checkbox"
+            checked={waits}
+            onChange={(e) => setAfterOpening(e.target.checked)}
+          />
+          <span>
+            1라운드는 쉬고 2라운드부터 참여
+            <small id={id + "-later"}>
+              다른 참여자의 첫 답을 읽은 뒤 처음 발언합니다. 허점 찾기·반박 역할에 맞습니다.
+              라운드가 1개뿐이거나 모두 이 설정이면 1라운드에 함께 답합니다.
+            </small>
+          </span>
+        </label>
+      )}
       {scribe && (
         <p className="debate-editor-note">
           라운드가 끝날 때마다 다음 라운드와 함께 백그라운드에서 이 Markdown 파일을 고쳐 씁니다.
@@ -530,6 +639,13 @@ const Member = memo(function Member({
     status?.startedAt !== undefined ? ` · ${duration(now - status.startedAt)}` : "";
   const working = status?.state === "working";
   const quiet = working ? quietFor(status, now) : 0;
+  // Sits out the opening round to read the others' first answers.
+  const later = !debateOpeningSpeakers(
+    debate.participants,
+    debate.settings.maxRounds,
+  ).includes(p);
+  const waiting =
+    later && debate.round <= 1 && debate.phase !== "summary" && !working;
   const text =
     working
       ? `${status.activity || (summarizing ? "토론 정리 중" : debate.round <= 1 ? "답변 작성 중" : "의견 검토·작성 중")}${elapsed}`
@@ -537,7 +653,11 @@ const Member = memo(function Member({
         ? "차례를 기다리는 중"
         : status?.state === "failed"
           ? `실패 · ${status.error || "답변을 받지 못했습니다"}`
-          : asked
+          : waiting && debate.status === "running"
+            ? "첫 답을 읽고 2라운드부터 발언"
+            : waiting && debate.status === "draft"
+              ? "준비됨 · 2라운드부터 발언"
+              : asked
             ? `질문 받음 · ${askedBy.join(", ")}`
             : status?.state === "done"
               ? status.position === "settled"
@@ -572,6 +692,11 @@ const Member = memo(function Member({
         <span className="debate-member-tool">{debateProviderTool[p.provider]}</span>
         {debate.settings.summarizerId === p.id && debate.participants.length > 1 && (
           <span className="debate-tag">정리 담당</span>
+        )}
+        {later && (
+          <span className="debate-tag" title="1라운드는 쉬고 다른 참여자의 첫 답을 읽은 뒤 발언합니다">
+            2라운드부터
+          </span>
         )}
         <span className="debate-member-actions">
           {working && (
@@ -1024,6 +1149,14 @@ export function DebateRoom({
   const [missing, setMissing] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [text, setText] = useState("");
+  const [composerHeight, setComposerHeight] = useState(savedComposerHeight);
+  const resizeComposer = useCallback((height: number, done: boolean) => {
+    setComposerHeight(height);
+    if (done)
+      try {
+        localStorage.setItem(COMPOSER_KEY, String(height));
+      } catch {}
+  }, []);
   const [sending, setSending] = useState(false);
   const [settings, setSettings] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -1121,6 +1254,9 @@ export function DebateRoom({
         ...(p.model ? { model: p.model } : {}),
         ...(p.effort ? { effort: p.effort } : {}),
         ...(p.stance ? { stance: p.stance } : {}),
+        ...(p.afterOpening !== undefined
+          ? { afterOpening: p.afterOpening }
+          : {}),
       })),
     });
   const asked = useMemo(() => {
@@ -1179,6 +1315,7 @@ export function DebateRoom({
       </div>
     );
   const d = current;
+  const openers = debateOpeningSpeakers(d.participants, d.settings.maxRounds);
   const editable = d.status !== "running" && d.status !== "paused";
   const host = hosts.find((h) => h.id === d.hostId);
   const send = async (event?: FormEvent) => {
@@ -1355,8 +1492,13 @@ export function DebateRoom({
               <h3>질문을 던져 토론을 시작하세요</h3>
               <ol>
                 <li>
-                  <b>1라운드</b> · 참여자 {d.participants.length}명이 서로의 답을 보지 않고 각자
+                  <b>1라운드</b> · 참여자 {openers.length}명이 서로의 답을 보지 않고 각자
                   답합니다.
+                  {openers.length < d.participants.length &&
+                    ` ${d.participants
+                      .filter((p) => !openers.includes(p))
+                      .map((p) => p.name)
+                      .join(", ")}는 이 첫 답을 읽고 2라운드부터 발언합니다.`}
                 </li>
                 <li>
                   <b>2라운드부터</b> · 서로의 답을 읽고 반박하거나 <code>@이름:</code>으로 질문하고,
@@ -1376,7 +1518,9 @@ export function DebateRoom({
           <Transcript debate={d} now={now} />
         </div>
         <form className="debate-composer" onSubmit={send}>
+          <ComposerGrip height={composerHeight} onChange={resizeComposer} />
           <textarea
+            style={{ height: composerHeight }}
             aria-label="토론 입력"
             value={text}
             maxLength={DEBATE_TEXT_LIMIT}

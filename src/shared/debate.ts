@@ -29,6 +29,9 @@ export interface DebateParticipant {
   effort?: string;
   /** An optional role such as "반대 입장". */
   stance?: string;
+  /** Skips the opening round and speaks from round 2, after reading the
+   * others' first answers. Unset follows the role (see debateAfterOpening). */
+  afterOpening?: boolean;
 }
 
 export type DebatePosition = "settled" | "open" | "question";
@@ -249,6 +252,24 @@ export const debateStances = [
   "사용자 입장에서 보기",
   "근거와 출처를 엄격히 따지기",
 ];
+
+/** Roles that answer others rather than open with their own answer. */
+export function debateCriticStance(stance?: string) {
+  return !!stance && /허점|반박|비판|반대 입장|devil|critic/i.test(stance);
+}
+export function debateAfterOpening(
+  p: Pick<DebateParticipant, "afterOpening" | "stance">,
+) {
+  return p.afterOpening ?? debateCriticStance(p.stance);
+}
+/** Who answers in round 1. Everyone does when nobody else would, or when
+ * the debate has a single round. */
+export function debateOpeningSpeakers<
+  P extends Pick<DebateParticipant, "afterOpening" | "stance">,
+>(participants: readonly P[], maxRounds: number) {
+  const opening = participants.filter((p) => !debateAfterOpening(p));
+  return maxRounds < 2 || !opening.length ? [...participants] : opening;
+}
 
 export const debateStatusLabel: Record<DebateStatus, string> = {
   draft: "준비",

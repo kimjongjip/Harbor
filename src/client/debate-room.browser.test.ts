@@ -179,12 +179,22 @@ createRoot(document.getElementById('root')).render(<App/>);`,
         ["CLI 기본 · 낮음", "낮음 · low", "높음 · high"],
       );
       await editor.getByLabel("effort").selectOption("high");
+      const later = editor.getByLabel(/1라운드는 쉬고 2라운드부터 참여/);
+      assert.equal(await later.isChecked(), false);
       await editor.getByLabel("역할").fill("반대 입장에서 허점을 찾기");
+      // A hole-finding role waits for the first answers by default.
+      assert.equal(await later.isChecked(), true);
       await editor.getByRole("button", { name: "추가" }).click();
       await page.locator('.debate-member[data-participant="검토자"]').waitFor();
       const reviewer = page.locator('.debate-member[data-participant="검토자"]');
       assert.match(await reviewer.innerText(), /gpt-a · 높음/);
       assert.match(await reviewer.innerText(), /역할 · 반대 입장에서 허점을 찾기/);
+      assert.match(await reviewer.locator(".debate-member-head").innerText(), /2라운드부터/);
+      assert.match(await reviewer.locator(".debate-member-status").innerText(), /준비됨 · 2라운드부터 발언/);
+      assert.match(
+        await page.locator(".debate-intro").innerText(),
+        /참여자 3명이 서로의 답을 보지 않고 각자 답합니다\. 검토자는 이 첫 답을 읽고 2라운드부터 발언합니다\./,
+      );
       assert.equal(await reviewer.locator(".crew-art").count(), 1);
 
       // Gemini: a model without thinking levels disables effort; Neon takes "low".
@@ -210,6 +220,33 @@ createRoot(document.getElementById('root')).render(<App/>);`,
         document.querySelector(".debate-where-note")?.textContent?.includes("자동 진행"),
       );
       const composer = page.getByLabel("토론 입력");
+      // Dragging the bar on top of the input up makes it taller, and the
+      // height is kept; a double-click goes back to the default.
+      const grip = page.getByRole("separator", { name: "입력칸 높이" });
+      const before = (await composer.boundingBox())!.height;
+      const bar = (await grip.boundingBox())!;
+      await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(bar.x + bar.width / 2, bar.y - 150, { steps: 6 });
+      await page.mouse.up();
+      const taller = (await composer.boundingBox())!.height;
+      assert.ok(taller > before + 120, `taller input: ${before} -> ${taller}`);
+      assert.equal(
+        await page.evaluate(() => Number(localStorage.getItem("harbor.debateComposerHeight"))),
+        Math.round(taller),
+      );
+      await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(bar.x + bar.width / 2, bar.y - 5000, { steps: 4 });
+      await page.mouse.up();
+      const room = (await page.locator(".debate-main").boundingBox())!.height;
+      assert.ok((await composer.boundingBox())!.height <= room * 0.67, "the conversation keeps a third");
+      await grip.dblclick();
+      assert.equal(Math.round((await composer.boundingBox())!.height), Math.round(before));
+      await grip.focus();
+      await page.keyboard.press("ArrowUp");
+      assert.equal(Math.round((await composer.boundingBox())!.height), Math.round(before) + 20);
+      await page.keyboard.press("Home");
       await composer.fill("탭 상태 표시는 점이 좋을까요, 배지가 좋을까요?");
       await composer.press("Enter");
       await page.waitForSelector('.debate-member[data-state="working"] .crew-art[data-state="working"]');
@@ -229,7 +266,8 @@ createRoot(document.getElementById('root')).render(<App/>);`,
         "2라운드 · 서로의 답을 읽고 토론",
         "정리",
       ]);
-      assert.equal(await page.locator(".debate-message.kind-answer").count(), 8);
+      // The reviewer sat out the opening: 3 opening answers, then 4.
+      assert.equal(await page.locator(".debate-message.kind-answer").count(), 7);
       const claude2 = page.locator(".debate-message.kind-answer", { hasText: "Codex 의견을 반박합니다" });
       assert.match(await claude2.locator(".debate-asks").innerText(), /Gemini에게 질문/);
       assert.equal(await claude2.locator(".debate-position").innerText(), "질문");
@@ -239,11 +277,16 @@ createRoot(document.getElementById('root')).render(<App/>);`,
 
       // Each participant ran with its own settings, and opening answers stayed independent.
       const opening = calls.filter((c) => /round 1 of/.test(c.prompt.split("Your task:")[1] || ""));
-      assert.equal(opening.length, 4);
+      assert.equal(opening.length, 3);
+      assert.ok(!opening.some((c) => c.agent.name === "검토자"));
       const settingsOf = (name: string) => {
-        const p = opening.find((c) => c.agent.name === name)!.agent as { provider: string; model?: string; effort?: string; stance?: string };
+        const p = calls.find((c) => c.agent.name === name)!.agent as { provider: string; model?: string; effort?: string; stance?: string };
         return [p.provider, p.model, p.effort, p.stance];
       };
+      assert.match(
+        calls.find((c) => c.agent.name === "검토자")!.prompt,
+        /round 2 of 2\. You sat out the opening round on purpose/,
+      );
       assert.deepEqual(settingsOf("검토자"), ["codex", "gpt-a", "high", "반대 입장에서 허점을 찾기"]);
       assert.deepEqual(settingsOf("Gemini"), ["antigravity", "gemini-4-neon", "low", undefined]);
       for (const c of opening) assert.doesNotMatch(c.prompt, /의 첫 의견입니다/);

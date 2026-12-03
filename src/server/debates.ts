@@ -17,6 +17,7 @@ import {
   debateAccesses,
   debateAddressees,
   debateEffortAllowed,
+  debateOpeningSpeakers,
   debatePosition,
   debateProviderName,
   debateProviders,
@@ -119,6 +120,7 @@ const participantInput = z
     model: modelSchema.optional(),
     effort: z.string().trim().max(20).optional(),
     stance: z.string().trim().max(200).optional(),
+    afterOpening: z.boolean().optional(),
   })
   .strict();
 const settingsInput = z
@@ -229,6 +231,7 @@ const debateSchema = z.object({
         model: z.string().max(150).optional(),
         effort: z.string().max(20).optional(),
         stance: z.string().max(200).optional(),
+        afterOpening: z.boolean().optional(),
       }),
     )
     .max(DEBATE_MAX_PARTICIPANTS),
@@ -273,8 +276,8 @@ const characters = (d: Debate) =>
   d.messages.reduce((n, m) => n + m.text.length, 0);
 const label = (p: Pick<DebateParticipant, "model" | "effort">) =>
   [p.model, p.effort].filter(Boolean).join(" · ");
-const rosterLine = (x: DebateParticipant) =>
-  `- ${x.name}: ${debateProviderTool[x.provider]}${label(x) ? ` (${label(x)})` : ""}${x.stance ? ` · role: ${x.stance}` : ""}`;
+const rosterLine = (x: DebateParticipant, waits = false) =>
+  `- ${x.name}: ${debateProviderTool[x.provider]}${label(x) ? ` (${label(x)})` : ""}${x.stance ? ` · role: ${x.stance}` : ""}${waits ? " · joins from round 2" : ""}`;
 type Row = { speaker: string; topic: number; round: number; text: string };
 /** The newest messages that fit, oldest first. */
 function discussionRows(messages: readonly DebateMessage[]) {
@@ -315,7 +318,7 @@ export function scribePrompt(d: Debate, file: string, from: number) {
   return [
     `You are the scribe (${DEBATE_SCRIBE_NAME}) of a roundtable discussion that Harbor runs for its user. You do not take part in the discussion; you keep its written record.`,
     `Discussion title: ${d.title}`,
-    "Participants:\n" + d.participants.map(rosterLine).join("\n"),
+    "Participants:\n" + d.participants.map((x) => rosterLine(x)).join("\n"),
     `Record file: ${debateRecordPath(d, file)}`,
     [
       "Rules:",
@@ -341,9 +344,25 @@ export function debatePrompt(
   p: DebateParticipant,
   at: { topic: number; round: number; phase: "answer" | "summary" },
 ) {
+  const openers = debateOpeningSpeakers(d.participants, d.settings.maxRounds);
   const roster = d.participants
-    .map((x) => rosterLine(x) + (x.id === p.id ? "  ← you" : ""))
+    .map(
+      (x) =>
+        rosterLine(x, !openers.includes(x)) + (x.id === p.id ? "  ← you" : ""),
+    )
     .join("\n");
+  // A participant that sat out the opening speaks for the first time.
+  const joining =
+    at.phase === "answer" &&
+    at.round > 1 &&
+    !openers.includes(p) &&
+    !d.messages.some(
+      (m) =>
+        m.kind === "answer" &&
+        !m.failed &&
+        m.participantId === p.id &&
+        m.topic === at.topic,
+    );
   const opening = at.phase === "answer" && at.round === 1;
   const visible = d.messages.filter(
     (m) =>
@@ -411,7 +430,7 @@ export function debatePrompt(
       ? "Your task: you are the summarizer. Write the final summary for the user in their language under these headings: 결론, 합의한 점, 남은 이견 (who holds which view and why), 확인이 필요한 것. Stay faithful to what the participants actually said and add no new arguments. Do not add an [입장] line."
       : opening
         ? `Your task: round 1 of ${max} (opening). Give your own independent answer to the user's latest question. The other participants answer at the same time, and you cannot see their opening answers yet.`
-        : `Your task: round ${at.round}${at.round > max ? " (extra round)" : ` of ${max}`}. Read the latest answers above. Answer questions addressed to you first, then respond to the most important disagreements, ask a clarifying question with "@Name:" if something is ambiguous, and say whether your position changed.${userSince ? " The user added a message in this round; address it." : ""}`;
+        : `Your task: round ${at.round}${at.round > max ? " (extra round)" : ` of ${max}`}.${joining ? ` You sat out the opening round on purpose, so this is your first turn: read the opening answers above and respond to them${p.stance ? ` in your role (${p.stance})` : ""}. Name the specific claims you examine.` : ""} Read the latest answers above. Answer questions addressed to you first, then respond to the most important disagreements, ask a clarifying question with "@Name:" if something is ambiguous, and say whether your position changed.${userSince ? " The user added a message in this round; address it." : ""}`;
   return [
     `You are "${p.name}", one of ${d.participants.length} AI participants in a roundtable discussion that Harbor runs for its user. The user moderates. The other participants are separate AI models, not you.`,
     "Participants:\n" + roster,
@@ -910,6 +929,9 @@ export class Debates {
         ...(item.model ? { model: item.model } : {}),
         ...(effort ? { effort } : {}),
         ...(item.stance ? { stance: item.stance } : {}),
+        ...(item.afterOpening !== undefined
+          ? { afterOpening: item.afterOpening }
+          : {}),
       });
     }
     return result;
@@ -1052,7 +1074,12 @@ export class Debates {
 
   private async round(d: Debate, signal: AbortSignal) {
     // A resumed round only asks the participants that have not answered yet.
-    const people = d.participants.filter((p) => !this.answered(d, p.id));
+    // Critics sit out the opening and read the first answers instead.
+    const speakers =
+      d.round === 1
+        ? debateOpeningSpeakers(d.participants, d.settings.maxRounds)
+        : d.participants;
+    const people = speakers.filter((p) => !this.answered(d, p.id));
     for (const p of people) d.participantStatus[p.id].state = "queued";
     this.touch(d);
     const round = d.round;

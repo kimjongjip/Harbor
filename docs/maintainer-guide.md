@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.62)
+## 현재 기준 (2.0.63)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -81,6 +81,8 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
 
 진행은 `src/server/debates.ts`의 `Debates`가 맡고, 데이터 폴더의 `debates.json`에 원자적으로 저장한다(최대 60개, 토론마다 메시지 600개).
 - **라운드 순서**: 1라운드는 다른 참여자의 1라운드 답을 프롬프트에서 빼고 동시에 실행한다. 이후는 차례(질문받은 참여자 먼저) 또는 동시 실행이다. 이미 답한 참여자는 건너뛰므로, 멈춘 뒤 이어가기는 남은 참여자부터 한다.
+- **2라운드부터 참여 (2.0.63)**: 참여자의 `afterOpening`이 true면 1라운드를 쉰다. 값이 없으면 `debateCriticStance`(역할에 허점·반박·비판·반대 입장 등)를 따른다. `debateOpeningSpeakers`가 1라운드 발언자를 정하며, 라운드가 1개거나 남는 사람이 없으면 모두가 답한다. `round`가 1라운드에 이 목록만 부르고, `debatePrompt`는 명단에 "joins from round 2"를 붙인다. 그 주제에서 첫 답인 2라운드 이상 차례에는 첫 답을 읽고 역할대로 답하라는 문장을 더한다.
+- **입력칸 높이 (2.0.63)**: `ComposerGrip`(role=separator)을 위로 끌면 textarea 높이가 커진다. 최대는 `.debate-main` 높이의 66%이고 `harbor.debateComposerHeight`에 저장한다. 두 번 누르거나 Home을 누르면 기본 76px로, ↑↓는 20px(Shift 80px)씩 바뀐다.
 - **답의 형식**: 답 끝의 `[입장: 합의|이견|질문]`은 `debatePosition`이 떼어 낸다. `@이름:` 줄은 `debateAddressees`가 읽는다(`src/shared/debate.ts`). 2라운드부터 모두 합의하면 정리 단계로 간다.
 - **실패와 재시작**: 실패는 그 참여자만 표시한다. 재시작하면 running은 stopped가 된다.
 - **참여자 권한 (2.0.60)**: `settings.files`가 `full`·`read`·`none`이고 새 토론은 `full`이다. `debatePrompt`의 규칙 줄이 권한에 맞춰 바뀐다. full은 같은 폴더의 다른 참여자 변경을 되돌리지 말고 바꾼 파일·실행한 명령을 밝히라고 한다. `DebateRunInput`은 `{hostId, cwd, agent, access, prompt}`다.

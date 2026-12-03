@@ -470,3 +470,72 @@ test("after a restart a running debate picks up the same CLI jobs instead of sto
   // A new turn gets a new job.
   assert.ok(second.calls.filter((c) => c.prompt.includes("you are the summarizer")).every((c) => ![...jobs.values()].includes(c.job)));
 });
+
+test("a hole-finding critic sits out the opening and speaks first in round 2 on the opening answers", async () => {
+  const { debates, calls } = rig((call) => {
+    if (call.prompt.includes("you are the summarizer")) return "정리";
+    return `${call.agent.name} ${round(call.prompt)}라운드\n[입장: 이견]`;
+  });
+  const created = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "codex", name: "Codex" },
+      { provider: "claude", name: "Critic", stance: "반대 입장에서 허점을 찾기" },
+    ],
+    question: "캐시를 어떻게 나눌까?",
+    settings: { maxRounds: 2, order: "turns" },
+  });
+  const d = await settle(debates, created.id);
+  const answers = d.messages.filter((m) => m.kind === "answer");
+  assert.deepEqual(
+    answers.filter((m) => m.round === 1).map((m) => m.speaker).sort(),
+    ["Claude", "Codex"],
+    "the critic does not answer the opening",
+  );
+  assert.deepEqual(
+    answers.filter((m) => m.round === 2).map((m) => m.speaker).sort(),
+    ["Claude", "Codex", "Critic"],
+  );
+  const critic = calls.find((c) => c.agent.name === "Critic")!;
+  assert.equal(round(critic.prompt), "2");
+  assert.match(critic.prompt, /You sat out the opening round on purpose/);
+  assert.match(critic.prompt, /in your role \(반대 입장에서 허점을 찾기\)/);
+  // It reads both opening answers.
+  assert.match(critic.prompt, /Claude 1라운드/);
+  assert.match(critic.prompt, /Codex 1라운드/);
+  assert.match(critic.prompt, /Critic: Claude Code · role: 반대 입장에서 허점을 찾기 · joins from round 2/);
+  // Others see why it was quiet; its second turn is an ordinary one.
+  const opener = calls.find((c) => c.agent.name === "Claude")!;
+  assert.match(opener.prompt, /joins from round 2/);
+  assert.doesNotMatch(opener.prompt, /You sat out the opening/);
+
+  // Turned off by hand, the same role opens with everyone.
+  const both = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "claude", name: "Critic", stance: "반대 입장에서 허점을 찾기", afterOpening: false },
+    ],
+    question: "둘 다 처음부터",
+    settings: { maxRounds: 1 },
+  });
+  const plain = await settle(debates, both.id);
+  assert.equal(plain.participants[1].afterOpening, false);
+  assert.deepEqual(
+    plain.messages.filter((m) => m.kind === "answer").map((m) => m.speaker).sort(),
+    ["Claude", "Critic"],
+  );
+  // With a single round, or when everyone waits, nobody is left out.
+  const single = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "codex", name: "Critic", stance: "반대 입장에서 허점을 찾기" },
+    ],
+    question: "한 라운드",
+    settings: { maxRounds: 1 },
+  });
+  const one = await settle(debates, single.id);
+  assert.equal(one.messages.filter((m) => m.kind === "answer").length, 2);
+});
