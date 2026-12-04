@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api, ApiError } from "./api";
 import { TerminalPanelResize } from "./TerminalPanelResize";
 import { TerminalCrew } from "./TerminalCrew";
+import { TerminalSideShell } from "./TerminalSideShell";
 import { TerminalWorkList, CodexSessionContext } from "./HostInsights";
 import {
   claudeUsageSnapshot,
@@ -21,6 +22,8 @@ interface Props {
   onRosterShown?(key: string | undefined): void;
   terminal?:Terminal|null;
   terminalId: string;
+  /** The AI terminal's folder, where its side shell starts. */
+  cwd?: string;
   hostId?: string;
   provider: import("../shared/agent-provider").AgentProvider;
   sessionId?: string;
@@ -33,6 +36,7 @@ interface Props {
 /** Own state only: a usage tick never invalidates TerminalPane or its transcript. */
 export const TerminalUsageBar = memo(function TerminalUsageBar({
   terminalId,
+  cwd = "~",
   onRosterShown,
   terminal,
   hostId,
@@ -54,6 +58,10 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
   const shown = visible && !mobile;
   const active = terminalActive && shown;
   const [collapsed, setCollapsed] = useState(false);
+  // The status view, or a plain shell on the same server. The shell stays
+  // mounted once opened so its screen and connection survive switching.
+  const [view, setView] = useState<"status" | "shell">("status");
+  const [shellFocus, setShellFocus] = useState(0);
   const panel = useRef<HTMLElement>(null);
   const panelId = useId();
   const scope = `${terminalId}:${provider}:${sessionId || ""}`;
@@ -252,12 +260,37 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
       aria-label={`${providerName} 컨텍스트 사용량`}
     >
       <TerminalPanelResize
+        key={view}
         panel={panel}
         collapsed={collapsed}
         controls={panelId}
+        {...(view === "shell"
+          ? { storageKey: "harbor.usagePanelWidth.shell", defaultWidth: 460 }
+          : {})}
       />
       <header className="terminal-usage-header">
-        {!collapsed && <span>Harbor</span>}
+        {!collapsed && (
+          <div className="terminal-usage-views" role="tablist" aria-label="Harbor 패널 보기">
+            {([
+              ["status", "상태", "컨텍스트·비용·에이전트"],
+              ["shell", "셸", "같은 서버의 셸: git·파일 정리 같은 짧은 명령"],
+            ] as const).map(([value, label, title]) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={view === value}
+                title={title}
+                onClick={() => {
+                  setView(value);
+                  if (value === "shell") setShellFocus((count) => count + 1);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         <button
           type="button"
           aria-label={collapsed ? "상태 패널 펼치기" : "상태 패널 접기"}
@@ -273,7 +306,7 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
           {percent === null ? "상태" : `${Math.round(percent)}%`}
         </span>
       ) : (
-        <div className="terminal-usage-scroll">
+        <div className="terminal-usage-scroll terminal-usage-pane" hidden={view !== "status"}>
           <div className="terminal-usage-session">
             <strong>{providerName}</strong>
             <span className={working ? "working" : ""}>
@@ -429,6 +462,19 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
               사용량 연결 확인 중
             </p>
           )}
+        </div>
+      )}
+      {(view === "shell" || shellFocus > 0) && (
+        <div
+          className="terminal-usage-pane shell"
+          hidden={collapsed || view !== "shell"}
+        >
+          <TerminalSideShell
+            parentId={terminalId}
+            cwd={cwd}
+            shown={active && !collapsed && view === "shell"}
+            focusRequest={shellFocus}
+          />
         </div>
       )}
     </aside>

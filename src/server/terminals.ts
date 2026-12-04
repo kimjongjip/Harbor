@@ -52,6 +52,7 @@ import {
   codexArguments,
   powershellInitialization,
   powershellStartup,
+  remoteStartFolder,
   remoteTerminalCommand,
   type TerminalOptions,
 } from "./terminal-shell.js";
@@ -569,7 +570,12 @@ export class Terminals extends EventEmitter {
             existingFolder(options.resumeCwd)
             ? options.resumeCwd!
             : homedir()
-          : "~";
+          : // A side shell starts in its AI terminal's folder; the remote
+            // shell command falls back to the home folder if it is gone.
+            (options.program || "shell") === "shell" &&
+            remoteStartFolder(options.startIn)
+            ? options.startIn!
+            : "~";
     this.opening++;
     const program = options.program || "shell";
     const sequence = (this.sequence.get(host.id) || 0) + 1;

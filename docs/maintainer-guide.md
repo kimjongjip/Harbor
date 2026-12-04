@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.76)
+## 현재 기준 (2.0.77)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,21 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 오른쪽 패널의 서버 셸 (2.0.77)
+
+AI 터미널 옆 Harbor 패널의 **셸** 보기는 같은 서버·폴더의 일반 셸이다.
+- **서버**: `SideShells`(`src/server/side-shells.ts`)가 별도 `Terminals`를 갖는다. `directory` 없이 만들어 `DurableRegistry`·`historyRoot`가 없고 `configureBridge`를 부르지 않는다. 그래서 목록·상태·휴대폰·로컬 세션 기록에 나오지 않고 재시작 뒤 복원되지 않는다.
+  - 부모(AI 터미널)마다 셸 하나. `opening`이 동시 요청을 합치고, 여는 중 부모가 닫히면 새 셸을 닫는다. `retain`을 `terminals`의 `change`마다 불러 없어졌거나 종료된 부모의 셸을 닫는다. `shutdown`은 `preserveRemote: false`.
+  - 호스트 사본의 `cliApprovalMode`를 `native`로 둔다(전체 권한 설정은 일반 셸을 막는다). SSH는 `sshSessionMode: "direct"`.
+  - 시작 폴더: 로컬은 `resumeCwd`, SSH는 `TerminalOptions.startIn`(`remoteStartFolder`: 절대 경로나 `~`, 제어 문자 없음, 4096자 이하). `remoteTerminalCommand`의 shell은 `~`가 아니면 `cd X 2>/dev/null || { 안내; cd; }; exec "${SHELL:-/bin/sh}" -l`이다(일반 SSH 셸에도 적용).
+- **index.ts**: `ptyOf(id)`가 웹소켓 `bufferSnapshot`·`write`·`resize`·`setColors`를 그 id의 관리자로 보낸다. `authorityOf(id)`로 제어권은 부모 id로 확인한다. 셸 관리자의 `data`·`resize`·`exit`는 구독한 소켓에만 보낸다(notices·mobile·state 없음). 라우트는 `GET/POST/DELETE /api/terminals/:id/shell`이고, 다른 PC의 POST·DELETE는 `/api/terminals/:id` 가드가 부모의 lease를 요구한다.
+- **화면**: `TerminalSideShell.tsx`·`terminal-side-shell.css`. `TerminalUsageBar`의 `view`(`status`|`shell`). 셸은 한 번 고른 뒤 `hidden`으로 계속 마운트해 화면·소켓을 유지한다. `TerminalPanelResize`에 `storageKey`·`defaultWidth`(셸: `harbor.usagePanelWidth.shell`, 460)를 넘기고 `key={view}`로 다시 읽는다.
+  - 다른 PC에서 보내는 메시지의 `controlToken`은 부모의 lease(`desktopLease(parentId)`)다.
+  - 키보드는 셸 보기를 직접 고를 때만 가져간다. 터미널 탭을 다시 골랐을 때는 가져가지 않는다.
+  - 재연결 전에 `GET …/shell`로 같은 셸이 살아 있는지 확인하고, 없으면 "셸 연결이 끝났습니다"로 바꾼다.
+- **알려진 점**: 패널 위 파일 드롭은 `TerminalPane`의 드롭 처리가 받아 AI 터미널 첨부가 된다.
+- **테스트**: `side-shells.test.ts`, `side-shell-backend.test.ts`(`dist/server.mjs` 필요), `terminal-side-shell.browser.test.ts`.
 
 ### 로컬 세션 복구와 휴대폰 대화 보기 (2.0.52)
 

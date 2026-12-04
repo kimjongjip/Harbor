@@ -1,0 +1,128 @@
+/* The shell view of the Harbor panel beside an AI terminal. */
+.terminal-usage-views {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--bg);
+}
+.terminal-usage-header .terminal-usage-views button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: auto;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}
+.terminal-usage-header .terminal-usage-views button[aria-selected="true"] {
+  color: var(--text);
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.terminal-usage-pane[hidden] {
+  display: none !important;
+}
+.terminal-usage-pane.shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.terminal-side-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--border);
+}
+.terminal-side-shell-start {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 16px 14px;
+  color: var(--text);
+}
+.terminal-side-shell-start > svg {
+  color: var(--muted);
+}
+.terminal-side-shell-start p,
+.terminal-side-shell-start small {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.terminal-side-shell-start code {
+  color: var(--text);
+  font-size: 0.95em;
+}
+.terminal-side-shell-start .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.terminal-side-shell-note {
+  margin: 14px;
+  color: var(--muted);
+}
+.terminal-side-shell-error {
+  color: var(--red, #d34a4a) !important;
+}
+.terminal-side-shell-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 4px 6px 4px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+}
+.terminal-side-shell-bar > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.terminal-side-shell-screen {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.terminal-side-shell-mount {
+  position: absolute;
+  inset: 6px 4px 4px 10px;
+}
+.terminal-side-shell-status {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 8px;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+}
+.terminal-side-shell-ended {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}

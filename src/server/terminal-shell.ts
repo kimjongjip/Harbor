@@ -36,6 +36,8 @@ export interface TerminalOptions {
   resumeThreadId?: string;
   colors?: TerminalColors;
   resumeCwd?: string;
+  /** A side shell's start folder on an SSH server: its AI terminal's folder. */
+  startIn?: string;
   /** Server-side restore only: reopen a local terminal under its old id so
    * its window tab and references stay attached. */
   id?: string;
@@ -100,6 +102,16 @@ export function codexArguments(
   ];
 }
 
+/** An SSH start folder Harbor observed: absolute or under home, one line. */
+export function remoteStartFolder(path?: string): path is string {
+  return (
+    !!path &&
+    path.length <= 4096 &&
+    !/[\x00-\x1f\x7f]/.test(path) &&
+    (path === "~" || path.startsWith("~/") || path.startsWith("/"))
+  );
+}
+
 /** This is an SSH exec request, never text typed before SSH authentication. */
 export function remoteTerminalCommand(
   host: HostConfig,
@@ -111,7 +123,12 @@ export function remoteTerminalCommand(
   if (program === "shell") {
     if (host.cliApprovalMode === "full-access")
       return "printf '%s\\n' 'Harbor: approval settings require a managed Bash connection. Use CLI settings or configure SSH forwarding.' >&2; exit 78";
-    return `${directory}exec "\${SHELL:-/bin/sh}" -l`;
+    // A folder that is gone starts the shell at home instead of ending it.
+    const into =
+      cwd && cwd !== "~"
+        ? `cd ${shellDirectory(cwd)} 2>/dev/null || { printf '%s\\n' 'Harbor: folder not found; starting in the home folder.' >&2; cd; }; `
+        : directory;
+    return `${into}exec "\${SHELL:-/bin/sh}" -l`;
   }
   if (program === "antigravity-cli" && resumeThreadId)
     return `${directory}exec agy --conversation ${shellQuote(resumeThreadId)}`;

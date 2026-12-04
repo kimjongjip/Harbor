@@ -115,6 +115,7 @@ import { pipeline } from "node:stream/promises";
 import { allowedHost, allowedOrigin, validToken } from "./security.js";
 import { shellQuote, sshAliases } from "./ssh.js";
 import type { ServerEvent } from "../shared/types.js";
+import { SideShells } from "./side-shells.js";
 
 const port = Number(process.env.HARBOR_PORT || process.env.PORT || 4317);
 if (!Number.isInteger(port) || port < 1024 || port > 65535)
@@ -124,6 +125,17 @@ const store = new Store();
 const runtimeDiagnostics = startRuntimeDiagnostics(store.directory);
 const hub = new Hub(store);
 const terminals = new Terminals({ directory: store.directory });
+// A plain shell beside an AI terminal; never listed with the terminals.
+const sideShells = new SideShells({
+  parent: (id) => terminals.list().find((t) => t.id === id),
+  host: (id) => hub.host(id),
+  password: (hostId) => passwordFor(hostId),
+});
+/** The manager that owns this id: a side shell or a listed terminal. */
+const ptyOf = (id: string) =>
+  sideShells.parentOf(id) ? sideShells.terminals : terminals;
+/** Who may type in a side shell is whoever controls its AI terminal. */
+const authorityOf = (id: string) => sideShells.parentOf(id) ?? id;
 const richTerminals = new RichTerminals(
   12000,
   join(store.directory, "rich-answers.json"),
@@ -779,6 +791,24 @@ const sideChats = new SideChats(store.directory, {
   },
   ask: sideQuestions,
 });
+// The shell beside an AI terminal. Opening or closing it needs control of
+// that terminal (the /api/terminals/:id guard); typing in it too.
+app.get("/api/terminals/:id/shell", (req, res) => {
+  const id = String(req.params.id);
+  desktop.authorize(req, id, false);
+  res.set("Cache-Control", "no-store").json({ shell: sideShells.get(id) ?? null });
+});
+app.post("/api/terminals/:id/shell", async (req, res) => {
+  const { colors } = z
+    .object({ colors: terminalColorsInput.optional() })
+    .strict()
+    .parse(req.body || {});
+  res.json({ shell: await sideShells.open(String(req.params.id), colors) });
+});
+app.delete("/api/terminals/:id/shell", async (req, res) => {
+  await sideShells.close(String(req.params.id));
+  res.json({ ok: true });
+});
 app.get("/api/terminals/:id/side-chats", (req, res) => {
   const id = String(req.params.id);
   desktop.authorize(req, id, false);
@@ -1280,6 +1310,19 @@ terminals.on("resize", (id, cols, rows) => {
   for (const socket of subscriptions.keys())
     sendTerminal(socket, id, { type: "terminal-resize", id, cols, rows });
 });
+sideShells.terminals.on("data", (id, data) => {
+  for (const socket of subscriptions.keys())
+    sendTerminal(socket, id, { type: "terminal-data", id, data });
+});
+sideShells.terminals.on("resize", (id, cols, rows) => {
+  for (const socket of subscriptions.keys())
+    sendTerminal(socket, id, { type: "terminal-resize", id, cols, rows });
+});
+sideShells.terminals.on("exit", (id, exitCode) => {
+  for (const socket of subscriptions.keys())
+    sendTerminal(socket, id, { type: "terminal-exit", id, exitCode });
+});
+terminals.on("change", () => sideShells.retain(terminals.list()));
 terminals.on("exit", (id, exitCode) => {
   notices.close(id);
   const terminal = terminals.list().find((item) => item.id === id);
@@ -1399,7 +1442,7 @@ wsServer.on("connection", (socket: WebSocket, request: IncomingMessage) => {
           replayDeadline.unref();
           // Freeze the snapshot at this output boundary. Later process output
           // waits until its complete screen has been delivered, in FIFO order.
-          void terminals
+          void ptyOf(id)
             .bufferSnapshot(id)
             .then((snapshot) => {
               const current = subscriptions.get(socket);
@@ -1425,40 +1468,40 @@ wsServer.on("connection", (socket: WebSocket, request: IncomingMessage) => {
           if (
             desktop.canResize(
               request,
-              message.id,
+              authorityOf(message.id),
               message.clientId,
               message.controlToken,
             )
           )
-            terminals.write(message.id, message.data);
+            ptyOf(message.id).write(message.id, message.data);
           return;
         }
         desktop.assert(
           request,
-          message.id,
+          authorityOf(message.id),
           message.clientId,
           message.controlToken,
         );
-        terminals.write(message.id, message.data);
+        ptyOf(message.id).write(message.id, message.data);
       } else if (message.type === "terminal-colors") {
         if (
           desktop.canResize(
             request,
-            message.id,
+            authorityOf(message.id),
             message.clientId,
             message.controlToken,
           )
         )
-          terminals.setColors(message.id, message.colors);
+          ptyOf(message.id).setColors(message.id, message.colors);
       } else if (
         desktop.canResize(
           request,
-          message.id,
+          authorityOf(message.id),
           message.clientId,
           message.controlToken,
         )
       )
-        terminals.resize(message.id, message.cols, message.rows);
+        ptyOf(message.id).resize(message.id, message.cols, message.rows);
     } catch (error) {
       send(socket, { type: "error", message: errorText(error) });
     }
@@ -1512,7 +1555,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.76" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.77" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -2983,6 +3026,7 @@ function shutdown(reason: "signal-int" | "signal-term" | "desktop-request") {
   requests.shutdown();
   autoApproval.dispose();
   terminals.shutdown();
+  void sideShells.shutdown();
   richTerminals.dispose();
   files.shutdown();
   wsServer.close();

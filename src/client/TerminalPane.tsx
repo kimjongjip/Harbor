@@ -1920,6 +1920,7 @@ export default function TerminalPane({
             onRosterShown={setMirroredCrew}
             hostId={info.hostId}
             terminalId={info.id}
+            cwd={info.cwd}
             provider={info.agentKind}
             sessionId={
               historySessionId || info.agentSessionId || info.resumeThreadId

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 
-const storageKey = "harbor.usagePanelWidth";
-const defaultWidth = 280;
+const usageWidthKey = "harbor.usagePanelWidth";
+const usageWidth = 280;
 const maxWidth = 720;
 
 /** Dragging changes one CSS width, never React state or the terminal's identity. */
@@ -9,10 +9,15 @@ export function TerminalPanelResize({
   panel,
   collapsed,
   controls,
+  storageKey = usageWidthKey,
+  defaultWidth = usageWidth,
 }: {
   panel: RefObject<HTMLElement | null>;
   collapsed: boolean;
   controls: string;
+  /** Each panel view keeps its own width (the shell needs more columns). */
+  storageKey?: string;
+  defaultWidth?: number;
 }) {
   const handle = useRef<HTMLDivElement>(null);
   const preferred = useRef<number | null>(null);
