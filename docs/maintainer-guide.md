@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.72)
+## 현재 기준 (2.0.73)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -141,6 +141,7 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
   - 토론에 포커스가 있으면 `focusId`가 `debate:<id>`이고 App의 `activeId`(터미널)는 그대로다. 터미널을 고르면 `focus`가 `debatePane`을 비운다.
   - 탭 끌기는 `application/x-harbor-debate-pane`만 쓰고 `data-terminal-tab`을 달지 않아 데스크톱 탭 분리 IPC를 타지 않는다. 카드는 `.terminal-card.debate-card`이며 `container-type: inline-size`라 창 너비에 맞춰 `@container`로 참여자 열을 줄이거나 아래로 내린다. 아래로 내릴 때 행은 `fit-content(40%)`로 제한한다(그리드 행을 잴 때는 % max-height가 걸리지 않는다).
   - 목록 요약은 `useDebateSummaries`가 4초마다 읽고, 다른 곳에서 지운 토론의 탭은 닫는다(방금 연 탭은 15초 유예). IDE 보기는 page `debates`를 계속 쓴다.
+  - **다시 그리기 비용 (2.0.73)**: `renderDebate`의 `DebateRoom`은 숨어 있어도 App이 다시 그릴 때마다(AI 작업 중 초당 약 5번) 함께 그려진다. 그래서 받은 토론은 `keepDebate`(`debate-keep.ts`)로 같은 메시지·참여자·사회자 객체를 유지하고, `Transcript`는 memo이며 `byId`·`onBegin`이 안정적이다. 메시지는 바뀐 것만 다시 그린다. 2.0.72에서는 숨은 토론방 하나가 메시지 55개를 초당 약 5번 다시 파싱해 화면 스레드가 70~100% 바빴고 한글 입력이 사라졌다. `debate-render.browser.test.ts`가 react-markdown 호출 수를 센다. 모든 화면의 `Markdown`(`RichMarkdown.tsx`)도 글·`hostId`·`cwd`·미리보기 함수·앵커 처리 여부가 같으면 만든 문서를 `useMemo`로 그대로 쓴다. `onFileLink`·`onAnchor`는 클릭할 때 ref로 읽으므로 호출하는 쪽이 매번 새 함수·새 `location` 객체를 넘겨도 다시 파싱하지 않는다.
 - **테스트**: `debates.test.ts`, `side-antigravity.test.ts`, `cli-progress.test.ts`(가짜 Codex 스크립트로 빠른 실패·프로세스 종료·나뉜 UTF-8), `debate-room.browser.test.ts`·`debate-turn-progress.browser.test.ts`·`debate-scribe.browser.test.ts`(실제 `Debates`와 가짜 CLI), `debate-pane.browser.test.ts`(탭·분할 끌어 놓기·좁은 창·새로 고침 뒤 배치·탭 닫기), `cli-jobs.test.ts`(시작한 프로세스가 끝나도 이어지는 로컬 작업, 중지, 이 PC의 `sh`로 원격 스크립트의 끊김·재연결)가 있다. 실제 CLI 확인은 격리 데이터 폴더·포트의 서버로 낮은 effort에서 했다.
 
 ### 2.0.20 이후 주요 모듈

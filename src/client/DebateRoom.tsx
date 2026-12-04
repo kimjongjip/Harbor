@@ -38,6 +38,7 @@ import {
   type CrewCharacterKind,
 } from "./CrewCharacter";
 import { DebateTable, gpuText } from "./DebateTable";
+import { keepDebate } from "./debate-keep";
 import type { TerminalAgentState } from "../shared/terminal-agents";
 import type { HostView } from "../shared/types";
 import {
@@ -1365,7 +1366,9 @@ function BriefCard({
  * user cutting in) across the middle. */
 type Side = "left" | "right" | "center";
 
-function Transcript({
+// A room re-renders with the whole window, even hidden, and every second
+// while a turn runs. Its messages render again only when they change.
+const Transcript = memo(function Transcript({
   debate,
   now,
   onBegin,
@@ -1374,12 +1377,17 @@ function Transcript({
   now: number;
   onBegin(brief: string): Promise<boolean>;
 }) {
-  const moderator = debate.moderator && {
-    ...debate.moderator,
-    name: DEBATE_MODERATOR_NAME,
-  };
-  const byId = new Map(
-    [...debate.participants, ...(moderator ? [moderator] : [])].map((p) => [p.id, p]),
+  const { participants, moderator: chair } = debate;
+  const moderator = useMemo(
+    () => chair && { ...chair, name: DEBATE_MODERATOR_NAME },
+    [chair],
+  );
+  const byId = useMemo(
+    () =>
+      new Map(
+        [...participants, ...(moderator ? [moderator] : [])].map((p) => [p.id, p]),
+      ),
+    [participants, moderator],
   );
   const critics = new Set(
     debate.participants.filter((p) => debateCriticStance(p.stance)).map((p) => p.id),
@@ -1519,7 +1527,7 @@ function Transcript({
       })}
     </>
   );
-}
+});
 
 /** A message while shaping the topic: the user's on the right, the
  * moderator's on the left with its brief. */
@@ -1728,7 +1736,7 @@ export function DebateRoom({
         undefined,
         "GET",
       );
-      setDebate(result.debate);
+      setDebate((previous) => keepDebate(previous, result.debate));
       setMissing(false);
     } catch (error) {
       if ((error as { status?: number }).status === 404) setMissing(true);
@@ -1785,7 +1793,8 @@ export function DebateRoom({
         body,
         method,
       );
-      if (result.debate) setDebate(result.debate);
+      const next = result.debate;
+      if (next) setDebate((previous) => keepDebate(previous, next));
       announce();
       return true;
     } catch (error) {
@@ -1851,6 +1860,12 @@ export function DebateRoom({
     () => characters(current?.participants || []),
     [current?.participants],
   );
+  // The transcript keeps one handler; it calls the room's latest.
+  const latestBegin = useRef(async (_brief: string) => false);
+  const onBegin = useCallback(
+    (brief: string) => latestBegin.current(brief),
+    [],
+  );
   if (!id)
     return (
       <div className="debate-room is-empty">
@@ -1909,6 +1924,7 @@ export function DebateRoom({
     pinned.current = true;
     return act("/begin", { brief });
   };
+  latestBegin.current = begin;
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
       event.key === "Enter" &&
@@ -2159,7 +2175,7 @@ export function DebateRoom({
               </p>
             </div>
           )}
-          <Transcript debate={d} now={now} onBegin={begin} />
+          <Transcript debate={d} now={now} onBegin={onBegin} />
         </div>
         <form className="debate-composer" onSubmit={send}>
           <ComposerGrip height={composerHeight} onChange={resizeComposer} />

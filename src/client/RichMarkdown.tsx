@@ -1,4 +1,11 @@
-import { useContext, useEffect, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -138,125 +145,146 @@ export function Markdown({
   onAnchor?: (anchor: string) => void;
 }) {
   const inherited = useContext(ResourceContext);
-  const source = location || inherited;
+  const hostId = (location || inherited)?.hostId;
+  const cwd = (location || inherited)?.cwd;
   const open = usePreview();
-  return (
-    <div className="markdown">
-      <ReactMarkdown
-        remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]}
-        rehypePlugins={[
-          [
-            rehypeKatex,
-            {
-              trust: false,
-              strict: "ignore",
-              throwOnError: false,
-              maxExpand: 1000,
-              maxSize: 20,
-            },
-          ],
-        ]}
-        urlTransform={(value) =>
-          value.startsWith("#") && onAnchor
-            ? value
-            : classifyLink(value).kind === "blocked"
-              ? ""
-              : value
-        }
-        components={{
-          pre: ({ node, children, ...props }) => {
-            const child = node?.children[0];
-            if (child?.type === "element" && child.tagName === "code") {
-              const classes = child.properties?.className;
-              if (
-                Array.isArray(classes) &&
-                classes.some(
-                  (value) => String(value).toLowerCase() === "language-mermaid",
-                )
-              ) {
-                const diagramSource = child.children
-                  .map((part) => (part.type === "text" ? part.value : ""))
-                  .join("");
-                return (
-                  <MermaidDiagram
-                    source={diagramSource}
-                    onLink={(href) => open(href, source)}
-                  />
-                );
+  // Callers pass new handlers on every render; they are only read on click.
+  const handlers = useRef({ onFileLink, onAnchor });
+  useLayoutEffect(() => {
+    handlers.current = { onFileLink, onAnchor };
+  });
+  const anchors = !!onAnchor;
+  // Parsing is most of what a message costs, and its parents re-render on
+  // every poll and status tick. The same text, folder and link handling give
+  // the same document, so React keeps it without parsing it again.
+  return useMemo(() => {
+    const source =
+      hostId === undefined || cwd === undefined ? undefined : { hostId, cwd };
+    const onAnchor = anchors
+      ? (anchor: string) => handlers.current.onAnchor?.(anchor)
+      : undefined;
+    const onFileLink = (href: string) =>
+      handlers.current.onFileLink?.(href) ?? false;
+    return (
+      <div className="markdown">
+        <ReactMarkdown
+          remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]}
+          rehypePlugins={[
+            [
+              rehypeKatex,
+              {
+                trust: false,
+                strict: "ignore",
+                throwOnError: false,
+                maxExpand: 1000,
+                maxSize: 20,
+              },
+            ],
+          ]}
+          urlTransform={(value) =>
+            value.startsWith("#") && onAnchor
+              ? value
+              : classifyLink(value).kind === "blocked"
+                ? ""
+                : value
+          }
+          components={{
+            pre: ({ node, children, ...props }) => {
+              const child = node?.children[0];
+              if (child?.type === "element" && child.tagName === "code") {
+                const classes = child.properties?.className;
+                if (
+                  Array.isArray(classes) &&
+                  classes.some(
+                    (value) =>
+                      String(value).toLowerCase() === "language-mermaid",
+                  )
+                ) {
+                  const diagramSource = child.children
+                    .map((part) => (part.type === "text" ? part.value : ""))
+                    .join("");
+                  return (
+                    <MermaidDiagram
+                      source={diagramSource}
+                      onLink={(href) => open(href, source)}
+                    />
+                  );
+                }
               }
-            }
-            return <pre {...props}>{children}</pre>;
-          },
-          a: ({ href = "", children, ...props }) => {
-            if (href.startsWith("#") && onAnchor)
+              return <pre {...props}>{children}</pre>;
+            },
+            a: ({ href = "", children, ...props }) => {
+              if (href.startsWith("#") && onAnchor)
+                return (
+                  <a
+                    {...props}
+                    href={href}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      onAnchor(href.slice(1));
+                    }}
+                  >
+                    {children}
+                  </a>
+                );
+              const link = classifyLink(href);
+              if (link.kind === "blocked" || (link.kind === "file" && !source))
+                return <span>{children}</span>;
               return (
                 <a
                   {...props}
-                  href={href}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    onAnchor(href.slice(1));
+                  href={link.kind === "web" ? link.url : "#"}
+                  title={
+                    link.kind === "file" ? `파일 미리보기 · ${link.path}` : href
+                  }
+                  onClick={(e) => {
+                    e.preventDefault();
+                    if (link.kind === "file" && onFileLink?.(href)) return;
+                    open(href, source);
                   }}
+                  rel="noreferrer noopener"
                 >
                   {children}
                 </a>
               );
-            const link = classifyLink(href);
-            if (link.kind === "blocked" || (link.kind === "file" && !source))
-              return <span>{children}</span>;
-            return (
-              <a
-                {...props}
-                href={link.kind === "web" ? link.url : "#"}
-                title={
-                  link.kind === "file" ? `파일 미리보기 · ${link.path}` : href
-                }
-                onClick={(e) => {
-                  e.preventDefault();
-                  if (link.kind === "file" && onFileLink?.(href)) return;
-                  open(href, source);
-                }}
-                rel="noreferrer noopener"
-              >
-                {children}
-              </a>
-            );
-          },
-          img: ({ src, alt }) =>
-            typeof src === "string" && classifyLink(src).kind !== "blocked" ? (
-              <MarkdownImage src={src} alt={alt} source={source} />
-            ) : (
-              <span>{alt || "[이미지]"}</span>
-            ),
-          code: ({ children, className, ...props }) => {
-            const value = String(children).trim();
-            const fileLike =
-              !className &&
-              !value.includes("\n") &&
-              /(?:^[/\\]|^[A-Za-z]:[/\\]|\.[a-zA-Z]{1,8}(?::\d+(?::\d+)?)?$)/.test(
-                value,
-              ) &&
-              classifyLink(value).kind === "file";
-            return (
-              <code
-                {...props}
-                className={`${className || ""} ${fileLike && source ? "code-file-link" : ""}`}
-                title={
-                  fileLike && source ? "Ctrl+클릭으로 파일 보기" : undefined
-                }
-                onClick={(e) => {
-                  if (fileLike && source && (e.ctrlKey || e.metaKey))
-                    open(value, source);
-                }}
-              >
-                {children}
-              </code>
-            );
-          },
-        }}
-      >
-        {normalizeMath(text)}
-      </ReactMarkdown>
-    </div>
-  );
+            },
+            img: ({ src, alt }) =>
+              typeof src === "string" &&
+              classifyLink(src).kind !== "blocked" ? (
+                <MarkdownImage src={src} alt={alt} source={source} />
+              ) : (
+                <span>{alt || "[이미지]"}</span>
+              ),
+            code: ({ children, className, ...props }) => {
+              const value = String(children).trim();
+              const fileLike =
+                !className &&
+                !value.includes("\n") &&
+                /(?:^[/\\]|^[A-Za-z]:[/\\]|\.[a-zA-Z]{1,8}(?::\d+(?::\d+)?)?$)/.test(
+                  value,
+                ) &&
+                classifyLink(value).kind === "file";
+              return (
+                <code
+                  {...props}
+                  className={`${className || ""} ${fileLike && source ? "code-file-link" : ""}`}
+                  title={
+                    fileLike && source ? "Ctrl+클릭으로 파일 보기" : undefined
+                  }
+                  onClick={(e) => {
+                    if (fileLike && source && (e.ctrlKey || e.metaKey))
+                      open(value, source);
+                  }}
+                >
+                  {children}
+                </code>
+              );
+            },
+          }}
+        >
+          {normalizeMath(text)}
+        </ReactMarkdown>
+      </div>
+    );
+  }, [text, hostId, cwd, open, anchors]);
 }
