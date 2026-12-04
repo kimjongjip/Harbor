@@ -5,6 +5,7 @@ import type { Terminal } from "@xterm/xterm";
 import {
   codexHistoryTitle,
   codexStatusTitle,
+  codexWorking,
   recoverTerminalHistorySession,
 } from "./terminal-history-session";
 
@@ -400,6 +401,38 @@ test("a typed draft hides Codex's footer hints but the verified title stays read
     // Back at the shell, nothing is a live Codex screen.
     await new Promise<void>((done) => f.native.write("\x1b[?1049l", done));
     assert.equal(codexStatusTitle(f.term), undefined);
+  } finally {
+    f.native.dispose();
+  }
+});
+
+test("a long running turn hides the last answer until Codex finishes it", async () => {
+  // The real screen: the previous answer scrolled away under command output,
+  // and the saved history reports the running turn as interrupted.
+  const f = screen();
+  const running =
+    "• Ran check --long\r\n  └ step 1\r\n  └ step 2\x1b[39;1H• Working (1m 51s • esc to interrupt)";
+  const { page, detail } = history();
+  const saved = {
+    ...detail,
+    items: [
+      ...detail.items,
+      { id: "q2", kind: "user", text: "Run the long check", turnId: "two", turnStatus: "interrupted" },
+      { id: "c2", kind: "assistant", text: "Checking the long run.", turnId: "two", phase: "commentary", turnStatus: "interrupted" },
+    ],
+  };
+  const read = async <T,>(path: string) =>
+    (path.includes("&search=") ? page : saved) as T;
+  try {
+    await f.seed(running);
+    assert.equal(codexWorking(f.term), true);
+    assert.equal(codexHistoryTitle(f.term), title);
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, read), undefined);
+    await f.seed(answer);
+    assert.equal(codexWorking(f.term), false);
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, read), id);
+    await new Promise<void>((done) => f.native.write("\x1b[?1049l", done));
+    assert.equal(codexWorking(f.term), false, "the shell is not a running turn");
   } finally {
     f.native.dispose();
   }

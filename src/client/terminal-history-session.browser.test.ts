@@ -39,8 +39,24 @@ test(
       sizes: unknown[] = [];
     const ending =
       "This completed response has a distinctive ending that must match the actual native terminal before its saved conversation can be displayed safely. The native input stays in the same place and keeps the current unsent draft while the saved Markdown answer appears in the reader above it.";
+    // A long turn: the last answer has scrolled away, and the saved history
+    // reports the still running turn as interrupted.
+    const runningItems = [
+      { id: "q0", kind: "user", text: "Start the long check", turnId: "zero" },
+      {
+        id: "a0",
+        kind: "assistant",
+        text: "An earlier answer that a long running turn has pushed off the screen, so it cannot identify this conversation.",
+        turnId: "zero",
+        phase: "final_answer",
+        turnStatus: "completed",
+      },
+      { id: "q", kind: "user", text: "Show the shared conversation", turnId: "one", turnStatus: "interrupted" },
+      { id: "c", kind: "assistant", text: "Checking the shared state.", turnId: "one", phase: "commentary", turnStatus: "interrupted" },
+    ];
     const markdown = `## Rendered shared answer\n\n| Item | State |\n| --- | --- |\n| Reader | Ready |\n\n${ending}`;
-    let shell = false;
+    let shell = false,
+      working = false;
     // Codex 0.17x footers: an empty composer shows the shortcuts hint; a draft
     // hides it; a draft while a task runs shows the queue hint instead of the
     // status line; a conversation without a name has no title.
@@ -54,7 +70,7 @@ test(
       return [status, "  ← for agents · ? for shortcuts    Goal paused (/goal resume) · ⚠ 1 warning · f2 to view"];
     };
     const output = () => shell ? "\x1b[?1049l\x1b[2J\x1b[Huser@fixture:~$ " :
-      `\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[HRendered shared answer\r\nItem State\r\nReader Ready\r\n${ending}\x1b[${dimensions.rows - 6};1H  Worked for 1m 2s\x1b[${dimensions.rows - 3};1H› UNSENT DRAFT\x1b[${dimensions.rows - 1};1H${bottom()[0]}\x1b[${dimensions.rows};1H${bottom()[1]}\x1b[${dimensions.rows - 3};15H`;
+      `\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[H${working ? "• Ran check --long\r\n  └ step 1\r\n  └ step 2" : `Rendered shared answer\r\nItem State\r\nReader Ready\r\n${ending}`}\x1b[${dimensions.rows - 6};1H${working ? "• Working (1m 51s • esc to interrupt)" : "  Worked for 1m 2s"}\x1b[${dimensions.rows - 3};1H› UNSENT DRAFT\x1b[${dimensions.rows - 1};1H${bottom()[0]}\x1b[${dimensions.rows};1H${bottom()[1]}\x1b[${dimensions.rows - 3};15H`;
     screen.resize(dimensions.cols, dimensions.rows);
     screen.append(output());
     await build({
@@ -165,7 +181,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
     app.get(`/api/hosts/fixture/history/${session}`, (_req, res) => {
       const payload = {
         thread: thread(),
-        items: [
+        items: working ? runningItems : [
           {
             id: "q",
             kind: "user",
@@ -277,14 +293,36 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       assert.equal(await page.locator(".terminal-rich-layer").getAttribute("data-terminal-source"), "true");
       await page.getByRole("button", { name: "기본 표시로", exact: true }).click();
       assert.equal(await page.locator(".terminal-rich-layer").getAttribute("data-terminal-source"), null);
-      // Same name, but only this conversation's answer is on the screen.
+      // Same name, but only this conversation's answer is on the screen. A
+      // long turn hides it first: Codex still works under a new title.
       sibling = "other";
+      working = true;
       title = "Recovered shared conversation";
+      const runningReads = requests.length;
+      repaint();
+      const detailsRead = () =>
+        requests
+          .slice(runningReads)
+          .filter((r) => r.path.endsWith(session) || r.path.endsWith(fork)).length;
+      for (let i = 0; i < 40 && detailsRead() < 2; i++)
+        await page.waitForTimeout(100);
+      assert.equal(detailsRead(), 2, "both same-named conversations were checked");
+      await page.waitForTimeout(300);
+      assert.equal(
+        await page.locator(".terminal-conversation").count(),
+        0,
+        "a running turn without the last answer on screen keeps the CLI",
+      );
+      // The turn ends and its answer is on screen: look again at once, not at
+      // the next 30-second retry.
+      working = false;
+      const ended = Date.now();
       repaint();
       await page
         .locator(".terminal-conversation h2")
         .getByText("Rendered shared answer", { exact: true })
-        .waitFor();
+        .waitFor({ timeout: 8000 });
+      assert.ok(Date.now() - ended < 8000);
       assert.equal(
         await page.locator(".terminal-conversation table").count(),
         1,

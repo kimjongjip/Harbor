@@ -5,6 +5,7 @@ import { api } from "./api";
 import {
   codexHistoryTitle,
   codexStatusTitle,
+  codexWorking,
   recoverTerminalHistorySession,
 } from "./terminal-history-session";
 
@@ -55,11 +56,13 @@ export function useTerminalHistorySession(
     let stopped = false,
       title: string | undefined = retained ? recovered.title : undefined,
       found = !!retained,
-      attemptedAt = 0,
+      nextAttempt = 0,
       // Same-named conversations cost one saved-history read each; back off
       // while the screen has no completed answer to identify one.
-      wait = 30000;
+      wait = 30000,
+      working = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let settle: ReturnType<typeof setTimeout> | undefined;
     let request: AbortController | undefined;
     const inspect = async () => {
       timer = undefined;
@@ -69,15 +72,25 @@ export function useTerminalHistorySession(
         title = next;
         request?.abort();
         request = undefined;
-        attemptedAt = 0;
+        nextAttempt = 0;
         wait = 30000;
         if (found) setRecovered(null);
         found = false;
       }
-      if (!title || found || request || Date.now() - attemptedAt < wait)
-        return;
-      if (attemptedAt) wait = Math.min(wait * 2, 120000);
-      attemptedAt = Date.now();
+      // While a long turn runs its output pushes the last answer off the
+      // screen. When it ends, its answer is on screen: look again once Codex
+      // has saved it, instead of at the next backed-off retry.
+      const busy = codexWorking(term);
+      if (working && !busy && title && !found) {
+        nextAttempt = Date.now() + 1500;
+        wait = 30000;
+        clearTimeout(settle);
+        settle = setTimeout(schedule, 1600);
+      }
+      working = busy;
+      if (!title || found || request || Date.now() < nextAttempt) return;
+      nextAttempt = Date.now() + wait;
+      wait = Math.min(wait * 2, 120000);
       const expected = title,
         controller = new AbortController();
       request = controller;
@@ -121,6 +134,7 @@ export function useTerminalHistorySession(
     return () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(settle);
       clearInterval(retry);
       request?.abort();
       parsed.dispose();

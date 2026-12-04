@@ -62,6 +62,19 @@ export function codexStatusTitle(term: Terminal): string | null | undefined {
   return null;
 }
 
+/** Codex is running a turn: "• Working (12s • esc to interrupt)" sits just
+ * above the composer. A long turn's output pushes the previous answer off the
+ * screen, so a conversation can be identified again once the turn ends. */
+export function codexWorking(term: Terminal): boolean {
+  const buffer = term.buffer.active;
+  if (buffer.type !== "alternate") return false;
+  const floor = buffer.baseY + Math.max(0, term.rows - 14);
+  for (let row = buffer.baseY + term.rows - 1; row >= floor; row--)
+    if (/esc to interrupt/i.test(buffer.getLine(row)?.translateToString(true) || ""))
+      return true;
+  return false;
+}
+
 /** Codex names a new thread after the start of its first message, so several
  * conversations opened with the same text share one footer title. Read at
  * most this many of them; more stays ambiguous. */
