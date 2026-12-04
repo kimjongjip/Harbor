@@ -1008,6 +1008,100 @@ test("the user shapes the topic with the moderator, then the debaters get the br
   assert.throws(() => debates.frame(solo.id, "주제"), /사회자를 먼저 두세요/);
 });
 
+test("after the summary the user talks the results over with the moderator, then continues or starts the next topic", async () => {
+  const { debates, calls } = rig((call) => {
+    if (call.agent.name === "사회자") {
+      if (call.prompt.includes("The user now talks the results over with you")) {
+        const talk = calls.filter((c) => c.prompt.includes("The user now talks the results over")).length;
+        return talk === 1
+          ? "A안이 1위인 근거는 Codex가 잰 지연 12% 감소입니다. 먼저 캐시 크기를 바꿔 재 보세요."
+          : "좋습니다. 비용을 더 따져 볼 만합니다.\n[주제안]\n**목표:** A안의 비용 검증\n[/주제안]";
+      }
+      if (call.prompt.includes("has ended")) return "보드\n[진행: 정리]";
+      if (call.prompt.includes("the discussion is over")) return "## 유망한 아이디어\n1. A안 — 지연 12% 감소";
+      return "방향";
+    }
+    return `${call.agent.name} 의견: 지연 12% 감소를 쟀다\n현재 제안: A안\n[입장: 합의]`;
+  });
+  const created = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "codex", name: "Codex" },
+    ],
+    moderator: { provider: "claude" },
+    question: "캐시 아이디어를 찾아 줘",
+    settings: { maxRounds: 2, goal: "explore" },
+  });
+  const id = created.id;
+  let d = await settle(debates, id);
+  assert.equal(d.status, "done");
+  assert.equal(d.topic, 1);
+  const rounds = d.round;
+
+  // The moderator answers from the whole discussion and its summary.
+  debates.frame(id, "A안을 실제로 해 보려면 뭐부터 해?");
+  const replied = async (n: number) => {
+    for (let i = 0; i < 400; i++) {
+      d = debates.get(id);
+      if (
+        d.messages.filter((m) => m.stage === "framing" && m.kind === "moderator").length >= n &&
+        d.participantStatus[d.moderator!.id].state !== "working"
+      )
+        return;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    throw new Error("the moderator did not answer");
+  };
+  await replied(1);
+  assert.equal(d.status, "framing");
+  assert.equal(d.topic, 1, "talking it over starts no topic");
+  const talk = calls.filter((c) => c.prompt.includes("The user now talks the results over"));
+  assert.equal(talk.length, 1);
+  assert.doesNotMatch(talk[0].prompt, /has not started this topic yet/);
+  assert.match(talk[0].prompt, /the ideas, their ranking and what to try first/);
+  assert.match(talk[0].prompt, /The user's question for this discussion, in full/);
+  assert.match(talk[0].prompt, /캐시 아이디어를 찾아 줘/);
+  assert.match(talk[0].prompt, /지연 12% 감소를 쟀다/, "the debaters' answers");
+  assert.match(talk[0].prompt, /유망한 아이디어/, "the summary");
+  assert.match(talk[0].prompt, /A안을 실제로 해 보려면 뭐부터 해\?/);
+  assert.match(talk[0].prompt, /Otherwise write no brief/);
+  assert.equal(talk[0].access, "read");
+  assert.match(talk[0].system!, /^# Role card: moderator/);
+  const answer = d.messages.filter((m) => m.stage === "framing" && m.kind === "moderator").at(-1)!;
+  assert.equal(answer.topic, 2);
+  assert.equal(answer.brief, undefined, "no brief unless there is something to debate");
+  assert.match(answer.text, /캐시 크기를 바꿔 재 보세요/);
+
+  // One more round continues the same topic; the talk stays out of it.
+  debates.next(id);
+  d = await settle(debates, id);
+  assert.equal(d.topic, 1);
+  assert.equal(d.round, rounds + 1);
+  const more = calls.filter((c) => c.agent.name !== "사회자" && round(c.prompt) === String(rounds + 1));
+  assert.equal(more.length, 2);
+  assert.ok(more.every((c) => !c.prompt.includes("A안을 실제로 해 보려면")));
+
+  // Talking again: the earlier talk is kept, and a brief starts the next topic.
+  debates.frame(id, "비용은 더 따져 봐야 하지 않아?");
+  await replied(2);
+  const second = calls.filter((c) => c.prompt.includes("The user now talks the results over")).at(-1)!;
+  assert.match(second.prompt, /A안을 실제로 해 보려면 뭐부터 해\?/);
+  assert.match(second.prompt, /비용은 더 따져 봐야 하지 않아\?/);
+  d = debates.get(id);
+  assert.equal(
+    d.messages.filter((m) => m.stage === "framing" && m.kind === "moderator").at(-1)!.brief,
+    "**목표:** A안의 비용 검증",
+  );
+  debates.begin(id, "**목표:** A안의 비용 검증");
+  d = await settle(debates, id);
+  assert.equal(d.topic, 2);
+  const question = d.messages.find((m) => m.kind === "user" && m.topic === 2 && !m.stage)!;
+  assert.equal(question.framed, true);
+  assert.match(question.text, /A안의 비용 검증/);
+  assert.match(question.text, /비용은 더 따져 봐야 하지 않아\?/);
+});
+
 test("a GPU job a debater starts shows its server and GPU while it runs and stays on the answer", async () => {
   const startedAt = Date.now();
   const looked: string[] = [];

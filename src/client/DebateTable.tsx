@@ -128,7 +128,10 @@ function arrowPath(a: Seat, b: Seat) {
 function centre(d: Debate) {
   const max = d.settings.maxRounds;
   if (d.status === "draft") return { big: "준비", small: "질문을 기다림" };
-  if (d.status === "framing") return { big: "주제", small: "사회자와 다듬는 중" };
+  if (d.status === "framing")
+    return d.topic
+      ? { big: "결과", small: "사회자와 이야기하는 중" }
+      : { big: "주제", small: "사회자와 다듬는 중" };
   if (d.status === "done") return { big: "완료", small: `${d.round}라운드 · 정리됨` };
   if (d.status === "stopped") return { big: "멈춤", small: `${d.round}/${max}라운드` };
   if (d.phase === "opening")

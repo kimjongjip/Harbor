@@ -76,6 +76,8 @@ createRoot(document.getElementById('root')).render(<App/>);`,
             return {
               text: "탭 상태 표시 방식을 고르고 싶으신 것으로 이해했습니다.\n1. 색맹 사용자도 고려할까요?\n[주제안]\n**목표:** 탭 상태 표시 방식 정하기\n**좋은 답의 기준:** 한눈에 보임\n[/주제안]",
             };
+          if (/The user now talks the results over with you/.test(input.prompt))
+            return { text: "점과 배지를 함께 쓰자는 결론은 Claude와 Codex가 합의한 것입니다. 먼저 탭 10개로 시험해 보세요." };
           if (/open the discussion/.test(task))
             return { text: "쟁점: 눈에 띄는가, 정보를 담는가\n@Claude: 눈에 띄는 쪽\n@Codex: 정보를 담는 쪽" };
           if (/has ended/.test(task))
@@ -456,6 +458,28 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       const claudeCard = page.locator('.debate-member[data-participant="Claude"]');
       assert.match(await claudeCard.locator(".debate-member-facts").innerText(), /발언\s*2회/);
       assert.match(await page.locator('.debate-member[data-participant="Codex"] .debate-member-facts').innerText(), /발언\s*2회/);
+
+      // After the summary the user talks the results over with the moderator.
+      assert.match(await page.locator(".debate-transcript > .debate-notice").last().innerText(), /사회자와 이야기할 수 있습니다/);
+      assert.match(await composer.getAttribute("placeholder") || "", /결과를 두고 사회자와 이야기하세요/);
+      await composer.fill("점과 배지를 같이 쓰면 뭐부터 해 볼까요?");
+      await page.getByRole("button", { name: "사회자와 이야기" }).click();
+      await page
+        .locator(".debate-message.is-framing.kind-moderator")
+        .filter({ hasText: "탭 10개로 시험해 보세요" })
+        .waitFor({ timeout: 15000 });
+      assert.match(await page.locator(".debate-title .debate-chip").innerText(), /결과 이야기/);
+      assert.match(await page.locator(".debate-divider.is-framing").last().innerText(), /^결과 이야기 · 사회자와 대화$/);
+      assert.match(await page.locator(".debate-message.is-framing.kind-moderator .debate-tag").last().innerText(), /결과 이야기/);
+      assert.equal(await page.locator(".debate-brief").count(), 1, "no new brief without a new topic");
+      assert.equal(await page.locator(".debate-divider.is-topic").count(), 0, "no next topic yet");
+      assert.match(await composer.getAttribute("placeholder") || "", /사회자와 이어서 이야기하세요/);
+      assert.match(await table.locator("svg").getAttribute("aria-label") || "", /결과.*사회자와 이야기하는 중/);
+      const results = calls.filter((c) => /The user now talks the results over/.test(c.prompt));
+      assert.equal(results.length, 1);
+      assert.match(results[0].prompt, /점과 배지를 함께 씁니다/, "the moderator reads its summary");
+      assert.match(results[0].prompt, /점과 배지를 같이 쓰면 뭐부터 해 볼까요/);
+      await page.screenshot({ path: join(directory, "results-talk.png") });
 
       // One more round, then delete with the two-step button.
       await page.getByRole("button", { name: "한 라운드 더" }).click();

@@ -302,7 +302,7 @@ export function DebateSidebar({
               <span className="debate-list-title">
                 <b title={d.title}>{d.title}</b>
                 <span className="debate-chip" data-status={d.status}>
-                  {d.working ? `${d.working}명 답변 중` : debateStatusLabel[d.status]}
+                  {d.working ? `${d.working}명 답변 중` : debateStatusText(d)}
                 </span>
               </span>
               <small>
@@ -866,10 +866,16 @@ const clock = (at: number) =>
   new Date(at).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
 
 const explores = (d: Debate) => d.settings.goal === "explore";
+/** The room's state; talking with the moderator after a topic is about
+ * its results, before the first one it shapes the topic. */
+const debateStatusText = (d: Pick<Debate, "status" | "topic">) =>
+  d.status === "framing" && d.topic ? "결과 이야기" : debateStatusLabel[d.status];
 /** What the moderator is doing in the current phase. */
 function moderatorTask(d: Debate) {
   return d.status === "framing"
-    ? "주제 다듬는 중"
+    ? d.topic
+      ? "결과 이야기에 답하는 중"
+      : "주제 다듬는 중"
     : d.phase === "opening"
       ? explores(d)
         ? "탐색 방향 정하는 중"
@@ -933,8 +939,10 @@ function ModeratorCard({
       ? `실패 · ${status.error || "진행하지 못했습니다"}`
       : debate.status === "framing"
         ? framed?.kind === "moderator"
-          ? "주제안을 냄 · 내 답을 기다림"
-          : "주제 다듬기"
+          ? framed.brief
+            ? "주제안을 냄 · 내 답을 기다림"
+            : "답함 · 내 답을 기다림"
+          : debateStatusText(debate)
         : last?.kind === "summary"
           ? "최종 정리를 씀"
           : last?.round === 0
@@ -1281,10 +1289,13 @@ function LongText({ text }: { text: string }) {
 function BriefCard({
   brief,
   active,
+  next,
   onBegin,
 }: {
   brief: string;
   active: boolean;
+  /** Proposed while talking over a finished topic: it starts the next one. */
+  next?: boolean;
   onBegin(brief: string): Promise<boolean>;
 }) {
   const [editing, setEditing] = useState(false);
@@ -1302,7 +1313,11 @@ function BriefCard({
       <header>
         <b>주제안</b>
         {active ? (
-          <small>토론을 시작하면 이 주제안과 내가 쓴 글 원문이 함께 참여자에게 갑니다.</small>
+          <small>
+            {next
+              ? "다음 주제로 토론합니다. 참여자는 지난 토론에 이어 이 주제안과 이 대화에서 내가 쓴 글 원문을 받습니다."
+              : "토론을 시작하면 이 주제안과 내가 쓴 글 원문이 함께 참여자에게 갑니다."}
+          </small>
         ) : (
           <small>이전 주제안</small>
         )}
@@ -1407,23 +1422,14 @@ const Transcript = memo(function Transcript({
     framing = -1,
     asked = -1;
   for (const m of debate.messages) {
-    if (m.topic !== topic) {
-      topic = m.topic;
-      round = -1;
-      summary = false;
-      if (debate.topic > 1 || topic > 1)
-        rows.push(
-          <div className="debate-divider is-topic" key={"t" + m.id}>
-            주제 {topic}
-          </div>,
-        );
-    }
+    // Talking with the moderator belongs to the next topic, which starts
+    // only if the user starts it; after a topic it talks over its results.
     if (m.stage === "framing") {
       if (framing !== m.topic) {
         framing = m.topic;
         rows.push(
           <div className="debate-divider is-framing" key={"f" + m.id}>
-            주제 다듬기 · 사회자와 대화
+            {m.topic > 1 ? "결과 이야기" : "주제 다듬기"} · 사회자와 대화
           </div>,
         );
       }
@@ -1436,6 +1442,17 @@ const Transcript = memo(function Transcript({
         />,
       );
       continue;
+    }
+    if (m.topic !== topic) {
+      topic = m.topic;
+      round = -1;
+      summary = false;
+      if (debate.topic > 1 || topic > 1)
+        rows.push(
+          <div className="debate-divider is-topic" key={"t" + m.id}>
+            주제 {topic}
+          </div>,
+        );
     }
     if (m.kind === "summary" && !summary) {
       summary = true;
@@ -1482,16 +1499,27 @@ const Transcript = memo(function Transcript({
   const working = [...(moderator ? [moderator] : []), ...debate.participants].filter(
     (p) => debate.participantStatus[p.id]?.state === "working",
   );
+  // After the summary the user can talk the results over with the moderator.
+  const talk =
+    debate.status === "done" && !!moderator && debate.messages.at(-1)?.kind === "summary";
   return (
     <>
       {rows}
+      {talk && (
+        <p className="debate-notice">
+          정리를 두고 궁금한 점은 아래에서 사회자와 이야기할 수 있습니다. 더 토론할 거리가 생기면
+          사회자가 다음 주제안을 냅니다.
+        </p>
+      )}
       {working.map((p) => {
         const status = debate.participantStatus[p.id];
         const started = status?.startedAt;
         const chair = p.id === moderator?.id;
         const doing = chair
           ? debate.status === "framing"
-            ? "가 주제를 함께 다듬는 중"
+            ? debate.topic
+              ? "가 답하는 중"
+              : "가 주제를 함께 다듬는 중"
             : debate.phase === "opening"
               ? `가 ${openingName(debate)}을 쓰는 중`
               : debate.phase === "summary"
@@ -1560,11 +1588,20 @@ const FramingMessage = memo(function FramingMessage({
       <div className="debate-bubble">
         <header>
           <b>{user ? "나" : DEBATE_MODERATOR_NAME}</b>
-          {!user && <span className="debate-tag">주제 다듬기</span>}
+          {!user && (
+            <span className="debate-tag">{m.topic > 1 ? "결과 이야기" : "주제 다듬기"}</span>
+          )}
           {m.ms !== undefined && <span className="debate-meta">{duration(m.ms)}</span>}
         </header>
         {user ? <LongText text={m.text} /> : <Markdown text={m.text} />}
-        {m.brief && <BriefCard brief={m.brief} active={active} onBegin={onBegin} />}
+        {m.brief && (
+          <BriefCard
+            brief={m.brief}
+            active={active}
+            next={m.topic > 1}
+            onBegin={onBegin}
+          />
+        )}
       </div>
     </article>
   );
@@ -1942,11 +1979,13 @@ export function DebateRoom({
     : framing
       ? chairBusy || framingWait
         ? "사회자가 답하는 중입니다…"
-        : "사회자에게 답하거나 고칠 점을 적어 보내세요. 주제안이 마음에 들면 위에서 ‘이 주제로 토론 시작’을 누르세요"
+        : d.topic
+          ? "사회자와 이어서 이야기하세요. 사회자가 낸 주제안으로 다음 토론을 시작하거나 ‘한 라운드 더’로 이 주제를 이어갈 수 있습니다"
+          : "사회자에게 답하거나 고칠 점을 적어 보내세요. 주제안이 마음에 들면 위에서 ‘이 주제로 토론 시작’을 누르세요"
       : shaping
         ? d.status === "draft"
           ? "다루고 싶은 주제나 아이디어를 편하게 적어 보내세요. 사회자가 질문하며 토론 주제를 함께 다듬습니다. Enter 보내기 · Shift+Enter 줄바꿈"
-          : "다음 주제를 적어 보내면 사회자와 다시 다듬습니다. 다듬지 않으려면 ‘바로 토론 시작’"
+          : "결과를 두고 사회자와 이야기하세요. 궁금한 점, 아이디어를 어떻게 해 볼지, 정리에서 틀린 점을 물으면 토론 내용을 바탕으로 답합니다. 다음 주제를 적어도 됩니다"
         : d.status === "draft"
           ? "토론할 질문을 입력하세요. Enter로 시작, Shift+Enter로 줄바꿈"
           : "이어서 질문하면 새 주제로 다시 토론합니다";
@@ -1979,7 +2018,7 @@ export function DebateRoom({
               }}
             />
             <span className="debate-chip" data-status={d.status}>
-              {debateStatusLabel[d.status]}
+              {debateStatusText(d)}
               {stage ? ` · ${stage}` : framing && chairBusy ? " · 사회자 답하는 중" : ""}
             </span>
             <span className="debate-goal" title="진행 설정에서 바꿀 수 있습니다">
@@ -2022,8 +2061,12 @@ export function DebateRoom({
                 <Play size={14} /> 이어가기
               </button>
             )}
-            {d.status === "done" && (
-              <button className="button secondary small" onClick={() => void act("/next")}>
+            {(d.status === "done" || (framing && !!d.topic && !chairBusy && !framingWait)) && (
+              <button
+                className="button secondary small"
+                title="같은 주제로 한 라운드 더 토론합니다"
+                onClick={() => void act("/next")}
+              >
                 <SkipForward size={14} /> 한 라운드 더
               </button>
             )}
@@ -2161,6 +2204,10 @@ export function DebateRoom({
                         ? "사회자가 유망한 아이디어 순위, 보완하면 살아날 아이디어, 기각된 이유, 다음에 해 볼 실험을 정리합니다."
                         : "사회자가 결론·합의·남은 이견을 정리합니다."}
                     </li>
+                    <li>
+                      <b>정리 뒤</b> · 사회자와 결과를 이야기합니다. 사회자는 토론 전체를 읽고 답하며,
+                      더 토론할 거리가 생기면 다음 주제안을 냅니다.
+                    </li>
                   </>
                 ) : (
                   <li>
@@ -2194,11 +2241,15 @@ export function DebateRoom({
               <button
                 type="submit"
                 className="button primary"
-                title="사회자와 대화하며 토론 주제를 다듬습니다 · Enter"
+                title={
+                  d.topic
+                    ? "토론 결과를 두고 사회자와 이야기합니다 · Enter"
+                    : "사회자와 대화하며 토론 주제를 다듬습니다 · Enter"
+                }
                 disabled={!text.trim() || sending || (framing && (chairBusy || framingWait))}
               >
                 <Gavel size={15} />
-                사회자와 다듬기
+                {d.topic ? "사회자와 이야기" : "사회자와 다듬기"}
               </button>
               <button
                 type="button"

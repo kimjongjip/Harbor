@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.74)
+## 현재 기준 (2.0.75)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -92,6 +92,7 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
   - **정리**: `summary`는 사회자를 먼저 부르고, 실패(state failed)하면 notice를 남기고 `summarizerId` 참여자가 정리한다. 사회자의 접근은 `moderatorAccess`로 files가 none이면 none, 아니면 read다.
   - **프롬프트**: `moderatorPrompt(d, at)`가 시작·노트·정리 과제를 만든다. `discussionRows`는 답의 입장을 `position`(합의·이견·질문)으로 넣어 사회자와 참여자가 읽는다. `debatePrompt`는 사회자 노트에서 과제를 받은 참여자에게 "First do the task the moderator gave you"를 더한다.
 - **주제 다듬기 (2.0.69)**: status·phase `framing`이다. `frame(id, text)`는 사회자가 있고 running·paused가 아닐 때 `stage: "framing"`, topic `d.topic + 1`, round 0인 user 메시지를 넣고 driver를 띄운다. 사회자가 답하는 중이면 409다. `drive`는 framing이면 사회자의 framing 차례 하나만 돈다. 차례 프롬프트는 `framingPrompt(d)`(명단·목표·권한, 지난 framing 대화 JSON, 질문 최대 3개와 `[주제안]…[/주제안]` 지시)다.
+  - **결과 이야기 (2.0.75)**: 첫 주제가 열린 뒤(`d.topic >= 1`)의 framing은 다음 주제를 다듬는 일이 아니라 끝난 토론의 결과를 이야기하는 일이다. 저장 형식은 같다(`stage: "framing"`, topic `d.topic + 1`). `framingPrompt`는 이때 `resultsPrompt`를 돌려준다. `discussionFor`로 질문 원문·참여자 답·노트·정리를 모두 주고, 이야기 대화 JSON을 더한다. 근거를 대며 답하고, 사용자가 더 토론하길 원하거나 새 주제를 꺼낼 때만 `[주제안]`을 쓰게 한다. 그래서 `brief` 없는 사회자 답이 정상이다. `next`는 framing이어도 `d.topic`이 있으면(사회자가 답하는 중이 아닐 때) `endFraming` 뒤 done으로 돌려 한 라운드를 더 연다. 화면은 `m.topic > 1`인 framing을 "결과 이야기"로 표시하고, framing 메시지는 다음 주제 구분선을 만들지 않는다(구분선은 그 주제의 질문에서 나온다). `debateStatusText`가 목록·제목 칩을, `DebateTable`의 `centre`가 테이블 가운데를 바꾼다.
   - 답은 `debateBrief`가 `[주제안]` 블록을 떼어 `brief`에 둔다. framing 메시지(`stage`)는 `discussionFor`·`scribePrompt`·라운드 질문 목록·`spoke`·사회자 판단 찾기에서 모두 빠진다. framing 사회자 답도 round 0이라, `spoke`가 이를 시작 발언으로 보면 시작 발언을 건너뛰었다(테스트로 막음).
   - `begin(id, brief)`(`POST /api/debates/:id/begin`)은 주제안, `DEBATE_BRIEF_ORIGINAL`, 사용자 framing 메시지들(가로줄로 구분)을 이어 60,000자까지 `framed: true` 질문으로 연다. `post`는 framing 중이면 `endFraming`으로 사회자를 멈추고 그 글로 바로 연다. `stop`은 framing 중이면 사회자 답만 멈추고 framing 상태를 둔다. `next`·`summarize`는 framing에서 409다. 재시작 때 job이 남은 framing 사회자는 이어 받는다.
   - 클라이언트는 사회자가 있고 진행 중이 아니면 Enter를 `/frame`, **바로 토론 시작**을 `/messages`로 보낸다. 마지막 framing 메시지가 user면 1초 간격으로 읽는다.

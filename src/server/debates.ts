@@ -720,11 +720,9 @@ export function framingPrompt(d: Debate) {
       text: m.text.slice(0, USER_PROMPT_CHARACTERS),
       ...(m.brief ? { brief: m.brief } : {}),
     }));
-  const earlier = d.messages.some((m) => m.kind === "user" && !m.stage)
-    ? " This room already discussed earlier topics; the debaters see that discussion too."
-    : "";
+  if (d.topic >= 1) return resultsPrompt(d, rows);
   return [
-    `You are the moderator (${DEBATE_MODERATOR_NAME}) of a roundtable that has not started this topic yet. The user is shaping it with you first. When the user is satisfied they press a button, and the debaters receive your latest brief followed by the user's own messages from this conversation, verbatim.${earlier}`,
+    `You are the moderator (${DEBATE_MODERATOR_NAME}) of a roundtable that has not started this topic yet. The user is shaping it with you first. When the user is satisfied they press a button, and the debaters receive your latest brief followed by the user's own messages from this conversation, verbatim.`,
     `Debaters who will take part:\n${d.participants.map((x) => rosterLine(x)).join("\n")}`,
     `This roundtable ${explore ? "explores ideas: the debaters propose several distinct ideas, test them against each other and rank them" : "argues toward one well-supported conclusion"}. It runs up to ${d.settings.maxRounds} round${d.settings.maxRounds === 1 ? "" : "s"}; ${debateAccessNote(d)}`,
     `Conversation so far (oldest first, JSON; "brief" is a brief you proposed):\n${JSON.stringify(rows)}`,
@@ -734,6 +732,31 @@ export function framingPrompt(d: Debate) {
       "2. Ask at most 3 short questions about what is missing or unclear and would change the debate: the goal, constraints that must not change, what a good answer looks like, the scope, what was already tried or ruled out, the form of the answer. Skip anything the user already said. You may read the project files to understand the context; do not ask what you can find there. If nothing important is missing, say that the brief is ready to start.",
       `3. End with the brief, between a line "[주제안]" and a line "[/주제안]". The debaters read the user's own messages right after it, so do not copy long details from them; point to them instead. Write the brief under these headings: 목표, 정한 것 (answers and decisions from this conversation; mark your own assumptions with "가정:"), 좋은 답의 기준, 답의 형식${explore ? " (what to write for each idea)" : ""}, 살펴볼 쟁점. Keep it under about 250 words. Never drop or soften a constraint the user gave, and add none they did not give except as a marked assumption.`,
       "Do not answer the question yourself and do not start the debate.",
+    ].join("\n"),
+  ].join("\n\n");
+}
+
+/** After a topic ends the user talks its results over with the moderator,
+ * who has the whole discussion and its summary. A brief for another topic
+ * comes only when there is something for the debaters to take further. */
+function resultsPrompt(
+  d: Debate,
+  rows: { speaker: string; text: string; brief?: string }[],
+) {
+  const explore = exploring(d);
+  return [
+    `You are the moderator (${DEBATE_MODERATOR_NAME}) of this roundtable. The discussion of topic ${d.topic} is over; your summary, if there is one, is its last message below. The user now talks the results over with you: ${explore ? "the ideas, their ranking and what to try first" : "the conclusion, the disagreements left and what to do next"}.`,
+    `Debaters:\n${d.participants.map((x) => rosterLine(x)).join("\n")}`,
+    discussionFor(d, { topic: d.topic, round: d.round, phase: "summary" }, () => false),
+    `Your conversation with the user since then (oldest first, JSON; "brief" is a brief you proposed):\n${JSON.stringify(rows)}`,
+    [
+      "Your task, in the user's language: answer the user's latest message.",
+      "- Ground what you say in the discussion: who proposed or argued what, the evidence and measurements given, why an idea ranks where it does or was rejected. When you add your own judgment beyond the discussion, say that it is yours.",
+      `- Go as deep as the user asks: how to try an idea, what to measure first, the risks, how ideas combine, what the summary left out. ${d.settings.files === "none" ? "Work from the discussion." : "You may read the project files; do not ask what you can find there."}`,
+      "- If the user shows that the summary got something wrong, or the conversation changes the ranking or the conclusion, say plainly what changes and give the corrected part.",
+      "- If the user brings a new topic for the debaters, shape it as before a debate: say what you understand they want and ask at most 3 short questions about what is missing and would change the debate.",
+      `- Only when the user wants the debaters to take something further or brings a new topic, or a question comes up that another debate would settle better than you can, end with a brief for the next topic between a line "[주제안]" and a line "[/주제안]", under these headings: 목표, 정한 것 (what this conversation settled; mark your own assumptions with "가정:"), 좋은 답의 기준, 답의 형식${explore ? " (what to write for each idea)" : ""}, 살펴볼 쟁점; under about 250 words. If the user starts it, the debaters get this discussion, then your brief and the user's messages from this conversation. Otherwise write no brief.`,
+      "Do not start a debate yourself.",
     ].join("\n"),
   ].join("\n\n");
 }
@@ -1255,8 +1278,17 @@ export class Debates {
   next(id: string) {
     const d = this.get(id);
     if (d.status === "running") throw fail("토론이 이미 진행 중입니다.", 409);
-    if (d.status === "framing")
-      throw fail("다듬고 있는 주제가 있습니다. 그 주제로 시작하거나 질문을 보내세요.", 409);
+    if (d.status === "framing") {
+      if (!d.topic)
+        throw fail("다듬고 있는 주제가 있습니다. 그 주제로 시작하거나 질문을 보내세요.", 409);
+      // Talking a finished topic over does not close it: one more round
+      // continues it once the moderator has answered.
+      if (this.drivers.has(id))
+        throw fail("사회자가 답하는 중입니다. 답을 받은 뒤 이어가세요.", 409);
+      this.endFraming(d);
+      d.status = "done";
+      delete d.phase;
+    }
     if (d.status === "draft" || !d.topic)
       throw fail("먼저 토론할 질문을 입력하세요.", 409);
     if (d.status === "done" || !d.phase) {
