@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.75)
+## 현재 기준 (2.0.76)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -319,6 +319,15 @@ Codex 배경 보완은 `cursorComposer`로 실제 커서·입력 모드·들여�
 검증은 저장된 셀 배치·headless xterm·격리 Electron과 합성 HTTP/WebSocket으로 수행한다. 185개 작업의 위/아래 접기, 긴 기록의 선택 후 입력·IME, 커서로 배치한 프롬프트의 균일한 배경, 슬래시 메뉴의 dock 보존·복원과 sync timeout, 두 제공자의 완료·새 턴 조회를 포함한다. 합성 에코의 측정치를 실제 CLI·SSH 지연으로 보고하지 않는다. 실행 중 Harbor·백엔드·사용자 PTY는 종료하거나 재시작하지 않는다. 화면 패치와 다음 실행용 패키지를 따로 적용하며 원격 읽기 개선은 새 백엔드 실행부터 활성화된다.
 
 ## 1.18.6 공유 Codex 기록 표시 복구
+
+**현재 방식 (2.0.76).** 아래 1.18.6~2.0.74 문단은 경과다. 그중 "단축키 줄이 있어야 제목을 읽는다", "마지막 완료 답이 화면에 있어야 한다", "7개 이상이면 읽지 않는다"는 이 방식으로 바뀌었다.
+- `codexFooterTitle(term)`: alternate buffer와 bracketed paste가 켜져 있을 때만 읽는다. 아래 6행에서 상태 줄(`statusTitle`)을 찾되, 그 아래 행이 모두 Codex 하단 안내(`codexFooterRow`, goal·경고 수만 있는 줄) 또는 빈 줄이어야 한다. undefined=Codex 화면 아님, null=상태 줄 없음(오버레이, 작업 중 입력의 대기열 안내), ""=제목 없음(너무 짧게 잘린 제목 포함), 그 밖=제목.
+- `codexScreenText(term)`: `nativeChrome`의 입력칸 시작 위 행만 글자·숫자(`\p{L}\p{N}`, NFKC·소문자)로 이어 붙인다. 입력칸 초안은 증거가 아니다.
+- 후보: 제목이 있으면 `search`(잘린 제목은 앞부분 일치, 추가 페이지가 있으면 포기), 없으면 검색어 없는 목록에서 터미널 `cwd`와 같은 대화(없으면 전체). `updatedAt` 순으로 최대 6개를 읽는다. 호스트·제공자·UUID가 다른 후보가 있으면 포기한다.
+- 증거: 상세 기록(`includeActivity` 없이)의 user·assistant 최근 24개. assistant는 `visibleMarkdownText`로 링크 대상을 빼고 펜스 줄을 지운다. 메시지마다 40자 창을 처음·끝·사이에 최대 6개 만든다(24자 미만 메시지는 쓰지 않는다).
+- `shows`: 화면에 있고 다른 후보의 최근 글에는 없는 창의 길이 합이 40 이상이고, 맞은 메시지 중 가장 새 것이 마지막 6개 안이어야 한다. 이런 후보가 정확히 하나일 때만 ID를 쓴다. 읽는 동안 하단 제목이 바뀌면 버린다.
+- `useTerminalHistorySession`: 제목이 보이거나 바뀌면 바로, `codexWorking`(공유 `codexWorkingFooter`)이 참→거짓이면 1.5초 뒤, 그 밖에는 15초→30초→60초→120초 간격으로 찾는다. 찾은 대화는 하단 제목이 같거나 null인 동안 유지하고, Codex 화면이 아니거나 다른 제목이면 놓는다. 차례가 끝나면 `verifyTerminalHistorySession`으로 다시 확인하고, 화면 글이 300자 이상인데 맞지 않는 일이 5초 간격 두 번 이어지면 놓고 다시 찾는다.
+- 회귀 테스트: `terminal-history-session.test.ts`(단위), `terminal-history-session.browser.test.ts`(입력 중 차례 끝, 작업 중 대기열 안내, 제목 없는 새 대화의 빈 화면).
 
 공유 daemon으로 재개한 Codex는 터미널별 SessionStart 훅을 다시 보내지 않을 수 있다. 이때 agentKind는 Codex인데 agentSessionId·resumeThreadId가 모두 없어 TerminalConversation이 생성되지 않았다. `useTerminalHistorySession`은 이런 활성 화면에서만 원래 alternate buffer 하단의 모델·대화 제목·shortcuts와 bracketed paste 상태를 확인한다. 기존 인증 history API로 같은 호스트의 정확한 제목을 검색하고, 결과가 하나이며 추가 페이지가 없고 완료 답변의 충분히 긴 끝부분이 실제 본문에 있을 때만 reader의 ID를 복구한다.
 

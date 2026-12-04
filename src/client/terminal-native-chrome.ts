@@ -222,12 +222,8 @@ const codexPromptRow = /^ {0,2}[›»](?: |$)/;
 // separated by spaces or a middle dot. Accept those known UI suffixes, not
 // arbitrary output. Goal states: "Pursuing goal (…)", "Goal achieved (…)",
 // "Goal paused/stalled/hit usage limits (/goal resume)".
-const codexFooterRow =
+export const codexFooterRow =
   /^ {2,}(?:.*(\? for shortcuts|← for agents|tab to queue(?: message)?|\d+% context left)(?:\s+(?:[·•]\s*)?(?:Pursuing goal|Goal(?: [a-z]+){1,3})\s*\([^()]*\))?(?:\s+(?:[·•]\s*)?⚠\s+\d+\s+warnings?(?:\s*[·•]\s*f\d+\s+to view)?)?|gpt-[\w.-]+\b.*)$/i;
-
-/** Require the shortcuts line for history lookup; a model/status line alone is insufficient. */
-export const codexShortcutsFooter = (line: string) =>
-  codexFooterRow.exec(line.trimEnd())?.[1]?.toLowerCase() === "? for shortcuts";
 
 function dialogControlRow(line: string) {
   // Real footer hints are standalone controls, not phrases quoted in a prompt

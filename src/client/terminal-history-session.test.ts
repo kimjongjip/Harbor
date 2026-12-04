@@ -3,34 +3,40 @@ import assert from "node:assert/strict";
 import headless from "@xterm/headless";
 import type { Terminal } from "@xterm/xterm";
 import {
-  codexHistoryTitle,
-  codexStatusTitle,
+  codexFooterTitle,
+  codexScreenText,
   codexWorking,
   recoverTerminalHistorySession,
+  verifyTerminalHistorySession,
 } from "./terminal-history-session";
 
 const id = "11111111-2222-4333-8444-555555555555";
+const other = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const title = "공유 대화 표시 확인";
+const question = "Summarize the cache experiment and tell me which layer to pick first.";
 const answer =
   "The completed answer belongs to this synthetic conversation, with enough distinct text to verify the native screen before reading saved history.";
-function screen(text = answer, name = title) {
-  const native = new headless.Terminal({
-    cols: 253,
-    rows: 44,
-    allowProposedApi: true,
-  });
-  const seed = async (value = text, label = name) =>
-    new Promise<void>((done) =>
-      native.write(
-        `\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[H${value}\x1b[38;1H  Worked for 1m 2s\x1b[41;1H› UNSENT DRAFT\x1b[43;1H  GPT-6-Astra xhigh · ~ · ${label}\x1b[44;1H  ← for agents · ? for shortcuts                     ⚠ 1 warning · f2 to view\x1b[41;15H`,
-        done,
-      ),
+const status = (label: string) => `  GPT-6-Astra xhigh · ~/fixture · ${label}`;
+const shortcuts = "  ← for agents · ? for shortcuts                     ⚠ 1 warning · f2 to view";
+
+/** A Codex 0.17x screen: transcript at the top, "Worked for", the composer
+ * with a draft on row 41, the status line on 43 and the hints on 44. */
+function screen() {
+  const native = new headless.Terminal({ cols: 253, rows: 44, allowProposedApi: true });
+  const write = (data: string) => new Promise<void>((done) => native.write(data, done));
+  const seed = (
+    transcript = `› ${question}\r\n\r\n• ${answer}`,
+    { label = title, last = shortcuts, line = status(label), draft = "UNSENT DRAFT", worked = "  Worked for 1m 2s" } = {},
+  ) =>
+    write(
+      `\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[H${transcript}\x1b[38;1H${worked}\x1b[41;1H› ${draft}\x1b[43;1H${line}\x1b[44;1H${last}\x1b[41;15H`,
     );
-  return { native, term: native as unknown as Terminal, seed };
+  return { native, term: native as unknown as Terminal, seed, write };
 }
-function history(text = answer) {
-  const thread = {
-    id,
+type Item = { id: string; kind: string; text: string; turnId?: string; phase?: string; turnStatus?: string };
+function thread(threadId = id, extra: Record<string, unknown> = {}) {
+  return {
+    id: threadId,
     hostId: "fixture",
     title,
     provider: "codex",
@@ -38,401 +44,278 @@ function history(text = answer) {
     preview: "",
     source: "cli",
     active: false,
-    updatedAt: 1,
-  };
-  return {
-    page: { data: [thread], nextCursor: null },
-    detail: {
-      thread,
-      items: [
-        {
-          id: "a",
-          kind: "assistant",
-          text,
-          turnId: "turn",
-          phase: "final_answer",
-          turnStatus: "completed",
-        },
-      ],
-      nextCursor: null,
-    },
+    updatedAt: 10,
+    ...extra,
   };
 }
-test("shared Codex history recovers from a unique title and a completed native answer", async () => {
-  const f = screen(),
-    h = history(),
-    requests: string[] = [];
-  try {
-    await f.seed();
-    assert.equal(codexHistoryTitle(f.term), title);
-    const before = f.native.buffer.active.getLine(40)?.translateToString(true);
-    const result = await recoverTerminalHistorySession(
-      f.term,
-      "fixture",
-      title,
-      async <T>(path: string) => {
-        requests.push(path);
-        return (path.includes(`/${id}?`) ? h.detail : h.page) as T;
-      },
-    );
-    assert.equal(result, id);
-    assert.equal(requests.length, 2);
-    assert.equal(
-      new URL(requests[0], "https://fixture.test").searchParams.get("search"),
-      title,
-    );
-    assert.equal(
-      f.native.buffer.active.getLine(40)?.translateToString(true),
-      before,
-    );
-    assert.equal(f.native.cols, 253);
-  } finally {
-    f.native.dispose();
-  }
-});
-test("a quoted footer, shell, disabled parser or short clipped title never starts recovery", async () => {
-  const f = screen();
-  try {
-    await f.seed(answer, title + "…");
-    assert.equal(codexHistoryTitle(f.term), undefined);
-    await f.seed();
-    await new Promise<void>((done) => f.native.write("\x1b[?2004l", done));
-    assert.equal(codexHistoryTitle(f.term), undefined);
-    await f.seed();
-    await new Promise<void>((done) => f.native.write("\x1b[?1049l", done));
-    assert.equal(codexHistoryTitle(f.term), undefined);
-    await f.seed();
-    await new Promise<void>((done) =>
-      f.native.write(
-        "\x1b[43;1H\x1b[2K  Quoted model and conversation title",
-        done,
-      ),
-    );
-    assert.equal(codexHistoryTitle(f.term), undefined);
-  } finally {
-    f.native.dispose();
-  }
-});
-test("goal and warning footer recovers a unique clipped title only with the matching answer", async () => {
-  const f = screen(),
-    h = history();
-  const prefix = "A shared conversation with a long title";
-  const full = prefix + " about rendering";
-  const paint = async (ending: string) => {
-    await f.seed(answer, prefix + ending);
-    await new Promise<void>((done) =>
-      f.native.write(
-        "\x1b[44;1H\x1b[2K  ← for agents · ? for shortcuts     Goal achieved (6h 40m) · ⚠ 1 warning · f2 to view\x1b[41;15H",
-        done,
-      ),
-    );
+const said = (text = answer, prompt = question): Item[] => [
+  { id: "q", kind: "user", text: prompt, turnId: "one", turnStatus: "completed" },
+  { id: "a", kind: "assistant", text, turnId: "one", phase: "final_answer", turnStatus: "completed" },
+];
+/** A fixture history: listed threads and each one's saved messages. */
+function store(threads: ReturnType<typeof thread>[], items: Record<string, Item[]>, nextCursor: string | null = null) {
+  const reads: string[] = [];
+  const read = async <T,>(path: string): Promise<T> => {
+    reads.push(path);
+    const match = /\/history\/([^?]+)\?/.exec(path);
+    if (!match) return { data: threads, nextCursor } as T;
+    const threadId = decodeURIComponent(match[1]);
+    const listed = threads.find((t) => t.id === threadId)!;
+    return { thread: listed, items: items[threadId], nextCursor: null } as T;
   };
-  try {
-    h.detail.thread.title = full;
-    for (const ending of ["…", "..."]) {
-      await paint(ending);
-      assert.equal(codexHistoryTitle(f.term), prefix + ending);
-      const resolve = () =>
-        recoverTerminalHistorySession(
-          f.term,
-          "fixture",
-          prefix + ending,
-          async <T>(path: string) => {
-            if (path.includes(id)) return h.detail as T;
-            assert.equal(
-              new URL(path, "https://fixture.test").searchParams.get("search"),
-              prefix,
-            );
-            return h.page as T;
-          },
-        );
-      assert.equal(await resolve(), id);
-      h.page.data.push({ ...h.detail.thread, title: prefix + " elsewhere" });
-      assert.equal(await resolve(), undefined);
-      h.page.data.pop();
-      h.detail.items[0].text = "Foreign answer ".repeat(20);
-      assert.equal(await resolve(), undefined);
-      h.detail.items[0].text = answer;
-    }
-  } finally {
-    f.native.dispose();
-  }
-});
-test("duplicates, unread pages, wrong host/provider/ID, and foreign details fail closed", async () => {
+  return { read, reads };
+}
+const search = (path: string) => new URL(path, "https://fixture.test").searchParams.get("search");
+
+test("the footer title is read with or without a draft, and nothing else is a footer", async () => {
   const f = screen();
   try {
     await f.seed();
-    for (const edit of [
-      (h: any) =>
-        h.page.data.push({
-          ...h.page.data[0],
-          id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-        }),
-      (h: any) => (h.page.nextCursor = "more"),
-      (h: any) => (h.page.data[0].hostId = "foreign"),
-      (h: any) => (h.page.data[0].provider = "claude"),
-      (h: any) => (h.page.data[0].id = "not-a-session-id"),
-      (h: any) =>
-        (h.detail.thread = {
-          ...h.detail.thread,
-          id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-        }),
-      (h: any) => (h.detail.thread = { ...h.detail.thread, hostId: "foreign" }),
-      (h: any) =>
-        (h.detail.thread = { ...h.detail.thread, title: "Other title" }),
-    ]) {
-      const h = history();
-      edit(h);
-      assert.equal(
-        await recoverTerminalHistorySession(
-          f.term,
-          "fixture",
-          title,
-          async <T>(path: string) =>
-            (path.includes(`/${id}?`) ? h.detail : h.page) as T,
-        ),
-        undefined,
-      );
+    assert.equal(codexFooterTitle(f.term), title, "empty composer: shortcuts hint");
+    await f.seed(undefined, { last: `${" ".repeat(200)}⚠ 1 warning · f2 to view` });
+    assert.equal(codexFooterTitle(f.term), title, "draft: Codex hides the shortcuts hint");
+    await f.seed(undefined, { last: "" });
+    assert.equal(codexFooterTitle(f.term), title, "draft without a warning: nothing below");
+    await f.seed(undefined, { line: "", last: "  tab to queue message    ⚠ 1 warning · f2 to view" });
+    assert.equal(codexFooterTitle(f.term), null, "draft during a turn: the queue hint replaces it");
+    await f.seed(undefined, { label: "Main [default]" });
+    assert.equal(codexFooterTitle(f.term), "", "no title yet, the agent label only");
+    await f.seed(undefined, { line: "  GPT-6-Astra xhigh · ~/fixture", last: "  ? for shortcuts" });
+    assert.equal(codexFooterTitle(f.term), "");
+    await f.seed(undefined, { label: "공유…" });
+    assert.equal(codexFooterTitle(f.term), "", "a clipped title too short to search for");
+    // Codex 0.17x: the active agent after the title, goal states beside the hints.
+    const prefix = "/home/fixture/project/docs/research/state.md 읽고";
+    for (const goal of ["", "Goal paused (/goal resume) · ", "Goal stalled (/goal resume) · ", "Goal hit usage limits (/goal resume) · ", "Pursuing goal (12m) · "]) {
+      await f.seed(undefined, { label: `${prefix}… · Main [default]`, last: `  ← for agents · ? for shortcuts     ${goal}⚠ 1 warning · f2 to view` });
+      assert.equal(codexFooterTitle(f.term), prefix + "…", goal || "no goal");
+      await f.seed(undefined, { label: `${prefix}… · Main [default]`, last: `${" ".repeat(150)}${goal}⚠ 1 warning · f2 to view` });
+      assert.equal(codexFooterTitle(f.term), prefix + "…", `${goal || "no goal"} with a draft`);
     }
-  } finally {
-    f.native.dispose();
-  }
-});
-test("same-named conversations recover only the one whose answer is on the screen", async () => {
-  // Codex names a thread after the start of its first message, so every
-  // conversation opened with the same text shows the same footer title.
-  const f = screen();
-  const other = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-  const make = (otherAnswer: string) => {
-    const mine = history(),
-      theirs = history(otherAnswer);
-    theirs.detail.thread = { ...theirs.detail.thread, id: other };
-    return {
-      page: { data: [{ ...theirs.detail.thread }, mine.page.data[0]], nextCursor: null as string | null },
-      details: { [id]: mine.detail, [other]: theirs.detail } as Record<string, unknown>,
-    };
-  };
-  const run = (h: ReturnType<typeof make>, reads: string[] = []) =>
-    recoverTerminalHistorySession(f.term, "fixture", title, async <T>(path: string) => {
-      reads.push(path);
-      const thread = /\/history\/([^?]+)\?/.exec(path)?.[1];
-      return (thread ? h.details[decodeURIComponent(thread)] : h.page) as T;
-    });
-  try {
+    await f.seed(undefined, { label: `${title} · Main [default]` });
+    assert.equal(codexFooterTitle(f.term), title);
+    // Unknown text beside the hints, or quoted text instead of the status line.
+    await f.seed(undefined, { last: "  ← for agents · ? for shortcuts     Goal: rewrite everything now ⚠ 1 warning · f2 to view" });
+    assert.equal(codexFooterTitle(f.term), null);
+    await f.seed(undefined, { line: "  Quoted model and conversation title" });
+    assert.equal(codexFooterTitle(f.term), null);
+    // A disabled parser or the shell is not a live Codex screen.
     await f.seed();
-    const reads: string[] = [];
-    assert.equal(
-      await run(
-        make("A different completed answer that the other same-named conversation ended with, long enough to compare."),
-        reads,
-      ),
-      id,
-    );
-    assert.equal(reads.length, 3);
-    // A fresh fork ending in the same answer cannot be told apart.
-    assert.equal(await run(make(answer)), undefined);
-    // A crowd of same-named conversations is not read at all.
-    const crowd = make("Another long completed answer that is nowhere on this screen at all, for the crowd case.");
-    crowd.page.data = Array.from({ length: 7 }, (_, n) => ({
-      ...crowd.page.data[1],
-      id: `${n}aaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee`,
-    }));
-    const crowdReads: string[] = [];
-    assert.equal(await run(crowd, crowdReads), undefined);
-    assert.equal(crowdReads.length, 1);
-  } finally {
-    f.native.dispose();
-  }
-});
-test("same title without a long completed answer cannot select history or match the draft", async () => {
-  const f = screen();
-  try {
+    await f.write("\x1b[?2004l");
+    assert.equal(codexFooterTitle(f.term), undefined);
     await f.seed();
-    for (const text of [
-      "Done",
-      "This is a different completed answer with enough characters to pass the length check, but it is absent from the current native terminal.",
-    ]) {
-      const h = history(text);
-      assert.equal(
-        await recoverTerminalHistorySession(
-          f.term,
-          "fixture",
-          title,
-          async <T>(path: string) =>
-            (path.includes(`/${id}?`) ? h.detail : h.page) as T,
-        ),
-        undefined,
-      );
-    }
-    const h = history();
-    h.detail.items[0].turnStatus = "inProgress";
-    assert.equal(
-      await recoverTerminalHistorySession(
-        f.term,
-        "fixture",
-        title,
-        async <T>(path: string) =>
-          (path.includes(`/${id}?`) ? h.detail : h.page) as T,
-      ),
-      undefined,
-    );
-    await f.seed("No saved answer here");
-    await new Promise<void>((done) =>
-      f.native.write(`\x1b[41;1H› ${answer}\x1b[41;3H`, done),
-    );
-    const complete = history();
-    assert.equal(
-      await recoverTerminalHistorySession(
-        f.term,
-        "fixture",
-        title,
-        async <T>(path: string) =>
-          (path.includes(`/${id}?`) ? complete.detail : complete.page) as T,
-      ),
-      undefined,
-    );
-  } finally {
-    f.native.dispose();
-  }
-});
-test("a native session change while history is loading rejects the late result", async () => {
-  const f = screen(),
-    h = history();
-  try {
-    await f.seed();
-    const result = await recoverTerminalHistorySession(
-      f.term,
-      "fixture",
-      title,
-      async <T>(path: string) => {
-        if (path.includes(`/${id}?`)) {
-          await f.seed(answer, "Changed conversation");
-          return h.detail as T;
-        }
-        return h.page as T;
-      },
-    );
-    assert.equal(result, undefined);
-  } finally {
-    f.native.dispose();
-  }
-});
-test("the active agent after the title and a paused goal still recover the conversation", async () => {
-  // Codex 0.17x: "GPT-6.2-Astra high · ~/project · <title>… · Main [default]",
-  // with "Goal paused (/goal resume)" beside the shortcuts.
-  const f = screen(),
-    h = history();
-  const prefix = "/home/fixture/project/docs/research/state.md 읽고";
-  h.detail.thread.title = prefix + " 다음 실험을 정리해 줘";
-  h.page.data[0].title = h.detail.thread.title;
-  const paint = async (label: string, goal: string) => {
-    await f.seed(answer, label);
-    await new Promise<void>((done) =>
-      f.native.write(
-        `\x1b[44;1H\x1b[2K  ← for agents · ? for shortcuts     ${goal}⚠ 1 warning · f2 to view\x1b[41;15H`,
-        done,
-      ),
-    );
-  };
-  try {
-    for (const goal of [
-      "",
-      "Goal paused (/goal resume) · ",
-      "Goal stalled (/goal resume) · ",
-      "Goal hit usage limits (/goal resume) · ",
-      "Pursuing goal (12m) · ",
-    ]) {
-      await paint(`${prefix}… · Main [default]`, goal);
-      assert.equal(codexHistoryTitle(f.term), prefix + "…", goal || "no goal");
-    }
-    const searched: string[] = [];
-    const result = await recoverTerminalHistorySession(
-      f.term,
-      "fixture",
-      prefix + "…",
-      async <T>(path: string) => {
-        if (path.includes(`/${id}?`)) return h.detail as T;
-        searched.push(new URL(path, "https://fixture.test").searchParams.get("search") || "");
-        return h.page as T;
-      },
-    );
-    assert.equal(result, id);
-    assert.deepEqual(searched, [prefix]);
-    // An agent label with no title is not a title.
-    await paint("Main [default]", "");
-    assert.equal(codexHistoryTitle(f.term), undefined);
-    // A full title keeps its own text.
-    await paint(`${title} · Main [default]`, "");
-    assert.equal(codexHistoryTitle(f.term), title);
-    // Unknown text beside the shortcuts is still not a footer.
-    await paint(title, "Goal: rewrite everything now ");
-    assert.equal(codexHistoryTitle(f.term), undefined);
-  } finally {
-    f.native.dispose();
-  }
-});
-test("a typed draft hides Codex's footer hints but the verified title stays readable", async () => {
-  // Codex 0.17x: a draft drops "← for agents · ? for shortcuts"; a draft while a
-  // task runs shows the queue hint instead of the status line.
-  const f = screen();
-  const label = `${title} · Main [default]`;
-  const bottom = (status: string, last: string) =>
-    new Promise<void>((done) =>
-      f.native.write(
-        `\x1b[43;1H\x1b[2K${status}\x1b[44;1H\x1b[2K${last}\x1b[41;15H`,
-        done,
-      ),
-    );
-  try {
-    await f.seed(answer, label);
-    assert.equal(codexHistoryTitle(f.term), title);
-    assert.equal(codexStatusTitle(f.term), title);
-    await bottom(`  GPT-6-Astra xhigh · ~ · ${label}`, `${" ".repeat(200)}⚠ 1 warning · f2 to view`);
-    assert.equal(codexHistoryTitle(f.term), undefined, "draft: no shortcuts hint");
-    assert.equal(codexStatusTitle(f.term), title);
-    await bottom("", "  tab to queue message    ⚠ 1 warning · f2 to view");
-    assert.equal(codexHistoryTitle(f.term), undefined, "working draft: no status line");
-    assert.equal(codexStatusTitle(f.term), null);
-    // A conversation without a name yet, with or without the agent label.
-    await bottom("  GPT-6-Astra xhigh · ~ · Main [default]", "  ← for agents · ? for shortcuts");
-    assert.equal(codexStatusTitle(f.term), "");
-    await bottom("  GPT-6-Astra xhigh · ~", "  ? for shortcuts");
-    assert.equal(codexStatusTitle(f.term), "");
-    // Back at the shell, nothing is a live Codex screen.
-    await new Promise<void>((done) => f.native.write("\x1b[?1049l", done));
-    assert.equal(codexStatusTitle(f.term), undefined);
+    await f.write("\x1b[?1049l");
+    assert.equal(codexFooterTitle(f.term), undefined);
+    assert.equal(codexScreenText(f.term), undefined);
   } finally {
     f.native.dispose();
   }
 });
 
-test("a long running turn hides the last answer until Codex finishes it", async () => {
-  // The real screen: the previous answer scrolled away under command output,
-  // and the saved history reports the running turn as interrupted.
+test("a finished answer ending in links, read while a draft hides the shortcuts, picks its own conversation", async () => {
+  // The reported screen: the turn ended, the user is typing the next message,
+  // the answer ends with Markdown links shown as their labels, and another
+  // conversation opened with the same message shares the clipped title.
   const f = screen();
-  const running =
-    "• Ran check --long\r\n  └ step 1\r\n  └ step 2\x1b[39;1H• Working (1m 51s • esc to interrupt)";
-  const { page, detail } = history();
-  const saved = {
-    ...detail,
-    items: [
-      ...detail.items,
-      { id: "q2", kind: "user", text: "Run the long check", turnId: "two", turnStatus: "interrupted" },
-      { id: "c2", kind: "assistant", text: "Checking the long run.", turnId: "two", phase: "commentary", turnStatus: "interrupted" },
-    ],
-  };
-  const read = async <T,>(path: string) =>
-    (path.includes("&search=") ? page : saved) as T;
+  const prefix = "/home/fixture/project/docs/research/state.md 읽고";
+  const linked =
+    "**캐시 실험을 서버 1–4에 모두 등록했습니다.** 마지막 확인 때 예비 실행은 120건 중 80건이 끝났고, 전체 실행은 각 서버의 예비 실행이 끝나기를 기다리고 있습니다. 아직 어느 설정이 가장 빠른지 말할 결과는 없습니다. [실행 목록](/data/fixture/run/manifest.json) · [진행 상태](/data/fixture/run/status.json)";
+  const printed =
+    "• 캐시 실험을 서버 1–4에 모두 등록했습니다. 마지막 확인 때 예비 실행은 120건 중 80건이 끝났고, 전체 실행은\r\n  각 서버의 예비 실행이 끝나기를 기다리고 있습니다. 아직 어느 설정이 가장 빠른지 말할 결과는 없습니다. 실행 목록 · 진행 상태";
+  const mine = thread(id, { title: `${prefix} 다음 실험을 정리해 줘`, updatedAt: 20 });
+  const theirs = thread(other, { title: `${prefix} 발표 자료를 정리해 줘`, updatedAt: 30 });
+  const h = store([mine, theirs], {
+    [id]: [...said(linked, "표본이 너무 적은 거 아니야? 검증용도 전부 돌려야 하는 거 아닌가?")],
+    [other]: said("A slide outline from the other conversation that shares the clipped title but not this screen."),
+  });
   try {
-    await f.seed(running);
+    await f.seed(`› 표본이 너무 적은 거 아니야? 검증용도 전부 돌려야 하는 거 아닌가?\r\n\r\n${printed}`, {
+      label: `${prefix}… · Main [default]`,
+      last: `${" ".repeat(200)}⚠ 1 warning · f2 to view`,
+      draft: "다음에는 서버 사용률을 더 높일 방법을 찾아 줘",
+      worked: "  Worked for 5m 39s • 2:31 PM",
+    });
+    const footer = codexFooterTitle(f.term);
+    assert.equal(footer, prefix + "…");
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", footer!, h.read), id);
+    assert.equal(search(h.reads[0]), prefix);
+    assert.equal(h.reads.length, 3, "the search and both same-titled conversations");
+    // Only the answer's last line is left on the screen: its link labels.
+    await f.seed(`  각 서버의 예비 실행이 끝나기를 기다리고 있습니다. 아직 어느 설정이 가장 빠른지 말할 결과는 없습니다. 실행 목록 · 진행 상태`, {
+      label: `${prefix}… · Main [default]`,
+      last: `${" ".repeat(200)}⚠ 1 warning · f2 to view`,
+    });
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", footer!, h.read), id);
+  } finally {
+    f.native.dispose();
+  }
+});
+
+test("a running turn is recognized by its prompt and progress notes, not only by a finished answer", async () => {
+  // The previous answer has scrolled away; the saved history reports the
+  // running turn as interrupted and already holds its prompt and notes.
+  const f = screen();
+  const prompt = "Keep the workers busy, then report which setting is fastest once the numbers are in.";
+  const note = "Checking how busy each worker is before adding more jobs to the queue.";
+  const items: Item[] = [
+    ...said(),
+    { id: "q2", kind: "user", text: prompt, turnId: "two", turnStatus: "interrupted" },
+    { id: "c2", kind: "assistant", text: note, turnId: "two", phase: "commentary", turnStatus: "interrupted" },
+  ];
+  const h = store([thread()], { [id]: items });
+  try {
+    await f.seed(`› ${prompt}\r\n\r\n• ${note}\r\n\r\n• Ran check --long\r\n  └ step 1\r\n  └ step 2`, {
+      worked: "• Working (1m 51s • esc to interrupt)",
+    });
     assert.equal(codexWorking(f.term), true);
-    assert.equal(codexHistoryTitle(f.term), title);
-    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, read), undefined);
-    await f.seed(answer);
-    assert.equal(codexWorking(f.term), false);
-    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, read), id);
-    await new Promise<void>((done) => f.native.write("\x1b[?1049l", done));
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, h.read), id);
+    // Only command output on the screen: nothing to tell it by.
+    await f.seed("• Ran check --long\r\n  └ step 1\r\n  └ step 2\r\n  └ step 3 of a long run with output", {
+      worked: "• Working (3m 2s • esc to interrupt)",
+    });
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, h.read), undefined);
+    await f.write("\x1b[?1049l");
     assert.equal(codexWorking(f.term), false, "the shell is not a running turn");
+  } finally {
+    f.native.dispose();
+  }
+});
+
+test("same-titled conversations: only the one whose recent messages are on the screen", async () => {
+  const f = screen();
+  try {
+    await f.seed();
+    // Another conversation opened with the same message ended elsewhere.
+    let h = store([thread(other, { updatedAt: 30 }), thread()], {
+      [id]: said(),
+      [other]: said("A different completed answer that the other same-named conversation ended with, long enough to compare."),
+    });
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, h.read), id);
+    assert.equal(h.reads.length, 3);
+    // A fork that still ends where its source does cannot be told apart.
+    h = store([thread(other), thread()], { [id]: said(), [other]: said() });
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, h.read), undefined);
+    // A fork that went on elsewhere: what is on the screen is only this one's.
+    h = store([thread(other), thread()], {
+      [id]: said(),
+      [other]: [...said().slice(0, 1), { id: "x", kind: "assistant", text: "The fork answered the same question in a completely different way, at length.", phase: "final_answer", turnStatus: "completed" }],
+    });
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, h.read), id);
+    // A crowd: only the six most recently updated are read.
+    const crowd = Array.from({ length: 9 }, (_, n) => thread(`${n}aaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee`, { updatedAt: n }));
+    h = store([...crowd, thread(id, { updatedAt: 99 })], {
+      [id]: said(),
+      ...Object.fromEntries(crowd.map((t) => [t.id, said(`Answer number ${t.id} that is nowhere on this screen, long enough to compare.`)])),
+    });
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, h.read), id);
+    assert.equal(h.reads.length, 7);
+  } finally {
+    f.native.dispose();
+  }
+});
+
+test("a draft, short replies, old messages or a thin screen never pick a conversation", async () => {
+  const f = screen();
+  try {
+    // The saved answer is only in the composer draft.
+    await f.seed("• Something unrelated that the CLI printed here, long enough to be compared with saved text.", { draft: answer });
+    let h = store([thread()], { [id]: said() });
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, h.read), undefined);
+    // Short messages are not proof.
+    await f.seed("› ok\r\n\r\n• Done.");
+    h = store([thread()], { [id]: said("Done.", "ok") });
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, h.read), undefined);
+    // Only a message from long ago matches: the screen shows something newer.
+    await f.seed();
+    const later = Array.from({ length: 8 }, (_, n): Item => ({
+      id: `later${n}`,
+      kind: n % 2 ? "assistant" : "user",
+      text: `A newer message number ${n} in this conversation that the screen does not show at all.`,
+    }));
+    h = store([thread()], { [id]: [...said(), ...later] });
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, h.read), undefined);
+    // Too little text on the screen: nothing is read.
+    await f.seed("› hi");
+    h = store([thread()], { [id]: said() });
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, h.read), undefined);
+    assert.equal(h.reads.length, 0);
+  } finally {
+    f.native.dispose();
+  }
+});
+
+test("listing and detail errors, and a footer that changes while reading, fail closed", async () => {
+  const f = screen();
+  try {
+    await f.seed();
+    for (const edit of [
+      (t: any[]) => (t[0].hostId = "foreign"),
+      (t: any[]) => (t[0].provider = "claude"),
+      (t: any[]) => (t[0].id = "not-a-session-id"),
+    ]) {
+      const threads = [thread()];
+      edit(threads);
+      const h = store(threads, { [threads[0].id]: said() });
+      assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, h.read), undefined);
+    }
+    // More same-titled conversations than one page.
+    let h = store([thread()], { [id]: said() }, "more");
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, h.read), undefined);
+    // A detail for another thread, host or title.
+    for (const swap of [{ id: other }, { hostId: "foreign" }, { title: "Other title" }]) {
+      const read = async <T,>(path: string): Promise<T> =>
+        (path.includes(`/${id}?`) ? { thread: thread(id, swap), items: said(), nextCursor: null } : { data: [thread()], nextCursor: null }) as T;
+      assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, read), undefined);
+    }
+    // The CLI moved to another conversation while its history was loading.
+    h = store([thread()], { [id]: said() });
+    const read = async <T,>(path: string): Promise<T> => {
+      if (path.includes(`/${id}?`)) await f.seed(undefined, { label: "Changed conversation" });
+      return h.read<T>(path);
+    };
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", title, read), undefined);
+  } finally {
+    f.native.dispose();
+  }
+});
+
+test("without a title on the footer, recent conversations in the terminal's folder are compared", async () => {
+  const f = screen();
+  try {
+    await f.seed(undefined, { label: "Main [default]" });
+    assert.equal(codexFooterTitle(f.term), "");
+    const h = store(
+      [
+        thread(other, { title: "Unrelated", cwd: "/elsewhere", updatedAt: 50 }),
+        thread(id, { title: "Named elsewhere", updatedAt: 40 }),
+        thread("bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee", { title: "Older here", updatedAt: 30 }),
+      ],
+      {
+        [id]: said(),
+        "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee": said("An older conversation in the same folder that ended with a different answer."),
+      },
+    );
+    assert.equal(await recoverTerminalHistorySession(f.term, "fixture", "", h.read, "/fixture"), id);
+    assert.equal(search(h.reads[0]), null, "no search term");
+    assert.ok(!h.reads.some((path) => path.includes(other)), "a conversation in another folder is not read");
+  } finally {
+    f.native.dispose();
+  }
+});
+
+test("a found conversation is checked against the screen when a turn ends", async () => {
+  const f = screen();
+  const h = store([thread()], { [id]: said() });
+  try {
+    await f.seed();
+    assert.equal(await verifyTerminalHistorySession(f.term, "fixture", id, h.read), true);
+    // Codex moved to another conversation and printed plenty of it.
+    const elsewhere = Array.from({ length: 6 }, (_, n) => `• Another conversation's line ${n}, talking about something else entirely and at some length.`).join("\r\n");
+    await f.seed(elsewhere, { label: "Main [default]" });
+    assert.equal(await verifyTerminalHistorySession(f.term, "fixture", id, h.read), false);
+    // A nearly empty screen cannot tell.
+    await f.seed("› new", { label: "Main [default]" });
+    assert.equal(await verifyTerminalHistorySession(f.term, "fixture", id, h.read), undefined);
   } finally {
     f.native.dispose();
   }

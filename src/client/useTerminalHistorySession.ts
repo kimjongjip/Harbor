@@ -1,30 +1,35 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Terminal } from "@xterm/xterm";
 import type { TerminalInfo } from "../shared/types";
 import { api } from "./api";
 import {
-  codexHistoryTitle,
-  codexStatusTitle,
+  codexFooterTitle,
   codexWorking,
   recoverTerminalHistorySession,
+  verifyTerminalHistorySession,
 } from "./terminal-history-session";
 
-/** The footer title, or for an already verified conversation the same title
- * while Codex hides its shortcuts hint or status line for a draft. The
- * conversation changes only when the screen leaves Codex or the status line
- * shows another or no title. */
-function liveTitle(term: Terminal, verified?: string) {
-  const strict = codexHistoryTitle(term);
-  if (strict !== undefined || !verified) return strict;
-  const status = codexStatusTitle(term);
-  return status === null || status === verified ? verified : undefined;
-}
+/** The first retry after a search that found nothing; it doubles to 2 min. */
+const firstWait = 15000;
+/** A turn's messages are saved shortly after Codex prints them. */
+const settleMs = 1500;
 
-/** Some shared-daemon resumes never emit SessionStart to this terminal's hook,
- * and a Codex whose launch never reached Harbor leaves the terminal with no AI
- * kind at all. Recover only the display's history ID; input, peers and backend
- * state keep their original authenticated binding. Claude and AgY terminals
- * keep their own. There are no per-key React updates. */
+/**
+ * Finds the conversation of a Codex terminal that Harbor has no ID for: a
+ * shared daemon's resume never sends SessionStart to this terminal's hook, and
+ * a Codex launched from a shell older than its Harbor never reports at all.
+ * Recover only the display's history ID; input, peers and backend state keep
+ * their original authenticated binding. Claude and AgY terminals keep their
+ * own. There are no per-key React updates.
+ *
+ * - Search when the footer title appears or changes, when a turn ends, and
+ *   then at a backed-off interval while nothing is found.
+ * - Keep a found conversation while the footer shows its title or hides the
+ *   status line (overlays, a draft during a turn); drop it when the screen
+ *   leaves Codex or shows another title.
+ * - When a turn ends, check that the screen still shows it: Codex can move to
+ *   another conversation without the footer saying so (no title on it).
+ */
 export function useTerminalHistorySession(
   term: Terminal | null,
   info: TerminalInfo,
@@ -34,6 +39,8 @@ export function useTerminalHistorySession(
   const eligible =
     !info.exited && (info.agentKind ?? "codex") === "codex" && !known;
   const scope = `${info.id}:${info.hostId}`;
+  const cwd = useRef(info.cwd);
+  cwd.current = info.cwd;
   const [recovered, setRecovered] = useState<{
     scope: string;
     id: string;
@@ -46,89 +53,149 @@ export function useTerminalHistorySession(
       return;
     }
     // Visibility suspends reads, not the verified identity or reader DOM.
-    // Revalidate before painting on return in case the hidden CLI changed sessions.
+    // Revalidate before painting on return in case the hidden CLI changed.
     if (!active) return;
+    const footer = codexFooterTitle(term);
     const retained =
       recovered?.scope === scope &&
       recovered.term === term &&
-      recovered.title === liveTitle(term, recovered.title);
+      (footer === null || footer === recovered.title);
     if (!retained) setRecovered(null);
     let stopped = false,
       title: string | undefined = retained ? recovered.title : undefined,
-      found = !!retained,
+      found: string | undefined = retained ? recovered.id : undefined,
       nextAttempt = 0,
-      // Same-named conversations cost one saved-history read each; back off
-      // while the screen has no completed answer to identify one.
-      wait = 30000,
-      working = false;
+      wait = firstWait,
+      working = codexWorking(term),
+      // When to check a found conversation against the screen again, and
+      // whether the last check already failed.
+      check = 0,
+      doubted = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settle: ReturnType<typeof setTimeout> | undefined;
     let request: AbortController | undefined;
-    const inspect = async () => {
-      timer = undefined;
-      if (stopped) return;
-      const next = liveTitle(term, found ? title : undefined);
-      if (next !== title) {
-        title = next;
-        request?.abort();
-        request = undefined;
-        nextAttempt = 0;
-        wait = 30000;
-        if (found) setRecovered(null);
-        found = false;
+    const reader =
+      (controller: AbortController) =>
+      <T>(path: string) =>
+        api<T>(
+          path,
+          undefined,
+          "GET",
+          AbortSignal.any([controller.signal, AbortSignal.timeout(65000)]),
+        );
+    const later = (at: number) => {
+      clearTimeout(settle);
+      settle = setTimeout(schedule, Math.max(0, at - Date.now()) + 100);
+    };
+    const drop = () => {
+      found = undefined;
+      doubted = false;
+      check = 0;
+      nextAttempt = 0;
+      wait = firstWait;
+      setRecovered(null);
+    };
+    const verify = async (expected: string) => {
+      check = 0;
+      const controller = new AbortController();
+      request = controller;
+      try {
+        const shown = await verifyTerminalHistorySession(
+          term,
+          info.hostId,
+          expected,
+          reader(controller),
+        );
+        if (stopped || controller.signal.aborted || found !== expected) return;
+        if (shown !== false) doubted = false;
+        // Once more before letting go: a reply can still be on its way to
+        // the saved history.
+        else if (!doubted) {
+          doubted = true;
+          check = Date.now() + 5000;
+          later(check);
+        } else {
+          drop();
+          schedule();
+        }
+      } catch {
+        // An unreadable history keeps what was found.
+      } finally {
+        if (request === controller) request = undefined;
       }
-      // While a long turn runs its output pushes the last answer off the
-      // screen. When it ends, its answer is on screen: look again once Codex
-      // has saved it, instead of at the next backed-off retry.
-      const busy = codexWorking(term);
-      if (working && !busy && title && !found) {
-        nextAttempt = Date.now() + 1500;
-        wait = 30000;
-        clearTimeout(settle);
-        settle = setTimeout(schedule, 1600);
-      }
-      working = busy;
-      if (!title || found || request || Date.now() < nextAttempt) return;
-      nextAttempt = Date.now() + wait;
-      wait = Math.min(wait * 2, 120000);
-      const expected = title,
-        controller = new AbortController();
+    };
+    const search = async (expected: string) => {
+      const controller = new AbortController();
       request = controller;
       try {
         const id = await recoverTerminalHistorySession(
           term,
           info.hostId,
           expected,
-          <T>(path: string) =>
-            api<T>(
-              path,
-              undefined,
-              "GET",
-              AbortSignal.any([controller.signal, AbortSignal.timeout(65000)]),
-            ),
+          reader(controller),
+          cwd.current,
         );
         if (
           id &&
           !stopped &&
           !controller.signal.aborted &&
-          liveTitle(term, expected) === expected
+          codexFooterTitle(term) === expected
         ) {
-          found = true;
+          found = id;
+          doubted = false;
           setRecovered({ scope, id, title: expected, term });
         }
       } catch {
-        // Unavailable/ambiguous history leaves the original CLI visible.
+        // Unavailable or ambiguous history leaves the original CLI visible.
       } finally {
         if (request === controller) request = undefined;
       }
     };
+    const inspect = () => {
+      timer = undefined;
+      if (stopped) return;
+      const footer = codexFooterTitle(term);
+      const next = found
+        ? footer === null || footer === title
+          ? title
+          : (footer ?? undefined)
+        : (footer ?? undefined);
+      if (next !== title) {
+        title = next;
+        request?.abort();
+        request = undefined;
+        if (found) drop();
+        nextAttempt = 0;
+        wait = firstWait;
+      }
+      const busy = codexWorking(term);
+      if (working && !busy) {
+        // A turn ended: its messages are on the screen and saved shortly.
+        if (found) check = Date.now() + settleMs;
+        else {
+          nextAttempt = Date.now() + settleMs;
+          wait = firstWait;
+        }
+        later(Date.now() + settleMs);
+      }
+      working = busy;
+      if (request) return;
+      if (found) {
+        if (check && Date.now() >= check) void verify(found);
+        return;
+      }
+      if (title === undefined || Date.now() < nextAttempt) return;
+      nextAttempt = Date.now() + wait;
+      wait = Math.min(wait * 2, 120000);
+      void search(title);
+    };
     const schedule = () => {
       if (!stopped && timer === undefined)
-        timer = setTimeout(() => void inspect(), 250);
+        timer = setTimeout(inspect, 250);
     };
     const parsed = term.onWriteParsed(schedule),
       resized = term.onResize(schedule);
-    const retry = setInterval(schedule, 30000);
+    const retry = setInterval(schedule, firstWait);
     document.addEventListener("visibilitychange", schedule);
     schedule();
     return () => {

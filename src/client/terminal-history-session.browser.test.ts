@@ -70,7 +70,7 @@ test(
       return [status, "  ← for agents · ? for shortcuts    Goal paused (/goal resume) · ⚠ 1 warning · f2 to view"];
     };
     const output = () => shell ? "\x1b[?1049l\x1b[2J\x1b[Huser@fixture:~$ " :
-      `\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[H${working ? "• Ran check --long\r\n  └ step 1\r\n  └ step 2" : `Rendered shared answer\r\nItem State\r\nReader Ready\r\n${ending}`}\x1b[${dimensions.rows - 6};1H${working ? "• Working (1m 51s • esc to interrupt)" : "  Worked for 1m 2s"}\x1b[${dimensions.rows - 3};1H› UNSENT DRAFT\x1b[${dimensions.rows - 1};1H${bottom()[0]}\x1b[${dimensions.rows};1H${bottom()[1]}\x1b[${dimensions.rows - 3};15H`;
+      `\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[H${working ? "• Ran check --long\r\n  └ step 1 of the long check finished\r\n  └ step 2 of the long check is running now" : footer === "untitled" ? "  >_ OpenAI Codex" : `Rendered shared answer\r\nItem State\r\nReader Ready\r\n${ending}`}\x1b[${dimensions.rows - 6};1H${working ? "• Working (1m 51s • esc to interrupt)" : "  Worked for 1m 2s"}\x1b[${dimensions.rows - 3};1H› UNSENT DRAFT\x1b[${dimensions.rows - 1};1H${bottom()[0]}\x1b[${dimensions.rows};1H${bottom()[1]}\x1b[${dimensions.rows - 3};15H`;
     screen.resize(dimensions.cols, dimensions.rows);
     screen.append(output());
     await build({
@@ -313,8 +313,15 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         0,
         "a running turn without the last answer on screen keeps the CLI",
       );
-      // The turn ends and its answer is on screen: look again at once, not at
-      // the next 30-second retry.
+      // The user starts typing while Codex works: the queue hint replaces the
+      // status line, so there is no title to read.
+      footer = "queued";
+      repaint();
+      await page.waitForTimeout(300);
+      // The turn ends with the draft still in the composer, which hides the
+      // shortcuts hint: the status line alone gives the title. Look again at
+      // once, not at the next backed-off retry.
+      footer = "draft";
       working = false;
       const ended = Date.now();
       repaint();
@@ -410,10 +417,18 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       assert.equal(socketsOpened, baseline.sockets);
       assert.equal(await page.evaluate(() => (window as any).mounts), 1);
       assert.equal(sizes.length, baseline.sizes);
-      // A conversation without a name yet is not the verified one.
+      // A new conversation without a name yet is not the verified one, and
+      // its fresh screen has nothing to find another conversation by.
       footer = "untitled";
+      const untitledReads = requests.length;
       repaint();
       await page.locator(".terminal-conversation").waitFor({ state: "detached" });
+      await page.waitForTimeout(600);
+      assert.equal(await page.locator(".terminal-conversation").count(), 0);
+      assert.ok(
+        !requests.slice(untitledReads).some((r) => r.path.endsWith(session) || r.path.endsWith(fork)),
+        "a fresh screen reads no saved conversation",
+      );
       footer = "empty";
       // A different conversation while hidden must invalidate the retained ID.
       await page.evaluate(() => (window as any).setActive(false));
