@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.78)
+## 현재 기준 (2.0.79)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,16 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 데스크톱 다운로드 표시 (2.0.79)
+
+- **허용 경로**: `desktop/downloads.cjs`의 `DOWNLOAD_PATH`(`download`·`download-folder`·`pdf`). 새 다운로드 경로를 만들면 여기에 넣는다. 빠지면 `will-download`가 조용히 취소한다(2.0.50~2.0.78의 폴더 압축이 그랬다).
+- **거절**: 서버의 `refuseDownload`(`index.ts`)와 오류 처리기는 다운로드 경로의 오류에 `X-Harbor-Error`(URI 인코딩, 500자)를 붙인다. 데스크톱은 `onHeadersReceived`에서 `DesktopDownloads.headers`로 기록하고(60초), 같은 URL의 `will-download`를 취소해 실패로 보고한다.
+- **끊김**: Chromium은 끊긴 다운로드를 `updated: interrupted`로 두고 `done`을 내지 않는다. `item.cancel()`로 끝내고 실패로 보고한다.
+- **보고**: `harbor:download` 이벤트(`id, url, name, state, received, total, savePath?, error?`)를 시작한 webContents에만 보낸다. `state`는 `choosing`(저장 경로 없음)·`progressing`·`completed`·`cancelled`·`failed`이다.
+- **IPC**: `harbor:download-show`·`harbor:download-cancel`은 `trustedWindow`와 같은 webContents의 항목만 받는다. show는 완료된 파일이 있을 때 `shell.showItemInFolder`만 부른다.
+- **화면**: `trackDownload`(`host-download.ts`)가 요청 즉시 `preparing` 카드를 만들고, 셸의 이벤트를 절대 URL로 짝짓는다. 다른 링크(`<a download>`)의 다운로드는 첫 이벤트로 카드가 생긴다. 브라우저 접속(다른 PC)에는 `onDownload`가 없어 카드를 만들지 않는다.
+- **테스트**: `node --test desktop/downloads.test.cjs`, `node --test desktop/downloads.browser.test.cjs`(`npm run build` 필요). 실제 셸 테스트는 `will-download`에서 `setSavePath`로 저장 대화 상자를 건너뛰고 `shell.showItemInFolder`를 가로챈다. 탐색기는 시작할 때 첫 터미널 선택과 로컬 호스트 상태 변화로 처음 경로로 돌아가므로, 테스트가 폴더가 유지될 때까지 다시 이동한다.
 
 ### 아이디어 발산·검증 토론 (2.0.78)
 

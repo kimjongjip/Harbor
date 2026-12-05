@@ -99,6 +99,8 @@ test("desktop entry configures terminal scheduling before Electron readiness or 
           if (name === "./backend-supervisor.cjs")
             return { BackendSupervisor: class {} };
           if (name === "./backend-version.cjs") return {};
+          if (name === "./downloads.cjs")
+            return { DesktopDownloads: class {} };
           if (name === "node:fs")
             return {
               readFileSync: () => '{"name":"codex-harbor","version":"fixture"}',

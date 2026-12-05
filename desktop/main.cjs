@@ -17,6 +17,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { backendVersionError } = require("./backend-version.cjs");
 const { BackendSupervisor } = require("./backend-supervisor.cjs");
+const { DesktopDownloads } = require("./downloads.cjs");
 const { configureInputScheduling } = require("./input-scheduling.cjs");
 const {
   DesktopUpdater,
@@ -221,6 +222,15 @@ const isAppPage = (value) => {
     return false;
   }
 };
+const downloads = new DesktopDownloads({
+  origin,
+  isAppPage,
+  directory: () => app.getPath("downloads"),
+  progress: (contents, value) => {
+    const win = BrowserWindow.fromWebContents(contents);
+    if (win && !win.isDestroyed()) win.setProgressBar(value);
+  },
+});
 const backendSupervisor = new BackendSupervisor({
   start: () => ensureBackend(),
   onEvent: recordLifecycle,
@@ -776,6 +786,16 @@ function setupTerminalWindows() {
     trustedWindow(event);
     return backendSupervisor.retry();
   });
+  ipcMain.handle("harbor:download-show", (event, id) => {
+    const win = trustedWindow(event);
+    const saved = downloads.saved(win.webContents.id, id);
+    if (!saved || !fs.existsSync(saved)) return false;
+    shell.showItemInFolder(saved);
+    return true;
+  });
+  ipcMain.handle("harbor:download-cancel", (event, id) =>
+    downloads.cancel(trustedWindow(event).webContents.id, id),
+  );
   ipcMain.handle("harbor:clipboard-write-text", (event, text) => {
     trustedWindow(event);
     if (typeof text !== "string" || text.length > 4 * 1024 * 1024)
@@ -909,6 +929,7 @@ function setupDesktop() {
     { urls: [`${origin}/*`] },
     (details, callback) => {
       const headers = { ...details.responseHeaders };
+      downloads.headers(details);
       // A successful creation belongs to the requesting webContents. Resuming
       // an existing session leaves it in its current window.
       if (
@@ -952,50 +973,9 @@ function setupDesktop() {
       requestingOrigin === origin &&
       Boolean(contents && isAppPage(contents.getURL())),
   );
-  session.defaultSession.on("will-download", (event, item, contents) => {
-    let url;
-    try {
-      url = new URL(item.getURL());
-    } catch {
-      event.preventDefault();
-      return;
-    }
-    if (
-      !contents ||
-      !isAppPage(contents.getURL()) ||
-      url.origin !== origin ||
-      !/^\/api\/hosts\/[^/]+\/files\/(?:download|pdf)$/.test(url.pathname)
-    ) {
-      event.preventDefault();
-      return;
-    }
-    item.setSaveDialogOptions({
-      title: "내 컴퓨터로 다운로드",
-      buttonLabel: "저장",
-      defaultPath: path.join(
-        app.getPath("downloads"),
-        path.basename(item.getFilename()),
-      ),
-    });
-    item.on("updated", () => {
-      const win = BrowserWindow.fromWebContents(contents);
-      if (win && !win.isDestroyed())
-        win.setProgressBar(
-          item.getTotalBytes() > 0
-            ? item.getReceivedBytes() / item.getTotalBytes()
-            : 2,
-        );
-    });
-    item.once("done", (_event, status) => {
-      const win = BrowserWindow.fromWebContents(contents);
-      if (win && !win.isDestroyed()) win.setProgressBar(-1);
-      if (status === "interrupted")
-        void dialog.showMessageBox({
-          type: "error",
-          message: "다운로드가 중단됐습니다. 연결을 확인하고 다시 시도하세요.",
-        });
-    });
-  });
+  session.defaultSession.on("will-download", (event, item, contents) =>
+    downloads.start(event, item, contents),
+  );
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       {

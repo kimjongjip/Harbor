@@ -110,7 +110,7 @@ contextBridge.exposeInMainWorld(
   Object.freeze({
     platform: process.platform,
     ...(activation ? { awaitWorkspaceActivation: () => activation } : {}),
-    version: "2.0.78",
+    version: "2.0.79",
     updateState: () => ipcRenderer.invoke("harbor:update-state"),
     checkUpdate: () =>
       navigator.userActivation.isActive
@@ -139,6 +139,19 @@ contextBridge.exposeInMainWorld(
       navigator.userActivation.isActive
         ? ipcRenderer.invoke("harbor:backend-retry")
         : Promise.resolve(null),
+    onDownload: (callback) => {
+      const listener = (_event, download) => callback(download);
+      ipcRenderer.on("harbor:download", listener);
+      return () => ipcRenderer.removeListener("harbor:download", listener);
+    },
+    showDownload: (id) =>
+      navigator.userActivation.isActive
+        ? ipcRenderer.invoke("harbor:download-show", id)
+        : Promise.resolve(false),
+    cancelDownload: (id) =>
+      navigator.userActivation.isActive
+        ? ipcRenderer.invoke("harbor:download-cancel", id)
+        : Promise.resolve(false),
     writeClipboardText: (text) =>
       navigator.userActivation.isActive
         ? ipcRenderer.invoke("harbor:clipboard-write-text", text)

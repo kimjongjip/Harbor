@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { useHarbor, type WorkspaceStartup } from "./useHarbor";
 import { BackendStatus } from "./BackendStatus";
+import { DownloadTray } from "./DownloadTray";
 import { UpdateButton } from "./UpdateButton";
 import { version } from "../../package.json";
 import { api } from "./api";
@@ -1744,6 +1745,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
             credentialStorageAvailable={credentialStorageAvailable}
           />
         )}
+        <DownloadTray />
       </div>
     </PreviewProvider>
   );

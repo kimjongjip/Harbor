@@ -35,6 +35,11 @@ interface Window {
       }) => void,
     ) => () => void;
     retryBackend?: () => Promise<unknown>;
+    onDownload?: (
+      callback: (download: import("./downloads").DesktopDownload) => void,
+    ) => () => void;
+    showDownload?: (id: string) => Promise<boolean>;
+    cancelDownload?: (id: string) => Promise<boolean>;
     writeClipboardText?: (text: string) => Promise<boolean>;
     detachedTerminals: () => Promise<string[]>;
     workspaceTabs?: () => WorkspaceTabPlacement;

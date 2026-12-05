@@ -1555,7 +1555,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.78" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.79" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -2737,15 +2737,31 @@ app.get("/api/hosts/:id/files", async (req, res) => {
     ),
   );
 });
+/** Downloads go straight to the desktop's download manager, which would
+ * save an error body as if it were the file: the reason also travels in a
+ * header the desktop shell reads before anything is saved. */
+const downloadRoute =
+  /^\/api\/hosts\/[^/]+\/files\/(?:download|download-folder)$/;
+function refuseDownload(
+  res: express.Response,
+  status: number,
+  message: string,
+) {
+  if (!res.headersSent)
+    res.setHeader("X-Harbor-Error", encodeURIComponent(message.slice(0, 500)));
+  res.status(status).json({ error: message });
+}
 app.get("/api/hosts/:id/files/download", async (req, res) => {
   if (
     !desktop.device(req) &&
     !validToken(req.query.token, token) &&
     !validToken(req.headers["x-harbor-token"], token)
   ) {
-    res.status(403).json({
-      error: "다운로드 연결이 만료되었습니다. 화면을 새로고침하세요.",
-    });
+    refuseDownload(
+      res,
+      403,
+      "다운로드 연결이 만료되었습니다. 화면을 새로고침하세요.",
+    );
     return;
   }
   const file = await files.download(
@@ -2865,9 +2881,11 @@ app.get("/api/hosts/:id/files/download-folder", async (req, res) => {
     !validToken(req.query.token, token) &&
     !validToken(req.headers["x-harbor-token"], token)
   ) {
-    res.status(403).json({
-      error: "다운로드 연결이 만료되었습니다. 화면을 새로고침하세요.",
-    });
+    refuseDownload(
+      res,
+      403,
+      "다운로드 연결이 만료되었습니다. 화면을 새로고침하세요.",
+    );
     return;
   }
   const host = hub.host(String(req.params.id));
@@ -2898,16 +2916,20 @@ app.use("/api", (_req, res) =>
 app.use(
   (
     error: any,
-    _req: express.Request,
+    req: express.Request,
     res: express.Response,
     _next: express.NextFunction,
   ) => {
     if (error instanceof z.ZodError) {
-      res.status(400).json({
-        error: error.issues
-          .map((i) => `${i.path.join(".")}: ${i.message}`)
-          .join("\n"),
-      });
+      const message = error.issues
+        .map((i) => `${i.path.join(".")}: ${i.message}`)
+        .join("\n");
+      if (downloadRoute.test(req.path)) refuseDownload(res, 400, message);
+      else res.status(400).json({ error: message });
+      return;
+    }
+    if (downloadRoute.test(req.path)) {
+      refuseDownload(res, error.status || 400, errorText(error).slice(0, 5000));
       return;
     }
     res.status(error.status || 400).json({
