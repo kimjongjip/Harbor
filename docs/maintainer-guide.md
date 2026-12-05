@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.77)
+## 현재 기준 (2.0.78)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,33 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 아이디어 발산·검증 토론 (2.0.78)
+
+토론 목표 `ideate`가 새 방의 기본이다(`create()`의 `goal: "ideate"`, `maxRounds: 5`). `explore`·`decide`는 그대로이고 저장된 방은 저장된 목표를 쓴다.
+- **단계**: `debateDivergentRounds(max)`(`src/shared/debate.ts`)가 아이디어 라운드 수다. max가 2 이하면 1, 아니면 `min(3, max - 1)`이다. `debateIdeaStage(max, round)`는 `invent`·`build`·`twist`·`widen`(아이디어 라운드가 2개일 때의 2라운드)·`verify`를 돌려준다. 화면 이름은 `debateIdeaStageLabel`이다.
+- **역할**(`debate-roles.ts`): `ideating`, `seekingIdeas`(explore 또는 ideate), `divergent(d, round)`.
+  - 참여자 카드는 `ideateRules`를 받는다.
+  - 허점 찾기 카드는 아이디어 라운드에서 함께 아이디어를 내고 첫 검증 라운드부터 먼저 말한다고 적는다.
+  - 사회자 카드의 원칙 3은 아이디어 라운드와 검증 라운드를 나눠 적는다.
+- **진행**(`debates.ts`):
+  - `open()`은 ideate면 `opening` 없이 `answer`로 시작한다.
+  - `divergent` 라운드에서는 `reviewersIn`이 빈 배열이라 허점 찾기가 앞에 서지 않고, `questionTargets`도 빈 배열이며, 답의 입장을 읽지 않는다.
+  - `generating(d)`(아이디어 라운드이면서 마지막 라운드가 아님) 동안 사회자의 `[진행: 정리]`와 사회자 없는 합의 정리는 무시하고 `continue`로 바꾼다. 사용자가 누른 **정리**(`summaryRequested`)는 따른다.
+- **프롬프트**:
+  - 1라운드는 `ideaLenses`의 각도를 참여자 순서대로 준다.
+  - 2라운드부터의 아이디어 라운드는 `generateTask`(`ideaMoves`)다.
+  - 사회자 노트는 `ideaNote`가 아이디어 풀, 선별(마지막 아이디어 라운드 뒤), 검증 보드를 고른다.
+  - 정리는 `ideaSummaryHeadings`·`ideaSummaryRules`를 쓴다. 정리 담당에게는 한 문단으로, 사회자에게는 목록으로 준다.
+  - 주제 다듬기·결과 이야기의 주제안 넷째 항목은 `lastHeading(d)`로, ideate에서는 "이미 나온 것"이다.
+- **화면**: `DebateRoom.tsx`.
+  - `IdeateSteps`는 처음 안내다.
+  - 구분선은 `debateIdeaStageLabel`을 쓰고, 검증 라운드에 허점 찾기가 있으면 "후보 검증 · 허점 찾기 먼저"라고 쓴다.
+  - `moderatorTask`는 아이디어 풀과 후보 선별을 보여 준다.
+  - 진행 설정의 설명은 목표별로 다르다.
+  - `DebateTable.tsx`의 가운데 글이 단계를 보여 준다.
+- **참고**: 브레인라이팅과 디즈니 방식 비교(ICML 2026 워크숍), 멀티 에이전트 다양성 붕괴, Meincke 등의 다양성 프롬프트, Si 등의 LLM 아이디어 평가, AI co-scientist의 쌍 비교·진화. 효과는 Harbor에서 아직 재지 않았다.
+- **테스트**: `debates.test.ts`에는 단계, 사회자 흐름, 사회자 없는 흐름 테스트가 있다. 기본 목표에 기대는 옛 테스트는 `goal: "explore"`로 고정했다. `debate-room.browser.test.ts`는 기본 목표와 선택지를 확인한 뒤 explore로 바꿔 진행한다.
 
 ### 오른쪽 패널의 서버 셸 (2.0.77)
 

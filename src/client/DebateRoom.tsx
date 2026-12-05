@@ -60,6 +60,9 @@ import {
   debateRecordFile,
   debateStances,
   debateCriticStance,
+  debateDivergentRounds,
+  debateIdeaStage,
+  debateIdeaStageLabel,
   debateOpeningSpeakers,
   debateStatusLabel,
   type Debate,
@@ -866,6 +869,7 @@ const clock = (at: number) =>
   new Date(at).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
 
 const explores = (d: Debate) => d.settings.goal === "explore";
+const ideates = (d: Debate) => d.settings.goal === "ideate";
 /** The room's state; talking with the moderator after a topic is about
  * its results, before the first one it shapes the topic. */
 const debateStatusText = (d: Pick<Debate, "status" | "topic">) =>
@@ -882,10 +886,77 @@ function moderatorTask(d: Debate) {
         : "쟁점 정리 중"
       : d.phase === "summary"
         ? "최종 정리 작성 중"
-        : `${d.round}라운드 정리 중`;
+        : ideates(d) && d.round < debateDivergentRounds(d.settings.maxRounds)
+          ? `${d.round}라운드 아이디어 풀 정리 중`
+          : ideates(d) && d.round === debateDivergentRounds(d.settings.maxRounds)
+            ? "검증할 후보 고르는 중"
+            : `${d.round}라운드 정리 중`;
 }
 /** The moderator's opening, by what it does in this room. */
 const openingName = (d: Debate) => (explores(d) ? "탐색 방향" : "쟁점 제시");
+
+/** How an "ideate" room runs, shown before its first topic. */
+function IdeateSteps({
+  debate: d,
+  openers,
+}: {
+  debate: Debate;
+  openers: DebateParticipant[];
+}) {
+  const max = d.settings.maxRounds;
+  const generated = debateDivergentRounds(max);
+  const later = d.participants.filter((p) => !openers.includes(p)).map((p) => p.name);
+  const criticFirst =
+    d.settings.order === "turns" && d.participants.some((p) => debateCriticStance(p.stance));
+  return (
+    <ol>
+      {d.moderator && (
+        <li>
+          <b>주제 다듬기</b> · 생각을 편하게 적어 보내면 사회자가 몇 가지를 묻고 목표·조건·좋은
+          답의 기준·답의 형식·이미 나온 것을 담은 주제안을 냅니다. 마음에 들면 그 주제로 시작하고,
+          고쳐서 시작할 수도 있습니다. 내가 쓴 글 원문도 함께 전달됩니다.
+        </li>
+      )}
+      <li>
+        <b>1라운드 · 각자 아이디어 내기</b> · 참여자 {openers.length}명이 서로의 답을 보지 않고,
+        저마다 다른 출발 각도(비용이 드는 곳, 문제 다시 보기, 조건 하나 풀기, 다른 분야에서
+        빌려 오기 등)에서 아이디어를 여러 개 떠올린 뒤 가장 서로 다르고 대담한 4~6개를 냅니다.
+        아무도 판단하지 않습니다.
+        {later.length > 0 && ` ${later.join(", ")}는 2라운드부터 함께 아이디어를 키웁니다.`}
+      </li>
+      {generated > 1 && (
+        <li>
+          <b>{generated === 2 ? "2라운드" : "2~3라운드"} · 키우고 비틀기</b> · 남의 아이디어를
+          골라 더 강하게 키우거나(메커니즘 추가, 결합) 뒤집고 극단으로 밀어 봅니다. 허점 찾기
+          역할도 이때는 함께 아이디어를 냅니다. 비판·실험·질문은 하지 않습니다.
+          {d.moderator && " 라운드마다 사회자가 아이디어 풀을 정리하고 누가 무엇을 이어받을지 나눕니다."}
+        </li>
+      )}
+      {max > generated && (
+        <li>
+          <b>{generated + 1}라운드부터 · 후보 검증</b> ·{" "}
+          {d.moderator
+            ? "사회자가 아이디어를 두 개씩 비교해 먼저 검증할 후보 3~4개(대담한 안 하나 포함)와 예비 후보를 고릅니다. "
+            : "각자 먼저 검증할 아이디어를 고릅니다. "}
+          {criticFirst ? "허점 찾기 역할이 매 라운드 맨 앞에서 후보를 검토하고, " : ""}
+          참여자가 가장 싼 확인으로 후보를 고치거나 버립니다. 후보가 죽으면 예비 후보를 올립니다.{" "}
+          <code>@이름:</code>으로 질문할 수 있습니다.
+        </li>
+      )}
+      <li>
+        <b>정리</b> · {d.moderator ? "사회자가" : "정리 담당이"} 검증을 통과한 아이디어 순위,
+        검증하지 못한 후보, 조건을 바꾸면 열리는 아이디어, 기각된 이유, 다음 실험을 정리합니다.
+        통과한 안이 없어도 아이디어 풀은 남습니다.
+      </li>
+      {d.moderator && (
+        <li>
+          <b>정리 뒤</b> · 사회자와 결과를 이야기합니다. 사회자는 토론 전체를 읽고 답하며, 더
+          토론할 거리가 생기면 다음 주제안을 냅니다.
+        </li>
+      )}
+    </ol>
+  );
+}
 
 /** The moderator chairs the rounds and writes the summary; it never argues. */
 function ModeratorCard({
@@ -1166,6 +1237,7 @@ function DebateSettingsPanel({
 }) {
   const s = debate.settings;
   const goal = s.goal || "decide";
+  const generated = debateDivergentRounds(s.maxRounds);
   return (
     <div className="debate-settings" aria-label="진행 설정">
       <label>
@@ -1247,14 +1319,22 @@ function DebateSettingsPanel({
         </select>
       </label>
       <p>
-        {goal === "explore"
-          ? "아이디어 탐색: 참여자마다 다른 방향에서 아이디어를 2~3개씩 내고, 라운드마다 검토해 고치거나 합치거나 버립니다. 사회자는 아이디어 보드로 상태를 정리하고, 마지막에 순위와 다음 실험을 정리합니다. "
-          : "결론 내기: 서로의 답을 검토하며 하나의 결론으로 좁히고, 마지막에 결론·합의·남은 이견을 정리합니다. "}
+        {goal === "ideate"
+          ? `아이디어 발산·검증: 처음 ${generated}라운드는 판단 없이 아이디어만 냅니다. 각자 다른 각도에서 여러 개를 떠올려 가장 서로 다르고 대담한 것을 내고${generated > 1 ? ", 이어서 남의 아이디어를 키우고 비틉니다" : ""}. ${s.maxRounds > generated ? `그다음 ${debate.moderator ? "사회자가 아이디어를 두 개씩 비교해 검증할 후보와 예비 후보를 고르고, " : ""}${generated + 1}라운드부터 후보를 검증합니다. ` : ""}정리에는 검증하지 못한 후보와 조건을 바꾸면 열리는 아이디어도 남습니다. `
+          : goal === "explore"
+            ? "아이디어 탐색: 참여자마다 다른 방향에서 아이디어를 2~3개씩 내고, 라운드마다 검토해 고치거나 합치거나 버립니다. 사회자는 아이디어 보드로 상태를 정리하고, 마지막에 순위와 다음 실험을 정리합니다. "
+            : "결론 내기: 서로의 답을 검토하며 하나의 결론으로 좁히고, 마지막에 결론·합의·남은 이견을 정리합니다. "}
         {debate.moderator
-          ? "사회자가 있으면 질문을 보내기 전에 사회자와 주제를 다듬을 수 있습니다. 첫 라운드는 서로의 답을 보지 않고 동시에 답하며, 서로에게 질문하지 않습니다. 라운드가 끝날 때마다 사회자가 다음 라운드 과제를 주고 더 할지 정리할지 정합니다."
-          : "첫 라운드는 서로의 답을 보지 않고 동시에 답하며, 서로에게 질문하지 않습니다. 이후 라운드에서 서로의 답을 읽고 반박·질문하며, 모두 합의하면 남은 라운드를 건너뛰고 정리합니다."}{" "}
+          ? goal === "ideate"
+            ? "사회자가 있으면 질문을 보내기 전에 사회자와 주제를 다듬을 수 있습니다. 아이디어를 내는 라운드가 끝날 때마다 사회자가 아이디어 풀을 정리하고 누가 무엇을 이어받을지 나누며, 검증 라운드부터는 다음 과제를 주고 더 할지 정리할지 정합니다."
+            : "사회자가 있으면 질문을 보내기 전에 사회자와 주제를 다듬을 수 있습니다. 첫 라운드는 서로의 답을 보지 않고 동시에 답하며, 서로에게 질문하지 않습니다. 라운드가 끝날 때마다 사회자가 다음 라운드 과제를 주고 더 할지 정리할지 정합니다."
+          : goal === "ideate"
+            ? "첫 라운드는 서로의 답을 보지 않고 각자 답합니다. 아이디어를 내는 라운드에서는 질문·비판·실험을 하지 않고, 검증 라운드에서 서로 반박·질문하며 모두 합의하면 남은 라운드를 건너뛰고 정리합니다."
+            : "첫 라운드는 서로의 답을 보지 않고 동시에 답하며, 서로에게 질문하지 않습니다. 이후 라운드에서 서로의 답을 읽고 반박·질문하며, 모두 합의하면 남은 라운드를 건너뛰고 정리합니다."}{" "}
         {s.order === "turns"
-          ? "허점 찾기 역할은 2라운드부터 매 라운드 맨 앞에 말해, 지적에 대한 답과 보완이 같은 라운드 안에서 나옵니다. 마지막 라운드에서는 그 라운드에 아직 발언하지 않은 참여자에게만 질문합니다."
+          ? goal === "ideate"
+            ? "허점 찾기 역할은 아이디어를 내는 라운드에서는 함께 아이디어를 키우고, 검증 라운드부터 매 라운드 맨 앞에 말해 지적에 대한 답과 보완이 같은 라운드 안에서 나옵니다."
+            : "허점 찾기 역할은 2라운드부터 매 라운드 맨 앞에 말해, 지적에 대한 답과 보완이 같은 라운드 안에서 나옵니다. 마지막 라운드에서는 그 라운드에 아직 발언하지 않은 참여자에게만 질문합니다."
           : ""}{" "}
         {s.files === "full"
           ? "모든 권한이면 참여자가 토론 폴더에서 파일을 고치고 명령·시뮬레이터를 실행할 수 있습니다. 1라운드는 동시에 답하므로 같은 파일을 함께 고칠 수 있으니, 맡길 일을 질문에서 나눠 주세요. 참여자가 Harbor에 등록된 서버의 GPU를 쓰면 어느 서버 몇 번 GPU인지 보여 줍니다."
@@ -1466,7 +1546,11 @@ const Transcript = memo(function Transcript({
       rows.push(
         <div className="debate-divider" key={"r" + m.id}>
           {m.round}라운드 ·{" "}
-          {m.round === 1
+          {ideates(debate)
+            ? debateIdeaStage(debate.settings.maxRounds, m.round) === "verify" && criticsFirst
+              ? "후보 검증 · 허점 찾기 먼저, 이어서 확인·보완"
+              : debateIdeaStageLabel[debateIdeaStage(debate.settings.maxRounds, m.round)]
+            : m.round === 1
             ? explores(debate)
               ? "각자 아이디어 내기"
               : "서로 보지 않고 각자 답변"
@@ -2155,6 +2239,9 @@ export function DebateRoom({
           {!d.messages.length && (
             <div className="debate-intro">
               <h3>질문을 던져 토론을 시작하세요</h3>
+              {ideates(d) ? (
+                <IdeateSteps debate={d} openers={openers} />
+              ) : (
               <ol>
                 {d.moderator && (
                   <>
@@ -2216,6 +2303,7 @@ export function DebateRoom({
                   </li>
                 )}
               </ol>
+              )}
               <p>
                 오른쪽에서 참여자를 추가하거나 AI마다 모델·effort·역할을 바꿀 수 있습니다. 진행 중에도
                 아래 입력칸으로 끼어들 수 있습니다.

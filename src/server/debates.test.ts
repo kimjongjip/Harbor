@@ -4,13 +4,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { debaterRole } from "./debate-roles.js";
-import { Debates, debatePrompt, debateUpdate, type DebateRunInput } from "./debates.js";
+import {
+  Debates,
+  debatePrompt,
+  debateUpdate,
+  framingPrompt,
+  type DebateRunInput,
+} from "./debates.js";
 import type { GpuProbe } from "./gpu-usage.js";
 import {
   DEBATE_BRIEF_ORIGINAL,
   debateAddressees,
   debateBrief,
   debateDecision,
+  debateDivergentRounds,
+  debateIdeaStage,
   debatePosition,
   type Debate,
 } from "../shared/debate.js";
@@ -139,7 +147,7 @@ test("agreement ends a topic early, and step mode waits for the user between rou
     hostId: "local",
     question: "질문",
     participants: [{ provider: "claude" }, { provider: "codex" }],
-    settings: { maxRounds: 5 },
+    settings: { maxRounds: 5, goal: "explore" },
   });
   const done = await settle(debates, early.id);
   assert.equal(done.status, "done");
@@ -150,7 +158,7 @@ test("agreement ends a topic early, and step mode waits for the user between rou
     hostId: "local",
     question: "단계 질문",
     participants: [{ provider: "claude" }, { provider: "codex", name: "리뷰어" }],
-    settings: { maxRounds: 3, progress: "step" },
+    settings: { maxRounds: 3, progress: "step", goal: "explore" },
   });
   let d = await settle(debates, step.id);
   assert.equal(d.status, "paused");
@@ -728,7 +736,7 @@ test("without the moderator's call the positions decide, and a summarizer steps 
     ],
     moderator: { provider: "claude" },
     question: "어느 쪽?",
-    settings: { maxRounds: 3 },
+    settings: { maxRounds: 3, goal: "explore" },
   });
   const d = await settle(debates, created.id);
   assert.equal(d.status, "done");
@@ -825,10 +833,9 @@ test("a critic speaks first in every round from round 2, before those the modera
     ],
     moderator: { provider: "claude" },
     question: "아이디어를 내 줘",
-    settings: { maxRounds: 3, order: "turns" },
+    settings: { maxRounds: 3, order: "turns", goal: "explore" },
   });
   const d = await settle(debates, created.id);
-  assert.equal(d.settings.goal, "explore", "a new room explores ideas");
   const order = (r: number) =>
     d.messages.filter((m) => m.kind === "answer" && m.round === r).map((m) => m.speaker);
   assert.deepEqual(order(1).sort(), ["Claude", "Codex"]);
@@ -868,7 +875,7 @@ test("exploring ideas: directions in the opening, an idea board after each round
     ],
     moderator: { provider: "claude" },
     question: "논문이 될 아이디어를 내 줘",
-    settings: { maxRounds: 3 },
+    settings: { maxRounds: 3, goal: "explore" },
   });
   const d = await settle(debates, created.id);
   const opening = d.messages.find((m) => m.kind === "moderator" && m.round === 0)!;
@@ -925,7 +932,7 @@ test("the user shapes the topic with the moderator, then the debaters get the br
       { provider: "codex", name: "Codex" },
     ],
     moderator: { provider: "claude" },
-    settings: { maxRounds: 2 },
+    settings: { maxRounds: 2, goal: "explore" },
   });
   const id = created.id;
   assert.throws(() => debates.begin(id, "주제"), /다듬고 있는 주제가 없습니다/);
@@ -1169,4 +1176,162 @@ test("a framing reply's brief is split from what the moderator says", () => {
   // A missing closing line still keeps the brief; no brief keeps the text.
   assert.deepEqual(debateBrief("말\n[ 주제안 ]\n목표"), { text: "말", brief: "목표" });
   assert.deepEqual(debateBrief("주제안이라는 말만"), { text: "주제안이라는 말만" });
+});
+
+test("an ideate room generates ideas for its first rounds and tests a few after", () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 8].map(debateDivergentRounds), [1, 1, 2, 3, 3, 3]);
+  const stages = (max: number) =>
+    Array.from({ length: max }, (_, i) => debateIdeaStage(max, i + 1));
+  assert.deepEqual(stages(1), ["invent"]);
+  assert.deepEqual(stages(2), ["invent", "verify"]);
+  assert.deepEqual(stages(3), ["invent", "widen", "verify"]);
+  assert.deepEqual(stages(5), ["invent", "build", "twist", "verify", "verify"]);
+  // An extra round after the topic tests further.
+  assert.equal(debateIdeaStage(5, 6), "verify");
+});
+
+test("generating ideas: no opening, an angle each, building without judging, a screen, then testing", async () => {
+  const { debates, calls } = rig((call) => {
+    if (call.agent.name === "사회자") {
+      if (call.prompt.includes("It was a generating round"))
+        // A pool note that tries to end early and gives building tasks.
+        return "아이디어 풀\n- Claude-1\n@Codex: Claude-1, Claude-2\n@Claude: Codex-1\n@Critic: Codex-2\n[진행: 정리]";
+      if (call.prompt.includes("it was the last generating round"))
+        return "검증 후보: Claude-5, Codex-4\n예비 후보: Claude-2\n@Codex: Claude-5를 재생으로 확인\n[진행: 계속]";
+      if (call.prompt.includes("it was a testing round")) return "| Claude-5 | Claude | 유망 | 재생 |\n[진행: 정리]";
+      if (call.prompt.includes("the discussion is over")) return "## 유망한 아이디어\n1. Claude-5";
+      return "?";
+    }
+    // Every answer claims agreement, which must not end a generating round.
+    return `${call.agent.name} ${round(call.prompt)}라운드\n[입장: 합의]`;
+  });
+  const created = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "codex", name: "Codex" },
+      { provider: "claude", name: "Critic", stance: "반대 입장에서 허점을 찾기" },
+    ],
+    moderator: { provider: "claude" },
+    question: "논문이 될 아이디어를 내 줘",
+  });
+  assert.equal(created.settings.goal, "ideate", "a new room generates ideas first");
+  assert.equal(created.settings.maxRounds, 5);
+  const d = await settle(debates, created.id);
+  assert.equal(d.status, "done");
+  const name = (id: string) => d.participants.find((p) => p.id === id)!.name;
+  const debaters = (r: number) =>
+    calls.filter((c) => c.agent.name !== "사회자" && round(c.prompt) === String(r));
+
+  // No opening: round 1 starts at once, each opener from its own angle,
+  // without seeing the others, and nobody judges.
+  assert.ok(!d.messages.some((m) => m.kind === "moderator" && m.round === 0));
+  assert.notEqual(calls[0].agent.name, "사회자");
+  const first = debaters(1);
+  assert.deepEqual(first.map((c) => c.agent.name).sort(), ["Claude", "Codex"], "the critic sits out round 1");
+  const claude1 = first.find((c) => c.agent.name === "Claude")!;
+  const codex1 = first.find((c) => c.agent.name === "Codex")!;
+  assert.match(claude1.prompt, /Start from this angle: Follow the cost/);
+  assert.match(codex1.prompt, /Start from this angle: Reframe the problem/);
+  assert.match(claude1.prompt, /eight or more/);
+  assert.match(claude1.prompt, /rewrite each to be bolder and more specific/);
+  assert.match(claude1.prompt, /\(조건 변경: which condition\)/);
+  assert.match(claude1.prompt, /This is a generating round: add ideas, do not judge them/);
+  assert.doesNotMatch(claude1.prompt, /End your answer with one line that starts with "현재 제안:"/);
+  assert.match(claude1.system!, /## How to generate and test ideas/);
+  assert.doesNotMatch(claude1.system!, /## How to explore/);
+  const criticCard = calls.find((c) => c.agent.name === "Critic")!.system!;
+  assert.match(criticCard, /In the generating rounds set it aside and build ideas like everyone else/);
+  assert.match(criticCard, /From the first testing round \(round 4\) you speak first/);
+
+  // Pool notes after generating rounds never end the topic, and their
+  // building tasks reach the next round.
+  const notes = d.messages.filter((m) => m.kind === "moderator");
+  assert.deepEqual(notes.map((m) => [m.round, m.decision]), [
+    [1, "continue"],
+    [2, "continue"],
+    [3, "continue"],
+    [4, "conclude"],
+  ]);
+  assert.deepEqual(notes[0].to?.map(name), ["Codex", "Claude", "Critic"]);
+  const noteCalls = calls.filter((c) => c.agent.name === "사회자");
+  assert.match(noteCalls[0].prompt, /round 2 generates too \(build on the others' ideas\)/);
+  assert.match(noteCalls[0].prompt, /Do not judge, rank or reject ideas yet/);
+  assert.match(noteCalls[0].prompt, /picked up by someone other than its author/);
+  assert.match(noteCalls[0].prompt, /Rounds 1 to 3 generate ideas without judging/);
+  assert.match(noteCalls[0].system!, /This roundtable generates ideas, then tests them/);
+  assert.match(noteCalls[1].prompt, /round 3 generates too \(twist and invert the ideas\)/);
+  assert.match(noteCalls[2].prompt, /it was the last generating round/);
+  assert.match(noteCalls[2].prompt, /compare the ideas two at a time/);
+  assert.match(noteCalls[2].prompt, /Include at least one bold idea/);
+  assert.match(noteCalls[2].prompt, /예비 후보: the next ideas in order/);
+  assert.match(noteCalls[2].prompt, /Critic \(critic role\) speaks first in every round anyway/);
+  assert.match(noteCalls[3].prompt, /it was a testing round/);
+  assert.match(noteCalls[3].prompt, /promote the next ideas from the reserve \(예비 후보\) instead of asking for new ones/);
+
+  // Building rounds follow the moderator's order; the critic builds too
+  // and does not review first. Nobody asks questions or takes positions.
+  const second = debaters(2);
+  assert.deepEqual(second.map((c) => c.agent.name), ["Codex", "Claude", "Critic"]);
+  assert.match(second[0].prompt, /a generating round: build on the others' ideas/);
+  assert.match(second[0].prompt, /Start with the ideas the moderator gave you \(@Codex\)/);
+  assert.match(second[0].prompt, /Take 2 or 3 ideas from other participants/);
+  assert.match(second[0].prompt, /Ask the other participants no questions/);
+  assert.doesNotMatch(second[0].prompt, /To ask one participant something/);
+  assert.match(second[2].prompt, /You sat out round 1, so this is your first turn/);
+  assert.doesNotMatch(second[2].prompt, /You speak first in this round/);
+  assert.match(debaters(3)[0].prompt, /a generating round: twist and invert the ideas/);
+  for (const m of d.messages.filter((x) => x.kind === "answer" && x.round <= 3))
+    assert.equal(m.position, undefined, `round ${m.round} takes no position`);
+
+  // Testing: the critic reviews the candidates first, then the debater
+  // given a task; positions count again, and the note ends the topic.
+  const fourth = debaters(4);
+  assert.deepEqual(fourth.map((c) => c.agent.name), ["Critic", "Codex", "Claude"]);
+  assert.match(fourth[0].prompt, /You speak first in this round/);
+  assert.match(fourth[0].prompt, /review the candidates under test one by one/);
+  assert.match(fourth[1].prompt, /First do the task the moderator gave you \(@Codex\)/);
+  assert.match(fourth[1].prompt, /its shortlist of candidates to test and the reserve/);
+  assert.match(fourth[1].prompt, /Then take the testing further/);
+  assert.match(fourth[1].prompt, /현재 제안:/);
+  assert.ok(d.messages.filter((m) => m.kind === "answer" && m.round === 4).every((m) => m.position === "settled"));
+  assert.equal(debaters(5).length, 0, "the moderator wrapped up after round 4");
+  const summaryCall = noteCalls.at(-1)!;
+  assert.match(summaryCall.prompt, /유망한 아이디어, 검증하지 못한 후보, 조건을 바꾸면 열리는 아이디어, 기각된 아이디어, 다음에 해 볼 것/);
+  assert.match(summaryCall.prompt, /do not drop an idea only because nobody tested it/);
+  assert.equal(d.messages.find((m) => m.kind === "summary")!.speaker, "사회자");
+
+  // Shaping a topic asks for what already exists instead of issues.
+  const framing = framingPrompt({ ...d, topic: 0, messages: [] });
+  assert.match(framing, /This roundtable generates ideas/);
+  assert.match(framing, /이미 나온 것 \(what the user already has, tried or ruled out/);
+  assert.doesNotMatch(framing, /살펴볼 쟁점/);
+});
+
+test("without a moderator an ideate room keeps generating despite agreement and shortlists in the first testing round", async () => {
+  const { debates, calls } = rig((call) =>
+    call.prompt.includes("you are the summarizer")
+      ? "참여자 정리"
+      : `${call.agent.name} ${round(call.prompt)}\n[입장: 합의]`,
+  );
+  const created = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "codex", name: "Codex" },
+    ],
+    question: "아이디어",
+    settings: { maxRounds: 3 },
+  });
+  const d = await settle(debates, created.id);
+  assert.equal(d.status, "done");
+  // Round 2 generates (build and twist) and its 합의 lines do not count;
+  // round 3 tests, where agreement can end the topic as before.
+  assert.ok(!d.messages.some((m) => m.kind === "notice" && /합의/.test(m.text)));
+  const at = (r: number) => calls.filter((c) => round(c.prompt) === String(r));
+  assert.equal(at(3).length, 2, "the testing round ran");
+  assert.match(at(2)[0].prompt, /a generating round: build on and twist the others' ideas/);
+  assert.match(at(3)[0].prompt, /Nobody has shortlisted the ideas yet/);
+  const summary = calls.find((c) => c.prompt.includes("you are the summarizer"))!;
+  assert.match(summary.prompt, /검증하지 못한 후보/);
 });

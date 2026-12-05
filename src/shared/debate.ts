@@ -130,13 +130,44 @@ export const debateAccessLabel: Record<DebateAccess, string> = {
   read: "읽기만 · Claude·Codex",
   none: "대화 내용만",
 };
-/** What the roundtable is for: many distinct ideas, screened and ranked,
- * or one well-argued conclusion. Unset (older rooms) means "decide". */
-export const debateGoals = ["explore", "decide"] as const;
+/** What the roundtable is for. "ideate" generates ideas without judging
+ * first and tests the most promising after; "explore" debates ideas from
+ * the first round on; "decide" argues toward one conclusion. Unset (older
+ * rooms) means "decide". */
+export const debateGoals = ["ideate", "explore", "decide"] as const;
 export type DebateGoal = (typeof debateGoals)[number];
 export const debateGoalLabel: Record<DebateGoal, string> = {
+  ideate: "아이디어 발산·검증",
   explore: "아이디어 탐색",
   decide: "결론 내기",
+};
+
+/**
+ * An "ideate" room's rounds: first it only generates ideas (round 1 alone,
+ * then building on and twisting each other's ideas), then it tests a
+ * shortlist. Structured ideation work found that a run of divergent steps
+ * before one convergent step raised originality, while a dedicated critic
+ * did not (Brainwriting vs the Disney method in multi-agent LLMs); idea
+ * generation systems keep generating, screening and testing apart.
+ */
+export type DebateIdeaStage = "invent" | "build" | "twist" | "widen" | "verify";
+/** Rounds that only generate ideas: up to three, leaving at least one
+ * round for testing when there are two rounds or more. */
+export function debateDivergentRounds(maxRounds: number) {
+  return maxRounds <= 2 ? 1 : Math.min(3, maxRounds - 1);
+}
+export function debateIdeaStage(maxRounds: number, round: number): DebateIdeaStage {
+  const divergent = debateDivergentRounds(maxRounds);
+  if (round <= 1) return "invent";
+  if (round > divergent) return "verify";
+  return divergent === 2 ? "widen" : round === 2 ? "build" : "twist";
+}
+export const debateIdeaStageLabel: Record<DebateIdeaStage, string> = {
+  invent: "각자 아이디어 내기 · 판단 없이",
+  build: "남의 아이디어 키우기",
+  twist: "아이디어 비틀기·뒤집기",
+  widen: "남의 아이디어 키우고 비틀기",
+  verify: "후보 검증",
 };
 export interface DebateSettings {
   /** Rounds per topic, including the opening round. */

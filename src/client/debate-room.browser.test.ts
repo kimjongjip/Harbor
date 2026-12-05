@@ -253,10 +253,12 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       assert.match(await reviewer.locator(".debate-member-tags").innerText(), /허점 찾기 · 먼저 발언[\s\S]*2라운드부터/);
       assert.equal(await page.locator('.debate-table-seat[data-seat="검토자"][data-role="critic"]').count(), 1);
       assert.match(await reviewer.locator(".debate-member-status").innerText(), /준비됨 · 2라운드부터 발언/);
-      assert.match(
-        await page.locator(".debate-intro").innerText(),
-        /참여자 3명이 서로의 답을 보지 않고 각자 답합니다\. 검토자는 이 첫 답을 읽고 2라운드부터 발언합니다\./,
-      );
+      // A new room generates ideas first and tests them after.
+      const intro = await page.locator(".debate-intro").innerText();
+      assert.match(intro, /1라운드 · 각자 아이디어 내기 · 참여자 3명이 서로의 답을 보지 않고/);
+      assert.match(intro, /검토자는 2라운드부터 함께 아이디어를 키웁니다\./);
+      assert.match(intro, /2~3라운드 · 키우고 비틀기[\s\S]*4라운드부터 · 후보 검증/);
+      assert.match(intro, /검증하지 못한 후보/);
       assert.equal(await reviewer.locator(".crew-art").count(), 1);
 
       // Gemini: a model without thinking levels disables effort; Neon takes "low".
@@ -277,6 +279,22 @@ createRoot(document.getElementById('root')).render(<App/>);`,
 
       // Two rounds keep the test short; ask the question with Enter.
       await page.getByRole("button", { name: "진행 설정" }).click();
+      // The debate below runs the earlier way of exploring ideas, which
+      // stays available.
+      assert.equal(await page.getByLabel("토론 목표").inputValue(), "ideate");
+      assert.deepEqual(await page.getByLabel("토론 목표").locator("option").allTextContents(), [
+        "아이디어 발산·검증",
+        "아이디어 탐색",
+        "결론 내기",
+      ]);
+      await page.getByLabel("토론 목표").selectOption("explore");
+      await page.waitForFunction(() =>
+        document.querySelector(".debate-intro")?.textContent?.includes("이 첫 답을 읽고 2라운드부터 발언합니다."),
+      );
+      assert.match(
+        await page.locator(".debate-intro").innerText(),
+        /참여자 3명이 서로의 답을 보지 않고 각자 답합니다\. 검토자는 이 첫 답을 읽고 2라운드부터 발언합니다\./,
+      );
       await page.getByLabel("라운드 수").selectOption("2");
       await page.waitForFunction(() =>
         document.querySelector(".debate-where-note")?.textContent?.includes("자동 진행"),

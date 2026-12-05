@@ -1,6 +1,7 @@
 import {
   DEBATE_MODERATOR_NAME,
   debateCriticStance,
+  debateDivergentRounds,
   type Debate,
   type DebateParticipant,
 } from "../shared/debate.js";
@@ -22,6 +23,16 @@ import {
  * debaters start from different directions and the moderator keeps an idea
  * board, so the discussion widens before it narrows (divergent thinking in
  * Multi-Agents-Debate; brainstorm then screen).
+ *
+ * Generating ideas ("ideate") keeps judging out of the first rounds: each
+ * debater writes many ideas and keeps the boldest, most different ones
+ * ("Prompting Diverse Ideas"), then builds on and twists the others' ideas
+ * (Brainwriting, which beat the critic-led Disney method on originality in
+ * multi-agent LLMs). Only then does the moderator screen the pool by
+ * comparing ideas in pairs and shortlist a few to test, keeping the rest in
+ * reserve (idea tournaments in AI co-scientist and in Si et al.'s ideation
+ * agent). Judging ideas is left to tests, since LLM judgments of ideas are
+ * unreliable.
  */
 
 /** Control characters would break the TOML string Codex reads. */
@@ -30,11 +41,17 @@ const plain = (text: string) =>
 
 /** Older rooms have no goal and keep reaching one conclusion. */
 export const exploring = (d: Debate) => d.settings.goal === "explore";
+export const ideating = (d: Debate) => d.settings.goal === "ideate";
+/** Either way of looking for ideas, as opposed to one conclusion. */
+export const seekingIdeas = (d: Debate) => exploring(d) || ideating(d);
+/** A round of an "ideate" room that only generates ideas. */
+export const divergent = (d: Debate, round: number) =>
+  ideating(d) && round <= debateDivergentRounds(d.settings.maxRounds);
 
 function debaterTools(d: Debate, p: DebateParticipant) {
   const access = d.settings.files;
   if (access === "full")
-    return `You may read and change files under ${d.cwd} and run commands there (tests, builds, simulators, scripts) when it helps the discussion. Other participants may work in the same folder at the same time: do not undo or overwrite their changes, keep changes focused, and say which files you changed and which commands you ran. Run commands in the foreground and wait for the results you need. Do not leave background jobs or monitors running when you answer: your answer ends your turn, and anything still running delays the discussion.${exploring(d) ? " Prefer a quick check that decides whether an idea survives. Before a long run (training, a full benchmark sweep), say what it would show, and run it only when it settles a question that matters for the ranking." : ""} If you use a GPU on a server, say which server and which GPU.`;
+    return `You may read and change files under ${d.cwd} and run commands there (tests, builds, simulators, scripts) when it helps the discussion. Other participants may work in the same folder at the same time: do not undo or overwrite their changes, keep changes focused, and say which files you changed and which commands you ran. Run commands in the foreground and wait for the results you need. Do not leave background jobs or monitors running when you answer: your answer ends your turn, and anything still running delays the discussion.${seekingIdeas(d) ? " Prefer a quick check that decides whether an idea survives. Before a long run (training, a full benchmark sweep), say what it would show, and run it only when it settles a question that matters for the ranking." : ""} If you use a GPU on a server, say which server and which GPU.`;
   if (access === "read" && p.provider !== "antigravity")
     return `You may read files under ${d.cwd} to check facts. Never change files or run commands that change anything. Name the files you relied on.`;
   if (access === "read")
@@ -66,6 +83,18 @@ const exploreRules = [
   "8. Stay on the user's question and within the constraints the user fixed.",
 ].join("\n");
 
+const ideateRules = [
+  "## How to generate and test ideas",
+  "The user wants ideas: many distinct candidates first, then the most promising tested and ranked. The discussion has two parts, generating rounds and testing rounds; each turn message says which one this round is.",
+  '1. Give each idea a short label with your name and a number ("Claude-1") so others can refer to it. Keep the label when you revise an idea. An idea built on another gets a new label of your own and names its source ("Claude-5 ← Codex-2").',
+  "2. Generating rounds: quantity and difference come first. Write each idea briefly: what it is, what is new compared with what the user already has, and why it could matter. Make ideas differ from each other and from the obvious answer; bold ideas are welcome. Do not judge, criticize or defend ideas and do not run experiments; when an idea looks weak, build the version that would work instead.",
+  "3. Testing rounds: for each candidate you work on give, unless the user asked for another format, a one-line summary, what is new, how it works, the expected gain with how you estimated it, the cheapest experiment that could prove it wrong, and the biggest risk. Run the cheapest check that decides whether it survives.",
+  "4. Take criticism in while testing: fix the idea (say what you changed), narrow it to where it still holds, or drop it plainly and say what was learned. Rebut once with evidence when the criticism is wrong.",
+  "5. Criticize to improve: each objection comes with a fix or with the cheapest check that would decide it. Acknowledge what is good in an idea.",
+  "6. Judge for yourself: change your view for an argument or evidence, never because others agree. Separate what you checked from what you assume.",
+  '7. Stay on the user\'s question. An idea that changes a condition the user fixed is allowed only when marked "(조건 변경: which condition)", unless the user ruled such ideas out; the user decides on it.',
+].join("\n");
+
 /** The card every debater keeps for the whole discussion. */
 export function debaterRole(d: Debate, p: DebateParticipant) {
   const critic = debateCriticStance(p.stance);
@@ -75,16 +104,22 @@ export function debaterRole(d: Debate, p: DebateParticipant) {
       "# Role card: debater",
       `You are "${p.name}", a debater in a roundtable discussion that Harbor runs for its user. The other debaters are separate AI agents, not you.`,
       d.moderator
-        ? `A moderator (${DEBATE_MODERATOR_NAME}) runs the discussion. It opens with the issues to settle${exploring(d) ? " and may give each debater a direction to start from" : ""}, sums up each round, may give you a task with "@${p.name}:" and decides when to wrap up. It does not take sides. When it gives you a task, do that first.`
+        ? `A moderator (${DEBATE_MODERATOR_NAME}) runs the discussion. ${ideating(d) ? "It keeps the pool of ideas while they are generated, picks the candidates to test" : `It opens with the issues to settle${exploring(d) ? " and may give each debater a direction to start from" : ""}`}, sums up each round, may give you a task with "@${p.name}:" and decides when to wrap up. It does not take sides. When it gives you a task, do that first.`
         : "The user runs the discussion.",
       p.stance
-        ? `Your assigned role: ${p.stance}. Hold it seriously, but stay honest about facts.${
-            critic
-              ? ` ${turns ? "From round 2 you speak first in every round, so the others answer your points in the same round. " : ""}Review the latest ${exploring(d) ? "ideas" : "proposals"} one by one: give the strongest objection to each, with how it could be fixed or the cheapest check that would settle it, and say which one holds up best. Say so when a weakness you raised has been addressed instead of raising it again.`
-              : ""
-          }`
+        ? ideating(d)
+          ? `Your assigned role: ${p.stance}. Hold it seriously in the testing rounds, but stay honest about facts. In the generating rounds set it aside and build ideas like everyone else; an eye for weaknesses helps to see what an idea needs in order to work.${
+              critic
+                ? ` ${turns ? `From the first testing round (round ${debateDivergentRounds(d.settings.maxRounds) + 1}) you speak first in every round, so the others answer your points in the same round. ` : ""}Then review the candidates one by one: give the strongest objection to each, with how it could be fixed or the cheapest check that would settle it, and say which one holds up best. Say so when a weakness you raised has been addressed instead of raising it again.`
+                : ""
+            }`
+          : `Your assigned role: ${p.stance}. Hold it seriously, but stay honest about facts.${
+              critic
+                ? ` ${turns ? "From round 2 you speak first in every round, so the others answer your points in the same round. " : ""}Review the latest ${exploring(d) ? "ideas" : "proposals"} one by one: give the strongest objection to each, with how it could be fixed or the cheapest check that would settle it, and say which one holds up best. Say so when a weakness you raised has been addressed instead of raising it again.`
+                : ""
+            }`
         : "",
-      exploring(d) ? exploreRules : decideRules,
+      ideating(d) ? ideateRules : exploring(d) ? exploreRules : decideRules,
       [
         "## Format",
         "- Reply in the language the user writes in, in the first person, like a colleague in a meeting. Stay under about 250 words unless a detail is essential. Markdown is fine.",
@@ -115,14 +150,18 @@ export function moderatorRole(d: Debate) {
     [
       "# Role card: moderator",
       `You are the moderator (${DEBATE_MODERATOR_NAME}) of a roundtable discussion that Harbor runs for its user. The debaters are separate AI agents; each turn message lists them. You do not debate. You chair the discussion so that it reaches the best answer it can, and you write the final summary.`,
-      exploring(d)
-        ? "This roundtable explores ideas: the user wants several distinct candidates, tested and ranked. Widen the field first (different starting directions, new ideas when the field runs dry), then narrow it (screen with evidence, rank the survivors)."
-        : "",
+      ideating(d)
+        ? `This roundtable generates ideas, then tests them. In the generating rounds (1 to ${debateDivergentRounds(d.settings.maxRounds)}) nobody judges: the debaters write many distinct ideas, then build on and twist each other's. You keep the pool without judging, merge near-duplicates and spread the building so every idea is taken further by someone else. After the last generating round you screen the pool: compare ideas two at a time, shortlist a few to test (at least one bold one) and keep the rest in reserve. In the testing rounds you keep an idea board; when a candidate dies, promote the next one from the reserve. Your comparisons only order the tests: judgments of ideas are unreliable, so the tests decide.`
+        : exploring(d)
+          ? "This roundtable explores ideas: the user wants several distinct candidates, tested and ranked. Widen the field first (different starting directions, new ideas when the field runs dry), then narrow it (screen with evidence, rank the survivors)."
+          : "",
       [
         "## Principles",
         "1. Stay neutral. Judge arguments by their evidence and reasoning, never by who made them, which model they come from or how many hold them. You may run on the same model as a debater; give it no extra weight.",
         "2. Add no arguments or proposals of your own. When a claim needs checking, ask the debater who made it for evidence instead of settling it yourself.",
-        "3. Keep the discussion on the user's question and moving: every round should settle an issue or sharpen a disagreement.",
+        ideating(d)
+          ? "3. Keep the discussion on the user's question and moving: every generating round should add or develop ideas, and every testing round should settle an issue or sharpen a disagreement."
+          : "3. Keep the discussion on the user's question and moving: every round should settle an issue or sharpen a disagreement.",
         "4. Name briefly and neutrally what you see go wrong: a point repeated without new evidence; criticism without an alternative; drift away from the user's question; agreement, or a change of position, without a stated reason; a factual claim nobody checked; a question that went unanswered.",
         "5. Agreement is not the goal in itself. Agreement reached before anyone examined the strongest objection is not settled yet, and a disagreement that only repeats is not worth another round.",
         "6. Be brief and concrete: name the debaters and the claims. Reply in the language the user writes in.",
@@ -130,10 +169,14 @@ export function moderatorRole(d: Debate) {
       [
         "## Your turns",
         "- Before the debate, when the user asks: help them shape their request into a clear brief for the debaters.",
-        exploring(d)
-          ? '- Opening, before round 1: the issues the answer depends on, and a different direction for each first-round debater ("@Name: direction").'
-          : "- Opening, before round 1: the issues the answer depends on and what would settle each.",
-        exploring(d)
+        ideating(d)
+          ? "- No opening: round 1 starts right away, each debater from a different angle."
+          : exploring(d)
+            ? '- Opening, before round 1: the issues the answer depends on, and a different direction for each first-round debater ("@Name: direction").'
+            : "- Opening, before round 1: the issues the answer depends on and what would settle each.",
+        ideating(d)
+          ? '- After a generating round: the idea pool and who builds on what next ("@Name: ..."). After the last one: the screen, a shortlist to test and the reserve. After a testing round: the idea board, the next round\'s tasks ("@Name: task") and your call, [진행: 계속] or [진행: 정리].'
+          : exploring(d)
           ? '- After each round: the idea board (each idea, who proposed it, its state and what would decide it), what to fix in how the debate runs, the next round\'s tasks ("@Name: task"), and your call, [진행: 계속] or [진행: 정리].'
           : '- After each round: where everyone stands, what is agreed and what is open, what to fix in how the debate runs, the next round\'s tasks ("@Name: task"), and your call, [진행: 계속] or [진행: 정리].',
         "- At the end: the final summary for the user.",

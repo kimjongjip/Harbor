@@ -2,6 +2,7 @@ import { memo, useId, useRef, useState } from "react";
 import {
   DEBATE_MODERATOR_NAME,
   debateCriticStance,
+  debateIdeaStage,
   type Debate,
   type DebateGpu,
 } from "../shared/debate";
@@ -137,6 +138,13 @@ function centre(d: Debate) {
   if (d.phase === "opening")
     return { big: "시작", small: d.settings.goal === "explore" ? "탐색 방향 정하는 중" : "쟁점 정하는 중" };
   if (d.phase === "summary") return { big: "정리", small: "최종 정리 중" };
+  // An "ideate" room says whether this round generates ideas or tests them.
+  const stage =
+    d.settings.goal === "ideate"
+      ? debateIdeaStage(max, d.round) === "verify"
+        ? " · 후보 검증"
+        : " · 아이디어 내기"
+      : "";
   return {
     big: `${d.round}/${max}`,
     small:
@@ -144,7 +152,7 @@ function centre(d: Debate) {
         ? "라운드 · 확인 대기"
         : d.phase === "moderate"
           ? "라운드 정리 중"
-          : "라운드",
+          : "라운드" + stage,
   };
 }
 

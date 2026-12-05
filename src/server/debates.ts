@@ -11,9 +11,12 @@ import { z } from "zod";
 import type { CliProgress } from "./cli-progress.js";
 import {
   debaterRole,
+  divergent,
   exploring,
+  ideating,
   moderatorAccess,
   moderatorRole,
+  seekingIdeas,
 } from "./debate-roles.js";
 import {
   attributeGpu,
@@ -33,8 +36,10 @@ import {
   debateBrief,
   debateCriticStance,
   debateDecision,
+  debateDivergentRounds,
   debateGoals,
   debateEffortAllowed,
+  debateIdeaStage,
   debateOpeningSpeakers,
   debatePosition,
   debateReservedNames,
@@ -449,7 +454,8 @@ export function scribePrompt(d: Debate, file: string, from: number) {
  * last round only those who still speak after `p` (turn order); otherwise
  * anyone, in this round or first in the next. */
 export function questionTargets(d: Debate, p: DebateParticipant, at: At) {
-  if (at.phase !== "answer" || at.round <= 1) return [];
+  // Generating rounds only add ideas; questions start the judging early.
+  if (at.phase !== "answer" || at.round <= 1 || divergent(d, at.round)) return [];
   const others = d.participants.filter((x) => x.id !== p.id);
   if (at.round < d.settings.maxRounds) return others;
   if (d.settings.order !== "turns") return [];
@@ -509,6 +515,50 @@ const criticsOf = (d: Debate) =>
   d.settings.order === "turns"
     ? d.participants.filter((x) => debateCriticStance(x.stance))
     : [];
+/** Critics who review first in this round: none while ideas are generated,
+ * since a dedicated critic held back originality there. */
+const reviewersIn = (d: Debate, round: number) =>
+  divergent(d, round) ? [] : criticsOf(d);
+
+/** Starting angles for the first ideas in an "ideate" room, one per
+ * debater, so the first ideas spread out without anyone choosing where to
+ * look. Operations rather than personas: persona prompts did less for idea
+ * diversity than asking for bolder, more different ideas, and "experts
+ * from different fields" even narrowed it. */
+const ideaLenses = [
+  "Follow the cost: find where the time, cost or effort actually goes in what the user has now, and attack the largest part in a way nobody has tried.",
+  "Reframe the problem: question what is being optimized or what the unit of work is, and look for ideas that only appear under a different framing.",
+  "Remove a constraint: drop one condition the user fixed, see what becomes possible, then look for a way to keep most of that gain within the conditions.",
+  "Borrow a mechanism: take a mechanism that solved a similar problem in another kind of system or another field, name it, and adapt it here.",
+  "Invert or go to an extreme: do the opposite of what the current approach does, or push one parameter to an extreme, and see what design that suggests.",
+  "Combine: join two existing mechanisms, from the user's work or elsewhere, that are not used together yet.",
+];
+/** What a generating round after the first asks of each debater. */
+const ideaMoves = {
+  build:
+    "develop each into a stronger idea: add a mechanism, carry it to a new case, or combine it with another idea",
+  twist:
+    "push each somewhere unexpected: invert it, take it to an extreme, drop a condition the user fixed, connect it with something from a distant field, or join two ideas that look unrelated",
+  widen:
+    "either develop each into a stronger idea (add a mechanism, carry it to a new case, combine it with another idea) or push it somewhere unexpected (invert it, take it to an extreme, drop a fixed condition, borrow from a distant field)",
+};
+const ideaRoundName = {
+  build: "build on the others' ideas",
+  twist: "twist and invert the ideas",
+  widen: "build on and twist the others' ideas",
+};
+/** An "ideate" summary keeps what was generated but not tested: an empty
+ * ranking after the tests should not throw the pool away. */
+const ideaSummaryHeadings =
+  "유망한 아이디어, 검증하지 못한 후보, 조건을 바꾸면 열리는 아이디어, 기각된 아이디어, 다음에 해 볼 것";
+const ideaSummaryRules = [
+  "유망한 아이디어: the candidates that held up in testing, ranked; for each, what it is, why it ranks there, the evidence for and against it, and the next experiment. If none held up, say so in one line.",
+  "검증하지 못한 후보: the generated ideas nobody tested, the most promising first, each with one line on why it could matter and its cheapest first check; do not drop an idea only because nobody tested it.",
+  "조건을 바꾸면 열리는 아이디어: ideas that change a condition the user fixed, with the condition and what changing it would buy; the user decides on them.",
+  "기각된 아이디어: one line each with the reason, so the user does not try it again in the same form.",
+  "다음에 해 볼 것: the cheapest experiments that would change the ranking, in order.",
+  "Rank tested ideas by the strength of the evidence and untested ones by judgment, and say which is which; never rank by who proposed an idea, how many back it or which model said it.",
+];
 /** Whether `p` already answered in this round. */
 const spokeIn = (d: Debate, id: string, at: At) =>
   d.messages.some(
@@ -535,7 +585,15 @@ const assignedTo = (d: Debate, p: DebateParticipant, at: At) =>
 /** The message one participant receives for its turn; how it debates is
  * in its role card (debaterRole). */
 export function debatePrompt(d: Debate, p: DebateParticipant, at: At) {
-  const explore = exploring(d);
+  const ideate = ideating(d);
+  const explore = exploring(d) || ideate;
+  // An "ideate" room's round: generating (invent, build, twist, widen) or
+  // testing (verify).
+  const stage =
+    ideate && at.phase === "answer"
+      ? debateIdeaStage(d.settings.maxRounds, at.round)
+      : undefined;
+  const generating = !!stage && stage !== "verify";
   const openers = debateOpeningSpeakers(d.participants, d.settings.maxRounds);
   const roster = d.participants
     .map(
@@ -567,7 +625,8 @@ export function debatePrompt(d: Debate, p: DebateParticipant, at: At) {
   const final = at.phase === "answer" && !opening && at.round >= max;
   const targets = questionTargets(d, p, at);
   const assigned = assignedTo(d, p, at);
-  const critics = at.phase === "answer" && !opening ? criticsOf(d) : [];
+  const critics =
+    at.phase === "answer" && !opening ? reviewersIn(d, at.round) : [];
   const critic = critics.some((x) => x.id === p.id);
   // Critics who reviewed before this participant in this round.
   const reviewed = critic
@@ -578,28 +637,41 @@ export function debatePrompt(d: Debate, p: DebateParticipant, at: At) {
     opening
       ? "- This is the opening round. Give your own answer and do not address the other participants: they answer at the same time and see your answer only in round 2. Do not ask them questions yet; note open questions in your answer instead, and do not add an [입장] line."
       : "",
-    at.phase === "answer" && !opening
+    generating
+      ? `- This is a generating round: add ideas, do not judge them. Do not run experiments, simulators or benchmarks, and do not argue for or against ideas; reading a file to understand the system is fine. ${opening ? 'Add no "현재 제안" line.' : 'Ask the other participants no questions, and add neither a "현재 제안" line nor an [입장] line.'}`
+      : "",
+    at.phase === "answer" && !opening && !generating
       ? !final
         ? `- To ask one participant something, write it on its own line as "@Name: question". Answer questions addressed to you (@${p.name}) first.`
         : targets.length
           ? `- This is the last round before the summary. Only ${targets.map((x) => x.name).join(", ")} still speak${targets.length === 1 ? "s" : ""} after you in this round, so ask a question ("@Name: question" on its own line) only to ${targets.length === 1 ? "that participant" : "them"}; nobody else can answer before the summary. Answer questions addressed to you (@${p.name}) first.`
           : `- This is the last round before the summary and nobody can answer a new question now, so do not ask any. Answer questions addressed to you (@${p.name}) first and give your final view.`
       : "",
-    at.phase === "answer"
+    at.phase === "answer" && !generating
       ? explore
         ? `- ${opening ? "End your answer with" : "Just before the position line, give"} one line that starts with "현재 제안:" (or the same words in the user's language): the idea you now find most promising, by its label (yours or another participant's), and why in a few words.`
         : `- ${opening ? "End your answer with" : "Just before the position line, give"} your current proposal in one line that starts with "현재 제안:" (or the same words in the user's language).${opening ? "" : " It may be your own, revised, or another participant's that you now support."}`
       : "",
-    at.phase === "answer" && !opening
+    at.phase === "answer" && !opening && !generating
       ? `- End with one final line that is exactly one of: [입장: 합의] if you now agree with the emerging conclusion${targets.length ? ", [입장: 이견] if a real disagreement remains, or [입장: 질문] if you are waiting for an answer to your question." : " or [입장: 이견] if a real disagreement remains."}`
       : "",
   ]
     .filter(Boolean)
     .join("\n");
-  const summaryTask = explore
+  const summaryTask = ideate
+    ? `Your task: you are the summarizer. Write the final summary for the user in their language under these headings: ${ideaSummaryHeadings}. ${ideaSummaryRules.join(" ")} Stay faithful to what the participants actually said and add no new ideas or arguments. Do not add an [입장] line.`
+    : explore
     ? 'Your task: you are the summarizer. Write the final summary for the user in their language under these headings: 유망한 아이디어 (ranked; for each what it is, why it ranks there, the evidence and the next experiment), 보완하면 살아날 아이디어 (what would have to change), 기각된 아이디어 (one line each with the reason), 남은 이견, 다음에 해 볼 것 (the cheapest experiments that would change the ranking). Rank by evidence and arguments, not by who proposed an idea. Stay faithful to what the participants actually said and add no new arguments. Do not add an [입장] line.'
     : 'Your task: you are the summarizer. Write the final summary for the user in their language under these headings: 결론, 합의한 점, 남은 이견 (who holds which view and why), 확인이 필요한 것. Base the conclusion on each participant\'s latest proposal (their last "현재 제안" line) and note criticism that changed a proposal. Stay faithful to what the participants actually said and add no new arguments. Do not add an [입장] line.';
-  const openingTask = explore
+  const lens = ideaLenses[Math.max(0, openers.indexOf(p)) % ideaLenses.length];
+  const openingTask = ideate
+    ? [
+        `Your task: round 1 of ${max}, a generating round. Nobody judges ideas in this round, and you cannot see the others' ideas yet.`,
+        `Start from this angle: ${lens} Leave it for an idea that is clearly better.`,
+        "Work in two steps. First list for yourself as many short candidate ideas as you can, eight or more; the list need not appear in your answer. Then keep the 4 to 6 that differ most from each other and from what the user already has, and rewrite each to be bolder and more specific. Write only that final set.",
+        'For each idea give its label, then 2 to 4 lines: what it is, what is new compared with what the user already has, and why it could matter a lot if it works. Mark an idea that changes a condition the user fixed with "(조건 변경: which condition)". This answer may run to about 450 words.',
+      ].join("\n")
+    : explore
     ? `Your task: round 1 of ${max} (opening). Propose 2 or 3 distinct candidate ideas for the user's question${assigned ? `, starting from the direction the moderator gave you (@${p.name}); you may add an idea from elsewhere if it is clearly better` : d.moderator ? ", keeping in mind the issues the moderator listed" : ""}. The other participants answer at the same time, and you cannot see their opening answers yet.`
     : `Your task: round 1 of ${max} (opening). Give your own independent answer to the user's latest question${d.moderator ? ", keeping in mind the issues the moderator listed" : ""}. The other participants answer at the same time, and you cannot see their opening answers yet.`;
   const roundTask = [
@@ -608,8 +680,12 @@ export function debatePrompt(d: Debate, p: DebateParticipant, at: At) {
       ? `You sat out the opening round on purpose, so this is your first turn: read the opening answers above and respond to them${p.stance ? ` in your role (${p.stance})` : ""}. Name the specific claims you examine.`
       : "",
     critic
-      ? `You speak first in this round, so the others answer your review in this round. Read the latest ${explore ? "ideas" : "answers"}${d.moderator ? " and the moderator's note" : ""} above and review them one by one: the strongest objection to each, with how to fix it or the cheapest check that would settle it; say what has been fixed since your last review and which ${explore ? "idea" : "proposal"} holds up best.`
-      : `Read the latest answers${d.moderator ? " and the moderator's note" : ""} above.`,
+      ? `You speak first in this round, so the others answer your review in this round. Read the latest ${explore ? "ideas" : "answers"}${d.moderator ? " and the moderator's note" : ""} above and review ${ideate ? "the candidates under test" : "them"} one by one: the strongest objection to each, with how to fix it or the cheapest check that would settle it; say what has been fixed since your last review and which ${explore ? "idea" : "proposal"} holds up best.`
+      : `Read the latest answers${d.moderator ? ` and the moderator's note${ideate ? " (its shortlist of candidates to test and the reserve)" : ""}` : ""} above.`,
+    // Without a moderator nobody shortlists the generated ideas.
+    ideate && !d.moderator && at.round === debateDivergentRounds(max) + 1 && !critic
+      ? "Nobody has shortlisted the ideas yet: first name, one line each, the 2 or 3 ideas on the board you would test first and why, then test them."
+      : "",
     assigned ? `First do the task the moderator gave you (@${p.name}).` : "",
     "Answer questions addressed to you first.",
     reviewed.length
@@ -619,7 +695,9 @@ export function debatePrompt(d: Debate, p: DebateParticipant, at: At) {
         : `Then deal with the criticism of your ${explore ? "ideas" : "proposal"}: accept and revise, or rebut once with evidence.`,
     critic
       ? ""
-      : explore
+      : ideate
+        ? "Then take the testing further: run the cheapest check that decides whether a candidate survives, then fix, narrow or drop it. When a candidate dies, take up a variant that avoids the cause or the next idea in reserve. Keep each idea's label and give the full format for the candidates you work on."
+        : explore
         ? "Then take the exploration further: strengthen, combine or narrow the most promising ideas, drop the ones the evidence has killed, or bring a new idea if the field has run dry. Keep each idea's label."
         : "Then take the discussion further with your current best proposal: new, revised, or another participant's that you now support and improve.",
     targets.length
@@ -630,8 +708,28 @@ export function debatePrompt(d: Debate, p: DebateParticipant, at: At) {
   ]
     .filter(Boolean)
     .join(" ");
+  const others = d.participants.filter((x) => x.id !== p.id);
+  const generateTask =
+    stage && stage !== "invent" && stage !== "verify"
+      ? [
+          `Your task: round ${at.round} of ${max}, a generating round: ${ideaRoundName[stage]}.`,
+          joining ? "You sat out round 1, so this is your first turn." : "",
+          `Read all the ideas above${d.moderator ? " and the moderator's note" : ""}.`,
+          assigned ? `Start with the ideas the moderator gave you (@${p.name}).` : "",
+          `Take 2 or 3 ideas from other participants${stage === "twist" ? ", including ideas built in the last round" : ""}, preferring ones nobody has taken further yet, and ${ideaMoves[stage]}.`,
+          `Give each result a new label of your own and name its source ("${p.name}-7 ← ${others[0]?.name || "Other"}-2"). You may add one new idea of your own that is unlike everything above.`,
+          "Use the round 1 format, 2 to 4 lines per idea. When an idea looks like it would fail, build the version that would work instead of criticizing it.",
+          userInRound(d, at) ? "The user added a message in this round; take it into account." : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : "";
   const task =
-    at.phase === "summary" ? summaryTask : opening ? openingTask : roundTask;
+    at.phase === "summary"
+      ? summaryTask
+      : opening
+        ? openingTask
+        : generateTask || roundTask;
   return [
     `You are "${p.name}" in this roundtable; your role card says how to debate.`,
     ["Participants:", roster, moderatorLine(d)].filter(Boolean).join("\n"),
@@ -644,6 +742,7 @@ export function debatePrompt(d: Debate, p: DebateParticipant, at: At) {
 /** The message the moderator receives for its opening, its note after a
  * round, or the summary; how it chairs is in its role card (moderatorRole). */
 export function moderatorPrompt(d: Debate, at: At) {
+  const ideate = ideating(d);
   const explore = exploring(d);
   const openers = debateOpeningSpeakers(d.participants, d.settings.maxRounds);
   const roster = d.participants
@@ -658,7 +757,39 @@ export function moderatorPrompt(d: Debate, at: At) {
   const opening = explore
     ? `Your task: open the discussion before round 1. In at most about 150 words: list the 2 to 4 issues that decide which ideas are worth having, then give each first-round debater (${openers.map((x) => x.name).join(", ")}) a different direction to start from, each on its own line as "@Name: direction", so their first ideas spread out. A direction is an angle to search (a mechanism, a part of the system, a kind of change), not an answer; favour no idea. Do not restate the user's question: the debaters read it in full. Add no [진행] line.`
     : 'Your task: open the discussion before round 1. In at most about 120 words: list the 2 to 4 issues the answer depends on, each with what would settle it (a fact to check, a measurement, a file to read, a trade-off to decide). Do not restate the user\'s question: the debaters read it in full. Do not answer the question or favour an option, do not address debaters with "@", and add no [진행] line.';
-  const moderate = explore
+  // An "ideate" room: notes on the pool while ideas are generated, the
+  // screen after the last generating round, then the board while testing.
+  const generated = debateDivergentRounds(max);
+  const lastNote = next >= max ? ` Round ${next} is the last round before the summary.` : "";
+  const ideaNote =
+    at.round < generated
+      ? [
+          `Your task: round ${at.round} of ${max} has ended. It was a generating round, and round ${next} generates too (${ideaRoundName[debateIdeaStage(max, next) as "build" | "twist" | "widen"]}). Write your note in at most about 300 words, under these labels:`,
+          '- 아이디어 풀: every idea so far, one line each: its label, who proposed it, what it builds on if anything, and the idea in a phrase. Put near-duplicates on one line ("Claude-2 ≈ Codex-1"). Do not judge, rank or reject ideas yet.',
+          `- 다음 라운드: for each debater, on its own line as "@Name: ...", 2 or 3 ideas by other debaters to take further in round ${next}, so that every idea is picked up by someone other than its author and the least developed ones get attention. Favour no idea.`,
+          "- 진행 점검: only when a debater judged or criticized ideas, or ran experiments, in a generating round; say so in one line.",
+          "End with one final line that is exactly [진행: 계속]: the generating rounds always go on.",
+        ]
+      : at.round === generated
+        ? [
+            `Your task: round ${at.round} of ${max} has ended; it was the last generating round. Screen the ideas for testing, in at most about 400 words, under these labels:`,
+            "- 아이디어 풀: a Markdown table with one row per idea after merging near-duplicates: | 아이디어 | 낸 쪽 | 한 줄 요약 | 새로운 점 | 기대 이득 |.",
+            "- 검증 후보: compare the ideas two at a time on how much they would gain if they work, how new they are against what the user has and the closest prior work the debaters named, and how well they fit the user's criteria. Pick 3 or 4 candidates to test first, best first, with one line each on why. Include at least one bold idea with a large possible gain even if it is risky. Your comparison only orders the tests; the tests decide.",
+            "- 예비 후보: the next ideas in order, to promote when a candidate dies.",
+            "- 조건 변경: ideas that change a condition the user fixed, kept apart; put one up for testing only if the user allowed changing that condition.",
+            `- 다음 라운드: the tasks for round ${next}, each on its own line as "@Name: task", at most one per debater: the cheapest check that decides whether a candidate survives.${firstNote}${lastNote}`,
+            "End with one final line that is exactly [진행: 계속]: the candidates are tested next.",
+          ]
+        : [
+            `Your task: round ${at.round} of ${max} has ended; it was a testing round. Write your note in at most about 250 words, under these labels:`,
+            "- 아이디어 보드: a Markdown table with one row per candidate under test and each variant: | 아이디어 | 낸 쪽 | 상태 | 근거와 남은 질문 |. 상태 is one of 유망, 보완 중, 보류, 기각. Keep rejected rows with the reason in one phrase.",
+            "- 진행 점검: only when something in principle 4 of your card applies; name it and say what to do instead.",
+            `- 다음 라운드: the tasks for round ${next}, each on its own line as "@Name: task", at most one per debater, aimed at the check or fix most likely to change the ranking.${firstNote} If fewer than two candidates are 유망 or 보완 중, promote the next ideas from the reserve (예비 후보) instead of asking for new ones; ask for a variant only when it avoids the reason an idea failed.${lastNote}`,
+            "End with one final line that is exactly [진행: 계속] or [진행: 정리]. Choose [진행: 정리] when the candidates and the promoted reserve have been tested as far as this discussion can and more rounds would only repeat. Choose [진행: 계속] when another round can test, fix or promote an idea that would change the ranking.",
+          ];
+  const moderate = ideate
+    ? ideaNote
+    : explore
     ? [
         `Your task: round ${at.round} of ${max} has ended. Write your note on it in at most about 250 words, under these labels:`,
         "- 아이디어 보드: a Markdown table with one row per idea raised so far: | 아이디어 | 낸 쪽 | 상태 | 근거와 남은 질문 |. 상태 is one of 유망, 보완 중, 보류, 기각. Keep rejected ideas on the board with the reason in one phrase.",
@@ -676,7 +807,13 @@ export function moderatorPrompt(d: Debate, at: At) {
       ];
   if (userInRound(d, at))
     moderate.push("The user added a message during this round; make sure the next round takes it up.");
-  const summary = explore
+  const summary = ideate
+    ? [
+        `Your task: the discussion is over. Write the final summary for the user in their language under these headings: ${ideaSummaryHeadings}.`,
+        ...ideaSummaryRules.map((rule) => "- " + rule),
+        "Stay faithful to what was said and add no new ideas or arguments. Add no [진행] or [입장] line.",
+      ]
+    : explore
     ? [
         "Your task: the discussion is over. Write the final summary for the user in their language under these headings: 유망한 아이디어, 보완하면 살아날 아이디어, 기각된 아이디어, 남은 이견, 다음에 해 볼 것.",
         "- 유망한 아이디어: ranked; for each, what it is, why it ranks there, the evidence for and against it, and the next experiment.",
@@ -703,15 +840,25 @@ export function moderatorPrompt(d: Debate, at: At) {
     `You are the moderator (${DEBATE_MODERATOR_NAME}) of this roundtable; your role card says how to chair it.`,
     `Discussion: ${d.title}`,
     `Debaters:\n${roster}`,
-    `Format: up to ${max} round${max === 1 ? "" : "s"}. In round 1 the debaters answer independently without seeing each other; from round 2 they ${d.settings.order === "turns" ? "speak in turn" : "answer at the same time"} and read everything said before.${critics.length ? ` ${critics.join(", ")} (critic role) speak${critics.length === 1 ? "s" : ""} first in every round from round 2, so the others answer the criticism in the same round.` : ""}`,
+    ideate
+      ? `Format: up to ${max} round${max === 1 ? "" : "s"}. Round${generated === 1 ? " 1 generates" : `s 1 to ${generated} generate`} ideas without judging: in round 1 the debaters write ideas independently without seeing each other${generated > 1 ? `; from round 2 they ${d.settings.order === "turns" ? "speak in turn" : "answer at the same time"}, read everything said before and build on and twist each other's ideas, critics included` : ""}.${max > generated ? ` From round ${generated + 1} the shortlisted candidates are tested.${critics.length ? ` ${critics.join(", ")} (critic role) speak${critics.length === 1 ? "s" : ""} first in every testing round, so the others answer the criticism in the same round.` : ""}` : ""}`
+      : `Format: up to ${max} round${max === 1 ? "" : "s"}. In round 1 the debaters answer independently without seeing each other; from round 2 they ${d.settings.order === "turns" ? "speak in turn" : "answer at the same time"} and read everything said before.${critics.length ? ` ${critics.join(", ")} (critic role) speak${critics.length === 1 ? "s" : ""} first in every round from round 2, so the others answer the criticism in the same round.` : ""}`,
     discussionFor(d, at, () => false),
     task,
   ].join("\n\n");
 }
 
+/** The brief's last heading. Generating ideas starts from what already
+ * exists, so new ideas go beyond it; a list of issues would fence the
+ * search in. */
+const lastHeading = (d: Debate) =>
+  ideating(d)
+    ? "이미 나온 것 (what the user already has, tried or ruled out, so the ideas go beyond it)"
+    : "살펴볼 쟁점";
+
 /** The moderator's reply while the user shapes the next topic with it. */
 export function framingPrompt(d: Debate) {
-  const explore = exploring(d);
+  const explore = seekingIdeas(d);
   const topic = d.topic + 1;
   const rows = d.messages
     .filter((m) => m.stage === "framing" && m.topic === topic && !m.failed && m.kind !== "notice")
@@ -724,13 +871,13 @@ export function framingPrompt(d: Debate) {
   return [
     `You are the moderator (${DEBATE_MODERATOR_NAME}) of a roundtable that has not started this topic yet. The user is shaping it with you first. When the user is satisfied they press a button, and the debaters receive your latest brief followed by the user's own messages from this conversation, verbatim.`,
     `Debaters who will take part:\n${d.participants.map((x) => rosterLine(x)).join("\n")}`,
-    `This roundtable ${explore ? "explores ideas: the debaters propose several distinct ideas, test them against each other and rank them" : "argues toward one well-supported conclusion"}. It runs up to ${d.settings.maxRounds} round${d.settings.maxRounds === 1 ? "" : "s"}; ${debateAccessNote(d)}`,
+    `This roundtable ${ideating(d) ? "generates ideas: the debaters first write many distinct ideas without judging them and build on each other's, then the most promising are tested and ranked" : explore ? "explores ideas: the debaters propose several distinct ideas, test them against each other and rank them" : "argues toward one well-supported conclusion"}. It runs up to ${d.settings.maxRounds} round${d.settings.maxRounds === 1 ? "" : "s"}; ${debateAccessNote(d)}`,
     `Conversation so far (oldest first, JSON; "brief" is a brief you proposed):\n${JSON.stringify(rows)}`,
     [
       "Your task, in the user's language:",
       "1. In one or two sentences, say what you understand the user wants from this debate.",
       "2. Ask at most 3 short questions about what is missing or unclear and would change the debate: the goal, constraints that must not change, what a good answer looks like, the scope, what was already tried or ruled out, the form of the answer. Skip anything the user already said. You may read the project files to understand the context; do not ask what you can find there. If nothing important is missing, say that the brief is ready to start.",
-      `3. End with the brief, between a line "[주제안]" and a line "[/주제안]". The debaters read the user's own messages right after it, so do not copy long details from them; point to them instead. Write the brief under these headings: 목표, 정한 것 (answers and decisions from this conversation; mark your own assumptions with "가정:"), 좋은 답의 기준, 답의 형식${explore ? " (what to write for each idea)" : ""}, 살펴볼 쟁점. Keep it under about 250 words. Never drop or soften a constraint the user gave, and add none they did not give except as a marked assumption.`,
+      `3. End with the brief, between a line "[주제안]" and a line "[/주제안]". The debaters read the user's own messages right after it, so do not copy long details from them; point to them instead. Write the brief under these headings: 목표, 정한 것 (answers and decisions from this conversation; mark your own assumptions with "가정:"), 좋은 답의 기준, 답의 형식${explore ? " (what to write for each idea)" : ""}, ${lastHeading(d)}. Keep it under about 250 words. Never drop or soften a constraint the user gave, and add none they did not give except as a marked assumption.`,
       "Do not answer the question yourself and do not start the debate.",
     ].join("\n"),
   ].join("\n\n");
@@ -743,7 +890,7 @@ function resultsPrompt(
   d: Debate,
   rows: { speaker: string; text: string; brief?: string }[],
 ) {
-  const explore = exploring(d);
+  const explore = seekingIdeas(d);
   return [
     `You are the moderator (${DEBATE_MODERATOR_NAME}) of this roundtable. The discussion of topic ${d.topic} is over; your summary, if there is one, is its last message below. The user now talks the results over with you: ${explore ? "the ideas, their ranking and what to try first" : "the conclusion, the disagreements left and what to do next"}.`,
     `Debaters:\n${d.participants.map((x) => rosterLine(x)).join("\n")}`,
@@ -755,7 +902,7 @@ function resultsPrompt(
       `- Go as deep as the user asks: how to try an idea, what to measure first, the risks, how ideas combine, what the summary left out. ${d.settings.files === "none" ? "Work from the discussion." : "You may read the project files; do not ask what you can find there."}`,
       "- If the user shows that the summary got something wrong, or the conversation changes the ranking or the conclusion, say plainly what changes and give the corrected part.",
       "- If the user brings a new topic for the debaters, shape it as before a debate: say what you understand they want and ask at most 3 short questions about what is missing and would change the debate.",
-      `- Only when the user wants the debaters to take something further or brings a new topic, or a question comes up that another debate would settle better than you can, end with a brief for the next topic between a line "[주제안]" and a line "[/주제안]", under these headings: 목표, 정한 것 (what this conversation settled; mark your own assumptions with "가정:"), 좋은 답의 기준, 답의 형식${explore ? " (what to write for each idea)" : ""}, 살펴볼 쟁점; under about 250 words. If the user starts it, the debaters get this discussion, then your brief and the user's messages from this conversation. Otherwise write no brief.`,
+      `- Only when the user wants the debaters to take something further or brings a new topic, or a question comes up that another debate would settle better than you can, end with a brief for the next topic between a line "[주제안]" and a line "[/주제안]", under these headings: 목표, 정한 것 (what this conversation settled; mark your own assumptions with "가정:"), 좋은 답의 기준, 답의 형식${explore ? " (what to write for each idea)" : ""}, ${lastHeading(d)}; under about 250 words. If the user starts it, the debaters get this discussion, then your brief and the user's messages from this conversation. Otherwise write no brief.`,
       "Do not start a debate yourself.",
     ].join("\n"),
   ].join("\n\n");
@@ -934,12 +1081,14 @@ export class Debates {
       status: "draft",
       topic: 0,
       round: 0,
+      // New rooms generate ideas first and test them after: three
+      // generating rounds and two testing rounds.
       settings: {
-        maxRounds: 3,
+        maxRounds: 5,
         progress: "auto",
         order: "turns",
         files: "full",
-        goal: "explore",
+        goal: "ideate",
         ...input.settings,
       },
       messages: [],
@@ -1195,8 +1344,9 @@ export class Debates {
   private open(d: Debate, text: string, framed = false) {
     d.topic++;
     d.round = 1;
-    // A moderator opens the topic with the issues to settle.
-    d.phase = d.moderator ? "opening" : "answer";
+    // A moderator opens the topic with the issues to settle. Generating
+    // ideas starts right away: each debater gets its own angle instead.
+    d.phase = d.moderator && !ideating(d) ? "opening" : "answer";
     delete d.summaryRequested;
     for (const status of Object.values(d.participantStatus)) {
       status.state = "idle";
@@ -1534,9 +1684,12 @@ export class Debates {
             m.round === d.round &&
             !m.failed,
         )?.decision;
+        // Ideas are generated for the set rounds and tested after; only the
+        // user cuts that short.
         if (
           d.summaryRequested ||
-          (call ? call === "conclude" : this.settled(d))
+          (!this.generating(d) &&
+            (call ? call === "conclude" : this.settled(d)))
         )
           d.phase = "summary";
         else {
@@ -1564,7 +1717,7 @@ export class Debates {
       if (!this.live(d, signal)) return;
       // The record of this round is written while the next one runs.
       this.scribe(d);
-      const settled = d.round >= 2 && this.settled(d);
+      const settled = d.round >= 2 && !this.generating(d) && this.settled(d);
       const last =
         d.summaryRequested ||
         d.round >= d.settings.maxRounds ||
@@ -1591,6 +1744,11 @@ export class Debates {
       }
       this.touch(d);
     }
+  }
+
+  /** A generating round with more rounds to come. */
+  private generating(d: Debate) {
+    return divergent(d, d.round) && d.round < d.settings.maxRounds;
   }
 
   private settled(d: Debate) {
@@ -1655,8 +1813,11 @@ export class Debates {
     }
     // Critics review first, so their points are answered in this round.
     // Then whoever the moderator gave a task, then whoever was asked a
-    // question in the previous round.
-    const critic = (p: DebateParticipant) => debateCriticStance(p.stance);
+    // question in the previous round. While ideas are generated nobody
+    // reviews, so critics take their turn like everyone else.
+    const reviewing = !divergent(d, round);
+    const critic = (p: DebateParticipant) =>
+      reviewing && debateCriticStance(p.stance);
     const asked: string[] = [];
     for (const kind of ["moderator", "answer"])
       for (const m of d.messages)
@@ -1798,10 +1959,13 @@ export class Debates {
           : { text: reply.text.trim(), position: undefined };
       // The moderator's note ends with its call on the next step, and its
       // framing reply with the brief it proposes.
-      const { text: said, decision } =
+      const { text: said, decision: called } =
         phase === "moderate"
           ? debateDecision(parsed.text)
           : { text: parsed.text, decision: undefined };
+      // Generating rounds always go on, whatever the note's last line says.
+      const decision =
+        called && phase === "moderate" && this.generating(d) ? "continue" : called;
       const { text: talk, brief } = framing
         ? debateBrief(said)
         : { text: said, brief: undefined };
@@ -1827,9 +1991,10 @@ export class Debates {
                   openers.includes(id),
                 )
               : [];
-      // The opening has no shared conclusion to agree with yet.
+      // The opening has no shared conclusion to agree with yet, and
+      // generating rounds have none at all.
       const position =
-        phase !== "answer" || round <= 1
+        phase !== "answer" || round <= 1 || divergent(d, round)
           ? undefined
           : parsed.position === "question" &&
               !to.length &&
