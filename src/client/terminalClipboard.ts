@@ -1,9 +1,9 @@
 import { apiHeaders } from "./api";
+import { uploadInChunks } from "./chunked-upload";
 
 export const TERMINAL_FILE_MIME = "application/x-harbor-file";
 export const TERMINAL_TAB_MIME = "application/x-harbor-terminal-tab";
-export const TERMINAL_UPLOAD_LIMIT = 512 * 1024 * 1024;
-export const TERMINAL_UPLOAD_COUNT = 16;
+export const TERMINAL_UPLOAD_COUNT = 100;
 export interface TerminalUploadTarget {
   terminalId: string;
   hostId: string;
@@ -279,73 +279,29 @@ export async function resolveTerminalUploadTarget(
   return { ...target, cwd: directory };
 }
 
-export function uploadTerminalFile(
+/** Uploads a file of any size in chunks; resolves with its path. */
+export async function uploadTerminalFile(
   file: File,
   target: TerminalUploadTarget,
   signal: AbortSignal,
   onProgress?: (value: TerminalUploadProgress) => void,
 ): Promise<string> {
-  if (file.size > TERMINAL_UPLOAD_LIMIT)
-    return Promise.reject(new Error("파일은 개당 512MB까지 올릴 수 있습니다."));
-  if (signal.aborted)
-    return Promise.reject(new DOMException("업로드 취소", "AbortError"));
+  if (signal.aborted) throw new DOMException("업로드 취소", "AbortError");
   const name = terminalUploadName(file.name);
-  return new Promise((resolve, reject) => {
-    const request = new XMLHttpRequest();
-    const abort = () => request.abort();
-    const finish = () => signal.removeEventListener("abort", abort);
-    request.open(
-      "PUT",
-      target.attachmentUploadUrl
-        ? `${target.attachmentUploadUrl}?${new URLSearchParams({ name })}`
-        : `/api/hosts/${encodeURIComponent(target.hostId)}/files/upload?${new URLSearchParams({ path: target.cwd, name })}`,
-    );
-    for (const [name, value] of Object.entries(apiHeaders()))
-      request.setRequestHeader(name, value);
-    request.setRequestHeader("Content-Type", "application/octet-stream");
-    request.upload.onprogress = (event) =>
-      onProgress?.({
-        loaded: event.loaded,
-        total: event.lengthComputable ? event.total : file.size,
-        percent: Math.min(
-          100,
-          Math.round(
-            (event.loaded /
-              Math.max(1, event.lengthComputable ? event.total : file.size)) *
-              100,
-          ),
-        ),
-      });
-    request.onload = () => {
-      finish();
-      let value: { error?: string; path?: string };
-      try {
-        value = JSON.parse(request.responseText);
-      } catch {
-        reject(new Error("서버의 업로드 응답을 읽지 못했습니다."));
-        return;
-      }
-      if (request.status < 200 || request.status >= 300) {
-        reject(new Error(value.error || "파일을 올리지 못했습니다."));
-        return;
-      }
-      try {
-        resolve(validTerminalPath(value.path || ""));
-      } catch (error) {
-        reject(error);
-      }
-    };
-    request.onerror = () => {
-      finish();
-      reject(new Error("파일 업로드 중 연결이 끊겼습니다."));
-    };
-    request.onabort = () => {
-      finish();
-      reject(new DOMException("업로드 취소", "AbortError"));
-    };
-    signal.addEventListener("abort", abort, { once: true });
-    request.send(file);
-  });
+  const result = await uploadInChunks(
+    file,
+    target.attachmentUploadUrl
+      ? {
+          start: `${target.attachmentUploadUrl}/uploads`,
+          body: { name, size: file.size },
+        }
+      : {
+          start: `/api/hosts/${encodeURIComponent(target.hostId)}/files/uploads`,
+          body: { path: target.cwd, name, size: file.size },
+        },
+    { headers: apiHeaders, signal, onProgress },
+  );
+  return validTerminalPath(result.path || "");
 }
 
 export async function uploadTerminalImage(
@@ -357,8 +313,7 @@ export async function uploadTerminalImage(
     !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)
   )
     throw new Error("PNG, JPEG, WebP, GIF 이미지를 선택하세요.");
-  if (!file.size || file.size > 20 * 1024 * 1024)
-    throw new Error("이미지는 파일당 20MB까지 올릴 수 있습니다.");
+  if (!file.size) throw new Error("빈 이미지는 올릴 수 없습니다.");
   return uploadTerminalFile(
     file,
     await resolveTerminalUploadTarget(target, signal),

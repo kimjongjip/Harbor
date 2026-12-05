@@ -104,11 +104,11 @@ import { Requests, answerSchema } from "./requests.js";
 import { TerminalNotices } from "./terminal-notices.js";
 import { RichTerminals } from "./rich-terminal.js";
 import { passwordConnection } from "./ssh-connect.js";
-import { Files, MAX_UPLOAD_BYTES } from "./files.js";
+import { Files, UPLOAD_CHUNK_BYTES } from "./files.js";
 import { SkillLibrary, createSkillRouter } from "./skill-library.js";
 import { HostInsights, createInsightsRouter } from "./host-insights.js";
 import { TerminalWorkMonitor } from "./terminal-work.js";
-import { sendMediaFile } from "./file-media.js";
+import { sendDownloadFile, sendMediaFile } from "./file-media.js";
 import { HtmlPreviews } from "./html-preview.js";
 import { UPLOAD_ENTRY_LIMIT } from "../shared/upload-tree.js";
 import { pipeline } from "node:stream/promises";
@@ -1077,6 +1077,24 @@ const mobile: MobileGateway = new MobileGateway(
       const target = await attachmentTarget(id);
       return files.upload(target.host, target.path, name, input, 0o600);
     },
+    startUpload: async (id, name, size, owner) => {
+      const target = await attachmentTarget(id);
+      return files.startUpload(target.host, target.path, name, size, {
+        owner,
+        mode: 0o600,
+        hosts: knownHost,
+      });
+    },
+    uploadStatus: async (upload, owner) =>
+      files.uploadStatus(await uploadHost(upload), upload, owner),
+    writeUpload: async (upload, owner, offset, input) =>
+      files.writeUpload(await uploadHost(upload), upload, owner, offset, input),
+    finishUpload: async (upload, owner) =>
+      files.finishUpload(await uploadHost(upload), upload, owner),
+    cancelUpload: async (upload, owner) => {
+      const hostId = files.uploadHost(upload);
+      if (hostId) await files.cancelUpload(hub.host(hostId), upload, owner);
+    },
   },
 );
 app.use(
@@ -1555,7 +1573,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.79" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.80" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -2709,12 +2727,6 @@ app.post("/api/terminals/:id/attachments/prepare", async (req, res) => {
   });
 });
 app.put("/api/terminals/:id/attachments", async (req, res) => {
-  if (Number(req.headers["content-length"]) > MAX_UPLOAD_BYTES) {
-    res
-      .status(413)
-      .json({ error: "파일은 개당 512MB까지 업로드할 수 있습니다." });
-    return;
-  }
   const target = await attachmentTarget(z.string().uuid().parse(req.params.id));
   const result = await files.upload(
     target.host,
@@ -2724,6 +2736,85 @@ app.put("/api/terminals/:id/attachments", async (req, res) => {
     0o600,
   );
   res.json(result);
+});
+
+/*
+ * Chunked uploads (files.ts): start one with the destination and size,
+ * send chunks of at most UPLOAD_CHUNK_BYTES at the confirmed offset, then
+ * complete it. Files of any size; a dropped chunk is sent again.
+ */
+const uploadSize = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const uploadName = z.string().min(1).max(255);
+/** An upload continues only from where it started: this PC, or the same
+ * paired PC. */
+const uploadOwner = (req: express.Request) =>
+  `app:${desktop.device(req)?.id ?? "host"}`;
+const knownHost = (id: string) => {
+  try {
+    return hub.host(id);
+  } catch {
+    return undefined;
+  }
+};
+app.post("/api/terminals/:id/attachments/uploads", async (req, res) => {
+  const body = z.object({ name: uploadName, size: uploadSize }).parse(req.body);
+  const target = await attachmentTarget(z.string().uuid().parse(req.params.id));
+  const started = await files.startUpload(
+    target.host,
+    target.path,
+    body.name,
+    body.size,
+    { owner: uploadOwner(req), mode: 0o600, hosts: knownHost },
+  );
+  res.json({ ...started, hostId: target.host.id });
+});
+async function uploadHost(id: string) {
+  const hostId = files.uploadHost(id);
+  if (!hostId)
+    throw Object.assign(
+      new Error(
+        "이어 올릴 업로드가 없습니다. 오래 멈춰 있었거나 Harbor가 다시 시작됐습니다. 처음부터 다시 올리세요.",
+      ),
+      { status: 404 },
+    );
+  await passwordFor(hostId);
+  return hub.host(hostId);
+}
+const uploadId = z.string().uuid();
+app.get("/api/uploads/:upload", async (req, res) => {
+  const id = uploadId.parse(req.params.upload);
+  res.json(files.uploadStatus(await uploadHost(id), id, uploadOwner(req)));
+});
+app.put("/api/uploads/:upload", async (req, res) => {
+  const id = uploadId.parse(req.params.upload);
+  const offset = z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(Number.MAX_SAFE_INTEGER)
+    .parse(req.query.offset);
+  if (Number(req.headers["content-length"]) > UPLOAD_CHUNK_BYTES) {
+    res.status(413).json({ error: "업로드 조각이 너무 큽니다." });
+    return;
+  }
+  res.json(
+    await files.writeUpload(await uploadHost(id), id, uploadOwner(req), offset, req),
+  );
+});
+app.post("/api/uploads/:upload/complete", async (req, res) => {
+  const id = uploadId.parse(req.params.upload);
+  const host = await uploadHost(id);
+  const logged = files.uploadLogged(id);
+  const result = await files.finishUpload(host, id, uploadOwner(req));
+  if (logged)
+    hub.activity("transfer", `${host.name} · 파일 업로드: ${result.path}`);
+  res.json(result);
+});
+app.delete("/api/uploads/:upload", async (req, res) => {
+  const id = uploadId.parse(req.params.upload);
+  const hostId = files.uploadHost(id);
+  if (hostId) await files.cancelUpload(hub.host(hostId), id, uploadOwner(req));
+  res.json({ ok: true });
 });
 app.use("/api/hosts/:id/files", async (req, _res, next) => {
   await passwordFor(String(req.params.id));
@@ -2764,16 +2855,14 @@ app.get("/api/hosts/:id/files/download", async (req, res) => {
     );
     return;
   }
-  const file = await files.download(
-    hub.host(String(req.params.id)),
-    cleanPath.min(1).parse(req.query.path),
+  await sendDownloadFile(
+    req,
+    res,
+    await files.download(
+      hub.host(String(req.params.id)),
+      cleanPath.min(1).parse(req.query.path),
+    ),
   );
-  res.attachment(file.name);
-  res.setHeader("Content-Length", file.size);
-  res.setHeader("Content-Type", "application/octet-stream");
-  await pipeline(file.stream, res).catch((error) => {
-    if (!res.headersSent && !res.destroyed) throw error;
-  });
 });
 app.get("/api/hosts/:id/files/preview", async (req, res) => {
   if (
@@ -2825,12 +2914,6 @@ app.get("/api/hosts/:id/files/pdf", async (req, res) => {
   );
 });
 app.put("/api/hosts/:id/files/upload", async (req, res) => {
-  if (Number(req.headers["content-length"]) > MAX_UPLOAD_BYTES) {
-    res
-      .status(413)
-      .json({ error: "파일은 개당 512MB까지 업로드할 수 있습니다." });
-    return;
-  }
   const host = hub.host(String(req.params.id));
   const result = await files.upload(
     host,
@@ -2841,6 +2924,20 @@ app.put("/api/hosts/:id/files/upload", async (req, res) => {
   hub.activity("transfer", `${host.name} · 파일 업로드: ${result.path}`);
   res.json(result);
 });
+app.post("/api/hosts/:id/files/uploads", async (req, res) => {
+  const body = z
+    .object({ path: cleanPath.min(1), name: uploadName, size: uploadSize })
+    .parse(req.body);
+  res.json(
+    await files.startUpload(
+      hub.host(String(req.params.id)),
+      body.path,
+      body.name,
+      body.size,
+      { owner: uploadOwner(req), logged: true, hosts: knownHost },
+    ),
+  );
+});
 app.post("/api/hosts/:id/files/upload-plan", async (req, res) => {
   const body = z
     .object({
@@ -2850,7 +2947,7 @@ app.post("/api/hosts/:id/files/upload-plan", async (req, res) => {
         .array(
           z.object({
             relativePath: cleanPath.min(1),
-            size: z.number().int().min(0).max(MAX_UPLOAD_BYTES),
+            size: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
           }),
         )
         .max(UPLOAD_ENTRY_LIMIT),

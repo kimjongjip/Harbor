@@ -8,7 +8,7 @@ import { once } from "node:events";
 import express from "express";
 import compression from "compression";
 import { Files } from "./files.js";
-import { sendMediaFile } from "./file-media.js";
+import { sendDownloadFile, sendMediaFile } from "./file-media.js";
 import type { HostConfig } from "../shared/types.js";
 
 test("large local images and PDFs stream with ranges, HEAD and cancellation", async (t) => {
@@ -166,4 +166,65 @@ test("SSH image previews only sniff a bounded header and read the requested remo
   } finally {
     files.shutdown();
   }
+});
+
+test("a download continues from where a dropped connection stopped, only while the file is unchanged", async (t) => {
+  const parent = resolve(".cache/media-tests");
+  await mkdir(parent, { recursive: true });
+  const root = await mkdtemp(join(parent, "download-"));
+  const host = { id: "fixture", kind: "local", defaultCwd: root } as HostConfig;
+  const files = new Files(() => undefined);
+  const bytes = Buffer.from(
+    Array.from({ length: 3 * 1024 * 1024 }, (_, i) => (i * 7) % 251),
+  );
+  const filename = join(root, "데이터 set.bin");
+  await writeFile(filename, bytes);
+  const app = express();
+  app.use(compression());
+  app.get("/download", async (req, res) => {
+    await sendDownloadFile(req, res, await files.download(host, filename));
+  });
+  const server = createServer(app);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+    files.shutdown();
+    assert.ok(root.startsWith(parent + sep));
+    await rm(root, { recursive: true, force: true });
+  });
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/download`;
+  const full = await fetch(url);
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get("accept-ranges"), "bytes");
+  assert.match(full.headers.get("content-disposition")!, /^attachment;/);
+  assert.equal(Number(full.headers.get("content-length")), bytes.length);
+  const etag = full.headers.get("etag")!;
+  const lastModified = full.headers.get("last-modified")!;
+  assert.match(etag, /^"[0-9a-f]+-[0-9a-f]+"$/);
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()), bytes);
+  // The browser asks for the rest, by either validator.
+  for (const condition of [etag, lastModified]) {
+    const rest = await fetch(url, {
+      headers: { Range: "bytes=1000000-", "If-Range": condition },
+    });
+    assert.equal(rest.status, 206);
+    assert.equal(
+      rest.headers.get("content-range"),
+      `bytes 1000000-${bytes.length - 1}/${bytes.length}`,
+    );
+    assert.deepEqual(Buffer.from(await rest.arrayBuffer()), bytes.subarray(1000000));
+  }
+  // The file changed: the whole new file, never a mix of old and new.
+  const changed = Buffer.concat([bytes, Buffer.from("more")]);
+  await writeFile(filename, changed);
+  const restart = await fetch(url, {
+    headers: { Range: "bytes=1000000-", "If-Range": etag },
+  });
+  assert.equal(restart.status, 200);
+  assert.notEqual(restart.headers.get("etag"), etag);
+  assert.deepEqual(Buffer.from(await restart.arrayBuffer()), changed);
+  const head = await fetch(url, { method: "HEAD" });
+  assert.equal(Number(head.headers.get("content-length")), changed.length);
 });

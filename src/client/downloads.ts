@@ -10,6 +10,8 @@ export interface DesktopDownload {
   total: number;
   savePath?: string;
   error?: string;
+  /** The connection dropped; this attempt to continue (1–5) is pending. */
+  resuming?: number;
 }
 
 /** A download in the tray: "preparing" until the server starts sending
@@ -25,6 +27,7 @@ export interface DownloadView {
   total: number;
   savePath?: string;
   error?: string;
+  resuming?: number;
   requestedAt: number;
   retry?: () => void;
 }

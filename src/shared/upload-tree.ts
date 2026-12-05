@@ -1,5 +1,8 @@
-export const UPLOAD_ENTRY_LIMIT = 10_000;
-export const UPLOAD_FILE_LIMIT = 512 * 1024 * 1024;
+/** Folders and files in one upload. File sizes have no limit: each file is
+ * sent in chunks. */
+export const UPLOAD_ENTRY_LIMIT = 100_000;
+/** The list itself is one JSON request (the server accepts up to 30MB). */
+export const UPLOAD_MANIFEST_BYTES = 24 * 1024 * 1024;
 export interface UploadManifest {
   directories: string[];
   files: { relativePath: string; size: number }[];
@@ -44,12 +47,8 @@ export function validateUploadManifest(manifest: UploadManifest) {
   }
   for (const file of manifest.files) {
     uploadParts(file.relativePath);
-    if (
-      !Number.isSafeInteger(file.size) ||
-      file.size < 0 ||
-      file.size > UPLOAD_FILE_LIMIT
-    )
-      throw new Error("파일은 개당 512MB까지 업로드할 수 있습니다.");
+    if (!Number.isSafeInteger(file.size) || file.size < 0)
+      throw new Error("업로드할 파일 크기를 확인하세요.");
     if (names.has(file.relativePath))
       throw new Error("같은 업로드 경로가 중복되었습니다.");
     names.add(file.relativePath);
@@ -61,7 +60,7 @@ export function validateUploadManifest(manifest: UploadManifest) {
   }
   if (
     new TextEncoder().encode(JSON.stringify(manifest)).byteLength >
-    1024 * 1024
+    UPLOAD_MANIFEST_BYTES
   )
     throw new Error("업로드 목록이 너무 큽니다. 하위 폴더로 나눠 올려주세요.");
 }

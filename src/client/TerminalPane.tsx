@@ -84,7 +84,6 @@ import {
   terminalSelectedText,
   TERMINAL_FILE_MIME,
   TERMINAL_UPLOAD_COUNT,
-  TERMINAL_UPLOAD_LIMIT,
   uploadTerminalFile,
 } from "./terminalClipboard";
 import "./terminal-drop.css";
@@ -482,12 +481,6 @@ export default function TerminalPane({
           if (controller.signal.aborted || !sameTarget() || !terminalReady()) {
             controller.abort();
             break;
-          }
-          if (files[i].size > TERMINAL_UPLOAD_LIMIT) {
-            item.status = "error";
-            item.error = "파일당 512MB 제한을 초과했습니다.";
-            update();
-            continue;
           }
           item.status = "uploading";
           update();

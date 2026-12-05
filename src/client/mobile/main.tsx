@@ -20,6 +20,7 @@ import type { HarborRequest } from "../../shared/requests";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { restoreTerminalReplay, writeTerminal } from "../terminalReplay";
 import { terminalPathForPaste } from "../terminalClipboard";
+import { uploadInChunks } from "../chunked-upload";
 import { useMobileHistoryAnswers } from "./useMobileHistoryAnswers";
 import { MobileTerminalRich } from "./MobileTerminalRich";
 import { MobileConversation } from "./MobileConversation";
@@ -251,6 +252,7 @@ function App() {
   });
   const [name, setName] = useState("내 iPhone"),
     [busy, setBusy] = useState(false),
+    [uploadPercent, setUploadPercent] = useState<number>(),
     [draft, setDraft] = useState(""),
     [font, setFont] = useState(() => {
       try {
@@ -1111,36 +1113,42 @@ function App() {
   }
   async function attach(file?: File) {
     if (!file || !terminal || !inputEnabled) return;
-    if (file.size > 32 * 1024 * 1024) {
-      setError("첨부파일은 32MB까지 지원합니다.");
-      return;
-    }
     setBusy(true);
+    setUploadPercent(file.size > 4 * 1024 * 1024 ? 0 : undefined);
     const target = selected;
     if (!drafts.current.get(target))
       draftSessions.current.set(target, terminal.agentSessionId);
     try {
-      const credentials = await control.authorize();
-      const res = await fetch(
-        `/mobile-api/terminals/${target}/attachment?name=${encodeURIComponent(file.name)}`,
+      const base = `/mobile-api/terminals/${target}/attachment/uploads`;
+      const value = await uploadInChunks(
+        file,
         {
-          method: "PUT",
-          headers: {
-            "X-Harbor-Mobile": "1",
-            "Content-Type": "application/octet-stream",
-            ...(credentials.clientId
-              ? { "X-Harbor-Client": credentials.clientId }
-              : {}),
-            ...(credentials.controlToken
-              ? { "X-Harbor-Control": credentials.controlToken }
-              : {}),
+          start: base,
+          body: { name: file.name.slice(-150), size: file.size },
+          upload: (id) => `${base}/${encodeURIComponent(id)}`,
+        },
+        {
+          // Control can be renewed during a long upload.
+          headers: async () => {
+            const credentials = await control.authorize();
+            return {
+              "X-Harbor-Mobile": "1",
+              ...(credentials.clientId
+                ? { "X-Harbor-Client": credentials.clientId }
+                : {}),
+              ...(credentials.controlToken
+                ? { "X-Harbor-Control": credentials.controlToken }
+                : {}),
+            };
           },
-          body: file,
-          signal: AbortSignal.timeout(90000),
+          signal: new AbortController().signal,
+          maxChunk: 8 * 1024 * 1024,
+          onProgress: ({ percent }) =>
+            setUploadPercent((current) =>
+              current === undefined ? current : percent,
+            ),
         },
       );
-      const value = await res.json();
-      if (!res.ok) throw new Error(value.error);
       const latestState = inputStateRef.current;
       const destination = latestState?.terminals.find(
         (item) => item.id === target,
@@ -1163,6 +1171,7 @@ function App() {
       setError((e as Error).message);
     } finally {
       setBusy(false);
+      setUploadPercent(undefined);
     }
   }
   const inputEnabled =
@@ -1654,6 +1663,11 @@ function App() {
                   </button>
                 ))}
               </div>
+              {uploadPercent !== undefined && (
+                <small className="attach-progress" role="status">
+                  첨부 올리는 중 {uploadPercent}%
+                </small>
+              )}
               <div className="compose-row">
                 <label
                   className={`file-button icon-button ${!inputEnabled ? "disabled" : ""}`}

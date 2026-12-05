@@ -49,7 +49,9 @@ export function readDroppedSelection(
       const relativePath = parent ? `${parent}/${entry.name}` : entry.name;
       uploadParts(relativePath);
       if (result.files.length + result.directories.length >= UPLOAD_ENTRY_LIMIT)
-        throw new Error("폴더와 파일은 한 번에 10,000개까지 올릴 수 있습니다.");
+        throw new Error(
+          `폴더와 파일은 한 번에 ${UPLOAD_ENTRY_LIMIT.toLocaleString()}개까지 올릴 수 있습니다.`,
+        );
       if (entry.isFile) {
         const file = await new Promise<File>((resolve, reject) =>
           (entry as FileSystemFileEntry).file(resolve, reject),

@@ -650,6 +650,12 @@ nav button[aria-current] {
   background: #fff;
   flex-shrink: 0;
 }
+.attach-progress {
+  display: block;
+  padding: 0 2px 4px;
+  font-size: 12px;
+  opacity: 0.8;
+}
 .compose-row {
   display: flex;
   gap: 6px;

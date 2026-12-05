@@ -5,11 +5,13 @@ const path = require("node:path");
 const net = require("node:net");
 const { fork, execFileSync } = require("node:child_process");
 const { once } = require("node:events");
+const { createHash } = require("node:crypto");
+const { createReadStream } = require("node:fs");
 const { _electron: electron } = require("playwright");
 
 test(
-  "the desktop app downloads a folder archive and a file, and shows when each is done or why it failed",
-  { skip: process.platform !== "win32", timeout: 90000 },
+  "the desktop app downloads a folder archive and a file, shows when each is done or why it failed, and uploads a file over 512MB in chunks",
+  { skip: process.platform !== "win32", timeout: 240000 },
   async () => {
     const parent = path.resolve(".cache/download-tests");
     await fs.mkdir(parent, { recursive: true });
@@ -36,7 +38,13 @@ test(
       HARBOR_NODE: process.execPath,
     };
     delete env.ELECTRON_RUN_AS_NODE;
-    let app, backend;
+    let app, backend, passed = false;
+    const big = path.join(dir, "source", "big.bin");
+    const sha = async (file) => {
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(file)) hash.update(chunk);
+      return hash.digest("hex");
+    };
     try {
       backend = fork(path.resolve("dist/server.mjs"), [], {
         env,
@@ -145,10 +153,48 @@ test(
       await fileCard.getByRole("button", { name: "notes.txt 알림 닫기" }).click();
       assert.equal(await tray.locator(".download-card").count(), 2);
       await page.screenshot({ path: path.join(dir, "tray.png") });
+
+      // A file over the old 512MB limit, uploaded from the explorer. One
+      // chunk's connection is dropped; the upload resumes from what the
+      // server confirmed.
+      await fs.mkdir(path.dirname(big));
+      const size = 600 * 1024 * 1024 + 123;
+      const handle = await fs.open(big, "w");
+      await handle.truncate(size);
+      for (const at of [0, 5 * 1024 * 1024, 300 * 1024 * 1024, size - 4096])
+        await handle.write(Buffer.from(`synthetic marker at ${at}`), 0, undefined, at);
+      await handle.close();
+      const chunks = [];
+      const chunkUrl = /\/api\/uploads\/[^/?]+\?offset=/;
+      const drop = async (route) => {
+        chunks.push(new URL(route.request().url()).searchParams.get("offset"));
+        if (chunks.length === 2) {
+          await route.abort("connectionreset");
+          await page.unroute(chunkUrl, drop);
+        } else await route.continue();
+      };
+      await page.route(chunkUrl, drop);
+      await page.getByLabel("탐색기 업로드 파일").setInputFiles(big);
+      await page.getByText(/1개 파일 업로드 완료/).waitFor({ timeout: 180000 });
+      assert.equal(chunks.length, 2, "the dropped chunk was sent again without interception");
+      const uploaded = path.join(work, "big.bin");
+      assert.equal((await fs.stat(uploaded)).size, size);
+      assert.equal(await sha(uploaded), await sha(big));
+      assert.ok(!(await fs.readdir(work)).some((name) => name.endsWith(".part")));
+      await row("big.bin").waitFor();
       assert.deepEqual(errors, []);
+      passed = true;
     } finally {
       await app?.close().catch(() => {});
       backend?.kill();
+      // Do not keep 1.2GB of synthetic data; keep the rest (screenshots,
+      // profile) only when the test failed.
+      await fs.rm(big, { force: true }).catch(() => {});
+      await fs.rm(path.join(work, "big.bin"), { force: true }).catch(() => {});
+      if (passed)
+        await fs
+          .rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+          .catch(() => {});
     }
   },
 );

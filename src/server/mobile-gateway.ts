@@ -54,6 +54,29 @@ export interface MobileOperations {
   write(id: string, data: string): void;
   answer(id: string, answer: z.infer<typeof answerSchema>): unknown;
   upload(id: string, name: string, input: Readable): Promise<unknown>;
+  /** Chunked attachments of any size (files.ts startUpload…). `owner`
+   * ties an upload to the phone and terminal that started it. */
+  startUpload?(
+    id: string,
+    name: string,
+    size: number,
+    owner: string,
+  ): Promise<{ id: string; path: string; size: number; received: number }>;
+  uploadStatus?(
+    upload: string,
+    owner: string,
+  ): Promise<{ id: string; size: number; received: number }>;
+  writeUpload?(
+    upload: string,
+    owner: string,
+    offset: number,
+    input: Readable,
+  ): Promise<{ id: string; size: number; received: number }>;
+  finishUpload?(
+    upload: string,
+    owner: string,
+  ): Promise<{ path: string; size: number }>;
+  cancelUpload?(upload: string, owner: string): Promise<void>;
   answers(id: string): unknown;
   conversation?(
     id: string,
@@ -72,6 +95,9 @@ type View = {
   lastPong: number;
 };
 const uuid = z.string().uuid();
+/** The largest chunk of a phone attachment; a whole chunk is held in
+ * memory to check access while it is written. */
+const MOBILE_CHUNK = 16 * 1024 * 1024;
 const keyValues = {
   Enter: "\r",
   Escape: "\x1b",
@@ -908,63 +934,157 @@ export class MobileGateway {
         });
       res.json(result);
     });
+    const uploadSlot: express.RequestHandler = (_req, res, next) => {
+      if (this.uploads >= 2) {
+        res
+          .status(429)
+          .json({ error: "다른 첨부 전송이 끝난 뒤 다시 시도하세요." });
+        return;
+      }
+      this.uploads++;
+      res.once("close", () => this.uploads--);
+      next();
+    };
+    /** The phone may attach to this terminal: checked when a request
+     * starts and again while its body is written. */
+    const attachmentAccess = (req: express.Request, res: express.Response) => {
+      const id = uuid.parse(req.params.id),
+        binding = this.readerBinding(id);
+      const authorize = () => {
+        const device = this.authenticated(req, res.locals.deviceId);
+        if (this.readerBinding(id) !== binding)
+          throw Object.assign(new Error("첨부 중 세션이 변경되었습니다."), {
+            status: 409,
+          });
+        this.controls.assert(
+          id,
+          device.id,
+          req.get("X-Harbor-Client"),
+          req.get("X-Harbor-Control"),
+          device.kind === "mobile",
+        );
+        return device;
+      };
+      const device = authorize();
+      return { id, authorize, owner: `mobile:${device.id}:${id}` };
+    };
+    const attachmentName = z
+      .string()
+      .min(1)
+      .max(150)
+      .regex(/^[^/\\\x00-\x1f]+$/);
+    const checkedBody = (buffer: Buffer, authorize: () => unknown) =>
+      Readable.from(
+        (async function* () {
+          for (let offset = 0; offset < buffer.length; offset += 64 * 1024) {
+            authorize();
+            yield buffer.subarray(offset, offset + 64 * 1024);
+          }
+          authorize();
+        })(),
+      );
+    /** Older phone pages send the whole file at once. */
     app.put(
       "/mobile-api/terminals/:id/attachment",
-      (_req, res, next) => {
-        if (this.uploads >= 2) {
-          res
-            .status(429)
-            .json({ error: "다른 첨부 전송이 끝난 뒤 다시 시도하세요." });
-          return;
-        }
-        this.uploads++;
-        res.once("close", () => this.uploads--);
-        next();
-      },
+      uploadSlot,
       express.raw({ type: "application/octet-stream", limit: "32mb" }),
       async (req, res) => {
-        const id = uuid.parse(req.params.id),
-          binding = this.readerBinding(id);
-        const authorize = () => {
-          const device = this.authenticated(req, res.locals.deviceId);
-          if (this.readerBinding(id) !== binding)
-            throw Object.assign(new Error("첨부 중 세션이 변경되었습니다."), {
-              status: 409,
-            });
-          this.controls.assert(
-            id,
-            device.id,
-            req.get("X-Harbor-Client"),
-            req.get("X-Harbor-Control"),
-            device.kind === "mobile",
-          );
-        };
-        authorize();
+        const { id, authorize } = attachmentAccess(req, res);
         if (!Buffer.isBuffer(req.body))
           throw new Error("파일 데이터를 확인하세요.");
-        const name = z
-          .string()
-          .min(1)
-          .max(150)
-          .regex(/^[^/\\\x00-\x1f]+$/)
-          .parse(req.query.name);
-        const buffer: Buffer = req.body;
-        const input = Readable.from(
-          (async function* () {
-            for (let offset = 0; offset < buffer.length; offset += 64 * 1024) {
-              authorize();
-              yield buffer.subarray(offset, offset + 64 * 1024);
-            }
-            authorize();
-          })(),
-        );
+        const name = attachmentName.parse(req.query.name);
         const result = await this.operations.upload(
           id,
           `${randomUUID()}-${name}`,
-          input,
+          checkedBody(req.body, authorize),
         );
         authorize();
         res.json(result);
+      },
+    );
+    /* Attachments of any size, in chunks of at most MOBILE_CHUNK. */
+    const chunked = () => {
+      const { startUpload, uploadStatus, writeUpload, finishUpload, cancelUpload } =
+        this.operations;
+      if (!startUpload || !uploadStatus || !writeUpload || !finishUpload || !cancelUpload)
+        throw Object.assign(
+          new Error("호스트 Harbor를 업데이트한 뒤 정상 재실행하세요."),
+          { status: 404 },
+        );
+      return { startUpload, uploadStatus, writeUpload, finishUpload, cancelUpload };
+    };
+    app.post("/mobile-api/terminals/:id/attachment/uploads", async (req, res) => {
+      const { id, authorize, owner } = attachmentAccess(req, res);
+      const body = z
+        .object({
+          name: attachmentName,
+          size: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+        })
+        .parse(req.body);
+      const result = await chunked().startUpload(
+        id,
+        `${randomUUID()}-${body.name}`,
+        body.size,
+        owner,
+      );
+      authorize();
+      res.json(result);
+    });
+    app.get(
+      "/mobile-api/terminals/:id/attachment/uploads/:upload",
+      async (req, res) => {
+        const { owner } = attachmentAccess(req, res);
+        res.json(
+          await chunked().uploadStatus(uuid.parse(req.params.upload), owner),
+        );
+      },
+    );
+    app.put(
+      "/mobile-api/terminals/:id/attachment/uploads/:upload",
+      uploadSlot,
+      express.raw({ type: "application/octet-stream", limit: MOBILE_CHUNK }),
+      async (req, res) => {
+        const { authorize, owner } = attachmentAccess(req, res);
+        if (!Buffer.isBuffer(req.body))
+          throw new Error("파일 데이터를 확인하세요.");
+        const offset = z.coerce
+          .number()
+          .int()
+          .min(0)
+          .max(Number.MAX_SAFE_INTEGER)
+          .parse(req.query.offset);
+        const result = await chunked().writeUpload(
+          uuid.parse(req.params.upload),
+          owner,
+          offset,
+          checkedBody(req.body, authorize),
+        );
+        res.json(result);
+      },
+    );
+    app.post(
+      "/mobile-api/terminals/:id/attachment/uploads/:upload/complete",
+      async (req, res) => {
+        const { authorize, owner } = attachmentAccess(req, res);
+        const result = await chunked().finishUpload(
+          uuid.parse(req.params.upload),
+          owner,
+        );
+        authorize();
+        res.json(result);
+      },
+    );
+    app.delete(
+      "/mobile-api/terminals/:id/attachment/uploads/:upload",
+      async (req, res) => {
+        // Cancelling needs only the phone that started it, even after the
+        // terminal or its control has changed.
+        const device = this.authenticated(req, res.locals.deviceId);
+        await chunked().cancelUpload(
+          uuid.parse(req.params.upload),
+          `mobile:${device.id}:${uuid.parse(req.params.id)}`,
+        );
+        res.json({ ok: true });
       },
     );
     app.get("/mobile-api/push", (_req, res) =>

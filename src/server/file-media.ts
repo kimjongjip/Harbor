@@ -21,6 +21,69 @@ function byteRange(header: string | undefined, size: number) {
   return start >= size || end < start ? null : { start, end };
 }
 
+export interface DownloadFile {
+  name: string;
+  size: number;
+  modifiedAt: number;
+  read: (range?: { start: number; end: number }) => Readable;
+}
+
+/**
+ * Auth is checked by the caller. A download of any size that the browser
+ * can continue after a dropped connection: it asks for the rest with Range
+ * and If-Range, and gets only the rest while the file is unchanged.
+ */
+export async function sendDownloadFile(
+  req: Request,
+  res: Response,
+  file: DownloadFile,
+) {
+  if (res.destroyed) return;
+  const etag = `"${file.size.toString(16)}-${Math.floor(file.modifiedAt).toString(16)}"`;
+  const modified = new Date(Math.floor(file.modifiedAt / 1000) * 1000);
+  const lastModified = Number.isFinite(modified.getTime())
+    ? modified.toUTCString()
+    : undefined;
+  const condition = req.headers["if-range"];
+  const unchanged =
+    !condition ||
+    condition === etag ||
+    (lastModified !== undefined && condition === lastModified);
+  const range = unchanged
+    ? byteRange(req.headers.range, file.size)
+    : undefined;
+  res.attachment(file.name);
+  res.setHeader("Content-Type", "application/octet-stream");
+  res.setHeader("Accept-Ranges", "bytes");
+  // Byte ranges must refer to the file itself, never a compressed copy.
+  res.setHeader("Cache-Control", "private, no-store, no-transform");
+  res.setHeader("ETag", etag);
+  if (lastModified) res.setHeader("Last-Modified", lastModified);
+  if (range === null) {
+    res.setHeader("Content-Range", `bytes */${file.size}`);
+    res.status(416).end();
+    return;
+  }
+  if (range) {
+    res.status(206);
+    res.setHeader(
+      "Content-Range",
+      `bytes ${range.start}-${range.end}/${file.size}`,
+    );
+  }
+  res.setHeader(
+    "Content-Length",
+    range ? range.end - range.start + 1 : file.size,
+  );
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
+  await pipeline(file.read(range), res).catch((error) => {
+    if (!res.headersSent && !res.destroyed) throw error;
+  });
+}
+
 /** Auth is checked by the caller. Stream local/SFTP files with bounded memory. */
 export async function sendMediaFile(
   req: Request,

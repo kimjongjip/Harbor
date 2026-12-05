@@ -75,7 +75,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
       res.attachment(file.name);
       res.setHeader("Content-Length", file.size);
       res.setHeader("Content-Type", "application/octet-stream");
-      await pipeline(file.stream, res);
+      await pipeline(file.read(), res);
     });
     app.use("/fonts", express.static(resolve("public/fonts")));
     app.use(express.static(directory));

@@ -284,7 +284,7 @@ test("PDF previews preserve resolved document paths and original binary bytes", 
   assert.equal(absolute.path, filename);
   const download = await files.download(host, preview.path);
   const chunks = [];
-  for await (const chunk of download.stream) chunks.push(chunk);
+  for await (const chunk of download.read()) chunks.push(chunk);
   assert.deepEqual(Buffer.concat(chunks), bytes);
 });
 
@@ -307,7 +307,7 @@ test("file listing, UTF-8 names, binary upload/download and exclusive collision 
   );
   const downloaded = await files.download(host, result.path);
   const chunks = [];
-  for await (const chunk of downloaded.stream) chunks.push(chunk);
+  for await (const chunk of downloaded.read()) chunks.push(chunk);
   assert.deepEqual(Buffer.concat(chunks), bytes);
   await assert.rejects(
     files.upload(host, dir, "실험 이미지.bin", Readable.from(["replacement"])),
@@ -362,10 +362,7 @@ test("folder upload validates the complete manifest before creating anything", a
   const { dir, host, files } = await setup(t);
   for (const value of [
     { directories: ["new"], files: [{ relativePath: "../outside", size: 1 }] },
-    {
-      directories: ["new"],
-      files: [{ relativePath: "new/huge", size: 512 * 1024 * 1024 + 1 }],
-    },
+    { directories: ["new"], files: [{ relativePath: "new/bad", size: -1 }] },
     { directories: ["new", "new/../outside"], files: [] },
   ])
     await assert.rejects(files.prepareUpload(host, dir, value));

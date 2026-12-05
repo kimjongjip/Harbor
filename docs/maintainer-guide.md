@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.79)
+## 현재 기준 (2.0.80)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,20 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 크기 제한 없는 업로드와 이어받는 다운로드 (2.0.80)
+
+- **업로드 세션**(`Files`, 메모리): `startUpload(host, dir, name, size, { owner, mode, hosts })`가 이름을 검사하고, 대상이 없으면 `<dir>/.harbor-upload-<id>.part`를 `wx`로 만든다. `writeUpload(host, id, owner, offset, input)`는 `offset === received`일 때만 `r+`·`start: offset`로 쓴다. 한 요청은 `UPLOAD_CHUNK_BYTES`(64MB)와 남은 크기를 넘을 수 없다(413). 실패한 조각은 `received`를 바꾸지 않는다. 동시 쓰기와 위치 불일치는 409, 없는 세션·다른 owner는 404다.
+- **완료**: `finishUpload`가 대상 이름을 다시 확인하고 옮긴다. 로컬은 `link` 뒤 `unlink`(하드 링크가 없는 파일 시스템은 존재 확인 뒤 `rename`), SFTP는 존재 확인 뒤 `rename`이다(SFTP v3 rename은 대상을 바꾸지 않는다). 실패하면 임시 파일만 지운다.
+- **정리**: `cancelUpload`, 그리고 10분마다 6시간 멈춘 세션(`sweepUploads`). 세션은 메모리에만 있어 백엔드를 다시 시작하면 사라지고, 남은 `.part` 파일은 지우지 않는다(어느 요청이 만든 것인지 확인할 수 없다).
+- **owner**: 앱은 `app:<desktop device id 또는 host>`, 휴대폰은 `mobile:<device id>:<terminal id>`. 다른 기기는 이어 쓸 수 없다.
+- **API**: 시작은 `POST /api/hosts/:id/files/uploads`(`{path,name,size}`)·`POST /api/terminals/:id/attachments/uploads`(`{name,size}`, 0600). 이어서 `GET /api/uploads/:id`(받은 위치), `PUT /api/uploads/:id?offset=N`(본문은 조각), `POST /api/uploads/:id/complete`, `DELETE /api/uploads/:id`. 기존 한 번에 보내는 `PUT …/files/upload`·`PUT …/attachments`는 이전 화면용으로 남겼고 크기 검사를 없앴다(요청 시간 제한은 그대로 받는다).
+- **휴대폰**: 게이트웨이의 `/mobile-api/terminals/:id/attachment/uploads`(+`/:upload`, `/:upload/complete`). 조각은 `express.raw` 16MB로 받아 64KB마다 기기·세션 바인딩·입력 권한을 다시 확인한다(기존 첨부와 같은 방식, 동시 2건). 클라이언트는 8MB 조각을 보낸다.
+- **클라이언트**(`chunked-upload.ts`): 첫 조각 4MB, 이후 `속도×8초`(256KB~64MB, 직전의 두 배까지). 실패하면 조각을 반으로 줄이고 1·2·4·8·15초 기다린 뒤 `GET`으로 받은 위치를 확인해 이어 보낸다. 재시도는 네트워크 오류·408·409·429·5xx만, 한 조각에 8번까지다. 90초 동안 전송량이 없으면 그 요청을 끊고 재시도한다. 완료 응답을 잃고 다시 보낸 완료가 404면 이미 완료된 것으로 본다. 실패·취소하면 `DELETE`를 `keepalive`로 보낸다.
+- **조각 크기 기준**: 다른 PC는 게이트웨이(`requestTimeout` 45초)를 거친다. 호스트 서버는 Node 기본값(300초)이다. 조각을 8초 정도로 맞춘다. 아주 느린 연결에서 첫 4MB 조각이 45초를 넘기면 실패할 때마다 반으로 줄여 256KB까지 내려간다(약 6KB/s 이상이면 통과).
+- **목록 제한**: `UPLOAD_ENTRY_LIMIT` 100,000개, `UPLOAD_MANIFEST_BYTES` 24MB(전역 `express.json` 30MB 아래). 터미널 한 번에 `TERMINAL_UPLOAD_COUNT` 100개.
+- **다운로드**: `GET /files/download`는 `sendDownloadFile`(`file-media.ts`)로 보낸다. `Accept-Ranges`, 강한 `ETag`(`"<크기 16진>-<mtime ms 16진>"`), `Last-Modified`, `Cache-Control: private, no-store, no-transform`. `If-Range`가 ETag나 Last-Modified와 같을 때만 206을 보내고, 다르면 200 전체를 보낸다. 데스크톱 셸(`downloads.cjs`)은 `interrupted`이고 `canResume()`이면 1·2·4·8·16초 뒤 `item.resume()`을 부르고 `resuming`(1~5)을 보고한다. 받은 양이 늘면 횟수를 0으로 되돌린다. Chromium은 보통 스스로 먼저 이어받는다. 폴더 압축은 `canResume()`이 거짓이라 실패로 끝낸다.
+- **테스트**: `files-chunked-upload.test.ts`, `file-media.test.ts`, `desktop/downloads.test.cjs`, `desktop/downloads.browser.test.cjs`(600MB 업로드, `page.route`로 두 번째 조각을 `connectionreset`; 약 1.2GB 디스크를 잠시 쓴다).
 
 ### 데스크톱 다운로드 표시 (2.0.79)
 
@@ -575,7 +589,7 @@ TailscaleSetup은 로컬 인증된 `/api/mobile/setup`에만 연결한다. insta
 
 `mobile-network.test.ts`, `mobile-funnel.test.ts`, `mobile-settings.browser.test.ts`는 CLI 대역과 격리된 게이트웨이·브라우저만 사용한다. 실제 사용자 Tailscale 설정이나 사용자 터미널을 테스트로 변경하지 않는다. 설치본 갱신과 실행 중 백엔드 갱신은 구분하며 옛 백엔드에 먼저 Funnel을 활성화하지 않는다.
 
-Vite는 `index.html`과 `mobile/index.html`을 함께 빌드한다. 모바일 server는 빌드된 `dist/client/mobile`, 해시 assets/fonts만 제공한다. 개발 중에도 `npm run build` 후 모바일 서버에서 최신 산출물을 확인한다. 1.12.7부터 Service Worker는 **공개 앱 셸 HTML·JS·CSS·정적 리소스만** 캐시하며 API·대화·터미널 데이터·토큰은 저장하지 않는다. `scripts/set-version.mjs`는 Worker 캐시 버전도 갱신한다. 설치 시 HTML과 참조 파일이 모두 준비된 뒤 활성화하며 네트워크 없이 재시작할 때 앱 셸을 표시한다. 모바일 입력은 runtime/terminal/native-session/request ID에 묶고 불명확한 입력을 자동 재생하지 않는다. 모바일 WebSocket은 구독만 허용하며 PTY 크기를 변경하지 않는다. 파일은 32MB·동시 2건, 개별 임시 이름으로 업로드한다.
+Vite는 `index.html`과 `mobile/index.html`을 함께 빌드한다. 모바일 server는 빌드된 `dist/client/mobile`, 해시 assets/fonts만 제공한다. 개발 중에도 `npm run build` 후 모바일 서버에서 최신 산출물을 확인한다. 1.12.7부터 Service Worker는 **공개 앱 셸 HTML·JS·CSS·정적 리소스만** 캐시하며 API·대화·터미널 데이터·토큰은 저장하지 않는다. `scripts/set-version.mjs`는 Worker 캐시 버전도 갱신한다. 설치 시 HTML과 참조 파일이 모두 준비된 뒤 활성화하며 네트워크 없이 재시작할 때 앱 셸을 표시한다. 모바일 입력은 runtime/terminal/native-session/request ID에 묶고 불명확한 입력을 자동 재생하지 않는다. 모바일 WebSocket은 구독만 허용하며 PTY 크기를 변경하지 않는다. 파일은 동시 2건, 개별 임시 이름으로 업로드한다. 2.0.80부터 8MB 조각으로 보내 크기 제한이 없다(이전 화면용 한 번에 보내는 경로는 32MB).
 
 1.12.7: `/assets`의 공개 파일만 Brotli/gzip 압축·immutable 캐시, `/fonts`는 하루 캐시한다. HTML·Worker·API는 HTTP no-store를 유지한다. 휴대폰은 OS 기본 글꼴을 사용한다. 모바일 WebSocket의 permessage-deflate는 no-context-takeover·동시 압축 2개·level 3으로 제한한다. `state.protocol=2`를 확인한 클라이언트만 열린 연결을 재사용하며 `subscriptionId`로 이전 구독의 지연 프레임을 제외한다. 서버는 새 구독으로 이전 대기 snapshot을 대체하고 완료·오류를 세대별로 확인한다. 최초 상태는 인증된 WebSocket에서 받아 별도 HTTP 요청을 줄인다. `MobileScreenCache`는 runtime/terminal/native session 키와 크기 제한을 갖는 메모리 전용 미리보기이며 입력 가능 여부는 항상 최신 snapshot으로 결정한다. 구버전 서버는 기존 새 연결 방식을 사용한다.
 
@@ -749,7 +763,7 @@ Claude SessionStart는 HTTP 훅을 지원하지 않으므로 해당 실행의 �
 
 1.7.6의 `useFileDrop`은 drop 이벤트 안에서 네이티브 entry를 즉시 캡처하고 비동기로 하위 폴더를 읽는다. directory reader가 빈 배열을 반환할 때까지 모든 배치를 읽어 100개 이후 파일도 포함한다. `UploadSelection`은 원본 File과 상대경로, 빈 폴더 목록을 별도로 보관한다. 폴더 선택기의 `webkitRelativePath`도 같은 계획으로 변환한다. 드롭 당시 서버와 대상 폴더를 고정하며 화면 전환 중인 오래된 탐색 결과는 적용하지 않는다.
 
-인증된 POST `/files/upload-plan`은 대상 경로·폴더 목록·파일별 상대경로와 크기를 검증한다. 파일/폴더 합계 10,000개·파일당 512MB·목록 JSON 1MB, 상대경로 4096자·128단계 이내다. 절대경로·점 경로·제어문자·중복·부모 누락을 거부하고 선택한 대상 폴더를 canonical 경로로 확인한다. 모든 최상위 이름의 충돌을 lstat으로 확인한 뒤 새 폴더만 부모부터 만든다. 기존 폴더와 병합하지 않으며 새 파일은 기존 upload의 wx 생성으로 보호한다. 로컬은 네이티브 경로, SSH는 POSIX/SFTP를 사용하고 셸 명령을 실행하지 않는다. 준비 단계 실패·클라이언트 중단은 이 요청이 만든 빈 폴더만 역순 rmdir으로 정리한다. 파일 전송이 시작된 뒤에는 완료한 파일·폴더를 보존한다.
+인증된 POST `/files/upload-plan`은 대상 경로·폴더 목록·파일별 상대경로와 크기를 검증한다. 파일/폴더 합계 100,000개·목록 JSON 24MB, 상대경로 4096자·128단계 이내다(2.0.80 이전: 10,000개·파일당 512MB·1MB). 파일 크기 제한은 없다. 절대경로·점 경로·제어문자·중복·부모 누락을 거부하고 선택한 대상 폴더를 canonical 경로로 확인한다. 모든 최상위 이름의 충돌을 lstat으로 확인한 뒤 새 폴더만 부모부터 만든다. 기존 폴더와 병합하지 않으며 새 파일은 조각 업로드의 wx 임시 파일과 덮어쓰지 않는 이름 바꾸기로 보호한다. 로컬은 네이티브 경로, SSH는 POSIX/SFTP를 사용하고 셸 명령을 실행하지 않는다. 준비 단계 실패·클라이언트 중단은 이 요청이 만든 빈 폴더만 역순 rmdir으로 정리한다. 파일 전송이 시작된 뒤에는 완료한 파일·폴더를 보존한다.
 
 탐색기와 넓은 파일 화면은 동일한 업로드 계획을 사용하고 파일별 진행·실패·취소를 표시한다. 업로드 오류가 폴더 재조회 성공 때문에 지워지지 않도록 하며, `SSH_AUTH_REQUIRED` 또는 실제 인증 실패에만 인증 버튼을 표시한다. 일반 권한·파일 충돌·잘못된 드롭·만료된 웹 토큰은 SSH 재인증으로 안내하지 않는다. 숨김 항목만 있는 디렉터리도 빈 화면 대신 숨김 파일 설정을 안내한다.
 

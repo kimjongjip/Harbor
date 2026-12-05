@@ -104,7 +104,8 @@ test(
         (response) => {
           if (
             (holdAck && req.url === "/mobile-api/input") ||
-            (holdAttachment && req.url?.includes("/attachment?"))
+            (holdAttachment &&
+              /\/attachment(\?|\/uploads\/[^/]+\/complete)/.test(req.url || ""))
           ) {
             holdAck = holdAttachment = false;
             const forward = () => {

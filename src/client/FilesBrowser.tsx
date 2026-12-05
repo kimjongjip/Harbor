@@ -26,13 +26,14 @@ import {
 import { PathSuggestInput } from "./PathSuggestInput";
 import { downloadHostEntry } from "./host-download";
 import type { DirectoryView, FileEntry, HostView } from "../shared/types";
-import { api, ApiError, getToken } from "./api";
+import { api, getToken } from "./api";
 import { Modal } from "./Dialogs";
 import { usePreview } from "./ResourcePreview";
 import { useFileDrop } from "./useFileDrop";
 import { selectionFromFiles, type UploadSelection } from "./upload-selection";
 import { prepareUploadSelection } from "./upload-plan";
 import { needsFileAuthentication } from "./file-errors";
+import { uploadInChunks } from "./chunked-upload";
 
 interface UploadItem {
   id: string;
@@ -125,7 +126,7 @@ export default function FilesBrowser({
     onFiles: (selection, path) => upload(selection, path),
     onError: reportError,
   });
-  const xhr = useRef<XMLHttpRequest | null>(null);
+  const transfer = useRef<AbortController | null>(null);
   const cancelled = useRef(false);
   const inFlight = useRef(false);
   const mounted = useRef(true);
@@ -197,7 +198,7 @@ export default function FilesBrowser({
     () => () => {
       mounted.current = false;
       cancelled.current = true;
-      xhr.current?.abort();
+      transfer.current?.abort();
       prepareAbort.current?.abort();
     },
     [],
@@ -304,42 +305,30 @@ export default function FilesBrowser({
           const destination = destinations.get(relativePath);
           if (!destination)
             throw new Error("업로드할 파일 목록을 확인하지 못했습니다.");
-          await new Promise<void>((resolve, reject) => {
-            const request = new XMLHttpRequest();
-            xhr.current = request;
-            request.open(
-              "PUT",
-              `/api/hosts/${target.hostId}/files/upload?${new URLSearchParams({ path: destination.directory, name: destination.name })}`,
-            );
-            request.setRequestHeader("X-Harbor-Token", getToken());
-            request.setRequestHeader(
-              "Content-Type",
-              "application/octet-stream",
-            );
-            request.upload.onprogress = (e) => {
-              if (e.lengthComputable)
-                updateUpload(id, {
-                  percent: Math.round((e.loaded / e.total) * 100),
-                });
-            };
-            request.onload = () => {
-              if (request.status >= 200 && request.status < 300) resolve();
-              else {
-                let message = "업로드에 실패했습니다.";
-                let code: string | undefined;
-                try {
-                  const result = JSON.parse(request.responseText);
-                  message = result.error || message;
-                  code = result.code;
-                } catch {}
-                reject(new ApiError(message, request.status, code));
-              }
-            };
-            request.onerror = () =>
-              reject(new Error("연결이 끊겼습니다. 서버 연결을 확인하세요."));
-            request.onabort = () => reject(new Error("업로드를 취소했습니다."));
-            request.send(file);
-          });
+          const sending = new AbortController();
+          transfer.current = sending;
+          if (cancelled.current) sending.abort();
+          let shown = -1;
+          await uploadInChunks(
+            file,
+            {
+              start: `/api/hosts/${encodeURIComponent(target.hostId)}/files/uploads`,
+              body: {
+                path: destination.directory,
+                name: destination.name,
+                size: file.size,
+              },
+            },
+            {
+              headers: () => ({ "X-Harbor-Token": getToken() }),
+              signal: sending.signal,
+              onProgress: ({ percent }) => {
+                if (percent === shown) return;
+                shown = percent;
+                updateUpload(id, { percent });
+              },
+            },
+          );
           completed++;
           changed = true;
           updateUpload(id, { status: "done", percent: 100 });
@@ -373,7 +362,7 @@ export default function FilesBrowser({
         );
       }
     } finally {
-      xhr.current = null;
+      transfer.current = null;
       prepareAbort.current = null;
       inFlight.current = false;
       if (mounted.current) {
@@ -776,7 +765,7 @@ export default function FilesBrowser({
                 onClick={() => {
                   cancelled.current = true;
                   prepareAbort.current?.abort();
-                  xhr.current?.abort();
+                  transfer.current?.abort();
                 }}
               >
                 취소
@@ -842,7 +831,7 @@ export default function FilesBrowser({
       <div className="file-help">
         <span>
           <Upload size={13} />
-          파일당 최대 512MB · 같은 이름의 파일은 유지됩니다.
+          크기 제한 없음 · 끊기면 이어서 올립니다 · 같은 이름의 파일은 유지됩니다.
         </span>
         <span>
           <ArrowDownToLine size={13} />

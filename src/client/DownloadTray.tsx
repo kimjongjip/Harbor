@@ -39,6 +39,8 @@ function status(item: DownloadView, now: number) {
     case "choosing":
       return "저장할 위치를 고르세요";
     case "progressing":
+      if (item.resuming)
+        return `연결이 끊겨 이어 받는 중… (${item.resuming}/5) · ${size(item.received)}${item.total > 0 ? ` / ${size(item.total)}` : ""}`;
       return item.total > 0
         ? `받는 중 · ${size(item.received)} / ${size(item.total)} · ${Math.floor((item.received / item.total) * 100)}%`
         : `받는 중 · ${size(item.received)}`;

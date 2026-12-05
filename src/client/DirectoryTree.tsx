@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import type { DirectoryView, FileEntry, HostView } from "../shared/types";
-import { api, ApiError, getToken } from "./api";
+import { api, getToken } from "./api";
 import { Modal } from "./Dialogs";
 import { PathSuggestInput } from "./PathSuggestInput";
 import { downloadHostEntry } from "./host-download";
@@ -24,6 +24,7 @@ import { useFileDrop } from "./useFileDrop";
 import { selectionFromFiles, type UploadSelection } from "./upload-selection";
 import { prepareUploadSelection } from "./upload-plan";
 import { needsFileAuthentication } from "./file-errors";
+import { uploadInChunks } from "./chunked-upload";
 
 export default function DirectoryTree({
   host,
@@ -212,29 +213,30 @@ export default function DirectoryTree({
         controller.signal.throwIfAborted();
         const file = originals.get(item.relativePath);
         if (!file) throw new Error("업로드할 파일 목록을 확인하지 못했습니다.");
-        if (generation.current === gen)
-          setUploadState(
-            `${i + 1}/${plan.files.length} · ${item.relativePath} → ${target}`,
-          );
-        const response = await fetch(
-          `/api/hosts/${hostId}/files/upload?${new URLSearchParams({ path: item.directory, name: item.name })}`,
+        const status = (percent?: number) => {
+          if (generation.current === gen)
+            setUploadState(
+              `${i + 1}/${plan.files.length} · ${item.relativePath}${percent === undefined ? "" : ` ${percent}%`} → ${target}`,
+            );
+        };
+        status();
+        let shown = -1;
+        await uploadInChunks(
+          file,
           {
-            method: "PUT",
-            headers: {
-              "X-Harbor-Token": getToken(),
-              "Content-Type": "application/octet-stream",
-            },
-            body: file,
+            start: `/api/hosts/${encodeURIComponent(hostId)}/files/uploads`,
+            body: { path: item.directory, name: item.name, size: file.size },
+          },
+          {
+            headers: () => ({ "X-Harbor-Token": getToken() }),
             signal: controller.signal,
+            onProgress: ({ percent }) => {
+              if (percent === shown || file.size < 8 * 1024 * 1024) return;
+              shown = percent;
+              status(percent);
+            },
           },
         );
-        const result = await response.json();
-        if (!response.ok)
-          throw new ApiError(
-            result.error || "업로드에 실패했습니다.",
-            response.status,
-            result.code,
-          );
         completed++;
         changed = true;
       }

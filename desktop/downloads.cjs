@@ -9,6 +9,9 @@ const ERROR_HEADER = "x-harbor-error";
 const REFUSAL_TTL = 60_000;
 const PROGRESS_INTERVAL = 200;
 const KEEP = 100;
+/** Attempts to continue a dropped download, waiting 1, 2, 4, 8, 16 s. */
+const RESUME_ATTEMPTS = 5;
+const RESUME_DELAY = 1000;
 
 const header = (headers, name) => {
   const found = Object.entries(headers || {}).find(
@@ -36,7 +39,15 @@ const requestedName = (value) => {
  * download looked the same as one still running.
  */
 class DesktopDownloads {
-  constructor({ origin, isAppPage, directory, progress, now = Date.now }) {
+  constructor({
+    origin,
+    isAppPage,
+    directory,
+    progress,
+    now = Date.now,
+    later = (fn, ms) => setTimeout(fn, ms),
+  }) {
+    this.later = later;
     this.origin = origin;
     this.isAppPage = isAppPage;
     this.directory = directory;
@@ -102,6 +113,9 @@ class DesktopDownloads {
       savePath: "",
       error: "",
       sentAt: 0,
+      resumes: 0,
+      resuming: 0,
+      stoppedAt: 0,
     };
     this.keep(entry);
     const refusal = this.refusals.get(url);
@@ -122,11 +136,30 @@ class DesktopDownloads {
     });
     item.on("updated", (_event, state) => {
       if (state === "interrupted") {
-        // An interrupted download stays resumable and never ends on its
-        // own; the server cannot resume it, so end it as failed.
+        // A file continues from where it stopped: the server answers Range
+        // requests while the file is unchanged. Try again a few times, then
+        // end it; an interrupted download never ends on its own. A folder
+        // archive is made as it is sent and cannot continue.
+        this.update(entry);
+        if (item.canResume?.() && entry.resumes < RESUME_ATTEMPTS) {
+          entry.resumes++;
+          entry.stoppedAt = entry.received;
+          entry.resuming = entry.resumes;
+          this.send(entry);
+          this.later(() => {
+            if (entry.item === item && item.getState?.() === "interrupted")
+              item.resume();
+          }, RESUME_DELAY * 2 ** (entry.resumes - 1));
+          return;
+        }
         entry.error ||= "연결이 끊겨 다운로드가 중단됐습니다. 다시 받으세요.";
         item.cancel();
         return;
+      }
+      // Bytes arrive again: later drops get their own attempts.
+      if (entry.resuming && item.getReceivedBytes() > entry.stoppedAt) {
+        entry.resuming = 0;
+        entry.resumes = 0;
       }
       this.update(entry);
       if (this.now() - entry.sentAt >= PROGRESS_INTERVAL) this.send(entry);
@@ -177,6 +210,7 @@ class DesktopDownloads {
       total: entry.total,
       ...(entry.savePath ? { savePath: entry.savePath } : {}),
       ...(entry.error ? { error: entry.error } : {}),
+      ...(entry.resuming ? { resuming: entry.resuming } : {}),
     };
   }
 

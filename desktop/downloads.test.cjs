@@ -10,6 +10,7 @@ const folderUrl = `${origin}/api/hosts/local/files/download-folder?path=C%3A%2Fl
 function fixture() {
   let now = 1000;
   const sent = [];
+  const timers = [];
   const bars = [];
   const contents = {
     id: 7,
@@ -26,6 +27,7 @@ function fixture() {
     directory: () => "C:\\Users\\me\\Downloads",
     progress: (_contents, value) => bars.push(value),
     now: () => now,
+    later: (fn, ms) => timers.push({ fn, ms }),
   });
   const item = (url, name, total = 0) => {
     const it = new EventEmitter();
@@ -33,6 +35,15 @@ function fixture() {
       received: 0,
       savePath: "",
       cancelled: false,
+      resumable: false,
+      state: "progressing",
+      resumed: 0,
+      canResume: () => it.resumable,
+      getState: () => it.state,
+      resume() {
+        it.resumed++;
+        it.state = "progressing";
+      },
       getURL: () => url,
       getURLChain: () => [url],
       getFilename: () => name,
@@ -58,6 +69,7 @@ function fixture() {
     contents,
     sent,
     bars,
+    timers,
     item,
     event,
     tick: (ms) => (now += ms),
@@ -187,4 +199,59 @@ test("the taskbar bar covers every running download of the window", () => {
   f.tick(500);
   b.emit("updated", {}, "progressing");
   assert.equal(f.bars.at(-1), 0.5);
+});
+
+const fileUrl = `${origin}/api/hosts/local/files/download?path=C%3A%2Flab%2Fbig.bin&token=t`;
+
+test("a dropped file download continues where it stopped, and fails after repeated drops", () => {
+  const f = fixture();
+  const it = f.item(fileUrl, "big.bin", 1000);
+  const entry = f.downloads.start(f.event(), it, f.contents);
+  it.savePath = "C:\\Users\\me\\Downloads\\big.bin";
+  it.received = 400;
+  it.resumable = true;
+  const drop = () => {
+    it.state = "interrupted";
+    it.emit("updated", {}, "interrupted");
+  };
+  drop();
+  assert.equal(it.cancelled, false);
+  assert.deepEqual(
+    [f.sent.at(-1).state, f.sent.at(-1).resuming, f.sent.at(-1).received],
+    ["progressing", 1, 400],
+  );
+  assert.equal(f.timers.at(-1).ms, 1000);
+  f.timers.at(-1).fn();
+  assert.equal(it.resumed, 1);
+  // Bytes arrive again: the next drop starts counting from one.
+  it.received = 600;
+  f.tick(1000);
+  it.emit("updated", {}, "progressing");
+  assert.equal(f.sent.at(-1).resuming, undefined);
+  drop();
+  assert.equal(f.sent.at(-1).resuming, 1);
+  f.timers.at(-1).fn();
+  // Five drops in a row without progress end it.
+  for (let i = 2; i <= 5; i++) {
+    drop();
+    assert.equal(f.sent.at(-1).resuming, i);
+    assert.equal(f.timers.at(-1).ms, 1000 * 2 ** (i - 1));
+    f.timers.at(-1).fn();
+  }
+  assert.equal(it.resumed, 6);
+  drop();
+  assert.equal(it.cancelled, true);
+  assert.equal(f.sent.at(-1).state, "failed");
+  assert.match(f.sent.at(-1).error, /연결이 끊겨/);
+  // A resume that the user cancelled meanwhile is not started.
+  const g = fixture();
+  const other = g.item(fileUrl, "big.bin", 1000);
+  g.downloads.start(g.event(), other, g.contents);
+  other.resumable = true;
+  other.state = "interrupted";
+  other.emit("updated", {}, "interrupted");
+  other.state = "cancelled";
+  g.timers.at(-1).fn();
+  assert.equal(other.resumed, 0);
+  assert.ok(entry);
 });

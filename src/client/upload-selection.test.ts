@@ -7,7 +7,7 @@ import {
 } from "./upload-selection.js";
 import {
   validateUploadManifest,
-  UPLOAD_FILE_LIMIT,
+  UPLOAD_ENTRY_LIMIT,
 } from "../shared/upload-tree.js";
 import { needsFileAuthentication } from "./file-errors.js";
 
@@ -95,7 +95,7 @@ test("folder picker paths preserve their root and directories, while ordinary fi
     [],
   );
 });
-test("malformed paths, duplicate destinations, missing parents and oversized files fail before uploads", async () => {
+test("malformed paths, duplicate destinations, missing parents and invalid file sizes fail before uploads", async () => {
   for (const name of [
     "../escape",
     "/absolute",
@@ -121,19 +121,44 @@ test("malformed paths, duplicate destinations, missing parents and oversized fil
       files: [{ relativePath: "parent/file", size: 0 }],
     }),
   );
+  // No size limit: files are sent in chunks.
+  validateUploadManifest({
+    directories: ["folder"],
+    files: [{ relativePath: "folder/huge", size: 2 ** 40 }],
+  });
+  for (const size of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1])
+    assert.throws(
+      () =>
+        validateUploadManifest({
+          directories: [],
+          files: [{ relativePath: "bad", size }],
+        }),
+      /파일 크기/,
+    );
+  // 12,000 entries were refused before 2.0.80.
+  validateUploadManifest({
+    directories: [],
+    files: Array.from({ length: 12000 }, (_, i) => ({
+      relativePath: `${i}.txt`,
+      size: 1,
+    })),
+  });
   assert.throws(
     () =>
       validateUploadManifest({
-        directories: ["folder"],
-        files: [{ relativePath: "folder/huge", size: UPLOAD_FILE_LIMIT + 1 }],
+        directories: [],
+        files: Array.from({ length: UPLOAD_ENTRY_LIMIT + 1 }, (_, i) => ({
+          relativePath: `${i}.txt`,
+          size: 1,
+        })),
       }),
-    /512MB/,
+    /100,000개까지/,
   );
   assert.throws(
     () =>
       validateUploadManifest({
         directories: [],
-        files: Array.from({ length: 6000 }, (_, i) => ({
+        files: Array.from({ length: 99000 }, (_, i) => ({
           relativePath: `${"가".repeat(80)}${i}.txt`,
           size: 1,
         })),

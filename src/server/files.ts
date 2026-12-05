@@ -1,6 +1,7 @@
 import { agyId, agyTimelineStep } from "./native-agy-transcript.js";
 import type { HistoryDetail } from "../shared/history.js";
 import { createReadStream, createWriteStream } from "node:fs";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { homedir } from "node:os";
@@ -18,7 +19,31 @@ import {
   type UploadDestination,
 } from "../shared/upload-tree.js";
 
-export const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
+/** The most one request of a chunked upload may carry. A file of any size
+ * is sent as a run of these, so no single request outlives the HTTP
+ * request timeouts (45 s through the remote gateway, 5 min locally). */
+export const UPLOAD_CHUNK_BYTES = 64 * 1024 * 1024;
+/** An upload nobody has added to for this long is dropped with its
+ * partial file. */
+const UPLOAD_IDLE_MS = 6 * 60 * 60 * 1000;
+
+interface UploadSession {
+  id: string;
+  /** Who may continue it: "app" (the desktop app and paired PCs) or
+   * "mobile:<terminal id>". */
+  owner: string;
+  hostId: string;
+  destination: string;
+  temp: string;
+  size: number;
+  received: number;
+  busy: boolean;
+  touchedAt: number;
+  /** A file the user placed, shown in the activity log (not attachments). */
+  logged: boolean;
+}
+const uploadError = (message: string, status = 400) =>
+  Object.assign(new Error(message), { status });
 export function safeFilename(name: string) {
   if (
     !name ||
@@ -245,9 +270,9 @@ export class Files {
           : createReadStream(filename, range),
     };
   }
+  /** A file to download; read() takes a byte range to continue one. */
   async download(host: HostConfig, filename: string) {
-    const file = await this.readableFile(host, filename);
-    return { size: file.size, name: file.name, stream: file.read() };
+    return this.readableFile(host, filename);
   }
   /** Bounded read-only telemetry, using the existing file transport. */
   private agyPages = new Map<
@@ -930,13 +955,9 @@ export class Files {
       throw error;
     }
   }
-  async upload(
-    host: HostConfig,
-    directory: string,
-    name: string,
-    input: Readable,
-    mode = 0o644,
-  ) {
+  /** Where an upload named `name` goes in `directory`, after the same
+   * checks for every way of uploading. */
+  private uploadDestination(host: HostConfig, directory: string, name: string) {
     validateFilePath(host, directory);
     safeFilename(name);
     if (
@@ -945,10 +966,18 @@ export class Files {
       /[<>:"|?*]|[. ]$/.test(name)
     )
       throw new Error("Windows에서 사용할 수 없는 파일 이름입니다.");
-    const destination = (host.kind === "ssh" ? path.posix : path).join(
-      directory,
-      name,
-    );
+    return (host.kind === "ssh" ? path.posix : path).join(directory, name);
+  }
+  /** One request with the whole file. Kept for the phone's small
+   * attachments and older pages; the app sends files in chunks. */
+  async upload(
+    host: HostConfig,
+    directory: string,
+    name: string,
+    input: Readable,
+    mode = 0o644,
+  ) {
+    const destination = this.uploadDestination(host, directory, name);
     const sftp = host.kind === "ssh" ? await this.sftp(host) : undefined;
     let opened = false;
     let bytes = 0;
@@ -959,12 +988,7 @@ export class Files {
     const limit = new Transform({
       transform(chunk, _encoding, cb) {
         bytes += chunk.length;
-        cb(
-          bytes > MAX_UPLOAD_BYTES
-            ? new Error("파일은 개당 512MB까지 업로드할 수 있습니다.")
-            : null,
-          chunk,
-        );
+        cb(null, chunk);
       },
     });
     try {
@@ -994,6 +1018,241 @@ export class Files {
       throw error;
     }
   }
+
+  /*
+   * Chunked uploads. A file of any size arrives as a run of requests of at
+   * most UPLOAD_CHUNK_BYTES, each written at its offset into a hidden
+   * partial file next to the destination. A request that fails is sent
+   * again from the last offset the server confirmed, so a dropped
+   * connection costs one chunk, not the whole file. The finished file is
+   * moved to its name without overwriting anything; a cancelled or
+   * abandoned upload removes only its own partial file.
+   */
+  private uploadSessions = new Map<string, UploadSession>();
+  private uploadSweep?: ReturnType<typeof setInterval>;
+
+  private exists(host: HostConfig, file: string, sftp?: SFTPWrapper) {
+    return (
+      sftp
+        ? call<Stats>((cb) => sftp.lstat(file, cb))
+        : fs.lstat(file)
+    ).then(
+      () => true,
+      (error) => {
+        if (error?.code === "ENOENT" || error?.code === 2) return false;
+        throw error;
+      },
+    );
+  }
+
+  private async dropUpload(host: HostConfig | undefined, session: UploadSession) {
+    this.uploadSessions.delete(session.id);
+    if (!host) return;
+    const sftp = host.kind === "ssh" ? await this.sftp(host).catch(() => undefined) : undefined;
+    if (host.kind === "ssh" && !sftp) return;
+    await (sftp
+      ? call<void>((cb) => sftp.unlink(session.temp, cb as any))
+      : fs.unlink(session.temp)
+    ).catch(() => {});
+  }
+
+  /** Drops uploads nobody has continued for UPLOAD_IDLE_MS. */
+  sweepUploads(host: (id: string) => HostConfig | undefined, now = Date.now()) {
+    for (const session of [...this.uploadSessions.values()])
+      if (!session.busy && now - session.touchedAt > UPLOAD_IDLE_MS)
+        void this.dropUpload(host(session.hostId), session);
+  }
+
+  private uploadOf(host: HostConfig, id: string, owner: string) {
+    const session = this.uploadSessions.get(id);
+    if (!session || session.hostId !== host.id || session.owner !== owner)
+      throw uploadError(
+        "이어 올릴 업로드가 없습니다. 오래 멈춰 있었거나 Harbor가 다시 시작됐습니다. 처음부터 다시 올리세요.",
+        404,
+      );
+    return session;
+  }
+
+  /** Starts a chunked upload of `size` bytes to `directory/name`. */
+  async startUpload(
+    host: HostConfig,
+    directory: string,
+    name: string,
+    size: number,
+    options: {
+      owner: string;
+      mode?: number;
+      logged?: boolean;
+      hosts?: (id: string) => HostConfig | undefined;
+    },
+  ) {
+    if (!Number.isSafeInteger(size) || size < 0)
+      throw new Error("업로드할 파일 크기를 확인하세요.");
+    const destination = this.uploadDestination(host, directory, name);
+    const sftp = host.kind === "ssh" ? await this.sftp(host) : undefined;
+    if (await this.exists(host, destination, sftp))
+      throw new Error(
+        "같은 이름의 파일이나 폴더가 있습니다. 기존 파일은 덮어쓰지 않으니 이름을 바꾸거나 다른 폴더를 고르세요.",
+      );
+    const id = randomUUID();
+    const temp = (host.kind === "ssh" ? path.posix : path).join(
+      directory,
+      `.harbor-upload-${id}.part`,
+    );
+    const mode = options.mode ?? 0o644;
+    // The partial file is created exclusively, like every upload.
+    if (sftp) {
+      const handle = await call<Buffer>((cb) =>
+        sftp.open(temp, "wx", { mode }, cb),
+      ).catch(() => {
+        throw new Error(
+          "업로드할 수 없습니다. 폴더에 쓰기 권한이 있는지 확인하세요.",
+        );
+      });
+      await call<void>((cb) => sftp.close(handle, cb));
+    } else await (await fs.open(temp, "wx", mode)).close();
+    this.uploadSessions.set(id, {
+      id,
+      owner: options.owner,
+      hostId: host.id,
+      destination,
+      temp,
+      size,
+      received: 0,
+      busy: false,
+      touchedAt: Date.now(),
+      logged: options.logged ?? false,
+    });
+    if (!this.uploadSweep && options.hosts) {
+      const hosts = options.hosts;
+      this.uploadSweep = setInterval(() => this.sweepUploads(hosts), 10 * 60 * 1000);
+      this.uploadSweep.unref?.();
+    }
+    return { id, path: destination, size, received: 0 };
+  }
+
+  uploadStatus(host: HostConfig, id: string, owner: string) {
+    const session = this.uploadOf(host, id, owner);
+    session.touchedAt = Date.now();
+    return { id, path: session.destination, size: session.size, received: session.received };
+  }
+
+  /** Writes one chunk, which must start where the last confirmed one
+   * ended. A failed chunk leaves the confirmed offset where it was. */
+  async writeUpload(
+    host: HostConfig,
+    id: string,
+    owner: string,
+    offset: number,
+    input: Readable,
+  ) {
+    const session = this.uploadOf(host, id, owner);
+    if (session.busy)
+      throw uploadError("이 파일의 이전 조각을 아직 받는 중입니다.", 409);
+    if (offset !== session.received)
+      throw uploadError(
+        `서버는 ${session.received}바이트까지 받았습니다. 그 위치부터 이어서 보내세요.`,
+        409,
+      );
+    const room = Math.min(UPLOAD_CHUNK_BYTES, session.size - offset);
+    session.busy = true;
+    session.touchedAt = Date.now();
+    try {
+      const sftp = host.kind === "ssh" ? await this.sftp(host) : undefined;
+      const output = sftp
+        ? sftp.createWriteStream(session.temp, { flags: "r+", start: offset })
+        : createWriteStream(session.temp, { flags: "r+", start: offset });
+      await new Promise<void>((resolve, reject) => {
+        output.once("open", () => resolve());
+        output.once("error", reject);
+      });
+      let bytes = 0;
+      const limit = new Transform({
+        transform(chunk, _encoding, cb) {
+          bytes += chunk.length;
+          cb(
+            bytes > room
+              ? uploadError("보낸 조각이 남은 파일 크기나 조각 한도보다 큽니다.", 413)
+              : null,
+            chunk,
+          );
+        },
+      });
+      await pipeline(input, limit, output);
+      session.received = offset + bytes;
+      return { id, size: session.size, received: session.received };
+    } catch (error: any) {
+      // A dropped SSH channel or a busy disk may pass: the client sends the
+      // chunk again. Refusals and SSH sign-in problems are final.
+      if (error && !error.status && error.level !== "client-authentication")
+        error.status = 503;
+      throw error;
+    } finally {
+      session.busy = false;
+      session.touchedAt = Date.now();
+    }
+  }
+
+  /** Moves a complete upload to its name, never over an existing file. */
+  async finishUpload(host: HostConfig, id: string, owner: string) {
+    const session = this.uploadOf(host, id, owner);
+    if (session.busy)
+      throw uploadError("이 파일의 마지막 조각을 아직 받는 중입니다.", 409);
+    if (session.received !== session.size)
+      throw uploadError(
+        `아직 ${session.size - session.received}바이트가 남았습니다.`,
+        409,
+      );
+    session.busy = true;
+    const sftp = host.kind === "ssh" ? await this.sftp(host) : undefined;
+    const taken = () =>
+      new Error(
+        "올리는 동안 같은 이름의 파일이 생겼습니다. 기존 파일은 덮어쓰지 않으니 다른 이름으로 다시 올리세요.",
+      );
+    try {
+      if (sftp) {
+        if (await this.exists(host, session.destination, sftp)) throw taken();
+        // SFTP rename does not replace an existing file.
+        await call<void>((cb) =>
+          sftp.rename(session.temp, session.destination, cb),
+        );
+      } else {
+        let linked = false;
+        try {
+          // A hard link cannot replace an existing file either.
+          await fs.link(session.temp, session.destination);
+          linked = true;
+        } catch (error: any) {
+          if (error?.code === "EEXIST") throw taken();
+          // Filesystems without hard links (FAT, exFAT).
+          if (await this.exists(host, session.destination)) throw taken();
+          await fs.rename(session.temp, session.destination);
+        }
+        if (linked) await fs.unlink(session.temp).catch(() => {});
+      }
+    } catch (error) {
+      await this.dropUpload(host, session);
+      throw error;
+    }
+    this.uploadSessions.delete(id);
+    return { path: session.destination, size: session.size };
+  }
+
+  /** Stops an upload and removes its partial file. */
+  async cancelUpload(host: HostConfig, id: string, owner: string) {
+    const session = this.uploadSessions.get(id);
+    if (!session || session.hostId !== host.id || session.owner !== owner) return;
+    await this.dropUpload(host, session);
+  }
+
+  /** The host of an upload, for routes that only know its id. */
+  uploadHost(id: string) {
+    return this.uploadSessions.get(id)?.hostId;
+  }
+  uploadLogged(id: string) {
+    return this.uploadSessions.get(id)?.logged ?? false;
+  }
+
   private async attachmentHome(host: HostConfig) {
     if (host.kind === "local")
       return validateFilePath(

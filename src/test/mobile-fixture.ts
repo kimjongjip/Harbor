@@ -55,6 +55,7 @@ export async function mobileFixture() {
   screen.append("\x1b[?2004hHarbor mobile fixture\r\nREADY > ");
   const writes: string[] = [];
   let upload: Buffer | undefined;
+  const uploads = new Map<string, { name: string; size: number; owner: string; parts: Buffer[] }>();
   const operations: MobileOperations = {
     state: () => state,
     snapshot: () => screen.snapshot(),
@@ -112,6 +113,32 @@ export async function mobileFixture() {
       upload = Buffer.concat(chunks);
       return { path: "/fixture/.codex/harbor/attachments/" + name };
     },
+    // Chunked attachments, kept in memory.
+    startUpload: async (_id, name, size, owner) => {
+      const id = randomUUID();
+      uploads.set(id, { name, size, owner, parts: [] });
+      return { id, path: "/fixture/.codex/harbor/attachments/" + name, size, received: 0 };
+    },
+    uploadStatus: async (id, owner) => {
+      const item = uploads.get(id);
+      if (!item || item.owner !== owner) throw Object.assign(new Error("없는 업로드"), { status: 404 });
+      return { id, size: item.size, received: Buffer.concat(item.parts).length };
+    },
+    writeUpload: async (id, owner, offset, input) => {
+      const item = uploads.get(id);
+      if (!item || item.owner !== owner) throw Object.assign(new Error("없는 업로드"), { status: 404 });
+      if (offset !== Buffer.concat(item.parts).length) throw Object.assign(new Error("위치"), { status: 409 });
+      for await (const chunk of input) item.parts.push(Buffer.from(chunk));
+      return { id, size: item.size, received: Buffer.concat(item.parts).length };
+    },
+    finishUpload: async (id, owner) => {
+      const item = uploads.get(id);
+      if (!item || item.owner !== owner) throw Object.assign(new Error("없는 업로드"), { status: 404 });
+      uploads.delete(id);
+      upload = Buffer.concat(item.parts);
+      return { path: "/fixture/.codex/harbor/attachments/" + item.name, size: item.size };
+    },
+    cancelUpload: async (id) => void uploads.delete(id),
   };
   const gateway = new MobileGateway(access, operations);
   await gateway.start();
