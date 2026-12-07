@@ -64,6 +64,8 @@ export interface DebateParticipantStatus {
   job?: string;
   /** While working: GPU jobs the turn started on a server Harbor knows. */
   gpu?: DebateGpu[];
+  /** The moderator: while working, it answers the user's private message. */
+  aside?: boolean;
 }
 
 /** A GPU job a turn started: which server and which GPU, seen by Harbor
@@ -85,8 +87,13 @@ export interface DebateMessage {
   /** "moderator": the moderator's opening (round 0) or its note after a round. */
   kind: "user" | "answer" | "moderator" | "summary" | "notice";
   /** "framing": the user and the moderator shaping the next topic before
-   * it starts. Debaters never see these; they get the agreed brief. */
-  stage?: "framing";
+   * it starts. Debaters never see these; they get the agreed brief.
+   * "aside": the user talking privately with the moderator while a topic
+   * runs. Debaters never see these; they get what the moderator relays. */
+  stage?: "framing" | "aside";
+  /** A moderator message that passes on what the user asked for in a
+   * private conversation; debaters see it from their next turn. */
+  relay?: boolean;
   /** A moderator's framing reply: its proposed brief for the debate. */
   brief?: string;
   /** A topic question composed from the agreed brief and the user's own
@@ -437,6 +444,19 @@ export function debateBrief(text: string): { text: string; brief?: string } {
   return {
     text: (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim(),
     brief,
+  };
+}
+const relayPattern =
+  /(?:^|\n)[ \t]*\[\s*참여자에게\s*\][ \t]*\n([\s\S]*?)(?:\n[ \t]*\[\s*\/\s*참여자에게\s*\][ \t]*(?=\n|$)|$)/;
+/** Split what the moderator passes on to the debaters, between
+ * "[참여자에게]" and "[/참여자에게]", from its private reply to the user. */
+export function debateRelay(text: string): { text: string; relay?: string } {
+  const match = relayPattern.exec(text);
+  const relay = match?.[1].trim();
+  if (!match || !relay) return { text: text.trim() };
+  return {
+    text: (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim(),
+    relay,
   };
 }
 /** Between the agreed brief and the user's own words in a framed question. */

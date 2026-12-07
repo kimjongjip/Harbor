@@ -914,6 +914,11 @@ app.post("/api/debates/:id/messages", (req, res) => {
     debate: debates.post(String(req.params.id), debateSend.parse(req.body).text),
   });
 });
+app.post("/api/debates/:id/aside", (req, res) => {
+  res.json({
+    debate: debates.aside(String(req.params.id), debateSend.parse(req.body).text),
+  });
+});
 app.post("/api/debates/:id/frame", (req, res) => {
   res.json({
     debate: debates.frame(String(req.params.id), debateSend.parse(req.body).text),
@@ -1575,7 +1580,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.83" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.84" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>

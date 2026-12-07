@@ -1570,3 +1570,41 @@
     display: none;
   }
 }
+/* Talking privately with the moderator while a topic runs: the debaters
+   never see it, so it is drawn apart from the debate. */
+.debate-message.is-aside > .debate-bubble {
+  border-style: dashed;
+}
+.debate-notice.is-aside {
+  border: 1px dashed color-mix(in srgb, var(--debate-moderator) 45%, var(--border));
+}
+.debate-message.kind-moderator .debate-tag.is-relay {
+  color: var(--panel);
+  background: var(--debate-moderator);
+}
+/* Whom the user writes to while a topic runs. */
+.debate-target {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.debate-target button {
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: calc(var(--ui-font-size, 14px) * 10.5 / 12);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.debate-target button[aria-checked="true"] {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.debate-target button:last-child[aria-checked="true"] {
+  color: var(--debate-moderator);
+}

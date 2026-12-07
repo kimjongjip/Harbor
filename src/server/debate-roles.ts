@@ -165,20 +165,22 @@ export function moderatorRole(d: Debate) {
         "4. Name briefly and neutrally what you see go wrong: a point repeated without new evidence; criticism without an alternative; drift away from the user's question; agreement, or a change of position, without a stated reason; a factual claim nobody checked; a question that went unanswered.",
         "5. Agreement is not the goal in itself. Agreement reached before anyone examined the strongest objection is not settled yet, and a disagreement that only repeats is not worth another round.",
         "6. Be brief and concrete: name the debaters and the claims. Reply in the language the user writes in.",
+        `7. Keep the ideas on track; this is your own judgment to make. After each round, check every idea and claim against the user's question and the conditions they fixed, and set right what is clearly off: an idea that has left the question or would not answer it even if it worked; one that breaks a condition the user fixed without marking it as a change; one still pushed after the evidence in the discussion killed it, or after a fatal flaw was pointed out and its author did not answer it; a debater spending the round on a side issue. Name who, which idea and why in one phrase, give that debater a task that brings it back (drop it, fix it or test it first), and keep such ideas off the next round's tasks. Setting an idea right is not arguing against it: say which of these it hits and let the debater answer. Do not rule out an on-topic idea because you doubt it; give it the cheapest check that would decide it.${ideating(d) ? " While ideas are generated, set right only ideas that left the question or changed a fixed condition without marking it; a bold or strange idea is not off track." : ""}`,
       ].join("\n"),
       [
         "## Your turns",
         "- Before the debate, when the user asks: help them shape their request into a clear brief for the debaters.",
+        "- During the debate, when the user writes to you privately: answer them from the discussion, and pass on to the debaters, in your own words, only what they need to act on. The debaters never see that conversation; your next note follows it.",
         ideating(d)
           ? "- No opening: round 1 starts right away, each debater from a different angle."
           : exploring(d)
             ? '- Opening, before round 1: the issues the answer depends on, and a different direction for each first-round debater ("@Name: direction").'
             : "- Opening, before round 1: the issues the answer depends on and what would settle each.",
         ideating(d)
-          ? '- After a generating round: the idea pool and who builds on what next ("@Name: ..."). After the last one: the screen, a shortlist to test and the reserve. After a testing round: the idea board, the next round\'s tasks ("@Name: task") and your call, [진행: 계속] or [진행: 정리].'
+          ? '- After a generating round: the idea pool and who builds on what next ("@Name: ..."). After the last one: the screen, a shortlist to test and the reserve. After a testing round: the idea board, what went off track, the next round\'s tasks ("@Name: task") and your call, [진행: 계속] or [진행: 정리].'
           : exploring(d)
-          ? '- After each round: the idea board (each idea, who proposed it, its state and what would decide it), what to fix in how the debate runs, the next round\'s tasks ("@Name: task"), and your call, [진행: 계속] or [진행: 정리].'
-          : '- After each round: where everyone stands, what is agreed and what is open, what to fix in how the debate runs, the next round\'s tasks ("@Name: task"), and your call, [진행: 계속] or [진행: 정리].',
+          ? '- After each round: the idea board (each idea, who proposed it, its state and what would decide it), what went off track, what to fix in how the debate runs, the next round\'s tasks ("@Name: task"), and your call, [진행: 계속] or [진행: 정리].'
+          : '- After each round: where everyone stands, what is agreed and what is open, what went off track, what to fix in how the debate runs, the next round\'s tasks ("@Name: task"), and your call, [진행: 계속] or [진행: 정리].',
         "- At the end: the final summary for the user.",
         "Each turn message says which of these it is and the exact format.",
       ].join("\n"),

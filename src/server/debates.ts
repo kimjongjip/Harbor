@@ -48,6 +48,7 @@ import {
   debateProviderTool,
   debateRecordFile,
   debateRecordFileValid,
+  debateRelay,
   debateTitle,
   type Debate,
   type DebateGpu,
@@ -70,6 +71,11 @@ const FILE_BYTES = 48 * 1024 * 1024;
 const PROMPT_CHARACTERS = 60000;
 const MESSAGE_PROMPT_CHARACTERS = 8000;
 const USER_PROMPT_CHARACTERS = 60000;
+/** 을 after a final consonant, 를 after a vowel. */
+const objectParticle = (word: string) => {
+  const code = word.charCodeAt(word.length - 1) - 0xac00;
+  return code >= 0 && code < 11172 && code % 28 ? "을" : "를";
+};
 /** How often the GPU watch looks at the servers a turn uses. */
 const GPU_INTERVAL = 15000;
 /** Extra rounds after a finished topic stop here. */
@@ -270,11 +276,13 @@ const statusSchema = z.object({
   position: z.enum(["settled", "open", "question"]).optional(),
   error: z.string().max(500).optional(),
   job: z.string().max(64).optional(),
+  aside: z.boolean().optional(),
 });
 const messageSchema = z.object({
   id: z.string().min(1).max(64),
   kind: z.enum(["user", "answer", "moderator", "summary", "notice"]),
-  stage: z.literal("framing").optional(),
+  stage: z.enum(["framing", "aside"]).optional(),
+  relay: z.boolean().optional(),
   brief: z.string().max(DEBATE_TEXT_LIMIT).optional(),
   framed: z.boolean().optional(),
   gpu: z.array(gpuSchema).max(16).optional(),
@@ -379,7 +387,7 @@ const positionWord = { settled: "합의", open: "이견", question: "질문" } a
 type At = {
   topic: number;
   round: number;
-  phase: "framing" | "opening" | "answer" | "moderate" | "summary";
+  phase: "framing" | "opening" | "answer" | "moderate" | "summary" | "aside";
 };
 /** The newest messages that fit, oldest first. The user's messages are
  * kept whole; an AI's long answer is cut. */
@@ -404,7 +412,7 @@ function discussionRows(
         m.kind === "user"
           ? "user"
           : m.kind === "moderator"
-            ? `${DEBATE_MODERATOR_NAME} (moderator)`
+            ? `${DEBATE_MODERATOR_NAME} (moderator${m.relay ? ", relaying the user" : ""})`
             : (m.speaker || "participant") + (m.kind === "summary" ? " (summary)" : ""),
       topic: m.topic,
       round: m.round,
@@ -506,7 +514,12 @@ const moderatorLine = (d: Debate) =>
 /** A user message added while this round runs. */
 const userInRound = (d: Debate, at: At) =>
   d.messages.some(
-    (m) => m.kind === "user" && m.topic === at.topic && m.round === at.round && at.round > 1,
+    (m) =>
+      m.kind === "user" &&
+      !m.stage &&
+      m.topic === at.topic &&
+      m.round === at.round &&
+      at.round > 1,
   );
 
 /** Participants with a critic role. From round 2 they speak first in a turn
@@ -582,6 +595,17 @@ const assignedTo = (d: Debate, p: DebateParticipant, at: At) =>
       m.to?.includes(p.id),
   );
 
+/** The moderator passed on a direction from the user since `p` last
+ * answered in this topic. */
+const relayedSince = (d: Debate, p: DebateParticipant, at: At) => {
+  let last = -1;
+  d.messages.forEach((m, i) => {
+    if (m.kind === "answer" && !m.failed && m.participantId === p.id && m.topic === at.topic)
+      last = i;
+  });
+  return d.messages.some((m, i) => i > last && m.relay && m.topic === at.topic);
+};
+
 /** The message one participant receives for its turn; how it debates is
  * in its role card (debaterRole). */
 export function debatePrompt(d: Debate, p: DebateParticipant, at: At) {
@@ -634,6 +658,9 @@ export function debatePrompt(d: Debate, p: DebateParticipant, at: At) {
     : critics.filter((x) => spokeIn(d, x.id, at)).map((x) => x.name);
   const rules = [
     "This turn:",
+    relayedSince(d, p, at)
+      ? `- Since your last turn the moderator passed on a direction from the user (its message from "${DEBATE_MODERATOR_NAME} (moderator, relaying the user)"). It is the user's word: follow it ahead of other tasks, and say briefly how you took it up.`
+      : "",
     opening
       ? "- This is the opening round. Give your own answer and do not address the other participants: they answer at the same time and see your answer only in round 2. Do not ask them questions yet; note open questions in your answer instead, and do not add an [입장] line."
       : "",
@@ -767,6 +794,7 @@ export function moderatorPrompt(d: Debate, at: At) {
           `Your task: round ${at.round} of ${max} has ended. It was a generating round, and round ${next} generates too (${ideaRoundName[debateIdeaStage(max, next) as "build" | "twist" | "widen"]}). Write your note in at most about 300 words, under these labels:`,
           '- 아이디어 풀: every idea so far, one line each: its label, who proposed it, what it builds on if anything, and the idea in a phrase. Put near-duplicates on one line ("Claude-2 ≈ Codex-1"). Do not judge, rank or reject ideas yet.',
           `- 다음 라운드: for each debater, on its own line as "@Name: ...", 2 or 3 ideas by other debaters to take further in round ${next}, so that every idea is picked up by someone other than its author and the least developed ones get attention. Favour no idea.`,
+          setRight(true),
           "- 진행 점검: only when a debater judged or criticized ideas, or ran experiments, in a generating round; say so in one line.",
           "End with one final line that is exactly [진행: 계속]: the generating rounds always go on.",
         ]
@@ -777,12 +805,14 @@ export function moderatorPrompt(d: Debate, at: At) {
             "- 검증 후보: compare the ideas two at a time on how much they would gain if they work, how new they are against what the user has and the closest prior work the debaters named, and how well they fit the user's criteria. Pick 3 or 4 candidates to test first, best first, with one line each on why. Include at least one bold idea with a large possible gain even if it is risky. Your comparison only orders the tests; the tests decide.",
             "- 예비 후보: the next ideas in order, to promote when a candidate dies.",
             "- 조건 변경: ideas that change a condition the user fixed, kept apart; put one up for testing only if the user allowed changing that condition.",
+            "- 바로잡기: ideas that left the user's question, one line each with why; keep them off the shortlist and the reserve. Leave the label out when nothing applies.",
             `- 다음 라운드: the tasks for round ${next}, each on its own line as "@Name: task", at most one per debater: the cheapest check that decides whether a candidate survives.${firstNote}${lastNote}`,
             "End with one final line that is exactly [진행: 계속]: the candidates are tested next.",
           ]
         : [
             `Your task: round ${at.round} of ${max} has ended; it was a testing round. Write your note in at most about 250 words, under these labels:`,
             "- 아이디어 보드: a Markdown table with one row per candidate under test and each variant: | 아이디어 | 낸 쪽 | 상태 | 근거와 남은 질문 |. 상태 is one of 유망, 보완 중, 보류, 기각. Keep rejected rows with the reason in one phrase.",
+            setRight(false),
             "- 진행 점검: only when something in principle 4 of your card applies; name it and say what to do instead.",
             `- 다음 라운드: the tasks for round ${next}, each on its own line as "@Name: task", at most one per debater, aimed at the check or fix most likely to change the ranking.${firstNote} If fewer than two candidates are 유망 or 보완 중, promote the next ideas from the reserve (예비 후보) instead of asking for new ones; ask for a variant only when it avoids the reason an idea failed.${lastNote}`,
             "End with one final line that is exactly [진행: 계속] or [진행: 정리]. Choose [진행: 정리] when the candidates and the promoted reserve have been tested as far as this discussion can and more rounds would only repeat. Choose [진행: 계속] when another round can test, fix or promote an idea that would change the ranking.",
@@ -793,6 +823,7 @@ export function moderatorPrompt(d: Debate, at: At) {
     ? [
         `Your task: round ${at.round} of ${max} has ended. Write your note on it in at most about 250 words, under these labels:`,
         "- 아이디어 보드: a Markdown table with one row per idea raised so far: | 아이디어 | 낸 쪽 | 상태 | 근거와 남은 질문 |. 상태 is one of 유망, 보완 중, 보류, 기각. Keep rejected ideas on the board with the reason in one phrase.",
+        setRight(false),
         "- 진행 점검: only when something in principle 4 of your card applies; name it and say what to do instead.",
         `- 다음 라운드: the tasks for round ${next}, each on its own line as "@Name: task", at most one per debater, aimed at the check or fix most likely to change the ranking.${firstNote} If fewer than two ideas are 유망 or 보완 중, make round ${next} widen the field: ask for new ideas that avoid the reasons the rejected ones failed.${next >= max ? ` Round ${next} is the last round before the summary.` : ""}`,
         "End with one final line that is exactly [진행: 계속] or [진행: 정리]. Choose [진행: 정리] when the board has stopped changing: the promising ideas have been tested as far as this discussion can, and more rounds would only repeat. Choose [진행: 계속] when another round can test, fix or add an idea that would change the ranking.",
@@ -801,12 +832,14 @@ export function moderatorPrompt(d: Debate, at: At) {
         `Your task: round ${at.round} of ${max} has ended. Write your note on it in at most about 200 words, under these labels:`,
         '- 현재 입장: one line per debater who spoke: their current proposal (their "현재 제안" line) and, if it changed this round, what changed it.',
         "- 쟁점: what is now agreed and what is still open; for each open issue, what evidence or argument would settle it.",
+        setRight(false),
         "- 진행 점검: only when something in principle 4 of your card applies; name it and say what to do instead.",
         `- 다음 라운드: the tasks for round ${next}, each on its own line as "@Name: task", at most one per debater, aimed at the open issue most likely to change the answer.${firstNote}${next >= max ? ` Round ${next} is the last round before the summary.` : ""}`,
         "End with one final line that is exactly [진행: 계속] or [진행: 정리]. Choose [진행: 정리] when the debaters agree for stated reasons and no open issue would change the answer, or when the remaining disagreement has stopped producing new evidence; the summary records it. Choose [진행: 계속] when another round can settle an issue that matters.",
       ];
   if (userInRound(d, at))
     moderate.push("The user added a message during this round; make sure the next round takes it up.");
+  const talk = privateTalk(d, at.topic);
   const summary = ideate
     ? [
         `Your task: the discussion is over. Write the final summary for the user in their language under these headings: ${ideaSummaryHeadings}.`,
@@ -844,7 +877,82 @@ export function moderatorPrompt(d: Debate, at: At) {
       ? `Format: up to ${max} round${max === 1 ? "" : "s"}. Round${generated === 1 ? " 1 generates" : `s 1 to ${generated} generate`} ideas without judging: in round 1 the debaters write ideas independently without seeing each other${generated > 1 ? `; from round 2 they ${d.settings.order === "turns" ? "speak in turn" : "answer at the same time"}, read everything said before and build on and twist each other's ideas, critics included` : ""}.${max > generated ? ` From round ${generated + 1} the shortlisted candidates are tested.${critics.length ? ` ${critics.join(", ")} (critic role) speak${critics.length === 1 ? "s" : ""} first in every testing round, so the others answer the criticism in the same round.` : ""}` : ""}`
       : `Format: up to ${max} round${max === 1 ? "" : "s"}. In round 1 the debaters answer independently without seeing each other; from round 2 they ${d.settings.order === "turns" ? "speak in turn" : "answer at the same time"} and read everything said before.${critics.length ? ` ${critics.join(", ")} (critic role) speak${critics.length === 1 ? "s" : ""} first in every round from round 2, so the others answer the criticism in the same round.` : ""}`,
     discussionFor(d, at, () => false),
+    talk.length
+      ? `Your private conversation with the user during this topic (oldest first, JSON; the debaters saw only what you relayed):\n${JSON.stringify(talk)}\nFollow what the user asked there in this ${at.phase === "summary" ? "summary" : at.phase === "opening" ? "opening" : "note and in the next round's tasks"}; do not quote their private words unless the debaters need them.`
+      : "",
     task,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** A note's 바로잡기 label: what went off track and is set right. While
+ * ideas are generated only drift and unmarked changes of the user's
+ * conditions count; a bold or strange idea is welcome there. */
+const setRight = (generating: boolean) =>
+  generating
+    ? '- 바로잡기: only when an idea left the user\'s question or changed a condition the user fixed without marking it "(조건 변경: …)"; one line each: who, which idea, why. A bold or strange idea is not off track. Leave the label out when nothing applies.'
+    : "- 바로잡기: only when something this round went off track (principle 7 of your card); one line each: who, which idea or claim, why in one phrase. The task you give that debater in 다음 라운드 brings it back. Leave the label out when nothing applies.";
+
+/** The moderator's private conversation with the user during a topic and
+ * what it relayed from it, oldest first. */
+function privateTalk(d: Debate, topic: number) {
+  return d.messages
+    .filter(
+      (m) =>
+        m.topic === topic &&
+        m.kind !== "notice" &&
+        !m.failed &&
+        (m.stage === "aside" || m.relay),
+    )
+    .map((m) => ({
+      speaker:
+        m.kind === "user"
+          ? "user"
+          : `${DEBATE_MODERATOR_NAME} (you${m.relay ? ", relayed to the debaters" : ""})`,
+      round: m.round,
+      text: m.text.slice(0, USER_PROMPT_CHARACTERS),
+    }));
+}
+
+/** Where the topic stands, for the moderator's private reply. */
+function standing(d: Debate) {
+  const max = d.settings.maxRounds;
+  const answering = d.participants
+    .filter((p) => d.participantStatus[p.id]?.state === "working")
+    .map((p) => p.name);
+  const where =
+    d.phase === "opening"
+      ? "You are about to open the topic, before round 1."
+      : d.phase === "moderate"
+        ? `Round ${d.round} of ${max} has ended; your note on it comes next.`
+        : `Round ${d.round} of ${max} is running${answering.length ? `; ${answering.join(", ")} ${answering.length === 1 ? "is" : "are"} answering now` : ""}.`;
+  return d.status === "paused"
+    ? `${where} The discussion is paused until the user resumes it.`
+    : where;
+}
+
+/** The moderator's reply to the user's private message while a topic runs;
+ * it relays to the debaters only what they need to act on. */
+export function asidePrompt(d: Debate) {
+  const at: At = { topic: d.topic, round: d.round, phase: "aside" };
+  return [
+    `You are the moderator (${DEBATE_MODERATOR_NAME}) of this roundtable; your role card says how to chair it. While the discussion runs, the user writes to you privately; the debaters do not see this conversation.`,
+    `Discussion: ${d.title}`,
+    `Debaters:\n${d.participants.map((x) => rosterLine(x)).join("\n")}`,
+    `Where it stands: ${standing(d)}`,
+    discussionFor(d, at, () => false),
+    `Your private conversation with the user during this topic (oldest first, JSON):\n${JSON.stringify(privateTalk(d, d.topic))}`,
+    [
+      "Your task, in the user's language: answer the user's latest message.",
+      "- Ground what you say in the discussion: who proposed or argued what, which ideas stand where, what the evidence shows. When you give your own judgment of how the discussion is going, say that it is yours.",
+      '- When the user wants something in the discussion to change (its direction or scope, a condition, an idea to drop, pursue or test, something a debater should stop or start doing), pass it on: end your reply with what the debaters need, between a line "[참여자에게]" and a line "[/참여자에게]". Write it as the moderator, addressed to the debaters, and say that it is the user\'s decision when it is one, so they give it that weight. Put a task for one debater on its own line as "@Name: task". The debaters read it from their next turn. Pass on only what they need to act on, never the user\'s private remarks, and add no proposals of your own to it.',
+      "- When the user only asks or comments, answer without that block.",
+      "- Say in one line what you passed on, if anything. Your next note on a round also follows this conversation.",
+      d.settings.files === "none"
+        ? "- Work from the discussion."
+        : "- You may read the project files to answer; never change them.",
+    ].join("\n"),
   ].join("\n\n");
 }
 
@@ -895,6 +1003,9 @@ function resultsPrompt(
     `You are the moderator (${DEBATE_MODERATOR_NAME}) of this roundtable. The discussion of topic ${d.topic} is over; your summary, if there is one, is its last message below. The user now talks the results over with you: ${explore ? "the ideas, their ranking and what to try first" : "the conclusion, the disagreements left and what to do next"}.`,
     `Debaters:\n${d.participants.map((x) => rosterLine(x)).join("\n")}`,
     discussionFor(d, { topic: d.topic, round: d.round, phase: "summary" }, () => false),
+    privateTalk(d, d.topic).length
+      ? `What the user told you privately while the discussion ran (oldest first, JSON):\n${JSON.stringify(privateTalk(d, d.topic))}`
+      : "",
     `Your conversation with the user since then (oldest first, JSON; "brief" is a brief you proposed):\n${JSON.stringify(rows)}`,
     [
       "Your task, in the user's language: answer the user's latest message.",
@@ -905,7 +1016,9 @@ function resultsPrompt(
       `- Only when the user wants the debaters to take something further or brings a new topic, or a question comes up that another debate would settle better than you can, end with a brief for the next topic between a line "[주제안]" and a line "[/주제안]", under these headings: 목표, 정한 것 (what this conversation settled; mark your own assumptions with "가정:"), 좋은 답의 기준, 답의 형식${explore ? " (what to write for each idea)" : ""}, ${lastHeading(d)}; under about 250 words. If the user starts it, the debaters get this discussion, then your brief and the user's messages from this conversation. Otherwise write no brief.`,
       "Do not start a debate yourself.",
     ].join("\n"),
-  ].join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 const debateAccessNote = (d: Debate) =>
   d.settings.files === "full"
@@ -919,6 +1032,10 @@ export class Debates {
   private drivers = new Map<string, AbortController>();
   /** The running turn of each debate participant, for skipping it. */
   private turns = new Map<string, AbortController>();
+  /** Each debate's moderator work: its turns and private replies queue. */
+  private chairs = new Map<string, Promise<void>>();
+  /** Each debate's private reply in progress, to cancel with the room. */
+  private asides = new Map<string, AbortController>();
   /** Each debate's running scribe update; `again` asks for one more. */
   private scribes = new Map<
     string,
@@ -998,7 +1115,17 @@ export class Debates {
         });
         changed = true;
       }
+      // A private reply to the user is not picked up after a restart.
+      if (this.asideOpen(d)) {
+        this.push(d, {
+          kind: "notice",
+          stage: "aside",
+          text: "Harbor가 다시 시작되어 사회자의 답을 받지 못했습니다. 다시 보내 주세요.",
+        });
+        changed = true;
+      }
       for (const status of Object.values(d.participantStatus)) {
+        delete status.aside;
         const keep = carried && status.state === "working" && status.job;
         if (status.state === "working" || status.state === "queued")
           status.state = "idle";
@@ -1384,6 +1511,65 @@ export class Debates {
     return d;
   }
 
+  /** The user's private message to the moderator while a topic runs. The
+   * moderator answers the user, and passes on to the debaters only what
+   * they need, in its own words; they never see this conversation. */
+  aside(id: string, text: string) {
+    const d = this.get(id);
+    if (!d.moderator) throw fail("사회자를 먼저 두세요.", 409);
+    if ((d.status !== "running" && d.status !== "paused") || !d.topic)
+      throw fail("진행 중인 토론에서만 사회자에게 따로 말할 수 있습니다.", 409);
+    if (d.phase === "summary" || d.summaryRequested)
+      throw fail("사회자가 정리를 쓰는 중입니다. 정리가 끝나면 결과를 두고 이야기하세요.", 409);
+    if (this.asideOpen(d))
+      throw fail("사회자가 답하는 중입니다. 답을 받은 뒤 보내세요.", 409);
+    this.capacity(d, text.length);
+    this.push(d, { kind: "user", stage: "aside", text });
+    this.touch(d);
+    const moderator = this.moderatorOf(d)!;
+    const controller = new AbortController();
+    this.asides.set(d.id, controller);
+    void this.chair(d.id, () => this.turn(d, moderator, "aside", controller.signal))
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.asides.get(d.id) === controller) this.asides.delete(d.id);
+        // A reply that never came ends the wait.
+        if (this.debates.get(d.id) === d && this.asideOpen(d)) {
+          this.push(d, {
+            kind: "notice",
+            stage: "aside",
+            text: "사회자의 답을 받지 못했습니다. 다시 보내 주세요.",
+          });
+          this.touch(d);
+        }
+      });
+    return d;
+  }
+
+  /** The user's last private message in this topic still waits for the
+   * moderator. A notice (failed, skipped, restarted) ends the wait. */
+  private asideOpen(d: Debate) {
+    return (
+      d.messages.filter((m) => m.stage === "aside" && m.topic === d.topic).at(-1)
+        ?.kind === "user"
+    );
+  }
+
+  /** The moderator does one thing at a time: its turns in the discussion
+   * and its replies to the user's private messages take turns. */
+  private chair<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const result = (this.chairs.get(id) ?? Promise.resolve()).then(work);
+    const done = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.chairs.set(id, done);
+    void done.then(() => {
+      if (this.chairs.get(id) === done) this.chairs.delete(id);
+    });
+    return result;
+  }
+
   /** Starts the debate on the agreed brief. The debaters get the brief and
    * then the user's own framing messages word for word, so nothing the
    * user wrote is lost in the moderator's summary. */
@@ -1492,7 +1678,10 @@ export class Debates {
     d.status = "stopped";
     delete d.summaryRequested;
     for (const status of Object.values(d.participantStatus))
-      if (status.state === "working" || status.state === "queued") {
+      if (
+        (status.state === "working" || status.state === "queued") &&
+        !status.aside
+      ) {
         status.state = "idle";
         clearLive(status);
       }
@@ -1519,6 +1708,8 @@ export class Debates {
     const driver = this.drivers.get(id);
     this.drivers.delete(id);
     driver?.abort();
+    this.asides.get(id)?.abort();
+    this.asides.delete(id);
     this.scribes.get(id)?.controller.abort();
     this.scribes.delete(id);
     this.debates.delete(id);
@@ -1645,7 +1836,7 @@ export class Debates {
         // One reply to the user, then the topic waits for them.
         const moderator = this.moderatorOf(d);
         if (moderator && this.framingPending(d))
-          await this.turn(d, moderator, "framing", signal);
+          await this.chair(d.id, () => this.turn(d, moderator, "framing", signal));
         return;
       }
       if (d.phase === "summary" || d.summaryRequested) {
@@ -1662,7 +1853,7 @@ export class Debates {
       if (d.phase === "opening") {
         const moderator = this.moderatorOf(d);
         if (moderator && !this.spoke(d, moderator, 0))
-          await this.turn(d, moderator, "opening", signal);
+          await this.chair(d.id, () => this.turn(d, moderator, "opening", signal));
         if (!this.live(d, signal)) return;
         d.phase = "answer";
         this.touch(d);
@@ -1671,7 +1862,7 @@ export class Debates {
       if (d.phase === "moderate") {
         const moderator = this.moderatorOf(d);
         if (moderator && !this.spoke(d, moderator, d.round))
-          await this.turn(d, moderator, "moderate", signal);
+          await this.chair(d.id, () => this.turn(d, moderator, "moderate", signal));
         if (!this.live(d, signal)) return;
         this.scribe(d);
         // Without a call from the moderator (it failed, was skipped or left
@@ -1680,6 +1871,7 @@ export class Debates {
           (m) =>
             m.kind === "moderator" &&
             !m.stage &&
+            !m.relay &&
             m.topic === d.topic &&
             m.round === d.round &&
             !m.failed,
@@ -1779,6 +1971,7 @@ export class Debates {
         m.kind === "moderator" &&
         !m.failed &&
         !m.stage &&
+        !m.relay &&
         m.participantId === moderator.id &&
         m.topic === d.topic &&
         m.round === round,
@@ -1863,7 +2056,7 @@ export class Debates {
       d.participants.find((x) => x.id === d.settings.summarizerId) ||
       d.participants[0];
     if (moderator) {
-      await this.turn(d, moderator, "summary", signal);
+      await this.chair(d.id, () => this.turn(d, moderator, "summary", signal));
       if (
         !this.live(d, signal) ||
         d.participantStatus[moderator.id]?.state !== "failed" ||
@@ -1879,20 +2072,27 @@ export class Debates {
   }
 
   /** One CLI answer: a participant's answer or summary, or the moderator's
-   * framing reply, opening, note on a round or summary. */
+   * framing reply, opening, note on a round, summary or private reply. */
   private async turn(
     d: Debate,
     p: DebateParticipant,
     phase: At["phase"],
     signal: AbortSignal,
   ) {
-    if (!this.live(d, signal)) return;
+    // A private reply goes on while the debate runs, waits or has stopped,
+    // and is never picked up after a restart.
+    const aside = phase === "aside";
+    const alive = () =>
+      aside
+        ? !signal.aborted && this.debates.get(d.id) === d
+        : this.live(d, signal);
+    if (!alive()) return;
     const status = d.participantStatus[p.id];
     if (!status) return;
     const moderating = p.id === d.moderator?.id;
     const framing = phase === "framing";
     // A job that outlived a restart keeps its id and start time.
-    const resumed = !!status.job;
+    const resumed = !aside && !!status.job;
     // Framing belongs to the topic that has not started yet; the moderator
     // opens a topic before its first round.
     const topic = framing ? d.topic + 1 : d.topic,
@@ -1906,10 +2106,11 @@ export class Debates {
           ? "정리"
           : phase === "opening"
             ? "시작 발언"
-            : framing
+            : framing || aside
               ? "답"
               : "라운드 정리";
-    status.job ||= randomUUID();
+    const job = aside ? randomUUID() : (status.job ||= randomUUID());
+    if (aside) status.aside = true;
     status.state = "working";
     status.startedAt = started;
     delete status.error;
@@ -1944,15 +2145,17 @@ export class Debates {
           system: moderating ? moderatorRole(d) : debaterRole(d, p),
           prompt: framing
             ? framingPrompt(d)
-            : moderating
-              ? moderatorPrompt(d, at)
-              : debatePrompt(d, p, at),
-          job: status.job,
+            : aside
+              ? asidePrompt(d)
+              : moderating
+                ? moderatorPrompt(d, at)
+                : debatePrompt(d, p, at),
+          job,
         },
         AbortSignal.any([signal, skip.signal]),
         progress,
       );
-      if (!this.live(d, signal)) return;
+      if (!alive()) return;
       const parsed =
         phase === "answer"
           ? debatePosition(reply.text)
@@ -1969,7 +2172,13 @@ export class Debates {
       const { text: talk, brief } = framing
         ? debateBrief(said)
         : { text: said, brief: undefined };
-      const text = talk || (brief ? "주제안을 정리했습니다." : "");
+      // A private reply ends with what the moderator passes on.
+      const { text: reply_, relay } = aside
+        ? debateRelay(talk)
+        : { text: talk, relay: undefined };
+      const text =
+        reply_ ||
+        (brief ? "주제안을 정리했습니다." : relay ? "참여자에게 전했습니다." : "");
       if (!text) throw Error("빈 답변을 받았습니다.");
       // Only those who can still answer are asked: nobody in the opening,
       // and in the last round only who speaks later in it. The moderator's
@@ -2010,7 +2219,11 @@ export class Debates {
             : phase === "summary"
               ? "summary"
               : "moderator",
-        ...(framing ? { stage: "framing" as const } : {}),
+        ...(framing
+          ? { stage: "framing" as const }
+          : aside
+            ? { stage: "aside" as const }
+            : {}),
         topic,
         round,
         participantId: p.id,
@@ -2025,6 +2238,22 @@ export class Debates {
         ...(p.effort ? { effort: p.effort } : {}),
         ms,
       });
+      // What the moderator passes on reaches the debaters from their next
+      // turn, while the topic it was about is still open.
+      if (
+        relay &&
+        d.topic === topic &&
+        ["running", "paused", "stopped"].includes(d.status)
+      )
+        this.push(d, {
+          kind: "moderator",
+          relay: true,
+          topic,
+          round: d.round,
+          participantId: p.id,
+          speaker: p.name,
+          text: relay.slice(0, 64000),
+        });
       status.state = "done";
       status.turns++;
       status.workedMs += ms;
@@ -2033,10 +2262,12 @@ export class Debates {
       if (reply.model) status.lastModel = reply.model.slice(0, 200);
       if (phase === "answer") status.position = position;
     } catch (error) {
-      if (!this.live(d, signal)) return;
+      if (!alive()) return;
       const where = framing
         ? { stage: "framing" as const, topic, round }
-        : { topic, round };
+        : aside
+          ? { stage: "aside" as const, topic, round }
+          : { topic, round };
       if (skip.signal.aborted) {
         status.state = "idle";
         status.workedMs += Date.now() - started;
@@ -2045,7 +2276,7 @@ export class Debates {
           ...where,
           participantId: p.id,
           speaker: p.name,
-          text: `${p.name}의 ${what}를 건너뛰었습니다.`,
+          text: `${p.name}의 ${what}${objectParticle(what)} 건너뛰었습니다.`,
           ms: Date.now() - started,
         });
         return;
@@ -2064,14 +2295,16 @@ export class Debates {
         text:
           phase === "answer"
             ? message
-            : `${p.name}의 ${what}를 받지 못했습니다: ${message}`,
+            : `${p.name}의 ${what}${objectParticle(what)} 받지 못했습니다: ${message}`,
         failed: true,
         ms: Date.now() - started,
       });
     } finally {
       if (this.turns.get(key) === skip) this.turns.delete(key);
       if (watch) this.unwatchGpu(key);
-      delete status.job;
+      // A private reply never owned a job a restart could pick up.
+      if (!aside) delete status.job;
+      delete status.aside;
       clearLive(status);
       if (this.debates.get(d.id) === d) this.touch(d);
     }

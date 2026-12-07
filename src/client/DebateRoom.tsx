@@ -588,7 +588,9 @@ function ParticipantEditor({
       {moderator && (
         <p className="debate-editor-note">
           사회자는 편을 들지 않고 토론을 이끕니다. 시작 전에는 나와 대화하며 주제를 다듬고, 처음에
-          탐색 방향이나 쟁점을 나눠 주고, 라운드마다 상태를 정리하며 다음 라운드 과제를 줍니다. 더
+          탐색 방향이나 쟁점을 나눠 주고, 라운드마다 상태를 정리하며 다음 라운드 과제를 줍니다.
+          질문에서 벗어나거나 정한 조건을 깨거나 근거로 이미 무너진 아이디어는 짚어 바로잡습니다.
+          진행 중에는 ‘사회자에게’로 나와 따로 이야기하고, 필요한 것만 참여자에게 전합니다. 더
           할지 정리할지도 정하고, 마지막 정리를 씁니다. 파일은 읽기만 합니다.
         </p>
       )}
@@ -894,6 +896,8 @@ function moderatorTask(d: Debate) {
 }
 /** The moderator's opening, by what it does in this room. */
 const openingName = (d: Debate) => (explores(d) ? "탐색 방향" : "쟁점 제시");
+/** The opening name with its object particle. */
+const openingObject = (d: Debate) => (explores(d) ? "탐색 방향을" : "쟁점 제시를");
 
 /** How an "ideate" room runs, shown before its first topic. */
 function IdeateSteps({
@@ -996,6 +1000,7 @@ function ModeratorCard({
         m.participantId === moderator.id &&
         m.topic === debate.topic &&
         !m.stage &&
+        !m.relay &&
         (m.kind === "moderator" || m.kind === "summary") &&
         !m.failed,
     );
@@ -1003,7 +1008,7 @@ function ModeratorCard({
     .filter((m) => m.stage === "framing" && m.topic === debate.topic + 1 && m.kind !== "notice")
     .at(-1);
   const text = working
-    ? `${status.activity || moderatorTask(debate)}${
+    ? `${status.activity || (status.aside ? "내 말에 답하는 중" : moderatorTask(debate))}${
         status.startedAt !== undefined ? ` · ${duration(now - status.startedAt)}` : ""
       }`
     : status?.state === "failed"
@@ -1017,7 +1022,7 @@ function ModeratorCard({
         : last?.kind === "summary"
           ? "최종 정리를 씀"
           : last?.round === 0
-            ? `${openingName(debate)}을 냄 · 1라운드 진행 중`
+            ? `${openingObject(debate)} 냄 · 1라운드 진행 중`
             : last
               ? `${last.round}라운드 정리 · ${
                   last.decision === "conclude"
@@ -1534,6 +1539,11 @@ const Transcript = memo(function Transcript({
           </div>,
         );
     }
+    // Talking privately with the moderator while the topic runs.
+    if (m.stage === "aside") {
+      rows.push(<AsideMessage key={m.id} message={m} />);
+      continue;
+    }
     if (m.kind === "summary" && !summary) {
       summary = true;
       rows.push(
@@ -1600,12 +1610,14 @@ const Transcript = memo(function Transcript({
         const started = status?.startedAt;
         const chair = p.id === moderator?.id;
         const doing = chair
-          ? debate.status === "framing"
+          ? status?.aside
+            ? "가 내 말에 답하는 중"
+            : debate.status === "framing"
             ? debate.topic
               ? "가 답하는 중"
               : "가 주제를 함께 다듬는 중"
             : debate.phase === "opening"
-              ? `가 ${openingName(debate)}을 쓰는 중`
+              ? `가 ${openingObject(debate)} 쓰는 중`
               : debate.phase === "summary"
                 ? "가 토론을 정리하는 중"
                 : `가 ${debate.round}라운드를 정리하는 중`
@@ -1638,6 +1650,41 @@ const Transcript = memo(function Transcript({
         );
       })}
     </>
+  );
+});
+
+/** The user's private message to the moderator during a topic and its
+ * reply. The debaters never see these. */
+const AsideMessage = memo(function AsideMessage({ message: m }: { message: DebateMessage }) {
+  if (m.kind === "notice")
+    return (
+      <p className="debate-notice is-aside" data-failed={m.failed || undefined}>
+        {m.text}
+      </p>
+    );
+  const user = m.kind === "user";
+  const meta = [m.model, m.ms !== undefined ? duration(m.ms) : undefined].filter(Boolean);
+  return (
+    <article
+      className={`debate-message kind-${m.kind} is-framing is-aside`}
+      data-side={user ? "right" : "left"}
+      data-role={user ? undefined : "moderator"}
+      data-provider={user ? undefined : "moderator"}
+    >
+      <span className="debate-avatar" data-provider={user ? "user" : undefined}>
+        {user ? "나" : <Gavel size={14} aria-hidden />}
+      </span>
+      <div className="debate-bubble">
+        <header>
+          <b>{user ? "나 → 사회자" : DEBATE_MODERATOR_NAME}</b>
+          <span className="debate-tag is-aside">
+            {user ? "사회자에게만 · 참여자는 못 봄" : "나에게 답"}
+          </span>
+          {meta.length > 0 && <span className="debate-meta">{meta.join(" · ")}</span>}
+        </header>
+        {user ? <LongText text={m.text} /> : <Markdown text={m.text} />}
+      </div>
+    </article>
   );
 });
 
@@ -1770,9 +1817,14 @@ const Message = memo(function Message({
           <b>{m.speaker}</b>
           {side === "right" && <span className="debate-tag is-critic">허점 찾기</span>}
           {m.kind === "summary" && <span className="debate-tag">정리</span>}
-          {m.kind === "moderator" && (
-            <span className="debate-tag">{m.round === 0 ? opening : `${m.round}라운드 정리`}</span>
-          )}
+          {m.kind === "moderator" &&
+            (m.relay ? (
+              <span className="debate-tag is-relay" title="사회자에게 따로 한 말에서 참여자에게 필요한 것만 전했습니다">
+                내 요청 전달
+              </span>
+            ) : (
+              <span className="debate-tag">{m.round === 0 ? opening : `${m.round}라운드 정리`}</span>
+            ))}
           {m.decision && (
             <span className="debate-decision" data-decision={m.decision}>
               {m.decision === "conclude" ? "→ 정리" : "→ 다음 라운드"}
@@ -1839,6 +1891,8 @@ export function DebateRoom({
       } catch {}
   }, []);
   const [sending, setSending] = useState(false);
+  // While a topic runs: to every debater, or privately to the moderator.
+  const [target, setTarget] = useState<"all" | "chair">("all");
   const [settings, setSettings] = useState(false);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState("");
@@ -1877,7 +1931,12 @@ export function DebateRoom({
   const framingWait =
     current?.status === "framing" &&
     current.messages.filter((m) => m.stage === "framing").at(-1)?.kind === "user";
-  const running = current?.status === "running" || framingWait;
+  // The moderator owes an answer to the user's private message.
+  const asideWait =
+    !!current &&
+    current.messages.filter((m) => m.stage === "aside" && m.topic === current.topic).at(-1)
+      ?.kind === "user";
+  const running = current?.status === "running" || framingWait || asideWait;
   useEffect(() => {
     if (!id || !visible) return;
     void load();
@@ -2032,13 +2091,23 @@ export function DebateRoom({
   // With a moderator, a new topic is first shaped together with it; the
   // user can still start the debate on their own words right away.
   const shaping = !!d.moderator && !live;
+  // While a topic runs the user can talk to the moderator alone.
+  const chairable = live && !!d.moderator && d.phase !== "summary" && !d.summaryRequested;
+  const toChair = chairable && target === "chair";
   const send = async (event?: FormEvent, direct = false) => {
     event?.preventDefault();
     if (!text.trim() || sending) return;
     if (shaping && !direct && framing && (chairBusy || framingWait)) return;
+    if (toChair && asideWait) return;
     setSending(true);
     pinned.current = true;
-    if (await act(shaping && !direct ? "/frame" : "/messages", { text })) setText("");
+    if (
+      await act(
+        toChair ? "/aside" : shaping && !direct ? "/frame" : "/messages",
+        { text },
+      )
+    )
+      setText("");
     setSending(false);
   };
   const begin = async (brief: string) => {
@@ -2058,8 +2127,12 @@ export function DebateRoom({
     }
   };
   const nextIsSummary = d.phase === "summary";
-  const placeholder = live
-    ? "끼어들기 · 다음 차례부터 반영됩니다. @이름: 으로 한 AI에게 물을 수 있습니다"
+  const placeholder = toChair
+    ? asideWait
+      ? "사회자가 답하는 중입니다…"
+      : "사회자에게만 보냅니다 · 참여자는 보지 못하고, 사회자가 답한 뒤 토론 방향을 바꿀 내용만 정리해 참여자에게 전합니다"
+    : live
+    ? "끼어들기 · 모든 참여자에게 보이고 다음 차례부터 반영됩니다. @이름: 으로 한 AI에게 물을 수 있습니다"
     : framing
       ? chairBusy || framingWait
         ? "사회자가 답하는 중입니다…"
@@ -2283,7 +2356,13 @@ export function DebateRoom({
                       {explores(d)
                         ? "사회자가 아이디어 보드(유망·보완 중·보류·기각)로 상태를 정리하고, 다음 라운드 과제를 줍니다."
                         : "사회자가 입장을 요약하고, 반복·주제 이탈·근거 없는 동의를 짚고, 다음 라운드 과제를 줍니다."}{" "}
+                      질문에서 벗어나거나 조건을 깨거나 근거로 무너진 아이디어는 ‘바로잡기’로 짚습니다.
                       더 할지 정리할지도 사회자가 정합니다.
+                    </li>
+                    <li>
+                      <b>진행 중</b> · 아래에서 ‘전체에게’는 모든 참여자에게 끼어들고, ‘사회자에게’는
+                      사회자와만 이야기합니다. 사회자가 답하고, 토론 방향을 바꿀 내용만 정리해
+                      참여자에게 전합니다.
                     </li>
                     <li>
                       <b>정리</b> ·{" "}
@@ -2306,7 +2385,7 @@ export function DebateRoom({
               )}
               <p>
                 오른쪽에서 참여자를 추가하거나 AI마다 모델·effort·역할을 바꿀 수 있습니다. 진행 중에도
-                아래 입력칸으로 끼어들 수 있습니다.
+                아래 입력칸으로 끼어들 수 있고, 사회자가 있으면 사회자에게만 따로 말할 수도 있습니다.
               </p>
             </div>
           )}
@@ -2324,7 +2403,39 @@ export function DebateRoom({
             onKeyDown={keyDown}
             disabled={!d.participants.length}
           />
-          {shaping ? (
+          {chairable ? (
+            <div className="debate-composer-actions">
+              <div className="debate-target" role="radiogroup" aria-label="받는 쪽">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={!toChair}
+                  title="모든 참여자가 보는 끼어들기 · 다음 차례부터 반영됩니다"
+                  onClick={() => setTarget("all")}
+                >
+                  전체에게
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={toChair}
+                  title="사회자와만 이야기합니다 · 참여자에게는 사회자가 필요한 것만 전합니다"
+                  onClick={() => setTarget("chair")}
+                >
+                  사회자에게
+                </button>
+              </div>
+              <button
+                type="submit"
+                className="button primary"
+                aria-label={toChair ? "사회자에게 보내기" : "끼어들기"}
+                disabled={!text.trim() || sending || (toChair && asideWait)}
+              >
+                {toChair ? <Gavel size={15} /> : <Send size={15} />}
+                {toChair ? "사회자에게" : "끼어들기"}
+              </button>
+            </div>
+          ) : shaping ? (
             <div className="debate-composer-actions">
               <button
                 type="submit"

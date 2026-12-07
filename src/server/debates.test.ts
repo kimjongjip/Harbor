@@ -743,7 +743,7 @@ test("without the moderator's call the positions decide, and a summarizer steps 
   // Round 2 ends in agreement, so the debate wraps up without round 3.
   assert.ok(!calls.some((c) => round(c.prompt) === "3"));
   const notices = d.messages.filter((m) => m.kind === "notice").map((m) => m.text);
-  assert.ok(notices.some((t) => /사회자의 시작 발언를 받지 못했습니다: moderator offline/.test(t)));
+  assert.ok(notices.some((t) => /사회자의 시작 발언을 받지 못했습니다: moderator offline/.test(t)));
   assert.ok(notices.includes("사회자 대신 Claude가 정리합니다."));
   const summary = d.messages.find((m) => m.kind === "summary")!;
   assert.equal(summary.speaker, "Claude");
@@ -1334,4 +1334,229 @@ test("without a moderator an ideate room keeps generating despite agreement and 
   assert.match(at(3)[0].prompt, /Nobody has shortlisted the ideas yet/);
   const summary = calls.find((c) => c.prompt.includes("you are the summarizer"))!;
   assert.match(summary.prompt, /검증하지 못한 후보/);
+});
+
+const wait = async (done: () => boolean, what: string) => {
+  for (let i = 0; i < 400; i++) {
+    if (done()) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error("timed out waiting for " + what);
+};
+
+test("the user talks to the moderator alone while a topic runs, and the debaters see only what it relays", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const secret = "사적인 메모: 쓰기 경로는 다른 팀이 이미 맡았어. 읽기 경로만 보게 해 줘";
+  const reply = "알겠습니다. 지금은 Claude가 2라운드를 쓰는 중이라, Codex 차례부터 읽기 경로로 좁히겠습니다.";
+  const { debates, calls } = rig(async (call) => {
+    if (call.agent.name === "사회자") {
+      if (call.prompt.includes("writes to you privately"))
+        return `${reply}\n[참여자에게]\n사용자 결정: 캐시는 읽기 경로만 다룹니다.\n@Codex: 쓰기 경로 안은 접어 주세요.\n[/참여자에게]`;
+      if (call.prompt.includes("Your task: open the discussion")) return "쟁점: 1) 무효화";
+      if (call.prompt.includes("round 1 of 3 has ended")) return "현재 입장: 둘 다 A\n[진행: 계속]";
+      if (call.prompt.includes("round 2 of 3 has ended")) return "현재 입장: A\n[진행: 정리]";
+      if (call.prompt.includes("the discussion is over")) return "## 결론\nA안";
+      return "?";
+    }
+    const r = round(call.prompt);
+    if (call.agent.name === "Claude" && r === "2") await gate;
+    return `${call.agent.name} ${r}라운드\n현재 제안: A안${r === "1" ? "" : "\n[입장: 이견]"}`;
+  });
+  const people = [
+    { provider: "claude" as const, name: "Claude" },
+    { provider: "codex" as const, name: "Codex" },
+  ];
+  // Only a running topic with a moderator takes a private message.
+  const draft = await debates.create({ hostId: "local", participants: people, moderator: { provider: "codex" } });
+  assert.throws(() => debates.aside(draft.id, "아직"), /진행 중인 토론에서만/);
+  const plain = await debates.create({ hostId: "local", participants: people, question: "사회자 없음", settings: { maxRounds: 1 } });
+  assert.throws(() => debates.aside(plain.id, "누구?"), /사회자를 먼저/);
+
+  const created = await debates.create({
+    hostId: "local",
+    participants: people,
+    moderator: { provider: "codex" },
+    question: "캐시를 어떻게 나눌까?",
+    settings: { maxRounds: 3, order: "turns", goal: "decide" },
+  });
+  await wait(() => calls.some((c) => c.agent.name === "Claude" && round(c.prompt) === "2"), "Claude in round 2");
+  debates.aside(created.id, secret);
+  assert.throws(() => debates.aside(created.id, "하나 더"), /답하는 중/);
+  await wait(
+    () => debates.get(created.id).messages.some((m) => m.stage === "aside" && m.kind === "moderator"),
+    "the moderator's reply",
+  );
+  release();
+  const d = await settle(debates, created.id);
+  assert.equal(d.status, "done");
+
+  const asked = calls.find((c) => c.prompt.includes("writes to you privately"))!;
+  assert.ok(asked.prompt.includes(secret));
+  assert.match(asked.prompt, /Round 2 of 3 is running; Claude is answering now/);
+  assert.match(asked.prompt, /between a line "\[참여자에게\]" and a line "\[\/참여자에게\]"/);
+  assert.match(asked.system!, /7\. Keep the ideas on track/);
+  assert.match(asked.system!, /During the debate, when the user writes to you privately/);
+  assert.equal(asked.access, "read");
+  // No debater ever sees the private message, or takes it for an interjection.
+  for (const c of calls.filter((c) => c.agent.name !== "사회자")) {
+    assert.ok(!c.prompt.includes("사적인 메모"));
+    assert.doesNotMatch(c.prompt, /The user added a message in this round/);
+  }
+  assert.deepEqual(
+    d.messages.filter((m) => m.stage === "aside").map((m) => [m.kind, m.text]),
+    [
+      ["user", secret],
+      ["moderator", reply],
+    ],
+  );
+  const relay = d.messages.find((m) => m.relay)!;
+  assert.equal(relay.kind, "moderator");
+  assert.equal(relay.stage, undefined, "the debaters see the relay");
+  assert.equal(relay.round, 2);
+  assert.equal(relay.text, "사용자 결정: 캐시는 읽기 경로만 다룹니다.\n@Codex: 쓰기 경로 안은 접어 주세요.");
+  // Codex speaks after the relay in round 2 and is told to follow it first;
+  // Claude had started before it.
+  const codex = calls.find((c) => c.agent.name === "Codex" && round(c.prompt) === "2")!;
+  assert.match(codex.prompt, /사용자 결정: 캐시는 읽기 경로만 다룹니다/);
+  assert.match(codex.prompt, /moderator, relaying the user/);
+  assert.match(codex.prompt, /passed on a direction from the user/);
+  const claude = calls.find((c) => c.agent.name === "Claude" && round(c.prompt) === "2")!;
+  assert.doesNotMatch(claude.prompt, /사용자 결정/);
+  // A relay is no round note: the notes and the moderator's calls stand.
+  assert.deepEqual(
+    d.messages.filter((m) => m.kind === "moderator" && !m.stage && !m.relay).map((m) => [m.round, m.decision]),
+    [
+      [0, undefined],
+      [1, "continue"],
+      [2, "conclude"],
+    ],
+  );
+  // The next note and the summary follow the private talk.
+  const note = calls.find((c) => c.prompt.includes("round 2 of 3 has ended"))!;
+  assert.match(note.prompt, /Your private conversation with the user during this topic/);
+  assert.ok(note.prompt.includes("사적인 메모"));
+  assert.match(note.prompt, /- 바로잡기: only when something this round went off track/);
+  assert.doesNotMatch(note.prompt, /The user added a message during this round/);
+  const summary = calls.find((c) => c.prompt.includes("the discussion is over"))!;
+  assert.ok(summary.prompt.includes("사적인 메모"));
+  const status = d.participantStatus[d.moderator!.id];
+  assert.equal(status.aside, undefined);
+  assert.equal(status.job, undefined);
+});
+
+test("a private reply takes turns with the moderator's own work and goes on when the debate stops", async () => {
+  const log: string[] = [];
+  let endNote!: () => void;
+  const note = new Promise<void>((r) => (endNote = r));
+  let endReply!: () => void;
+  const answer = new Promise<void>((r) => (endReply = r));
+  const { debates, calls } = rig(async (call) => {
+    if (call.agent.name === "사회자") {
+      if (call.prompt.includes("writes to you privately")) {
+        log.push("reply");
+        await answer;
+        return "다음 과제에 반영하겠습니다.";
+      }
+      if (call.prompt.includes("Your task: open the discussion")) return "쟁점: 1) 비용";
+      if (call.prompt.includes("round 1 of 3 has ended")) {
+        log.push("note 1");
+        await note;
+        return "현재 입장: A\n[진행: 계속]";
+      }
+      if (call.prompt.includes("round 2 of 3 has ended")) log.push("note 2");
+      return "현재 입장: A\n[진행: 계속]";
+    }
+    return `${call.agent.name} 답\n현재 제안: A안\n[입장: 이견]`;
+  });
+  const created = await debates.create({
+    hostId: "local",
+    participants: [
+      { provider: "claude", name: "Claude" },
+      { provider: "codex", name: "Codex" },
+    ],
+    moderator: { provider: "claude" },
+    question: "비용을 어떻게 줄일까?",
+    settings: { maxRounds: 3, goal: "decide" },
+  });
+  await wait(() => log.includes("note 1"), "the note on round 1");
+  debates.aside(created.id, "비용 말고 지연도 봐 줘");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(log, ["note 1"], "the reply waits for the note");
+  endNote();
+  await wait(() => log.includes("reply"), "the reply");
+  // Round 2 runs meanwhile; its note waits for the reply.
+  await wait(() => debates.get(created.id).phase === "moderate", "the end of round 2");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(!log.includes("note 2"), "the note waits for the reply");
+  const stopped = debates.stop(created.id);
+  assert.equal(stopped.status, "stopped");
+  const chair = stopped.participantStatus[stopped.moderator!.id];
+  assert.equal(chair.state, "working", "stopping leaves the reply going");
+  assert.equal(chair.aside, true);
+  endReply();
+  await wait(
+    () => debates.get(created.id).messages.some((m) => m.stage === "aside" && m.kind === "moderator"),
+    "the reply after stopping",
+  );
+  await new Promise((r) => setTimeout(r, 30));
+  const d = debates.get(created.id);
+  assert.equal(d.status, "stopped");
+  assert.equal(d.participantStatus[d.moderator!.id].state, "done");
+  assert.equal(d.participantStatus[d.moderator!.id].aside, undefined);
+  assert.ok(!log.includes("note 2"), "the stopped debate's note never runs");
+  assert.equal(calls.filter((c) => c.prompt.includes("writes to you privately")).length, 1);
+  assert.ok(!d.messages.some((m) => m.relay), "nothing to relay, nothing relayed");
+});
+
+test("a private reply that fails or outlives Harbor ends the wait with a notice", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harbor-debates-"));
+  let fail = true;
+  const first = rig(async (call) => {
+    if (call.agent.name === "사회자") {
+      if (call.prompt.includes("writes to you privately")) {
+        if (fail) throw new Error("synthetic CLI failure");
+        return new Promise<string>(() => {});
+      }
+      return "쟁점: 1) 비용";
+    }
+    return new Promise<string>(() => {});
+  }, directory);
+  const created = await first.debates.create({
+    hostId: "local",
+    participants: [{ provider: "claude", name: "Claude" }],
+    moderator: { provider: "codex" },
+    question: "실패 시험",
+    settings: { maxRounds: 2, goal: "decide" },
+  });
+  await wait(() => first.calls.some((c) => c.agent.name === "Claude"), "round 1");
+  first.debates.aside(created.id, "첫 번째");
+  await wait(
+    () => first.debates.get(created.id).messages.some((m) => m.stage === "aside" && m.kind === "notice"),
+    "the failure notice",
+  );
+  const failed = first.debates.get(created.id).messages.filter((m) => m.stage === "aside").at(-1)!;
+  assert.equal(failed.failed, true);
+  assert.match(failed.text, /사회자의 답을 받지 못했습니다/);
+  // The failure ended the wait, so the user can write again.
+  fail = false;
+  first.debates.aside(created.id, "두 번째");
+  await wait(() => first.calls.filter((c) => c.prompt.includes("writes to you privately")).length === 2, "the second reply");
+  // Harbor goes away while the moderator answers.
+  const saved = JSON.parse(await readFile(join(directory, "debates.json"), "utf8")).debates.find(
+    (x: Debate) => x.id === created.id,
+  );
+  assert.equal(saved.participantStatus[created.moderator!.id].aside, true);
+  const second = rig(() => new Promise<string>(() => {}), directory);
+  const d = second.debates.get(created.id);
+  const last = d.messages.filter((m) => m.stage === "aside").at(-1)!;
+  assert.equal(last.kind, "notice");
+  assert.match(last.text, /다시 시작되어 사회자의 답을 받지 못했습니다/);
+  assert.equal(d.participantStatus[created.moderator!.id].aside, undefined);
+  assert.ok(
+    !second.calls.some((c) => c.prompt.includes("writes to you privately")),
+    "a private reply is not picked up again",
+  );
+  second.debates.stop(created.id);
+  first.debates.stop(created.id);
 });

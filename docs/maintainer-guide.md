@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.83)
+## 현재 기준 (2.0.84)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,26 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 진행 중 사회자와 따로 대화·바로잡기 (2.0.84)
+
+- `POST /api/debates/:id/aside`가 `Debates.aside`를 부른다. 사회자가 있고 토론이 진행 중이거나 멈춰 있으며(`running`/`paused`), 정리 단계가 아니고, 앞서 보낸 글의 답을 기다리지 않을 때만 받는다.
+- 메시지 구분:
+  - 사용자의 글과 사회자의 답은 `stage: "aside"`다. `discussionFor`와 서기는 stage가 있는 메시지를 빼므로 참여자에게 가지 않는다. `userInRound`도 `!m.stage`를 확인한다. 이 확인이 빠지면 사적인 글이 참여자에게 "사용자가 끼어들었다"로 새어 나간다.
+  - 사회자가 답 끝에 쓴 `[참여자에게]…[/참여자에게]` 블록은 `debateRelay`가 떼어 내고, `kind: "moderator", relay: true`(stage 없음, `to` 없음) 메시지로 넣는다. 참여자는 `relayedSince`로 자기 마지막 답 뒤의 전달을 안내받는다.
+  - `spoke`, 진행 판단(decision) 조회, 클라이언트 사회자 카드의 마지막 노트는 `relay`를 뺀다. `to`가 없어 과제 배정·발언 순서·테이블 화살표에도 끼지 않는다.
+- 실행:
+  - 사적인 답은 진행 루프 밖에서 `turn(…, "aside")`으로 돈다. `alive()`는 토론 상태와 상관없이 방이 있고 취소되지 않았는지만 본다. 그래서 멈춘 뒤에도 답을 받는다.
+  - 사회자의 모든 차례(주제 다듬기, 시작, 노트, 정리)와 사적인 답은 `chair()` 프로미스 사슬로 한 번에 하나씩 돈다.
+  - 사적인 답은 `status.job`을 쓰지 않고 새 job id를 쓰며, 끝나도 `status.job`을 지우지 않는다. 재시작 뒤 이어 받는 사회자 차례와 섞이지 않게 하기 위해서다. `status.aside`가 있는 동안 `stop()`은 사회자 상태를 idle로 바꾸지 않는다.
+  - 재시작 때 답을 기다리던 글이 있으면 `stage: "aside"` 안내를 넣고 `status.aside`를 지운다. 사적인 답은 이어 받지 않는다.
+- 프롬프트: `asidePrompt`(지금 단계·토론·사적인 대화), `moderatorPrompt`와 `resultsPrompt`의 `privateTalk`. 노트 형식마다 `setRight()`의 **바로잡기** 항목이 들어가고, 역할 카드 원칙 7이 기준이다. 아이디어를 내는 라운드에서는 질문 이탈과 밝히지 않은 조건 변경만 짚는다.
+- 화면: `DebateRoom`의 `chairable`(진행 중·사회자 있음·정리 아님)일 때 `.debate-target` 라디오 그룹이 나온다. `AsideMessage`가 사적인 대화를 그리고, `asideWait`이면 1초 간격으로 다시 읽는다.
+
+### Codex 작업 줄의 머리말 (2.0.84)
+
+- `codexWorkingFooter`는 `esc to interrupt`가 붙은 줄을 머리말과 상관없이 작업 줄로 본다. Codex는 머리말을 추론 요약 제목이나 `Compacting context`로 바꾼다. 안내가 없는 줄은 정해진 머리말 목록만 인정한다.
+- 머리말은 괄호 없이 1~120자이고 공백이나 괄호로 시작하지 않는다. 그래서 `(2m 06s • esc to interrupt)`만 있는 줄은 작업 줄이 아니다.
 
 ### Codex 작업 표시 줄의 뒤 안내 (2.0.83)
 

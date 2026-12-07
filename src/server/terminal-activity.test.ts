@@ -396,3 +396,61 @@ test("an unbound Codex with a background terminal turns its tab red while it wor
   assert.equal(tabActivity(listed()), "working");
   screen.dispose();
 });
+
+test("Codex compacting or titling its reasoning still counts as working", async () => {
+  const read = (working: string) => {
+    const lines = [
+      "• Ran ls synthetic",
+      "",
+      working,
+      "  └ Making room to continue.",
+      "  └ Tip: Use /permissions to control when Codex asks for confirmation.",
+      "",
+      "› Ask Codex to do anything",
+      "",
+      "  gpt-6.2 high · ~/project · 합성 대화 · Main [default]",
+      "  ← for agents · ? for shortcuts",
+    ];
+    return codexWorkingFooter(
+      {
+        baseY: 0,
+        cursorY: 6,
+        getLine: (i) =>
+          i < lines.length ? { translateToString: () => lines[i] } : undefined,
+      },
+      lines.length,
+    );
+  };
+  // Codex shows its own header before the timer; the interrupt hint marks
+  // the line whatever the header says.
+  assert.equal(read("• Compacting context (2m 06s • esc to interrupt)"), true);
+  assert.equal(read("• Inspecting the synthetic logs (12s • esc to interrupt)"), true);
+  assert.equal(read("• Compacting context (2m 06s)"), true);
+  // Without the hint an unknown header is not Codex's line.
+  assert.equal(read("• Inspecting the synthetic logs (12s)"), false);
+  assert.equal(read("(2m 06s • esc to interrupt)"), false);
+
+  const terminals = new Terminals();
+  const screen = new TerminalScreen();
+  const entry: any = { info: info("unbound-compact"), buffer: screen };
+  (terminals as any).entries.set("unbound-compact", entry);
+  const listed = () => terminals.activityList().find((t) => t.id === "unbound-compact")!;
+  screen.append("\x1b[?1049h\x1b[?2004h\x1b[2J");
+  const rows = [
+    "• Compacting context (2m 06s • esc to interrupt)",
+    "  └ Making room to continue.",
+    "  └ Tip: Use /permissions to control when Codex asks for confirmation.",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  gpt-6.2 high · ~/project · 합성 대화 · Main [default]",
+    "  ← for agents · ? for shortcuts",
+  ];
+  rows.forEach((row, i) => screen.append(`\x1b[${30 - rows.length + i + 1};1H${row}`));
+  screen.append("\x1b[27;3H");
+  await (terminals as any).watchScreenAgent(entry);
+  assert.equal(listed().screenAgent, "codex");
+  assert.equal(listed().screenWorking, true);
+  assert.equal(tabActivity(listed()), "working");
+  screen.dispose();
+});
