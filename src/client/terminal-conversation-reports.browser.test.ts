@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import test from "node:test";
+import express from "express";
+import { build } from "esbuild";
+import { _electron } from "playwright";
+
+test(
+  "while a turn runs, the agent's reports stay in view: reported work folds and only the newest step opens",
+  { skip: process.platform !== "win32", timeout: 90000 },
+  async () => {
+    const root = resolve(".cache/terminal-conversation-browser-tests");
+    await mkdir(root, { recursive: true });
+    const directory = await mkdtemp(join(root, "reports-"));
+    await build({
+      stdin: {
+        contents: `
+import React,{useEffect,useState}from'react';import{createRoot}from'react-dom/client';
+import{Terminal}from'@xterm/xterm';import'@xterm/xterm/css/xterm.css';
+import{TerminalConversation}from'./src/client/TerminalConversation';
+import'./src/client/styles.css';import'./src/client/themes.css';import'./src/client/history.css';
+Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'visible'});
+const response=value=>new Response(JSON.stringify(value),{status:200,headers:{'Content-Type':'application/json'}});
+const m=(id,kind,text,extra={})=>({id,kind,text,turnId:'live',...extra});
+const tool=(n,cmd)=>[m('c'+n,'command','Bash',{status:'started',detail:'command: '+cmd,toolUseId:'t'+n,turnStatus:'inProgress'}),m('r'+n,'tool','도구 결과',{status:'completed',detail:Array.from({length:14},(_,i)=>'synthetic output '+n+'.'+i).join('\\n'),toolUseId:'t'+n,turnStatus:'inProgress'})];
+const stages=[
+ [m('q','user','합성 실험을 돌리고 정리해 주세요'),...tool(1,'ls synthetic'),...tool(2,'cat synthetic.json')],
+ // Claude's text in a running turn has no phase yet.
+ [m('report1','assistant','첫 보고: 1차 합성 실험이 끝났고 A안이 12% 빠릅니다. 이제 2차를 돌립니다.',{turnStatus:'unknown'}),...tool(3,'python synthetic_bench.py')],
+ [...tool(4,'tail synthetic.log')],
+ // Codex marks its progress messages as commentary.
+ [m('report2','assistant','둘째 보고: 큰 입력에서는 차이가 4%로 줄었습니다.',{phase:'commentary',turnStatus:'inProgress'}),...tool(5,'free -m')],
+];
+window.stage=0;
+window.fetch=async()=>{const timeline=stages.slice(0,window.stage+1).flat();
+return response({thread:{id:'native',hostId:'fixture',title:'Synthetic',cwd:'/fixture'},items:timeline.filter(i=>i.kind==='user'||i.kind==='assistant'),timeline,nextCursor:null});};
+function Fixture(){const[term,setTerm]=useState(null);const[info,setInfo]=useState({id:'pty',hostId:'fixture',cwd:'/fixture',title:'Synthetic',exited:false,agentKind:'claude',agentSessionId:'native',agentState:'working'});
+window.advance=stage=>{window.stage=stage;setInfo(previous=>({...previous,agentState:previous.agentState==='working'?'waiting':'working'}));setTimeout(()=>setInfo(previous=>({...previous,agentState:'working'})),300);};
+useEffect(()=>{const native=new Terminal({cols:100,rows:30,fontSize:14,convertEol:true});native.open(document.getElementById('native-terminal'));native.write('\\x1b[2J\\x1b[H✻ Working… (2m 10s · esc to interrupt)\\r\\n\\r\\n────────────────\\r\\n❯ \\r\\n────────────────\\r\\n  ? for shortcuts');setTerm(native);return()=>native.dispose();},[]);
+return <><div style={{position:'relative',width:980,height:600,border:'1px solid gray'}}><div id="native-terminal" style={{height:'100%'}}/></div>{term&&<TerminalConversation term={term} info={info} mode="conversation"/>}</>;}
+createRoot(document.getElementById('root')).render(<Fixture/>);`,
+        resolveDir: process.cwd(),
+        sourcefile: "terminal-conversation-reports-fixture.tsx",
+        loader: "tsx",
+      },
+      bundle: true,
+      outfile: join(directory, "fixture.js"),
+      format: "esm",
+      logLevel: "silent",
+      loader: { ".woff": "file", ".woff2": "file", ".ttf": "file" },
+    });
+    const app = express();
+    app.use(express.static(directory));
+    app.get("/", (_req, res) =>
+      res
+        .type("html")
+        .send(
+          '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>',
+        ),
+    );
+    const server = createServer(app);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const main = join(directory, "electron.cjs");
+    await writeFile(
+      main,
+      `const{app,BrowserWindow}=require('electron');app.setPath('userData',${JSON.stringify(join(directory, "profile"))});app.commandLine.appendSwitch('disable-gpu');app.whenReady().then(()=>{new BrowserWindow({show:false,width:1050,height:900,webPreferences:{backgroundThrottling:false,contextIsolation:true,sandbox:true}}).loadURL('http://127.0.0.1:${(server.address() as { port: number }).port}/');});app.on('window-all-closed',()=>app.quit());`,
+    );
+    let desktop: Awaited<ReturnType<typeof _electron.launch>> | undefined;
+    try {
+      const env = Object.fromEntries(
+        Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+      );
+      delete env.ELECTRON_RUN_AS_NODE;
+      desktop = await _electron.launch({ args: [main], env });
+      const page = await desktop.firstWindow();
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      const groups = page.locator('[data-turn-id="live"] > .conversation-work');
+      const step = (n: number) => page.locator(`.transcript-step[data-work-item="r${n}"]`);
+      const opened = (n: number) => step(n).evaluate((node) => (node as HTMLDetailsElement).open);
+      const summary = (index: number) => groups.nth(index).locator(":scope > summary").innerText();
+      const advance = async (stage: number, ready: string) => {
+        await page.evaluate((value) => (window as any).advance(value), stage);
+        await page.locator(ready).waitFor({ timeout: 10000 });
+        await page.waitForTimeout(150);
+      };
+
+      // One running group: only its newest step shows its output.
+      await step(2).waitFor({ timeout: 15000 });
+      assert.equal(await groups.count(), 1);
+      assert.match(await summary(0), /^작업 중 · 2개/);
+      assert.equal(await opened(1), false);
+      assert.equal(await opened(2), true);
+
+      // A report after the run: the run is over and folds, the report shows,
+      // and the next run opens its step.
+      await advance(1, '.transcript-step[data-work-item="r3"]');
+      assert.equal(await groups.count(), 2);
+      assert.match(await summary(0), /^작업 과정 · 2개/);
+      assert.equal(await groups.nth(0).evaluate((node) => (node as HTMLDetailsElement).open), false);
+      assert.equal(await groups.nth(0).locator(".conversation-work-spinner").count(), 0);
+      assert.match(await summary(1), /^작업 중 · 1개/);
+      assert.match(await page.locator('[data-history-message="report1"]').innerText(), /첫 보고: 1차 합성 실험이 끝났고/);
+      assert.equal(await opened(3), true);
+      // Opened by the reader, a folded run shows every step like a finished
+      // one; the reader then closes one of them.
+      await groups.nth(0).locator(":scope > summary").click();
+      assert.equal(await opened(1), true);
+      assert.equal(await opened(2), true);
+      await step(1).locator(":scope > summary").click();
+      assert.equal(await opened(1), false);
+
+      // A newer step folds the one before it, unless the reader chose.
+      await advance(2, '.transcript-step[data-work-item="r4"]');
+      assert.equal(await opened(3), false);
+      assert.equal(await opened(4), true);
+      // What the reader chose stays as it was.
+      assert.equal(await groups.nth(0).evaluate((node) => (node as HTMLDetailsElement).open), true);
+      assert.equal(await opened(1), false);
+      assert.equal(await opened(2), true);
+      await groups.nth(0).getByRole("button", { name: "작업 과정 접기" }).click();
+
+      // Codex-style commentary also closes the run before it.
+      await advance(3, '.transcript-step[data-work-item="r5"]');
+      assert.equal(await groups.count(), 3);
+      assert.match(await summary(1), /^작업 과정 · 2개/);
+      assert.equal(await groups.nth(1).evaluate((node) => (node as HTMLDetailsElement).open), false);
+      assert.match(await summary(2), /^작업 중 · 1개/);
+      // Following the bottom, both reports are in view above the running work.
+      const body = page.locator(".terminal-conversation-body");
+      await body.evaluate((node) => (node.scrollTop = node.scrollHeight));
+      await page.waitForTimeout(150);
+      const inView = (id: string) =>
+        page.locator(`[data-history-message="${id}"]`).evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          const view = node.closest(".terminal-conversation-body")!.getBoundingClientRect();
+          return box.top >= view.top && box.bottom <= view.bottom;
+        });
+      assert.equal(await inView("report1"), true);
+      assert.equal(await inView("report2"), true);
+      await page.screenshot({ path: join(directory, "reports.png") });
+      assert.deepEqual(errors, []);
+    } finally {
+      await desktop?.close();
+      server.close();
+    }
+  },
+);

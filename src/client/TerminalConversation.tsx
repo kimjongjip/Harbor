@@ -73,6 +73,7 @@ const WorkGroup = memo(function WorkGroup({
   items,
   state,
   busy = false,
+  reported = false,
   open,
   onToggle,
   props,
@@ -81,6 +82,9 @@ const WorkGroup = memo(function WorkGroup({
   state: "live" | "done" | "saved";
   /** The CLI is visibly working on this turn (not merely unverified). */
   busy?: boolean;
+  /** The agent reported after this run while its turn goes on: the run is
+   * over, and its report reads better with the run folded. */
+  reported?: boolean;
   open: boolean;
   onToggle(open: boolean): void;
   props: Omit<TranscriptItemsProps, "items">;
@@ -115,20 +119,26 @@ const WorkGroup = memo(function WorkGroup({
           onToggle(!open);
         }}
       >
-        {state === "live" && busy && (
+        {state === "live" && busy && !reported && (
           <span className="conversation-work-spinner" aria-hidden="true" />
         )}
         {state === "live"
-          ? busy
-            ? "작업 중"
-            : "작업 기록"
+          ? reported
+            ? "작업 과정"
+            : busy
+              ? "작업 중"
+              : "작업 기록"
           : state === "done"
             ? "작업 과정"
             : "저장된 작업"}
         {count ? ` · ${count}개` : ""}
       </summary>
       {open && !!items.length && (
-        <TranscriptItems items={items} {...props} stepsOpen />
+        <TranscriptItems
+          items={items}
+          {...props}
+          stepsOpen={state === "live" && !reported ? "latest" : true}
+        />
       )}
       {open && (
         <button
@@ -1104,6 +1114,19 @@ export function TerminalConversation({
               ? nativeWorkSummary.get(question.id) : undefined;
             const live = running && turnIndex === shown.turns.length - 1;
             const state = turn.complete ? "done" : live ? "live" : "saved";
+            const sections = transcriptSections(turn.items);
+            // A report from the agent after a run of work means that run is
+            // over. While the turn goes on it folds, so the reports stay in
+            // view and only the run still going is open.
+            const reported: boolean[] = [];
+            for (let index = sections.length - 1, later = false; index >= 0; index--) {
+              reported[index] = later;
+              later ||=
+                sections[index].kind === "message" &&
+                sections[index].items.some(
+                  (item) => item.kind === "assistant" && item.phase !== "final_answer",
+                );
+            }
             return (
               <section
                 key={
@@ -1114,15 +1137,17 @@ export function TerminalConversation({
                 className={`conversation-turn${live ? " running" : ""}`}
                 data-turn-id={turn.id}
               >
-                {transcriptSections(turn.items).map((section) => {
+                {sections.map((section, index) => {
                   const workKey = `${turn.id}:${state}:${section.key}`;
+                  const folded = state === "live" && reported[index];
                   return section.kind === "work" ? (
                     <WorkGroup
                       key={section.key}
                       items={section.items}
                       state={state}
                       busy={live && agentBusy}
-                      open={workOpen[workKey] ?? (live || (provider === "antigravity" && turnIndex === shown.turns.length-1))}
+                      reported={folded}
+                      open={workOpen[workKey] ?? (!folded && (live || (provider === "antigravity" && turnIndex === shown.turns.length-1)))}
                       onToggle={(open) =>
                         setWorkOpen((value) => ({
                           ...value,

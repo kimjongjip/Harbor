@@ -206,7 +206,10 @@ export const WorkStep = memo(function WorkStep({
   context: WorkContext;
   defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  // A step follows its default (the newest step of a running group opens,
+  // older ones fold) until the reader opens or closes it.
+  const [chosen, setChosen] = useState<boolean>();
+  const open = chosen ?? defaultOpen;
   // Opening a step by hand reads its exact original at once; steps shown open
   // by default wait for "원문 더 보기" so a long turn issues no request storm.
   const [requested, setRequested] = useState(false);
@@ -315,7 +318,7 @@ export const WorkStep = memo(function WorkStep({
         onClick={(event) => {
           event.preventDefault();
           if (!open) setRequested(true);
-          setOpen(!open);
+          setChosen(!open);
         }}
       >
         <span className="transcript-step-line">

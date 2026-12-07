@@ -260,6 +260,12 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
           await w.partial();
           await w.footer();
         });
+        // The report that arrived while the draft was read folds the run
+        // before it; open the run to watch its saved step through repaints.
+        const savedGroup = surface.locator(".conversation-work").first();
+        if (!(await savedGroup.evaluate((node) => (node as HTMLDetailsElement).open)))
+          await savedGroup.locator(":scope > summary").click();
+        await work.waitFor();
         await page.evaluate(() => {
           (window as any).savedWork = document.querySelector(
             '[data-work-item="command"]',
@@ -628,7 +634,9 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
           .waitFor();
         const group = surface.locator(".conversation-work");
         assert.equal(await group.count(), 1);
-        await group.locator(":scope > summary").click();
+        // The reader opened the run above; a report alone folds it.
+        if (await group.evaluate((node) => (node as HTMLDetailsElement).open))
+          await group.locator(":scope > summary").click();
         assert.equal(await work.count(), 0);
         assert.equal(await report.isVisible(), true);
         assert.equal(

@@ -14,8 +14,9 @@ export interface TranscriptItemsProps {
   completed?: boolean;
   historical?: boolean;
   selectionActive?: boolean;
-  /** Show each work step expanded (inside an already folded work group). */
-  stepsOpen?: boolean;
+  /** Show each work step expanded (inside an already folded work group),
+   * or only the newest one while the group's work still runs. */
+  stepsOpen?: boolean | "latest";
 }
 
 const TranscriptMessage = memo(function TranscriptMessage({
@@ -68,13 +69,22 @@ export const TranscriptItems = memo(
     stepsOpen = false,
   }: TranscriptItemsProps) {
     const entries = useMemo(() => transcriptEntries(items), [items]);
+    let newest = -1;
+    if (stepsOpen === "latest")
+      for (let index = entries.length - 1; index >= 0; index--)
+        if (entries[index].kind === "step" || entries[index].kind === "item") {
+          newest = index;
+          break;
+        }
+    const opens = (index: number) =>
+      stepsOpen === "latest" ? index === newest : stepsOpen;
     const context = useMemo(
       () => ({ provider, hostId, cwd, sessionId, selectionActive }),
       [provider, hostId, cwd, sessionId, selectionActive],
     );
     return (
       <div className="transcript-items">
-        {entries.map((entry) => {
+        {entries.map((entry, index) => {
           switch (entry.kind) {
             case "message":
               return (
@@ -109,7 +119,7 @@ export const TranscriptItems = memo(
                   call={entry.call}
                   result={entry.result}
                   context={context}
-                  defaultOpen={stepsOpen}
+                  defaultOpen={opens(index)}
                 />
               );
             case "item":
@@ -118,7 +128,7 @@ export const TranscriptItems = memo(
                   key={`${entry.item.kind}:${entry.item.id}`}
                   item={entry.item}
                   context={context}
-                  defaultOpen={stepsOpen}
+                  defaultOpen={opens(index)}
                 />
               );
           }
