@@ -609,7 +609,7 @@ app.use("/html-preview", htmlPreviews.router);
 app.use(express.json({ limit: "30mb" }));
 const state = () => {
   const current = hub.state();
-  const opened = terminals.list();
+  const opened = terminals.activityList();
   return {
     ...current,
     hosts: current.hosts.map((host) => ({
@@ -1313,6 +1313,8 @@ hub.on("session", (session) => {
       send(socket, { type: "session", session });
 });
 terminals.on("change", broadcastState);
+// Codex started or stopped working on screen: the tabs show it.
+terminals.on("mobileActivity", broadcastState);
 terminals.on("change", autoApproval.refresh);
 mailbox.on("change", broadcastState);
 requests.on("change", broadcastState);
@@ -1573,7 +1575,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.80" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.81" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>

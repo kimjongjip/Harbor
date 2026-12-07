@@ -2005,9 +2005,28 @@ small {
 .terminal-tab button:last-child {
   padding-left: 2px;
 }
-.terminal-tab .connection-dot {
-  width: 4px;
-  height: 4px;
+/* Tab dot: red while the AI works, green when it waits for input. */
+.tab-activity-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+.tab-activity-dot.working {
+  background: var(--red);
+}
+.tab-activity-dot.ready {
+  background: var(--success);
+}
+/* A plain shell: no AI to report on. */
+.tab-activity-dot.shell {
+  border: 1px solid var(--dim);
+}
+.tab-activity-dot.offline {
+  background: var(--dim);
+  opacity: 0.45;
 }
 .terminal-bar-actions {
   display: flex;

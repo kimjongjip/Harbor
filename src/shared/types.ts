@@ -187,6 +187,8 @@ export interface TerminalInfo {
     | "antigravity-cli";
   agentKind?: import("./agent-provider.js").AgentProvider;
   agentState?: "working" | "idle" | "waiting";
+  /** Desktop state only: Codex shows its working footer on screen. */
+  screenWorking?: boolean;
   agentSessionId?: string;
   nativeAgySessionId?: string;
   /** Exact native Stop answer proof; contains no answer text and is not persisted. */

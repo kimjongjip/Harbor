@@ -53,6 +53,7 @@ import {
   type PaneRect,
 } from "./terminal-tree";
 import TerminalSplitHandle from "./TerminalSplitHandle";
+import { tabActivity, tabActivityLabel } from "./terminal-activity";
 import type { DragEvent } from "react";
 
 export function terminalLabel(info: TerminalInfo, _terminals?: TerminalInfo[]) {
@@ -887,7 +888,7 @@ export default function TerminalWorkspace({
             }
           >
             {info.agentConnected
-              ? `${agentLabel(info.agentKind || "codex")} · ${{ working: "작업 중", idle: "입력 대기", waiting: "승인 대기" }[info.agentState || "idle"]}`
+              ? `${agentLabel(info.agentKind || "codex")} · ${{ working: "작업 중", idle: "입력 대기", waiting: "승인 대기" }[info.screenWorking ? "working" : info.agentState || "idle"]}`
               : "셸"}
           </span>
         )}
@@ -1013,9 +1014,11 @@ export default function TerminalWorkspace({
           }}
         >
           {displayTerminals.map((t) => {
+            const activity = tabActivity(t);
             const dot = (
               <span
-                className={`connection-dot ${t.exited || (t.connectionState && t.connectionState !== "connected") ? "disconnected" : "connected"}`}
+                className={`tab-activity-dot ${activity}`}
+                data-activity={activity}
               />
             );
             const editing =
@@ -1040,7 +1043,7 @@ export default function TerminalWorkspace({
                   </span>
                 ) : (
                   <button
-                    title={`${hosts.find((h) => h.id === t.hostId)?.name || "터미널"} · ${t.cwd}${t.exited ? " · 종료됨" : ""} · 더블클릭 또는 F2로 이름 바꾸기${!popoutId && window.harborDesktop?.startTabDrag ? " · 창 밖으로 끌어서 분리" : ""}`}
+                    title={`${tabActivityLabel[activity]} · ${hosts.find((h) => h.id === t.hostId)?.name || "터미널"} · ${t.cwd}${t.exited ? " · 종료됨" : ""} · 더블클릭 또는 F2로 이름 바꾸기${!popoutId && window.harborDesktop?.startTabDrag ? " · 창 밖으로 끌어서 분리" : ""}`}
                     aria-pressed={focusId === t.id}
                     onClick={(event) => {
                       // The first click already selected the tab; the second

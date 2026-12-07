@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.80)
+## 현재 기준 (2.0.81)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,12 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 터미널 탭의 작업 상태 점 (2.0.81)
+
+- `tabActivity(info)`(`terminal-activity.ts`): 종료·연결 끊김 → `offline`, `agentState === "working"` 또는 `screenWorking` → `working`(빨강, `--red`), `agentKind`가 있으면 `ready`(초록, `--success`; 승인 대기 포함), 그 밖에는 `shell`(빈 원). 탭의 `.tab-activity-dot[data-activity]`로 그린다.
+- `screenWorking`은 데스크톱 상태에만 있다. `Terminals.activityList()`가 Codex 화면의 작업 표시줄이 지금 열린 대화(`agentSessionId` 또는 `resumeThreadId`)에 대한 것일 때만 붙인다. 승인 대기 중에는 붙이지 않는다. 휴대폰의 `mobileList()`는 같은 조건으로 `agentState`를 `working`으로 바꿔 보낸다. 데스크톱은 `agentState`를 그대로 두어 대화 화면의 판단에 영향을 주지 않는다.
+- Codex 화면 검사(`codexWorking`, 출력 후 200ms)가 바뀌면 `mobileActivity`가 나고, 데스크톱도 `broadcastState`로 상태를 다시 보낸다.
 
 ### 크기 제한 없는 업로드와 이어받는 다운로드 (2.0.80)
 

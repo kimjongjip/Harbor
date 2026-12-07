@@ -446,14 +446,29 @@ export class Terminals extends EventEmitter {
   list() {
     return [...this.entries.values()].map((t) => t.info);
   }
-  mobileList() {
-    return [...this.entries.values()].map(({ info, workingConversation }) =>
+  /** Codex shows its working footer for the conversation it has open:
+   * covers Codex sessions that do not report their state to Harbor. */
+  private screenWorking({ info, workingConversation }: Entry) {
+    return (
       info.agentKind === "codex" &&
       info.agentState !== "waiting" &&
       workingConversation !== undefined &&
       workingConversation === (info.agentSessionId || info.resumeThreadId || "")
-        ? { ...info, agentState: "working" as const }
-        : info,
+    );
+  }
+  /** The desktop list: each terminal with `screenWorking`. */
+  activityList() {
+    return [...this.entries.values()].map((entry) =>
+      this.screenWorking(entry)
+        ? { ...entry.info, screenWorking: true }
+        : entry.info,
+    );
+  }
+  mobileList() {
+    return [...this.entries.values()].map((entry) =>
+      this.screenWorking(entry)
+        ? { ...entry.info, agentState: "working" as const }
+        : entry.info,
     );
   }
   private receive(entry: Entry, data: string) {
