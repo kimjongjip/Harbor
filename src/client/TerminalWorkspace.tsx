@@ -882,14 +882,18 @@ export default function TerminalWorkspace({
           <span
             className={`terminal-agent-state ${info.agentConnected ? "connected" : ""}`}
             title={
-              info.integration === "unavailable"
-                ? "이 연결에서는 세션 메시지를 사용할 수 없습니다."
-                : "codex 또는 claude를 실행하면 작업 상태가 연결됩니다."
+              !info.agentConnected && info.screenAgent
+                ? "Harbor와 연결되지 않은 Codex입니다. 작업 상태는 Codex 화면의 표시로 판단합니다."
+                : info.integration === "unavailable"
+                  ? "이 연결에서는 세션 메시지를 사용할 수 없습니다."
+                  : "codex 또는 claude를 실행하면 작업 상태가 연결됩니다."
             }
           >
             {info.agentConnected
               ? `${agentLabel(info.agentKind || "codex")} · ${{ working: "작업 중", idle: "입력 대기", waiting: "승인 대기" }[info.screenWorking ? "working" : info.agentState || "idle"]}`
-              : "셸"}
+              : info.screenAgent
+                ? `${agentLabel("codex")} · ${info.screenWorking ? "작업 중" : "입력 대기"}`
+                : "셸"}
           </span>
         )}
       <button

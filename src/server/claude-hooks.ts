@@ -20,6 +20,8 @@ export const claudeHookSchema = z.object({
   // Optional display metadata must never reject a native lifecycle/approval hook.
   transcript_path: z.preprocess(value => typeof value === "string" && value.length <= 4096 ? value : undefined, z.string().optional()),
   notification_type: z.string().max(200).optional(),
+  // SessionStart: startup, resume, clear or compact.
+  source: z.preprocess(value => typeof value === "string" && value.length <= 40 ? value : undefined, z.string().optional()),
   message: z.string().max(8000).optional(),
   tool_name: z.string().max(200).optional(),
   prompt: z.string().max(128000).optional(),

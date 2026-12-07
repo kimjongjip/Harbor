@@ -555,7 +555,14 @@ export class AgentBridge {
         this.setPeerRuntime(credential.terminalId, {
           kind: "claude",
           sessionId: event.data.session_id,
-          state: "idle",
+          // A compaction restarts the same session mid-turn.
+          state:
+            event.data.source === "compact" &&
+            currentRuntime?.kind === "claude" &&
+            currentRuntime.sessionId === event.data.session_id &&
+            currentRuntime.state !== "offline"
+              ? currentRuntime.state
+              : "idle",
           delivery:
             currentRuntime?.kind === "claude" &&
             currentRuntime.delivery === "automatic"

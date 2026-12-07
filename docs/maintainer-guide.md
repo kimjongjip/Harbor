@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.81)
+## 현재 기준 (2.0.82)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,20 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 연결되지 않은 Codex 표시와 Claude 화면 상태 (2.0.82)
+
+- `Terminals.checkScreen`은 출력 200ms 뒤 화면을 읽는다. 읽는 동안 출력이 더 오면 `recheckScreen`으로 한 번 더 읽는다.
+- 터미널에 `agentKind`가 없으면 `watchScreenAgent`가 `TerminalScreen.codexScreen()`을 쓴다. 이 함수는 대체 화면 여부, 상태 줄 여부, 작업 표시 여부를 돌려준다.
+  - 상태 줄이 보이면 `screenAgent = "codex"`가 된다. 대체 화면을 떠나면 지운다.
+  - 작업 중이면 `workingConversation = ""`가 된다. 연결되지 않은 터미널은 대화 ID가 없기 때문이다.
+- `activityList()`는 `agentKind`가 없을 때만 `screenAgent`를 넣는다. `mobileList()`는 연결된 Codex에만 화면 작업 상태를 쓴다. Claude는 훅 상태를 그대로 둔다. 휴대폰 답변 완료 알림(`MobileCompletions`)이 `Stop` 뒤 상태가 `idle`인지 보기 때문이다.
+- `GET /api/terminals/:id/usage`는 `agentKind ?? screenAgent`로 판단한다. 대화 ID는 브라우저가 화면에서 찾은 값(`useTerminalHistorySession`)이다.
+- 상태 줄 규칙(`codexStatusTitle`, `codexFooterRow`)은 `src/shared/codex-status-line.ts`에 있다. Codex 상태 줄 형식이 바뀌면 이 파일만 고친다.
+- Claude 터미널도 `checkScreen`이 `TerminalScreen.claudeWorking()`(`claudeWorkingFooter`)으로 화면을 읽는다.
+  - 읽는 범위는 커서 14행 위부터 화면 끝까지다. 결과는 `working`(스피너 타이머 또는 안내 줄)과 `prompt`(입력칸 아래 안내 줄의 `esc to interrupt`)다.
+  - `screenWorking`은 Claude에 대해 `prompt`이거나 훅 상태가 `waiting`이 아니면 참이다. 승인 창이 열려 있는 동안 빨간색이 되지 않게 하기 위해서다.
+- `SessionStart`의 `source: "compact"`는 `Terminals.markClaudeEvent`와 `AgentBridge`의 피어 상태 모두에서 이전 상태를 유지한다. 훅 스키마의 `source`는 선택 값이며, 형식이 맞지 않으면 버리고 훅 자체는 거절하지 않는다.
 
 ### 터미널 탭의 작업 상태 점 (2.0.81)
 

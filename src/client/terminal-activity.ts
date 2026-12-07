@@ -14,7 +14,9 @@ export function tabActivity(t: TerminalInfo): TabActivity {
   if (t.exited || (t.connectionState && t.connectionState !== "connected"))
     return "offline";
   if (t.agentState === "working" || t.screenWorking) return "working";
-  if (t.agentKind) return "ready";
+  // Includes a Codex Harbor only sees on screen (its launch never reached
+  // Harbor).
+  if (t.agentKind || t.screenAgent) return "ready";
   return "shell";
 }
 

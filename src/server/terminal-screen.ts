@@ -3,6 +3,11 @@ import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
 import { TerminalReplay } from "./terminal-replay.js";
 import { codexWorkingFooter } from "../shared/codex-working-footer.js";
+import { claudeWorkingFooter } from "../shared/claude-working-footer.js";
+import {
+  CODEX_STATUS_ROWS,
+  codexStatusTitle,
+} from "../shared/codex-status-line.js";
 import type { TerminalReplayMetadata } from "../shared/types.js";
 import {
   serializeTerminalLinks,
@@ -178,6 +183,38 @@ export class TerminalScreen {
         !this.disposed &&
         codexWorkingFooter(this.terminal.buffer.active, this.terminal.rows),
     );
+  }
+  /** Claude Code's spinner timer and prompt hint: claudeWorkingFooter. */
+  claudeWorking() {
+    return this.schedule(() =>
+      this.disposed
+        ? { working: false, prompt: false }
+        : claudeWorkingFooter(this.terminal.buffer.active, this.terminal.rows),
+    );
+  }
+  /** Codex's full-screen view: whether it is open, shows Codex's status
+   * line, and runs a turn. For a Codex whose launch never reached Harbor. */
+  codexScreen() {
+    return this.schedule(() => {
+      const buffer = this.terminal.buffer.active;
+      if (this.disposed || buffer.type !== "alternate")
+        return { alternate: false, status: false, working: false };
+      const rows: string[] = [];
+      const bottom = buffer.baseY + this.terminal.rows - 1;
+      for (
+        let row = bottom;
+        row >= buffer.baseY + Math.max(0, this.terminal.rows - CODEX_STATUS_ROWS);
+        row--
+      )
+        rows.push(buffer.getLine(row)?.translateToString(true) || "");
+      return {
+        alternate: true,
+        status:
+          this.terminal.modes.bracketedPasteMode &&
+          codexStatusTitle(rows) !== null,
+        working: codexWorkingFooter(buffer, this.terminal.rows),
+      };
+    });
   }
   dispose() {
     if (this.disposed) return;

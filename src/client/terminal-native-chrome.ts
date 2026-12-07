@@ -1,5 +1,6 @@
 import type { IBuffer } from "@xterm/xterm";
 import { agyStatusFooter } from "./agy-status-footer";
+import { codexFooterRow } from "../shared/codex-status-line";
 
 /**
  * Locate the CLI's own interactive area at the bottom of its screen: the
@@ -222,8 +223,8 @@ const codexPromptRow = /^ {0,2}[›»](?: |$)/;
 // separated by spaces or a middle dot. Accept those known UI suffixes, not
 // arbitrary output. Goal states: "Pursuing goal (…)", "Goal achieved (…)",
 // "Goal paused/stalled/hit usage limits (/goal resume)".
-export const codexFooterRow =
-  /^ {2,}(?:.*(\? for shortcuts|← for agents|tab to queue(?: message)?|\d+% context left)(?:\s+(?:[·•]\s*)?(?:Pursuing goal|Goal(?: [a-z]+){1,3})\s*\([^()]*\))?(?:\s+(?:[·•]\s*)?⚠\s+\d+\s+warnings?(?:\s*[·•]\s*f\d+\s+to view)?)?|gpt-[\w.-]+\b.*)$/i;
+// Defined with the status line in the shared module the server reads too.
+export { codexFooterRow };
 
 function dialogControlRow(line: string) {
   // Real footer hints are standalone controls, not phrases quoted in a prompt

@@ -189,6 +189,9 @@ export interface TerminalInfo {
   agentState?: "working" | "idle" | "waiting";
   /** Desktop state only: Codex shows its working footer on screen. */
   screenWorking?: boolean;
+  /** Desktop state only: Codex runs here, seen on screen, but its launch
+   * never reached Harbor (no agentKind). */
+  screenAgent?: "codex";
   agentSessionId?: string;
   nativeAgySessionId?: string;
   /** Exact native Stop answer proof; contains no answer text and is not persisted. */

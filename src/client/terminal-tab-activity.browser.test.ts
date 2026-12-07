@@ -31,6 +31,7 @@ const initial=[
   terminal('t4','codex 화면',{agentKind:'codex',agentConnected:true,agentState:'idle',screenWorking:true}),
   terminal('t5','셸',{}),
   terminal('t6','끊김',{agentKind:'codex',connectionState:'reconnecting'}),
+  terminal('t7','화면 codex',{screenAgent:'codex',screenWorking:true}),
 ];
 function Fixture(){const[terminals,setTerminals]=useState(initial);window.setTerminals=setTerminals;
 return <TerminalWorkspace terminals={terminals} hosts={[{id:'local',name:'fixture',kind:'local',defaultCwd:'/fixture',connected:true}]} activeId="t1" visible popoutId={null} ready onFocus={()=>{}} onCloseTerminal={()=>{}} onNew={()=>{}} onFiles={()=>{}} onError={m=>{window.lastError=m;}} onMessages={()=>{}}/>;}
@@ -78,7 +79,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
       const page = await desktop.firstWindow();
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.locator('.terminal-tab[data-terminal-tab="t6"]').waitFor();
+      await page.locator('.terminal-tab[data-terminal-tab="t7"]').waitFor();
       const dots = () =>
         page.evaluate(() =>
           Object.fromEntries(
@@ -113,7 +114,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
       const before = await dots();
       assert.deepEqual(
         Object.fromEntries(Object.entries(before).map(([id, d]) => [id, d.activity])),
-        { t1: "working", t2: "ready", t3: "ready", t4: "working", t5: "shell", t6: "offline" },
+        { t1: "working", t2: "ready", t3: "ready", t4: "working", t5: "shell", t6: "offline", t7: "working" },
       );
       assert.equal(before.t1.fill, colors.red);
       assert.equal(before.t4.fill, colors.red);
@@ -132,7 +133,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
               ? { ...t, agentState: "idle" }
               : t.id === "t2"
                 ? { ...t, agentState: "working" }
-                : t.id === "t4"
+                : t.id === "t4" || t.id === "t7"
                   ? { ...t, screenWorking: undefined }
                   : t,
           ),
@@ -146,6 +147,9 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
       assert.equal(after.t1.fill, colors.green);
       assert.equal(after.t2.fill, colors.red);
       assert.equal(after.t4.fill, colors.green);
+      // A Codex seen only on screen is green when it waits, not a shell ring.
+      assert.equal(after.t7.activity, "ready");
+      assert.equal(after.t7.fill, colors.green);
       await page.screenshot({ path: join(directory, "tabs.png"), clip: { x: 0, y: 0, width: 1400, height: 120 } });
       assert.equal(await page.evaluate(() => (window as any).lastError), undefined);
       assert.deepEqual(errors, []);

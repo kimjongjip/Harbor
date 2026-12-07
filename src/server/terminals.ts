@@ -75,7 +75,13 @@ interface Entry {
   };
   buffer: TerminalScreen;
   checkingMobileActivity?: boolean;
+  /** Output arrived while the screen was being read: read it again. */
+  recheckScreen?: boolean;
   workingConversation?: string;
+  /** Claude's prompt box offered "esc to interrupt": no dialog is open. */
+  workingPrompt?: boolean;
+  /** Codex runs here but its launch never reached Harbor: seen on screen. */
+  screenAgent?: "codex";
   colors: TerminalColorResponder;
   cwdObserver: TerminalCwdObserver;
   connection?: Client;
@@ -409,6 +415,12 @@ export class Terminals extends EventEmitter {
       )
         info.agentState = "waiting";
       else if (
+        // A compaction restarts the session mid-turn: the turn goes on.
+        !(
+          event.hook_event_name === "SessionStart" &&
+          event.source === "compact" &&
+          info.agentState
+        ) &&
         ["SessionStart", "Stop", "StopFailure"].includes(event.hook_event_name)
       )
         info.agentState = "idle";
@@ -446,27 +458,50 @@ export class Terminals extends EventEmitter {
   list() {
     return [...this.entries.values()].map((t) => t.info);
   }
-  /** Codex shows its working footer for the conversation it has open:
-   * covers Codex sessions that do not report their state to Harbor. */
-  private screenWorking({ info, workingConversation }: Entry) {
-    return (
-      info.agentKind === "codex" &&
-      info.agentState !== "waiting" &&
-      workingConversation !== undefined &&
-      workingConversation === (info.agentSessionId || info.resumeThreadId || "")
-    );
+  /** The CLI shows a running turn for the conversation it has open: covers
+   * Codex sessions that do not report their state to Harbor, and Claude
+   * hook states that lag (a compaction or an approved tool mid-turn). */
+  private screenWorking({
+    info,
+    workingConversation,
+    workingPrompt,
+    screenAgent,
+  }: Entry) {
+    if (
+      workingConversation === undefined ||
+      workingConversation !== (info.agentSessionId || info.resumeThreadId || "")
+    )
+      return false;
+    const kind = info.agentKind ?? screenAgent;
+    if (kind === "codex") return info.agentState !== "waiting";
+    // A dialog replaces Claude's prompt box, so its hint outranks a waiting
+    // state left from an approval that was already answered.
+    if (kind === "claude") return workingPrompt || info.agentState !== "waiting";
+    return false;
   }
-  /** The desktop list: each terminal with `screenWorking`. */
+  /** The desktop list: each terminal with `screenAgent` and
+   * `screenWorking`. */
   activityList() {
-    return [...this.entries.values()].map((entry) =>
-      this.screenWorking(entry)
-        ? { ...entry.info, screenWorking: true }
-        : entry.info,
-    );
+    return [...this.entries.values()].map((entry) => {
+      const screenAgent =
+        !entry.info.agentKind && !entry.info.exited
+          ? entry.screenAgent
+          : undefined;
+      const working = this.screenWorking(entry);
+      return screenAgent || working
+        ? {
+            ...entry.info,
+            ...(screenAgent ? { screenAgent } : {}),
+            ...(working ? { screenWorking: true } : {}),
+          }
+        : entry.info;
+    });
   }
   mobileList() {
+    // The phone keeps a Codex seen only on screen as the shell it shows,
+    // and Claude's hook state: its answer notice waits for Stop's idle.
     return [...this.entries.values()].map((entry) =>
-      this.screenWorking(entry)
+      entry.info.agentKind === "codex" && this.screenWorking(entry)
         ? { ...entry.info, agentState: "working" as const }
         : entry.info,
     );
@@ -489,33 +524,84 @@ export class Terminals extends EventEmitter {
       }
     if (output) {
       entry.buffer.append(output);
-      if (entry.info.agentKind === "codex" && !entry.checkingMobileActivity) {
-        entry.checkingMobileActivity = true;
-        const session =
-          entry.info.agentSessionId || entry.info.resumeThreadId || "";
-        setTimeout(async () => {
-          try {
-            if (entry.info.exited || this.entries.get(entry.info.id) !== entry)
-              return;
-            const working = await entry.buffer.codexWorking();
-            if (
-              entry.info.agentKind !== "codex" ||
-              session !==
-                (entry.info.agentSessionId || entry.info.resumeThreadId || "")
-            )
-              return;
-            const current = working ? session : undefined;
-            if (entry.workingConversation !== current) {
-              entry.workingConversation = current;
-              this.emit("mobileActivity");
-            }
-          } finally {
-            entry.checkingMobileActivity = false;
-          }
-        }, 200).unref();
-      }
+      this.checkScreen(entry);
       this.emit("data", entry.info.id, output);
     }
+  }
+  /** Reads the CLI's live area shortly after output: whether a Codex or
+   * Claude turn runs, and for a terminal without a known AI whether Codex is
+   * open at all. */
+  private checkScreen(entry: Entry) {
+    const kind = entry.info.agentKind;
+    if (kind && kind !== "codex" && kind !== "claude") return;
+    if (entry.checkingMobileActivity) {
+      // The last redraw may come while the screen is being read.
+      entry.recheckScreen = true;
+      return;
+    }
+    entry.checkingMobileActivity = true;
+    entry.recheckScreen = false;
+    setTimeout(async () => {
+      try {
+        if (entry.info.exited || this.entries.get(entry.info.id) !== entry)
+          return;
+        const kind = entry.info.agentKind;
+        if (!kind) {
+          await this.watchScreenAgent(entry);
+          return;
+        }
+        const session =
+          entry.info.agentSessionId || entry.info.resumeThreadId || "";
+        const screen =
+          kind === "claude"
+            ? await entry.buffer.claudeWorking()
+            : kind === "codex"
+              ? { working: await entry.buffer.codexWorking(), prompt: false }
+              : undefined;
+        if (
+          !screen ||
+          entry.info.agentKind !== kind ||
+          session !==
+            (entry.info.agentSessionId || entry.info.resumeThreadId || "")
+        )
+          return;
+        const current = screen.working ? session : undefined;
+        const prompt = screen.working && screen.prompt;
+        if (
+          entry.workingConversation !== current ||
+          !!entry.workingPrompt !== prompt
+        ) {
+          entry.workingConversation = current;
+          entry.workingPrompt = prompt;
+          this.emit("mobileActivity");
+        }
+      } finally {
+        entry.checkingMobileActivity = false;
+        if (
+          entry.recheckScreen &&
+          !entry.info.exited &&
+          this.entries.get(entry.info.id) === entry
+        )
+          this.checkScreen(entry);
+      }
+    }, 200).unref();
+  }
+  /** A Codex whose launch never reached Harbor (an older shell, --remote, a
+   * shared daemon) is recognised by its status line, and stays recognised
+   * while its full-screen view is open: an overlay may hide the line. */
+  private async watchScreenAgent(entry: Entry) {
+    const screen = await entry.buffer.codexScreen();
+    if (entry.info.agentKind || entry.info.exited) return;
+    const before = [entry.screenAgent, entry.workingConversation];
+    if (screen.status) entry.screenAgent = "codex";
+    else if (!screen.alternate) entry.screenAgent = undefined;
+    entry.workingConversation =
+      entry.screenAgent && screen.working ? "" : undefined;
+    if (
+      before[0] !== entry.screenAgent ||
+      before[1] !== entry.workingConversation
+    )
+      this.emit("mobileActivity");
   }
   private exited(entry: Entry, code: number) {
     if (entry.info.exited) return;

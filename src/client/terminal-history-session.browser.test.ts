@@ -80,7 +80,7 @@ import React,{useState}from'react';import{createRoot}from'react-dom/client';impo
 import'./src/client/styles.css';import'./src/client/themes.css';import'./src/client/terminal-layout.css';import'./src/client/workspace.css';
 Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'visible'});
 window.mounts=0;window.renders=0;const open=Terminal.prototype.open;Terminal.prototype.open=function(...args){window.term=this;window.mounts++;return open.apply(this,args);};
-function Fixture(){const[kind,setKind]=useState('codex'),[active,setActive]=useState(true);window.setKind=setKind;window.setActive=setActive;return <div style={{height:'100vh',display:'flex',flexDirection:'column'}}><TerminalPane info={{id:'${id}',hostId:'fixture',title:'Shared Codex',cwd:'/fixture',exited:false,program:'shell',agentKind:kind,agentConnected:!!kind,agentState:'idle',connectionState:'connected',integration:'ready',peerDelivery:'poll'}} active={active}/></div>;}
+function Fixture(){const[kind,setKind]=useState('codex'),[screenAgent,setScreenAgent]=useState(undefined),[active,setActive]=useState(true);window.setKind=setKind;window.setScreenAgent=setScreenAgent;window.setActive=setActive;return <div style={{height:'100vh',display:'flex',flexDirection:'column'}}><TerminalPane info={{id:'${id}',hostId:'fixture',title:'Shared Codex',cwd:'/fixture',exited:false,program:'shell',agentKind:kind,screenAgent,agentConnected:!!kind,agentState:'idle',connectionState:'connected',integration:'ready',peerDelivery:'poll'}} active={active}/></div>;}
 createRoot(document.getElementById('root')).render(<Fixture/>);`,
         resolveDir: process.cwd(),
         sourcefile: "shared-session-fixture.tsx",
@@ -474,6 +474,11 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         await page.getByRole("button", { name: "터미널 원문", exact: true }).count(),
         0,
       );
+      assert.equal(
+        await page.locator(".terminal-usage").count(),
+        0,
+        "a plain shell has no Harbor status panel",
+      );
       ambiguous = false;
       shell = false;
       title = "Unbound Codex conversation";
@@ -483,7 +488,25 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         .getByText("Rendered shared answer", { exact: true })
         .waitFor();
       await page.getByRole("button", { name: "터미널 원문", exact: true }).waitFor();
-      await page.evaluate(() => (window as any).setKind("claude"));
+      // The server recognises the same Codex from its screen: the status
+      // panel with its agents (Mods) opens on the recovered conversation.
+      const usageReads = () =>
+        requests.filter((r) => r.path === `/api/terminals/${id}/usage`).length;
+      const usageBefore = usageReads();
+      await page.evaluate(() => (window as any).setScreenAgent("codex"));
+      await page.locator(".terminal-usage").waitFor();
+      assert.equal(
+        await page.locator(".terminal-usage").getAttribute("aria-label"),
+        "Codex 컨텍스트 사용량",
+      );
+      await page.waitForFunction(
+        () => document.querySelectorAll(".terminal-crew, .terminal-usage-session").length > 0,
+      );
+      assert.ok(usageReads() > usageBefore, "the panel reads the recovered conversation");
+      await page.evaluate(() => {
+        (window as any).setScreenAgent(undefined);
+        (window as any).setKind("claude");
+      });
       const history = () =>
         requests.filter((r) => r.path.startsWith("/api/hosts/")).length;
       const before = history();

@@ -1575,7 +1575,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.81" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.82" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -2548,9 +2548,11 @@ app.get("/api/terminals/:id/usage", async (req, res) => {
     return;
   }
   const terminal = terminals
-    .list()
+    .activityList()
     .find((t) => t.id === req.params.id && !t.exited);
-  if (!terminal || !terminal.agentKind) {
+  // A Codex seen only on screen reads the conversation the page found there.
+  const kind = terminal?.agentKind ?? terminal?.screenAgent;
+  if (!terminal || !kind) {
     res.json({ usage: null });
     return;
   }
@@ -2561,7 +2563,7 @@ app.get("/api/terminals/:id/usage", async (req, res) => {
     return;
   }
   const host = hub.host(terminal.hostId);
-  if (terminal.agentKind === "antigravity") {
+  if (kind === "antigravity") {
     if (terminal.nativeAgySessionId === sessionId) {
       const settings=await terminals.agyModelSettings(terminal.id);
       const current=terminals.list().find(t=>t.id===terminal.id);
@@ -2574,11 +2576,11 @@ app.get("/api/terminals/:id/usage", async (req, res) => {
   }
   const usage = await terminalUsage.read(
     terminal.id,
-    terminal.agentKind,
+    kind,
     sessionId,
     async () => {
       const password = await passwordFor(host.id);
-      if (terminal.agentKind === "claude") {
+      if (kind === "claude") {
         const native = await files
           .usageSnapshot(host, `~/.cache/harbor/usage/claude-${sessionId}.json`)
           .then((text) => claudeUsageSnapshot(text, sessionId))

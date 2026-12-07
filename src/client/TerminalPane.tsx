@@ -1906,7 +1906,7 @@ export default function TerminalPane({
           ref={element}
           data-testid={`terminal-${info.id}`}
         />
-        {info.agentKind && !info.exited && (
+        {(info.agentKind || info.screenAgent) && !info.exited && (
           <TerminalUsageBar
             terminal={nativeTerminal}
             visible={showHarborPanel}
@@ -1914,13 +1914,13 @@ export default function TerminalPane({
             hostId={info.hostId}
             terminalId={info.id}
             cwd={info.cwd}
-            provider={info.agentKind}
+            provider={(info.agentKind || info.screenAgent)!}
             sessionId={
               historySessionId || info.agentSessionId || info.resumeThreadId
             }
             active={active}
-            working={info.agentState === "working"}
-            waiting={info.agentState === "waiting"}
+            working={info.agentState === "working" || !!info.screenWorking}
+            waiting={info.agentState === "waiting" && !info.screenWorking}
           />
         )}
       </div>

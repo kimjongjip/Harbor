@@ -369,3 +369,15 @@ test("a real hook continuation marks only the still-bound Claude view working", 
   terminals.markClaudeContinuation(info.id, "native-fixture");
   assert.equal(info.agentState, "idle");
 });
+
+test("a compaction mid-turn keeps the peer state; a new start or clear waits for input", async (t) => {
+  const f = await fixture(t);
+  await f.hook("SessionStart");
+  assert.equal(f.bridge.peers.runtime("terminal-0")!.state, "idle");
+  await f.hook("UserPromptSubmit", { prompt: "synthetic prompt" });
+  assert.equal(f.bridge.peers.runtime("terminal-0")!.state, "working");
+  await f.hook("SessionStart", { source: "compact" });
+  assert.equal(f.bridge.peers.runtime("terminal-0")!.state, "working");
+  await f.hook("SessionStart", { source: "clear" });
+  assert.equal(f.bridge.peers.runtime("terminal-0")!.state, "idle");
+});

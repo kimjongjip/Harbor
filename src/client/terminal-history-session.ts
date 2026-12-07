@@ -4,7 +4,8 @@ import type { MessageItem } from "../shared/types";
 import { codexWorkingFooter } from "../shared/codex-working-footer";
 import { nativeFlowFrame } from "./terminal-native-flow";
 import { visibleMarkdownText } from "./terminal-transcript-boundary";
-import { codexFooterRow, nativeChrome } from "./terminal-native-chrome";
+import { nativeChrome } from "./terminal-native-chrome";
+import { CODEX_STATUS_ROWS, codexStatusTitle } from "../shared/codex-status-line";
 
 // A Codex terminal whose launch never reached Harbor (a shared daemon, a shell
 // from an older Harbor, --remote) has no conversation ID. This module finds it
@@ -15,66 +16,23 @@ import { codexFooterRow, nativeChrome } from "./terminal-native-chrome";
 const clippedEnd = /(?:…|\.\.\.)$/;
 const titlePrefix = (title: string) => title.replace(clippedEnd, "").trimEnd();
 
-const statusModel = String.raw`^ {2,}(?:gpt-[\w.-]+|o\d[\w.-]*|codex[\w.-]*)(?: [\w-]+)? · `;
-const titledStatus = new RegExp(statusModel + String.raw`[^\r\n]+? · (.+)$`, "i");
-const untitledStatus = new RegExp(statusModel + String.raw`[^·\r\n]+$`, "i");
-// Codex 0.17x ends the line with the active agent, "Main [default]";
-// without a title the agent alone follows the folder.
-const agentLabel = /^[^·[\]]{1,40} \[[\w .-]{1,40}\]$/;
-// What Codex shows below its status line: the shortcuts or queue hint, the
-// goal state and the warning counter, each alone or together.
-const goalState = String.raw`(?:Pursuing goal|Goal(?: [a-z]+){1,3})\s*\([^()]*\)`;
-const warnings = String.raw`⚠\s+\d+\s+warnings?(?:\s*[·•]\s*f\d+\s+to view)?`;
-const hintOnly = new RegExp(
-  String.raw`^ {2,}(?:${goalState})?\s*(?:[·•]\s*)?(?:${warnings})?\s*$`,
-  "i",
-);
-const footerHint = (line: string) =>
-  !line.trim() ||
-  codexFooterRow.test(line.trimEnd()) ||
-  hintOnly.test(line.trimEnd());
-
-/** The title on Codex's status line `model · folder · title`; "" for a status
- * line without one; undefined when the row is not a status line. */
-function statusTitle(line: string): string | undefined {
-  const status = titledStatus.exec(line);
-  if (!status) return untitledStatus.test(line) ? "" : undefined;
-  const title = status[1]
-    .trim()
-    .replace(/ · [^·[\]]{1,40} \[[\w .-]{1,40}\]$/, "");
-  return agentLabel.test(title) ? "" : title;
-}
-
 /**
- * Reads only Codex's live footer, never the transcript, a prompt or a shell.
- * undefined: not a full-screen CLI taking input; null: no status line (an
- * overlay, or a draft while a turn runs shows the queue hint instead); "": a
- * status line without a title; otherwise the title. Codex hides the shortcuts
- * hint while the composer holds a draft, so the status line counts wherever it
- * is in the last rows, as long as only footer hints follow it.
+ * Reads only Codex's live footer, never the transcript, a prompt or a shell
+ * (the rule is shared with the server: codexStatusTitle). undefined: not a
+ * full-screen CLI taking input; otherwise as codexStatusTitle.
  */
 export function codexFooterTitle(term: Terminal): string | null | undefined {
   const buffer = term.buffer.active;
   if (buffer.type !== "alternate" || !term.modes.bracketedPasteMode) return;
-  const line = (row: number) => buffer.getLine(row)?.translateToString(true) || "";
   const bottom = buffer.baseY + term.rows - 1;
-  for (let row = bottom; row >= buffer.baseY + Math.max(0, term.rows - 6); row--) {
-    const text = line(row);
-    const title = statusTitle(text);
-    if (title === undefined) {
-      if (!footerHint(text)) return null;
-      continue;
-    }
-    if (
-      title.length > 180 ||
-      /[\x00-\x1f\x7f]/.test(title) ||
-      // A clipped title must keep enough of its start to search for.
-      (clippedEnd.test(title) && titlePrefix(title).replace(/\s/g, "").length < 12)
-    )
-      return "";
-    return title;
-  }
-  return null;
+  const rows: string[] = [];
+  for (
+    let row = bottom;
+    row >= buffer.baseY + Math.max(0, term.rows - CODEX_STATUS_ROWS);
+    row--
+  )
+    rows.push(buffer.getLine(row)?.translateToString(true) || "");
+  return codexStatusTitle(rows);
 }
 
 /** Codex is running a turn ("• Working (1m 51s • esc to interrupt)"). */
