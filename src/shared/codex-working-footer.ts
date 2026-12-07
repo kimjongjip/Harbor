@@ -22,8 +22,11 @@ export function codexWorkingFooter(b: CursorRows, rows: number) {
       /^(?:[•◦·]\s*)?(?:Worked for\s+\d|Conversation interrupted\b)/i.test(line)
     )
       break;
+    // Newer Codex appends hints after the timer:
+    // "• Working (1m 48s • esc to interrupt) · 1 background terminal running
+    // · /ps to view · /stop to close".
     if (
-      /^(?:[•◦·]\s*)?(?:Working|Waiting|Thinking|Running|Planning|Exploring|Reconnecting)\s*(?:…|\.\.\.)?\s*\(\d+(?:\.\d+)?(?:ms|s|m|h)(?:\s+\d+(?:\.\d+)?(?:s|m))*\s*(?:[·•]\s*esc to interrupt)?\)$/i.test(
+      /^(?:[•◦·]\s*)?(?:Working|Waiting|Thinking|Running|Planning|Exploring|Reconnecting)\s*(?:…|\.\.\.)?\s*\(\d+(?:\.\d+)?(?:ms|s|m|h)(?:\s+\d+(?:\.\d+)?(?:s|m))*\s*(?:[·•]\s*esc to interrupt)?\)(?:\s*[·•]\s*[^·•()]{1,80})*$/i.test(
         line,
       )
     )

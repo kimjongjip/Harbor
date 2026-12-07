@@ -4,6 +4,7 @@ import { Terminals } from "./terminals.js";
 import { TerminalScreen } from "./terminal-screen.js";
 import { claudeHookSchema, type ClaudeHookEvent } from "./claude-hooks.js";
 import { claudeWorkingFooter } from "../shared/claude-working-footer.js";
+import { codexWorkingFooter } from "../shared/codex-working-footer.js";
 import { tabActivity } from "../client/terminal-activity.js";
 import type { TerminalInfo } from "../shared/types.js";
 
@@ -336,4 +337,62 @@ test("the phone keeps Claude's hook state, which its answer notice waits on", ()
   (terminals as any).entries.set("claude", { info: claude, workingConversation: "s1", workingPrompt: true });
   assert.equal(terminals.activityList()[0].screenWorking, true);
   assert.equal(terminals.mobileList()[0].agentState, "idle");
+});
+
+test("Codex's working line counts with hints after its timer, as newer versions draw it", () => {
+  const read = (lines: string[], cursorY: number) =>
+    codexWorkingFooter(
+      {
+        baseY: 0,
+        cursorY,
+        getLine: (i) =>
+          i < lines.length ? { translateToString: () => lines[i] } : undefined,
+      },
+      lines.length,
+    );
+  const live = (working: string) => [
+    "• Ran ls synthetic",
+    "",
+    working,
+    "  └ Tip: Type / to open the command popup; Tab autocompletes slash commands.",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  gpt-6.2 high · ~/project · 합성 대화 · Main [default]",
+    "  ← for agents · ? for shortcuts                ⚠ 1 warning · f2 to view",
+  ];
+  assert.equal(
+    read(live("• Working (1m 48s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close"), 5),
+    true,
+  );
+  assert.equal(read(live("• Working (12s • esc to interrupt)"), 5), true);
+  // Finished: the summary line ends the search.
+  assert.equal(read(live("• Worked for 1m 48s · 1 background terminal running"), 5), false);
+  // A parenthesis after the hints is not Codex's line.
+  assert.equal(read(live("• Working (3s) · see (notes) here"), 5), false);
+});
+
+test("an unbound Codex with a background terminal turns its tab red while it works", async () => {
+  const terminals = new Terminals();
+  const screen = new TerminalScreen();
+  const entry: any = { info: info("unbound-bg"), buffer: screen };
+  (terminals as any).entries.set("unbound-bg", entry);
+  const listed = () => terminals.activityList().find((t) => t.id === "unbound-bg")!;
+  screen.append("\x1b[?1049h\x1b[?2004h\x1b[2J");
+  const rows = [
+    "• Working (1m 48s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close",
+    "  └ Tip: Type / to open the command popup; Tab autocompletes slash commands.",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  gpt-6.2 high · ~/project · 합성 대화 · Main [default]",
+    "  ← for agents · ? for shortcuts",
+  ];
+  rows.forEach((row, i) => screen.append(`\x1b[${30 - rows.length + i + 1};1H${row}`));
+  screen.append("\x1b[27;3H");
+  await (terminals as any).watchScreenAgent(entry);
+  assert.equal(listed().screenAgent, "codex");
+  assert.equal(listed().screenWorking, true);
+  assert.equal(tabActivity(listed()), "working");
+  screen.dispose();
 });
