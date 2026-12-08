@@ -26,23 +26,22 @@ import {
 import { PathSuggestInput } from "./PathSuggestInput";
 import { downloadHostEntry } from "./host-download";
 import type { DirectoryView, FileEntry, HostView } from "../shared/types";
-import { api, getToken } from "./api";
+import { api } from "./api";
 import { Modal } from "./Dialogs";
 import { usePreview } from "./ResourcePreview";
 import { useFileDrop } from "./useFileDrop";
 import { selectionFromFiles, type UploadSelection } from "./upload-selection";
-import { prepareUploadSelection } from "./upload-plan";
 import { needsFileAuthentication } from "./file-errors";
-import { uploadInChunks } from "./chunked-upload";
-
-interface UploadItem {
-  id: string;
-  name: string;
-  size: number;
-  percent: number;
-  status: "queued" | "uploading" | "done" | "error" | "cancelled";
-  error?: string;
-}
+import {
+  cancelUpload,
+  dismissUpload,
+  onUploadFinished,
+  onUploadProblem,
+  startUpload,
+  uploadRunning,
+  useUploadJob,
+  useUploadView,
+} from "./upload-jobs";
 function size(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -110,15 +109,15 @@ export default function FilesBrowser({
   } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
-  const prepareAbort = useRef<AbortController | null>(null);
   useEffect(() => {
     folderInput.current?.setAttribute("webkitdirectory", "");
   }, []);
   const generation = useRef(0);
-  const [uploads, setUploads] = useState<UploadItem[]>([]);
-  const [uploadTarget, setUploadTarget] = useState("");
-  const [uploading, setUploading] = useState(false);
-  const [uploadNote, setUploadNote] = useState("");
+  // The upload runs on when this page closes; the page shows it while open.
+  useUploadView("files");
+  const uploadJob = useUploadJob("files");
+  const uploading = !!uploadJob && uploadRunning(uploadJob);
+  const uploads = uploadJob?.items ?? [];
   const drop = useFileDrop({
     scopeKey: hostId,
     rootPath: directory?.path,
@@ -126,9 +125,6 @@ export default function FilesBrowser({
     onFiles: (selection, path) => upload(selection, path),
     onError: reportError,
   });
-  const transfer = useRef<AbortController | null>(null);
-  const cancelled = useRef(false);
-  const inFlight = useRef(false);
   const mounted = useRef(true);
   const location = useRef({ hostId, path: directory?.path });
   location.current = { hostId, path: directory?.path };
@@ -197,9 +193,6 @@ export default function FilesBrowser({
   useEffect(
     () => () => {
       mounted.current = false;
-      cancelled.current = true;
-      transfer.current?.abort();
-      prepareAbort.current?.abort();
     },
     [],
   );
@@ -217,12 +210,6 @@ export default function FilesBrowser({
       document.removeEventListener("keydown", key);
     };
   }, []);
-  useEffect(() => {
-    if (!uploading) return;
-    const beforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [uploading]);
   function chooseHost(id: string) {
     if (uploading) return;
     setHostId(id);
@@ -236,146 +223,56 @@ export default function FilesBrowser({
     downloadHostEntry(hostId, entry);
     setMenu(null);
   }
-  function updateUpload(id: string, value: Partial<UploadItem>) {
-    if (mounted.current)
-      setUploads((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, ...value } : item)),
-      );
-  }
-  async function upload(
-    selection: UploadSelection,
-    targetPath = directory?.path,
-  ) {
-    if (
-      inFlight.current ||
-      !directory ||
-      !targetPath ||
-      (!selection.files.length && !selection.directories.length)
-    )
-      return;
-    const target = {
-      hostId,
-      path: targetPath,
-      name: host.name,
-      rootPath: directory.path,
+  const latest = useRef({ load, reportError });
+  latest.current = { load, reportError };
+  // An upload started here may end after the page closed or moved on; the
+  // folder is read again only when it is still the one on screen.
+  useEffect(() => {
+    const stopFinished = onUploadFinished((job) => {
+      if (
+        job.origin === "files" &&
+        job.changed &&
+        job.rootPath &&
+        mounted.current &&
+        location.current.hostId === job.hostId &&
+        location.current.path === job.rootPath
+      )
+        void latest.current.load(job.rootPath, job.hostId, true);
+    });
+    const stopProblems = onUploadProblem((job, error) => {
+      if (
+        job.origin === "files" &&
+        mounted.current &&
+        location.current.hostId === job.hostId
+      )
+        latest.current.reportError(error);
+    });
+    return () => {
+      stopFinished();
+      stopProblems();
     };
-    const queue = selection.files.map((item) => ({
-      id: crypto.randomUUID(),
-      ...item,
-    }));
-    const controller = new AbortController();
-    prepareAbort.current = controller;
-    inFlight.current = true;
-    cancelled.current = false;
-    setUploading(true);
+  }, []);
+  function upload(selection: UploadSelection, targetPath = directory?.path) {
+    if (uploading || !directory || !targetPath || !host) return;
     setError("");
-    setUploadNote("폴더와 파일 업로드를 준비하고 있습니다.");
-    setUploadTarget(`${target.name} · ${target.path}`);
-    setUploads(
-      queue.map(({ id, file, relativePath }) => ({
-        id,
-        name: relativePath,
-        size: file.size,
-        percent: 0,
-        status: "queued",
-      })),
-    );
-    let completed = 0,
-      failures = 0;
-    let changed = false;
-    try {
-      const plan = await prepareUploadSelection(
-        target.hostId,
-        target.path,
-        selection,
-        controller.signal,
-      );
-      const destinations = new Map(
-        plan.files.map((item) => [item.relativePath, item]),
-      );
-      changed = plan.directoryCount > 0;
-      setUploadNote(`${plan.directoryCount}개 폴더 준비 · 파일 업로드 중`);
-      for (const { id, file, relativePath } of queue) {
-        if (cancelled.current) {
-          updateUpload(id, { status: "cancelled" });
-          continue;
-        }
-        updateUpload(id, { status: "uploading" });
-        try {
-          const destination = destinations.get(relativePath);
-          if (!destination)
-            throw new Error("업로드할 파일 목록을 확인하지 못했습니다.");
-          const sending = new AbortController();
-          transfer.current = sending;
-          if (cancelled.current) sending.abort();
-          let shown = -1;
-          await uploadInChunks(
-            file,
-            {
-              start: `/api/hosts/${encodeURIComponent(target.hostId)}/files/uploads`,
-              body: {
-                path: destination.directory,
-                name: destination.name,
-                size: file.size,
-              },
-            },
-            {
-              headers: () => ({ "X-Harbor-Token": getToken() }),
-              signal: sending.signal,
-              onProgress: ({ percent }) => {
-                if (percent === shown) return;
-                shown = percent;
-                updateUpload(id, { percent });
-              },
-            },
-          );
-          completed++;
-          changed = true;
-          updateUpload(id, { status: "done", percent: 100 });
-        } catch (e) {
-          failures++;
-          if (!cancelled.current && needsFileAuthentication(e)) reportError(e);
-          updateUpload(id, {
-            status: cancelled.current ? "cancelled" : "error",
-            error: (e as Error).message,
-          });
-        }
-      }
-      if (mounted.current)
-        setUploadNote(
-          `${cancelled.current ? "업로드 취소" : failures ? "일부 파일 업로드 실패" : "업로드 완료"} · ${completed}/${queue.length}개 파일 · ${plan.directoryCount}개 폴더 · 완료된 항목은 유지됩니다.`,
-        );
-    } catch (e) {
-      if (mounted.current) {
-        if (!controller.signal.aborted) reportError(e);
-        setUploadNote(
-          controller.signal.aborted
-            ? "업로드를 취소했습니다."
-            : "업로드 준비에 실패했습니다.",
-        );
-        setUploads((prev) =>
-          prev.map((item) => ({
-            ...item,
-            status: controller.signal.aborted ? "cancelled" : "error",
-            error: (e as Error).message,
-          })),
-        );
-      }
-    } finally {
-      transfer.current = null;
-      prepareAbort.current = null;
-      inFlight.current = false;
-      if (mounted.current) {
-        setUploading(false);
-        if (
-          changed &&
-          location.current.hostId === target.hostId &&
-          location.current.path === target.rootPath
-        )
-          void load(target.rootPath, target.hostId, true);
-      }
-    }
+    startUpload({
+      origin: "files",
+      hostId,
+      hostName: host.name,
+      target: targetPath,
+      rootPath: directory.path,
+      selection,
+    });
   }
+  const uploadNote = !uploadJob
+    ? ""
+    : uploadJob.state === "preparing"
+      ? "폴더와 파일 업로드를 준비하고 있습니다."
+      : uploadJob.state === "uploading"
+        ? `${uploadJob.directoryCount}개 폴더 준비 · 파일 업로드 중`
+        : uploadJob.state === "failed"
+          ? "업로드 준비에 실패했습니다."
+          : `${uploadJob.state === "cancelled" ? "업로드 취소" : uploadJob.state === "partial" ? "일부 파일 업로드 실패" : "업로드 완료"} · ${uploadJob.completed}/${uploads.length}개 파일 · ${uploadJob.directoryCount}개 폴더 · 완료된 항목은 유지됩니다.`;
   const entries = (directory?.entries || [])
     .filter(
       (e) =>
@@ -747,7 +644,7 @@ export default function FilesBrowser({
           폴더와 파일 목록을 읽는 중…
         </p>
       )}
-      {(uploads.length > 0 || uploadNote) && (
+      {uploadJob && (
         <div className="upload-panel">
           <header>
             <span>
@@ -761,29 +658,20 @@ export default function FilesBrowser({
               )}
             </span>
             {uploading ? (
-              <button
-                onClick={() => {
-                  cancelled.current = true;
-                  prepareAbort.current?.abort();
-                  transfer.current?.abort();
-                }}
-              >
-                취소
-              </button>
+              <button onClick={() => cancelUpload(uploadJob.id)}>취소</button>
             ) : (
               <button
                 className="icon-button compact"
                 aria-label="업로드 결과 닫기"
-                onClick={() => {
-                  setUploads([]);
-                  setUploadNote("");
-                }}
+                onClick={() => dismissUpload(uploadJob.id)}
               >
                 <X size={14} />
               </button>
             )}
           </header>
-          <div className="upload-destination">{uploadTarget}</div>
+          <div className="upload-destination">
+            {uploadJob.hostName} · {uploadJob.target}
+          </div>
           {uploadNote && (
             <p className="upload-destination" role="status">
               {uploadNote}

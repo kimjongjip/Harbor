@@ -1,3 +1,4 @@
+import { settledResize } from "./settled-resize";
 import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -345,11 +346,13 @@ function ShellView({
       // Let the browser paste this computer's clipboard; xterm would send ^V.
       return !isTerminalPasteShortcut(event);
     });
-    const observer = new ResizeObserver(() => resize());
+    const settled = settledResize(() => resize());
+    const observer = new ResizeObserver(settled.schedule);
     observer.observe(element.current!);
     connect();
     return () => {
       stopped = true;
+      settled.cancel();
       generation++;
       clearTimeout(retry);
       watchdog?.dispose();

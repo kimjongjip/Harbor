@@ -15,16 +15,25 @@ import {
   X,
 } from "lucide-react";
 import type { DirectoryView, FileEntry, HostView } from "../shared/types";
-import { api, getToken } from "./api";
+import { api } from "./api";
 import { Modal } from "./Dialogs";
 import { PathSuggestInput } from "./PathSuggestInput";
 import { downloadHostEntry } from "./host-download";
 import { fileUrl, usePreview } from "./ResourcePreview";
 import { useFileDrop } from "./useFileDrop";
 import { selectionFromFiles, type UploadSelection } from "./upload-selection";
-import { prepareUploadSelection } from "./upload-plan";
 import { needsFileAuthentication } from "./file-errors";
-import { uploadInChunks } from "./chunked-upload";
+import {
+  cancelUpload,
+  dismissUpload,
+  onUploadFinished,
+  onUploadProblem,
+  startUpload,
+  uploadRunning,
+  uploadSummary,
+  useUploadJob,
+  useUploadView,
+} from "./upload-jobs";
 
 export default function DirectoryTree({
   host,
@@ -65,16 +74,15 @@ export default function DirectoryTree({
   } | null>(null);
   const [removeBusy, setRemoveBusy] = useState(false);
   const [removeError, setRemoveError] = useState("");
-  const [uploadState, setUploadState] = useState("");
-  const [uploading, setUploading] = useState(false);
+  // The upload runs on when the sidebar shows something else.
+  useUploadView("explorer");
+  const uploadJob = useUploadJob("explorer");
+  const uploading = !!uploadJob && uploadRunning(uploadJob);
   const generation = useRef(0);
-  const uploadBusy = useRef(false);
   const uploadInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
-  const uploadAbort = useRef<AbortController | null>(null);
   useEffect(() => {
     folderInput.current?.setAttribute("webkitdirectory", "");
-    return () => uploadAbort.current?.abort();
   }, []);
   const hostId = host?.id;
   const drop = useFileDrop({
@@ -180,101 +188,53 @@ export default function DirectoryTree({
     setRemoveError("");
     setRemoving({ entry, parent });
   }
-  async function upload(selection: UploadSelection, target = root?.path) {
-    if (
-      !target ||
-      !hostId ||
-      uploadBusy.current ||
-      (!selection.files.length && !selection.directories.length)
-    )
-      return;
-    uploadBusy.current = true;
-    const controller = new AbortController();
-    uploadAbort.current = controller;
-    setUploading(true);
+  function upload(selection: UploadSelection, target = root?.path) {
+    if (!target || !hostId || uploading) return;
     setError("");
-    const gen = generation.current;
-    const rootPath = root?.path;
-    let completed = 0;
-    let changed = false;
-    try {
-      setUploadState(`${host?.name} · 폴더와 파일 업로드 준비 → ${target}`);
-      const plan = await prepareUploadSelection(
-        hostId,
-        target,
-        selection,
-        controller.signal,
-      );
-      const originals = new Map(
-        selection.files.map((item) => [item.relativePath, item.file]),
-      );
-      changed = plan.directoryCount > 0;
-      for (const [i, item] of plan.files.entries()) {
-        controller.signal.throwIfAborted();
-        const file = originals.get(item.relativePath);
-        if (!file) throw new Error("업로드할 파일 목록을 확인하지 못했습니다.");
-        const status = (percent?: number) => {
-          if (generation.current === gen)
-            setUploadState(
-              `${i + 1}/${plan.files.length} · ${item.relativePath}${percent === undefined ? "" : ` ${percent}%`} → ${target}`,
-            );
-        };
-        status();
-        let shown = -1;
-        await uploadInChunks(
-          file,
-          {
-            start: `/api/hosts/${encodeURIComponent(hostId)}/files/uploads`,
-            body: { path: item.directory, name: item.name, size: file.size },
-          },
-          {
-            headers: () => ({ "X-Harbor-Token": getToken() }),
-            signal: controller.signal,
-            onProgress: ({ percent }) => {
-              if (percent === shown || file.size < 8 * 1024 * 1024) return;
-              shown = percent;
-              status(percent);
-            },
-          },
-        );
-        completed++;
-        changed = true;
-      }
-      if (generation.current === gen)
-        setUploadState(
-          `${completed}개 파일${plan.directoryCount ? ` · ${plan.directoryCount}개 폴더` : ""} 업로드 완료 · ${target}`,
-        );
-    } catch (err) {
-      if (generation.current === gen) {
-        if (!controller.signal.aborted) reportError(err);
-        setUploadState(
-          `${controller.signal.aborted ? "업로드 취소" : "업로드 중단"} · ${completed}개 파일 완료 · ${target}`,
-        );
-      }
-    } finally {
-      uploadBusy.current = false;
-      uploadAbort.current = null;
-      setUploading(false);
-      if (changed && generation.current === gen) {
-        try {
-          const view = await api<DirectoryView>(
-            `/hosts/${hostId}/files?${new URLSearchParams({ path: target })}`,
-            undefined,
-            "GET",
-          );
-          if (generation.current === gen) {
-            if (target === rootPath) setRoot(view);
-            else {
-              setNodes((prev) => ({ ...prev, [target]: view }));
-              setExpanded((prev) => [...new Set([...prev, target])]);
-            }
-          }
-        } catch (err) {
-          if (generation.current === gen) reportError(err);
-        }
-      }
-    }
+    startUpload({
+      origin: "explorer",
+      hostId,
+      hostName: host?.name || hostId,
+      target,
+      rootPath: root?.path,
+      selection,
+    });
   }
+  const latest = useRef({ hostId, root, reportError });
+  latest.current = { hostId, root, reportError };
+  // An upload may end after this tree was replaced or hidden. The folder it
+  // filled is read again only when this tree still shows that host.
+  useEffect(() => {
+    const stopFinished = onUploadFinished(async (job) => {
+      const now = latest.current;
+      if (job.origin !== "explorer" || !job.changed || now.hostId !== job.hostId)
+        return;
+      const gen = generation.current;
+      try {
+        const view = await api<DirectoryView>(
+          `/hosts/${job.hostId}/files?${new URLSearchParams({ path: job.target })}`,
+          undefined,
+          "GET",
+        );
+        if (generation.current !== gen) return;
+        if (job.target === latest.current.root?.path) setRoot(view);
+        else {
+          setNodes((prev) => ({ ...prev, [job.target]: view }));
+          setExpanded((prev) => [...new Set([...prev, job.target])]);
+        }
+      } catch (err) {
+        if (generation.current === gen) latest.current.reportError(err);
+      }
+    });
+    const stopProblems = onUploadProblem((job, error) => {
+      if (job.origin === "explorer" && latest.current.hostId === job.hostId)
+        latest.current.reportError(error);
+    });
+    return () => {
+      stopFinished();
+      stopProblems();
+    };
+  }, []);
   function entries(view: DirectoryView, depth = 0) {
     return view.entries
       .filter((entry) => showHidden || !entry.name.startsWith("."))
@@ -510,16 +470,28 @@ export default function DirectoryTree({
           크게 보기
         </button>
       </footer>
-      {uploadState && (
+      {uploadJob && (
         <div className="explorer-upload" role="status">
           {uploading && <LoaderCircle size={12} className="spin" />}
-          {uploadState}
-          {uploading && (
+          <span>
+            {uploadJob.hostName} · {uploadSummary(uploadJob)}
+            {uploading ? " → " : " · "}
+            {uploadJob.target}
+          </span>
+          {uploading ? (
             <button
               className="button ghost small"
-              onClick={() => uploadAbort.current?.abort()}
+              onClick={() => cancelUpload(uploadJob.id)}
             >
               취소
+            </button>
+          ) : (
+            <button
+              className="button ghost small"
+              aria-label="업로드 결과 닫기"
+              onClick={() => dismissUpload(uploadJob.id)}
+            >
+              <X size={12} />
             </button>
           )}
         </div>

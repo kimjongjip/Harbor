@@ -22,6 +22,7 @@ import {
   reportViewConnection,
 } from "./api";
 import { SocketWatchdog } from "./socket-watchdog";
+import { settledResize } from "./settled-resize";
 import { registerTerminalDraft } from "./terminalDraft";
 import { registerIdeAnnotation } from "./ide/annotationBridge";
 import { selectionText } from "./ide/state";
@@ -1406,11 +1407,15 @@ export default function TerminalPane({
       term.paste(" " + draft.text);
       term.focus();
     });
-    const observer = new ResizeObserver(resize);
+    // Explicit calls (tab shown, font changed) fit at once; observed size
+    // changes wait until the size holds.
+    const settled = settledResize(resize);
+    const observer = new ResizeObserver(settled.schedule);
     observer.observe(element.current!);
     connect();
     return () => {
       stopped = true;
+      settled.cancel();
       focusSurface.removeEventListener("click", focusAfterClick);
       annotationEpoch.current++;
       releasePendingAnnotations([...pendingAnnotationNumbers.current]);

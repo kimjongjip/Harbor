@@ -6,6 +6,7 @@ import {
   FolderOpen,
   LoaderCircle,
   RefreshCw,
+  Upload,
   X,
 } from "lucide-react";
 import {
@@ -14,6 +15,14 @@ import {
   useDownloads,
   type DownloadView,
 } from "./downloads";
+import {
+  cancelUpload,
+  dismissUpload,
+  uploadRunning,
+  uploadSummary,
+  useUploadJobs,
+  type UploadJob,
+} from "./upload-jobs";
 import "./download-tray.css";
 
 /** After this long without the server starting to send, say so. */
@@ -146,10 +155,97 @@ function DownloadCard({ item, now }: { item: DownloadView; now: number }) {
   );
 }
 
+/** An upload whose page is not on screen: it keeps running, so it is
+ * shown here until that page is open again or the card is closed. */
+function UploadCard({ job }: { job: UploadJob }) {
+  const running = uploadRunning(job);
+  const state = running
+    ? "progressing"
+    : job.state === "done"
+      ? "completed"
+      : job.state === "cancelled"
+        ? "cancelled"
+        : "failed";
+  const Icon =
+    state === "completed"
+      ? CheckCircle2
+      : state === "failed"
+        ? CircleAlert
+        : running
+          ? LoaderCircle
+          : Upload;
+  const name =
+    job.items.length === 1
+      ? job.items[0].name
+      : `${job.items.length}개 파일 올리기`;
+  let total = 0,
+    loaded = 0;
+  for (const item of job.items) {
+    total += item.size;
+    loaded += (item.size * item.percent) / 100;
+  }
+  const percent =
+    job.state === "uploading" && total > 0
+      ? Math.min(100, (loaded / total) * 100)
+      : undefined;
+  const status = uploadSummary(job);
+  return (
+    <li
+      className={`download-card is-upload is-${state}`}
+      data-state={state}
+      aria-label={`${name} · ${status}`}
+    >
+      <Icon size={18} className={running ? "spin" : undefined} aria-hidden />
+      <div className="download-card-body">
+        <b title={name}>{name}</b>
+        <span className="download-card-status">{status}</span>
+        {running && (
+          <div
+            className={`download-card-bar ${percent === undefined ? "is-unknown" : ""}`}
+            role="progressbar"
+            aria-label={`${name} 업로드 진행`}
+            {...(percent === undefined
+              ? {}
+              : {
+                  "aria-valuemin": 0,
+                  "aria-valuemax": 100,
+                  "aria-valuenow": Math.floor(percent),
+                })}
+          >
+            <i style={percent === undefined ? undefined : { width: `${percent}%` }} />
+          </div>
+        )}
+        <span className="download-card-path" title={`${job.hostName} · ${job.target}`}>
+          {job.hostName} · {job.target}
+        </span>
+      </div>
+      <div className="download-card-actions">
+        {running ? (
+          <button className="button ghost small" onClick={() => cancelUpload(job.id)}>
+            취소
+          </button>
+        ) : (
+          <button
+            className="download-card-close"
+            aria-label={`${name} 알림 닫기`}
+            title="닫기"
+            onClick={() => dismissUpload(job.id)}
+          >
+            <X size={15} />
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
 /** The desktop app's downloads, from the request until the file is saved
- * (or why it was not). Finished ones stay until closed. */
+ * (or why it was not), and uploads whose page is closed. Finished ones
+ * stay until closed. */
 export function DownloadTray() {
   const items = useDownloads();
+  const { jobs, viewing } = useUploadJobs();
+  const uploads = jobs.filter((job) => viewing[job.origin] === 0);
   const waiting = items.some((item) => item.state === "preparing");
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -157,11 +253,15 @@ export function DownloadTray() {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [waiting]);
-  if (!tracksDownloads() || !items.length) return null;
+  const downloads = tracksDownloads() ? items : [];
+  if (!downloads.length && !uploads.length) return null;
   return (
-    <section className="download-tray" aria-label="다운로드">
+    <section className="download-tray" aria-label="파일 전송">
       <ul role="status" aria-live="polite">
-        {items.map((item) => (
+        {uploads.map((job) => (
+          <UploadCard key={job.id} job={job} />
+        ))}
+        {downloads.map((item) => (
           <DownloadCard key={item.key} item={item} now={now} />
         ))}
       </ul>

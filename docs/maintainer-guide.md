@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.86)
+## 현재 기준 (2.0.87)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,19 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 업로드 관리와 터미널 크기 반영 (2.0.87)
+
+- 파일 화면(`FilesBrowser`)과 사이드바 탐색기(`DirectoryTree`)의 업로드는 `src/client/upload-jobs.ts`가 맡는다. 화면은 `startUpload`로 시작하고, `useUploadJob(origin)`으로 자기 업로드를 읽고, `cancelUpload`·`dismissUpload`로 조작한다.
+  - 화면이 닫혀도 업로드를 중단하지 않는다. 화면의 unmount에서 업로드를 abort하면 안 된다.
+  - origin(`files`·`explorer`)마다 한 번에 하나만 실행한다. 새 업로드는 같은 origin의 끝난 결과를 대신한다.
+  - 진행 중 상태는 관리자 안에서 바로 고치고, 0.1초마다 한 번 복사본을 알린다. 10만 개 파일도 진행마다 목록 전체를 복사하지 않기 위해서다.
+  - 화면은 `useUploadView(origin)`으로 자기가 떠 있음을 알린다. 그 origin의 화면이 하나도 없을 때만 `DownloadTray`가 업로드 카드를 그린다. 영역 이름은 "파일 전송"이다.
+  - 끝난 뒤의 목록 다시 읽기는 `onUploadFinished`로, 인증 오류와 준비 실패 표시는 `onUploadProblem`으로 받는다. 받는 쪽은 같은 서버를 보고 있을 때만 반영한다.
+  - 업로드가 하나라도 실행 중이면 관리자가 `beforeunload` 확인을 건다.
+- 터미널(`TerminalPane`, `TerminalSideShell`)의 ResizeObserver는 `settledResize`를 거친다. 관찰된 크기 변화는 `RESIZE_SETTLE_MS`(150ms) 동안 다른 변화가 없을 때 `resize()`를 한 번 부른다.
+  - 탭 표시, 글꼴 변경, 제어권을 가져올 때의 명시적 호출은 지금처럼 즉시 `resize()`를 부른다.
+  - 배율이 다른 모니터 사이를 지날 때 창 크기가 잠깐 바뀌었다 돌아오는 경우가 있다. 이때 크기를 CLI에 보내지 않기 위해서다. 150%와 175% 모니터 사이로 프로그램이 창을 옮긴 시험에서, 배율 전환 직후 창의 CSS 크기가 17% 바뀌었다.
 
 ### 옆 대화 창의 스크롤과 크기 (2.0.86)
 
