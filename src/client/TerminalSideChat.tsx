@@ -1,9 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -15,6 +18,8 @@ import {
   List,
   Plus,
   Trash2,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { providerName } from "../shared/agent-provider";
 import {
@@ -58,6 +63,34 @@ function memoryFor(scope: string) {
     memories.set(scope, memory);
   }
   return memory;
+}
+// The panel's size is one choice for every terminal. It grows up and to the
+// left from its corner above the terminal footer.
+type PanelSize = { width: number; height: number };
+const SIZE_KEY = "harbor.sideChatSize";
+const WIDE_KEY = "harbor.sideChatWide";
+const SIZE_DEFAULT: PanelSize = { width: 440, height: 540 };
+const SIZE_MIN: PanelSize = { width: 300, height: 280 };
+function savedSize(): PanelSize {
+  try {
+    const value = JSON.parse(localStorage.getItem(SIZE_KEY) || "null");
+    if (Number.isFinite(value?.width) && Number.isFinite(value?.height))
+      return {
+        width: Math.max(SIZE_MIN.width, Math.round(value.width)),
+        height: Math.max(SIZE_MIN.height, Math.round(value.height)),
+      };
+  } catch {
+    /* an unreadable choice falls back to the default */
+  }
+  return SIZE_DEFAULT;
+}
+function store(key: string, value: string | undefined) {
+  try {
+    if (value === undefined) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    /* the size still applies until the window closes */
+  }
 }
 const newest = (chats: SideChat[]) =>
   [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -105,8 +138,17 @@ export function TerminalSideChat({
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<string>();
   const [, rerender] = useState(0);
+  const [size, setSizeState] = useState(savedSize);
+  const [wide, setWideState] = useState(() => {
+    try {
+      return localStorage.getItem(WIDE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
   const input = useRef<HTMLTextAreaElement>(null),
     log = useRef<HTMLDivElement>(null),
+    panel = useRef<HTMLElement>(null),
     launcher = useRef<HTMLButtonElement>(null);
   const chatsRef = useRef<SideChat[] | undefined>(undefined);
   const viewing = useRef<string | undefined>(undefined);
@@ -200,9 +242,136 @@ export function TerminalSideChat({
   useEffect(() => {
     if (open && !listOpen) input.current?.focus();
   }, [open, listOpen, key]);
+  // The log follows new content only while the reader is at its bottom.
+  // A pending reply is polled every second, and each poll must not pull a
+  // reader who scrolled up back down. Opening a chat or sending starts at
+  // the bottom again. Whether the reader was at the bottom is measured
+  // against the content they last saw, not left to scroll events.
+  const toBottom = useRef(true);
+  const placed = useRef<string>(undefined);
+  const seen = useRef(0);
   useEffect(() => {
-    if (open && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [open, listOpen, selected, error]);
+    const view = log.current;
+    if (!open || !view) {
+      placed.current = undefined;
+      return;
+    }
+    if (placed.current !== key) {
+      placed.current = key;
+      toBottom.current = true;
+    }
+    if (toBottom.current || view.scrollTop + view.clientHeight >= seen.current - 24)
+      view.scrollTop = view.scrollHeight;
+    toBottom.current = false;
+    seen.current = view.scrollHeight;
+  }, [open, listOpen, key, selected, error]);
+  /** The log shows its end; a resize keeps it there. */
+  const atEnd = () => {
+    const view = log.current;
+    return !!view && view.scrollHeight - view.scrollTop - view.clientHeight < 24;
+  };
+  const hold = useRef(false);
+  useLayoutEffect(() => {
+    const view = log.current;
+    if (!view) return;
+    if (hold.current) view.scrollTop = view.scrollHeight;
+    hold.current = false;
+    // A new width rewraps the text; later polls compare with this height.
+    seen.current = view.scrollHeight;
+  }, [size, wide]);
+
+  function setWide(value: boolean) {
+    store(WIDE_KEY, value ? "1" : undefined);
+    setWideState(value);
+  }
+  function setSize(value: PanelSize) {
+    store(SIZE_KEY, JSON.stringify(value));
+    setSizeState(value);
+  }
+  /** The largest size that keeps the panel inside its terminal (or window). */
+  function limits() {
+    const section = panel.current;
+    if (!section) return SIZE_DEFAULT;
+    const box = section.getBoundingClientRect();
+    const parent = section.parentElement;
+    const outer =
+      parent && parent !== document.body
+        ? parent.getBoundingClientRect()
+        : { left: 0, top: 0 };
+    return {
+      width: Math.max(SIZE_MIN.width, Math.floor(box.right - outer.left - 8)),
+      height: Math.max(SIZE_MIN.height, Math.floor(box.bottom - outer.top - 8)),
+    };
+  }
+  const fit = (value: PanelSize, limit = limits()): PanelSize => ({
+    width: Math.round(
+      Math.min(limit.width, Math.max(SIZE_MIN.width, value.width)),
+    ),
+    height: Math.round(
+      Math.min(limit.height, Math.max(SIZE_MIN.height, value.height)),
+    ),
+  });
+  function startResize(
+    event: ReactPointerEvent<HTMLElement>,
+    edge: "top" | "left" | "corner",
+  ) {
+    const section = panel.current;
+    if (event.button !== 0 || !section) return;
+    event.preventDefault();
+    const grip = event.currentTarget;
+    const box = section.getBoundingClientRect();
+    const limit = limits();
+    const from = { width: box.width, height: box.height };
+    const startX = event.clientX,
+      startY = event.clientY;
+    const stick = atEnd();
+    const next = (e: PointerEvent) =>
+      fit(
+        {
+          width: edge === "top" ? from.width : from.width + startX - e.clientX,
+          height: edge === "left" ? from.height : from.height + startY - e.clientY,
+        },
+        limit,
+      );
+    grip.setPointerCapture(event.pointerId);
+    section.dataset.resizing = "";
+    // A press without a drag changes nothing.
+    let moved = false;
+    // The panel follows the pointer directly; the chat renders once at the end.
+    const move = (e: PointerEvent) => {
+      if (!moved) {
+        if (Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY) < 3) return;
+        moved = true;
+        // Dragging a widened panel starts from the size it shows.
+        if (wide) {
+          section.classList.remove("is-wide");
+          setWide(false);
+        }
+      }
+      const value = next(e);
+      section.style.setProperty("--side-chat-width", value.width + "px");
+      section.style.setProperty("--side-chat-height", value.height + "px");
+      if (stick && log.current) log.current.scrollTop = log.current.scrollHeight;
+    };
+    const end = (e: PointerEvent) => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", end);
+      grip.removeEventListener("pointercancel", end);
+      delete section.dataset.resizing;
+      if (!moved) return;
+      move(e);
+      hold.current = stick;
+      setSize(next(e));
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", end);
+    grip.addEventListener("pointercancel", end);
+  }
+  function resetSize() {
+    hold.current = atEnd();
+    setWide(false);
+    setSize(SIZE_DEFAULT);
+  }
 
   const name = providerName(binding.provider);
   function close() {
@@ -223,6 +392,7 @@ export function TerminalSideChat({
     const from = key;
     setBusy(true);
     setError("");
+    toBottom.current = true;
     if (!retry) setDraft("", from);
     try {
       const chat = await clientRef.current.send(text, selected?.id);
@@ -302,7 +472,14 @@ export function TerminalSideChat({
           <section
             role="dialog"
             aria-label="옆 대화"
-            className="terminal-side-chat"
+            ref={panel}
+            className={`terminal-side-chat${wide ? " is-wide" : ""}`}
+            style={
+              {
+                "--side-chat-width": size.width + "px",
+                "--side-chat-height": size.height + "px",
+              } as CSSProperties
+            }
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
@@ -314,6 +491,58 @@ export function TerminalSideChat({
               }
             }}
           >
+            <div
+              className="side-chat-grip"
+              data-edge="top"
+              aria-hidden="true"
+              onPointerDown={(e) => startResize(e, "top")}
+              onDoubleClick={resetSize}
+            />
+            <div
+              className="side-chat-grip"
+              data-edge="left"
+              aria-hidden="true"
+              onPointerDown={(e) => startResize(e, "left")}
+              onDoubleClick={resetSize}
+            />
+            <div
+              className="side-chat-grip"
+              data-edge="corner"
+              role="separator"
+              aria-label="옆 대화 크기"
+              aria-valuetext={`너비 ${size.width}px, 높이 ${size.height}px`}
+              tabIndex={0}
+              title="끌어서 크기 조절 · 두 번 누르면 기본 크기"
+              onPointerDown={(e) => startResize(e, "corner")}
+              onDoubleClick={resetSize}
+              onKeyDown={(e) => {
+                const step = e.shiftKey ? 80 : 20;
+                const change: Partial<Record<string, [number, number]>> = {
+                  ArrowLeft: [step, 0],
+                  ArrowRight: [-step, 0],
+                  ArrowUp: [0, step],
+                  ArrowDown: [0, -step],
+                };
+                if (e.key === "Home") {
+                  e.preventDefault();
+                  resetSize();
+                  return;
+                }
+                const delta = change[e.key];
+                const section = panel.current;
+                if (!delta || !section) return;
+                e.preventDefault();
+                const box = section.getBoundingClientRect();
+                hold.current = atEnd();
+                setWide(false);
+                setSize(
+                  fit({
+                    width: box.width + delta[0],
+                    height: box.height + delta[1],
+                  }),
+                );
+              }}
+            />
             <header>
               <MessageCircle size={17} />
               <strong>옆 대화</strong>
@@ -345,6 +574,18 @@ export function TerminalSideChat({
                 onClick={startNew}
               >
                 <Plus size={17} />
+              </button>
+              <button
+                type="button"
+                aria-label={wide ? "옆 대화 원래 크기로" : "옆 대화 크게 보기"}
+                title={wide ? "원래 크기로" : "크게 보기"}
+                aria-pressed={wide}
+                onClick={() => {
+                  hold.current = atEnd();
+                  setWide(!wide);
+                }}
+              >
+                {wide ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
               </button>
               <button type="button" aria-label="옆 대화 닫기" onClick={close}>
                 <X size={17} />

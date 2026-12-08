@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.85)
+## 현재 기준 (2.0.86)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,18 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 옆 대화 창의 스크롤과 크기 (2.0.86)
+
+- 답변 중에는 목록을 1초마다 다시 읽어 `selected`가 매번 새 객체가 된다. 그래서 로그 위치는 그 변화마다 정하되, 맨 아래로 내리는 경우는 세 가지뿐이다.
+  - 처음 보이는 대화일 때다(`placed`가 `key`와 다름). 옆창 열기, 목록에서 돌아오기, 다른 대화 고르기가 여기에 든다.
+  - 보낸 직후다(`toBottom`).
+  - 직전에 본 내용의 맨 아래에 있었을 때다(`scrollTop + clientHeight >= seen - 24`).
+- `seen`은 지난번 위치를 정할 때의 `scrollHeight`다. 스크롤 이벤트는 화면 갱신 때 전달되므로, 숨긴 창이나 바쁜 창에서는 새 내용보다 늦게 올 수 있다. 그래서 스크롤 이벤트로 따라가기 여부를 정하지 않는다.
+- 크기는 `--side-chat-width`·`--side-chat-height` 변수로 주고, CSS가 `min(…, calc(100% - …))`로 터미널 안에 가둔다.
+  - 끄는 동안에는 이 변수를 DOM에 바로 쓰고, 놓을 때 한 번만 상태와 `localStorage`에 반영한다. 끄는 동안 대화 전체를 다시 그리지 않기 위해서다.
+  - 크기를 바꾸기 전에 맨 아래였으면 `hold`로 표시하고, `useLayoutEffect`가 바뀐 뒤 다시 맨 아래로 맞춘다. 이때 `seen`도 새 높이로 바꾼다.
+- 창은 오른쪽 아래에 고정되어 있으므로 손잡이는 위쪽 테두리, 왼쪽 테두리, 왼쪽 위 모서리에 있다. 키보드 조작은 모서리(`role="separator"`)에만 있다.
 
 ### 작업 중 차례의 보고와 접힘 (2.0.85)
 

@@ -3,8 +3,9 @@
   z-index: 25;
   right: 8px;
   bottom: 38px;
-  width: min(354px, calc(100% - 16px));
-  height: min(430px, calc(100% - 55px));
+  /* The reader's size (or the default) stays inside the terminal. */
+  width: min(var(--side-chat-width, 440px), calc(100% - 16px));
+  height: min(var(--side-chat-height, 540px), calc(100% - 55px));
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -118,10 +119,66 @@
   padding: 3px 12px;
   color: var(--danger, #a13932);
 }
+.terminal-side-chat.is-wide {
+  width: calc(100% - 16px);
+  height: calc(100% - 55px);
+}
 body > .terminal-side-chat {
   position: fixed;
   bottom: calc(60px + env(safe-area-inset-bottom));
-  height: min(52dvh, 430px);
+  height: min(var(--side-chat-height, 540px), calc(100dvh - 76px));
+}
+body > .terminal-side-chat.is-wide {
+  height: calc(100dvh - 76px);
+}
+.terminal-side-chat[data-resizing] {
+  user-select: none;
+}
+.side-chat-grip {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+}
+.side-chat-grip[data-edge="top"] {
+  top: 0;
+  left: 16px;
+  right: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+.side-chat-grip[data-edge="left"] {
+  left: 0;
+  top: 16px;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+.side-chat-grip[data-edge="corner"] {
+  top: 0;
+  left: 0;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  outline: none;
+}
+/* A small corner mark shows where the panel can be resized. */
+.side-chat-grip[data-edge="corner"]::before {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  width: 7px;
+  height: 7px;
+  border-top: 2px solid var(--muted, #8a929c);
+  border-left: 2px solid var(--muted, #8a929c);
+  border-top-left-radius: 3px;
+  opacity: 0.55;
+}
+.side-chat-grip[data-edge="corner"]:hover::before,
+.side-chat-grip[data-edge="corner"]:focus-visible::before,
+.terminal-side-chat[data-resizing] .side-chat-grip[data-edge="corner"]::before {
+  border-color: var(--accent, #467957);
+  opacity: 1;
 }
 .side-chat-launch {
   display: inline-flex;
