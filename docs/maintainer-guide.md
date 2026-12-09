@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.87)
+## 현재 기준 (2.0.88)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,12 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 휴대폰 보내기의 Enter 분리 (2.0.88)
+
+- `MobileGateway`의 `/mobile-api/input`은 `submit`이 켜진 텍스트를 모든 호스트·CLI에서 붙여넣기와 Enter로 나눠 쓴다. 붙여넣기를 쓰고 200ms 뒤 권한을 다시 확인한 다음 `\r`을 쓴다. 이전에는 로컬 Windows의 Codex·Claude만 나눴다.
+- SSH 터미널은 원격 tmux 안에서 CLI를 실행한다. tmux는 붙여넣기 끝 표시와 Enter를 한 번에 넘기므로, Enter가 붙여넣기에 포함되어 제출되지 않을 수 있다. 붙여넣기와 Enter를 다시 한 번의 write로 합치지 않는다.
+- IDE의 터미널 제출(`ide-conversation.ts`)은 아직 한 번의 write로 보낸다. 같은 증상이 보고되면 같은 방식으로 나눈다.
 
 ### 업로드 관리와 터미널 크기 반영 (2.0.87)
 
@@ -626,7 +632,7 @@ HTTP 응답은 `serializeHistoryDetailForRead`가 Q/A를 `items`에 한 번만 �
 
 화면과 서버 버전이 다른 업데이트 중에는 구버전의 정확한 Claude 16MB 제한 오류만 호환 처리한다. 해당 대화의 자동 재요청과 오류 배너를 중단하고 읽은 내용을 보존하되 수동 재시도는 허용한다. 다른 인증·연결·파일 오류까지 숨기지 않는다. 화면 적용만으로 실행 중인 구버전 서버의 기록 읽기 제한이 제거됐다고 보고하지 않는다.
 
-모바일의 로컬 Windows AI 제출은 `MobileGateway`에서 붙여넣기와 Enter를 하나의 요청 영수증으로 처리한다. 간격 중 중복 요청은 같은 완료 결과를 기다리고 다른 입력은 거절한다. Enter 직전에 runtime·native session·기기 등록·제어권을 다시 확인하며, 일부만 전송된 실패를 자동으로 재실행하지 않는다. 실행 중인 백엔드에 파일 교체만으로 적용되지 않으므로 설치본 갱신과 실제 재시작 상태를 구분해 보고한다.
+모바일의 보내기는 모든 호스트에서(2.0.88부터, 이전에는 로컬 Windows AI만) `MobileGateway`가 붙여넣기와 Enter를 하나의 요청 영수증으로 처리한다. 간격 중 중복 요청은 같은 완료 결과를 기다리고 다른 입력은 거절한다. Enter 직전에 runtime·native session·기기 등록·제어권을 다시 확인하며, 일부만 전송된 실패를 자동으로 재실행하지 않는다. 실행 중인 백엔드에 파일 교체만으로 적용되지 않으므로 설치본 갱신과 실제 재시작 상태를 구분해 보고한다.
 
 1.15.3의 기기 전환 수정은 `TerminalPane`에서 제어 상태와 입력·크기 조정을 연결한다. 제어권 거절을 포함한 Harbor WebSocket 오류를 PTY 출력처럼 `term.write`하지 않는다. 기존 제어 API의 명시적 인계와 서버 검증을 유지하고 거절된 키는 재생하지 않는다. `terminal-handoff.browser.test.ts`는 실제 제어권 객체와 합성 WebSocket으로 휴대폰 소유·PC 인계·출력 보존을 검증한다.
 

@@ -151,7 +151,8 @@ test("mobile input is bound to runtime and native conversation; duplicates and c
       (await f.http("/mobile-api/input", input, { cookie })).status,
       200,
     );
-    const writesPerSubmit = process.platform === "win32" ? 2 : 1;
+    // The paste and its Enter are separate writes on every platform.
+    const writesPerSubmit = 2;
     assert.equal(f.writes.length, writesPerSubmit);
     assert.equal(f.writes.join(""), "\x1b[200~hello\nworld\x1b[201~\r");
     for (const changed of [

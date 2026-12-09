@@ -789,16 +789,14 @@ export class MobileGateway {
         throw new Error(
           "현재 프로그램이 여러 줄 붙여넣기를 지원하지 않습니다. 한 줄씩 보내세요.",
         );
+      // A sent message is a paste followed by its own Enter, on every host.
+      // An Enter that reaches the CLI in the same read as the paste can become
+      // part of it: the text is entered but never submitted. An SSH terminal
+      // runs the CLI inside tmux on the server, which hands the paste and the
+      // Enter on together. Claude Code itself writes a paste and its Enter
+      // separately when it drives a terminal.
       const separatedSubmit =
-        process.platform === "win32" &&
-        res.locals.device.kind === "mobile" &&
-        input.text !== undefined &&
-        input.submit &&
-        !!text &&
-        ["codex", "claude"].includes(terminal.agentKind || "") &&
-        state.hosts.some(
-          (host) => host.id === terminal.hostId && host.kind === "local",
-        );
+        input.text !== undefined && input.submit && !!text;
       const data =
         input.raw !== undefined
           ? input.raw
@@ -836,9 +834,8 @@ export class MobileGateway {
       try {
         this.operations.write(input.terminalId, data);
         if (separatedSubmit) {
-          // ConPTY/native Windows CLI paste-burst handling can consume Enter
-          // delivered in the same write as the pasted text. Let that burst end,
-          // then revalidate every authority before sending the one submit key.
+          // Let the paste reach the CLI and end there, then revalidate every
+          // authority before sending the one submit key.
           await new Promise<void>((resolve) => setTimeout(resolve, 200));
           if (
             this.server !== server ||

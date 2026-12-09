@@ -5,7 +5,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { mobileFixture } from "../test/mobile-fixture";
 
 type Fixture = Awaited<ReturnType<typeof mobileFixture>>;
-const windows = { skip: process.platform !== "win32" };
 const pasted = "\x1b[200~한글 입력\n두 번째 줄\x1b[201~";
 
 async function sender(f: Fixture, legacy = false) {
@@ -44,7 +43,7 @@ function firstWrite(f: Fixture, action?: () => void) {
   return written;
 }
 
-test("Windows mobile paste waits for native processing; duplicate waits and never replays", windows, async () => {
+test("mobile paste waits for native processing; duplicate waits and never replays", async () => {
   const f = await mobileFixture();
   try {
     const { cookie, input } = await sender(f);
@@ -89,7 +88,7 @@ const changes: Array<[string, (f: Fixture, s: Awaited<ReturnType<typeof sender>>
   }],
 ];
 for (const [name, mutate] of changes) {
-  test(`Windows delayed submit stops when ${name}`, windows, async () => {
+  test(`delayed submit stops when ${name}`, async () => {
     const f = await mobileFixture();
     try {
       const s = await sender(f);
@@ -101,7 +100,7 @@ for (const [name, mutate] of changes) {
   });
 }
 
-test("legacy mobile delayed submit cannot reclaim a released lease", windows, async () => {
+test("legacy mobile delayed submit cannot reclaim a released lease", async () => {
   const f = await mobileFixture();
   try {
     const s = await sender(f, true);
@@ -115,7 +114,7 @@ test("legacy mobile delayed submit cannot reclaim a released lease", windows, as
   } finally { await f.close(); }
 });
 
-test("legacy mobile lease reclaimed by the same device does not authorize pending Enter", windows, async () => {
+test("legacy mobile lease reclaimed by the same device does not authorize pending Enter", async () => {
   const f = await mobileFixture();
   try {
     const s = await sender(f, true);
@@ -129,7 +128,7 @@ test("legacy mobile lease reclaimed by the same device does not authorize pendin
   } finally { await f.close(); }
 });
 
-test("gateway shutdown cancels pending Enter even if server starts again", windows, async () => {
+test("gateway shutdown cancels pending Enter even if server starts again", async () => {
   const f = await mobileFixture();
   try {
     const s = await sender(f, true);
@@ -147,7 +146,7 @@ test("gateway shutdown cancels pending Enter even if server starts again", windo
   } finally { await f.close(); }
 });
 
-test("failed submit preserves uncertain receipt and duplicate does not send again", windows, async () => {
+test("failed submit preserves uncertain receipt and duplicate does not send again", async () => {
   const f = await mobileFixture();
   try {
     const { cookie, input } = await sender(f);
@@ -166,30 +165,44 @@ test("failed submit preserves uncertain receipt and duplicate does not send agai
   } finally { await f.close(); }
 });
 
-test("SSH sends once; input-only and special keys remain immediate", async () => {
+test("an SSH terminal (CLI inside tmux on the server) gets the Enter after the paste, never in the same write", async () => {
   const f = await mobileFixture();
   try {
     const { cookie, input } = await sender(f);
     f.state.hosts[0].kind = "ssh";
-    assert.equal((await f.http("/mobile-api/input", input, { cookie })).status, 200);
-    assert.deepEqual(f.writes, [pasted + "\r"]);
-    f.state.hosts[0].kind = "local";
+    const written = firstWrite(f);
+    const response = f.http("/mobile-api/input", input, { cookie });
+    await written;
+    await delay(30);
+    assert.deepEqual(f.writes, [pasted], "Enter waits until the paste has ended in the CLI");
+    assert.equal((await response).status, 200);
+    assert.deepEqual(f.writes, [pasted, "\r"]);
+  } finally { await f.close(); }
+});
+
+test("every CLI kind and a plain shell submit once after a separate paste", async () => {
+  for (const agentKind of ["claude", "codex", undefined] as const) {
+    const f = await mobileFixture();
+    try {
+      f.state.terminals[0].agentKind = agentKind;
+      const { cookie, input } = await sender(f);
+      assert.equal((await f.http("/mobile-api/input", input, { cookie })).status, 200);
+      assert.deepEqual(f.writes, [pasted, "\r"], String(agentKind));
+    } finally { await f.close(); }
+  }
+});
+
+test("input-only and special keys remain immediate", async () => {
+  const f = await mobileFixture();
+  try {
+    const { cookie, input } = await sender(f);
+    f.state.hosts[0].kind = "ssh";
     assert.equal((await f.http("/mobile-api/input", {
       ...input, requestId: randomUUID(), submit: false,
     }, { cookie })).status, 200);
     assert.equal((await f.http("/mobile-api/input", {
       ...input, requestId: randomUUID(), text: undefined, key: "Escape",
     }, { cookie })).status, 200);
-    assert.deepEqual(f.writes, [pasted + "\r", pasted, "\x1b"]);
-  } finally { await f.close(); }
-});
-
-test("Windows Claude also submits once after a separate paste", windows, async () => {
-  const f = await mobileFixture();
-  try {
-    f.state.terminals[0].agentKind = "claude";
-    const { cookie, input } = await sender(f);
-    assert.equal((await f.http("/mobile-api/input", input, { cookie })).status, 200);
-    assert.deepEqual(f.writes, [pasted, "\r"]);
+    assert.deepEqual(f.writes, [pasted, "\x1b"]);
   } finally { await f.close(); }
 });
