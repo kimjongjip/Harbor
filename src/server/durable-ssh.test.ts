@@ -158,6 +158,11 @@ async function sshFixture() {
     runtime = "";
   let allowForward = true,
     haveTmux = true;
+  // A port the server still holds for an earlier connection, and whether that
+  // connection is this terminal's own (the stale-forward script finds it).
+  let heldPort = 0,
+    staleOwner = false;
+  const scripts: string[] = [];
   let signal = "",
     statusPresent = true;
   let killExecutor: ((command: string) => number) | undefined;
@@ -174,7 +179,7 @@ async function sshFixture() {
     connection.on("authentication", (context) => context.accept());
     connection.on("request", (accept, reject, name, details) => {
       if (name === "tcpip-forward") {
-        if (!allowForward) {
+        if (!allowForward || (heldPort && details.bindPort === heldPort)) {
           reject?.();
           return;
         }
@@ -202,6 +207,16 @@ async function sshFixture() {
             body += chunk;
           });
           channel.on("end", () => {
+            scripts.push(body);
+            if (body.includes("# harbor-stale-forward-end")) {
+              if (staleOwner && body.includes("kill -TERM 4242")) heldPort = 0;
+              done(0);
+              return;
+            }
+            if (body.includes("# harbor-stale-forward")) {
+              done(0, staleOwner ? "stale 4242\n" : "");
+              return;
+            }
             if (/-t\s+'=h-[a-f0-9-]+'/.test(body)) {
               channel.stderr.write(
                 "no such session: ambiguous bare exact target\n",
@@ -338,6 +353,13 @@ async function sshFixture() {
     set allowForward(value: boolean) {
       allowForward = value;
     },
+    set heldPort(value: number) {
+      heldPort = value;
+    },
+    set staleOwner(value: boolean) {
+      staleOwner = value;
+    },
+    scripts,
     set missing(value: boolean) {
       missing = value;
     },
@@ -814,6 +836,51 @@ test(
       assert.equal(info.exited, false);
       assert.equal(fixture.sessions, 1);
       assert.equal(new DurableRegistry(directory).list().length, 1);
+      await terminals.close(info.id);
+    } finally {
+      await terminals.shutdown();
+      await fixture.cleanup();
+      assert.ok(directory.startsWith(root));
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "after a power loss, a reconnect ends only its own earlier connection that still holds its port and gets the same port back",
+  { timeout: 30000 },
+  async () => {
+    const root = resolve(".cache/durable-session-tests");
+    mkdirSync(root, { recursive: true });
+    const directory = mkdtempSync(join(root, "stale-"));
+    const fixture = await sshFixture();
+    const terminals = new Terminals({ directory, connect: fixture.connect });
+    terminals.configureBridge({
+      port: 1,
+      issue: () => ({ token: "a".repeat(64), path: "/bridge/mcp" }),
+      revoke() {},
+    });
+    try {
+      const info = await terminals.create(host, "~");
+      const port = fixture.forwarding[0];
+      assert.ok(port);
+      fixture.disconnect();
+      await until(() => info.connectionState !== "connected");
+      // Some other listener holds the port: nothing is ended, it keeps waiting.
+      fixture.heldPort = port;
+      fixture.staleOwner = false;
+      await assert.rejects(terminals.reconnect(info.id), /TCP forwarding/);
+      assert.ok(fixture.scripts.some((s) => s.includes("# harbor-stale-forward")));
+      assert.ok(!fixture.scripts.some((s) => s.includes("kill -TERM")));
+      assert.equal(info.exited, false);
+      // The server still has this terminal's own earlier connection.
+      fixture.staleOwner = true;
+      await terminals.reconnect(info.id);
+      assert.equal(info.connectionState, "connected");
+      assert.ok(fixture.scripts.some((s) => s.includes("kill -TERM 4242")));
+      assert.equal(fixture.forwarding.at(-1), port);
+      assert.equal(fixture.sessions, 1, "the CLI is never started again");
+      assert.equal(info.exited, false);
       await terminals.close(info.id);
     } finally {
       await terminals.shutdown();

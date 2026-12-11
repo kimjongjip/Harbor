@@ -173,6 +173,7 @@ export class DurableRegistry {
       | "power-suspend"
       | "power-resume"
       | "user-close"
+      | "stale-forward"
       | "state",
     detail: {
       at?: number;
@@ -208,6 +209,68 @@ export function durableNames(id: string) {
     socket: `harbor-${randomUUID().replaceAll("-", "")}`,
     session: `h-${id}`,
   };
+}
+/**
+ * When the PC loses power, a server keeps its SSH connections, and with each
+ * one the Harbor port its terminal's CLI reaches Harbor through, until it
+ * notices the PC is gone. That can take hours. A reconnecting terminal must
+ * get the same port back, so it looks for its own earlier connection: an sshd
+ * process of this user that listens on the port and has a child using this
+ * terminal's tmux socket. Every terminal has its own random socket name, and
+ * a tmux client keeps that name in its process title or arguments. Prints
+ * "stale PID" for each such process and nothing for any other listener.
+ */
+export function staleForwardScript(
+  record: Pick<DurableRecord, "socket">,
+  port: number,
+  proc = "/proc",
+) {
+  return (
+    [
+      "# harbor-stale-forward",
+      `port=${Math.trunc(port)}`,
+      `root=${shellQuote(proc)}`,
+      `socket=${shellQuote(record.socket)}`,
+      `for pid in $(ss -ltnp "sport = :$port" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do`,
+      `  case "$(cat "$root/$pid/comm" 2>/dev/null)" in sshd*) ;; *) continue ;; esac`,
+      `  for status in $(grep -l "^PPid:[[:space:]]*$pid\$" "$root"/[0-9]*/status 2>/dev/null); do`,
+      `    if tr '\\000' ' ' < "\${status%/status}/cmdline" 2>/dev/null | grep -Fq -e "$socket"; then`,
+      `      echo "stale $pid"`,
+      `      break`,
+      `    fi`,
+      `  done`,
+      `done`,
+      `exit 0`,
+    ].join("\n") + "\n"
+  );
+}
+export async function staleForwardHolders(
+  connection: Client,
+  record: Pick<DurableRecord, "socket">,
+  port: number,
+) {
+  const output = await execRemote(
+    connection,
+    "sh -s",
+    staleForwardScript(record, port),
+  );
+  return [
+    ...new Set(
+      output
+        .split("\n")
+        .map((line) => Number(/^stale ([0-9]+)$/.exec(line.trim())?.[1]))
+        .filter((pid) => Number.isSafeInteger(pid) && pid > 1),
+    ),
+  ];
+}
+/** Ends an earlier connection found by staleForwardHolders. */
+export async function endStaleForward(connection: Client, pid: number) {
+  if (!Number.isSafeInteger(pid) || pid <= 1) return;
+  await execRemote(
+    connection,
+    "sh -s",
+    `# harbor-stale-forward-end\nkill -TERM ${pid} 2>/dev/null\nexit 0\n`,
+  );
 }
 export function tmux(record: Pick<DurableRecord, "socket">) {
   return `tmux -L ${shellQuote(record.socket)} -f /dev/null`;

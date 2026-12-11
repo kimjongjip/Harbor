@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.88)
+## 현재 기준 (2.0.89)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,17 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 이전 연결이 잡고 있는 Harbor 포트 (2.0.89)
+
+- 서버 유지 터미널을 다시 연결할 때는 `durable.record.remotePort`와 같은 포트로 `forwardIn`을 요청한다. 서버의 CLI가 그 포트를 알고 있기 때문이다.
+- PC 전원이 갑자기 꺼지면 서버의 이전 `sshd` 연결이 포트를 잡은 채 남는다. 이때 `Terminals.releaseStaleForward`가 다음 순서로 처리한다.
+  1. `staleForwardHolders`(`durable-ssh.ts`)가 `sh -s`로 `staleForwardScript`를 실행한다.
+  2. 스크립트는 `ss -ltnp`로 포트를 잡은 pid를 찾는다. 그중 `comm`이 `sshd*`이고, 직계 자식의 `cmdline`에 이 터미널의 tmux 소켓 이름(`harbor-` + 32자리)이 들어 있는 pid만 `stale PID`로 출력한다.
+  3. tmux 클라이언트는 프로세스 이름을 `tmux: client (소켓 경로)`로 바꿀 수 있으므로, `attach-session` 같은 인자 대신 소켓 이름으로 맞춘다.
+  4. 찾은 pid에만 `endStaleForward`로 `kill -TERM`을 보낸 뒤, 0.2·0.4·0.8·1.6·3초 간격으로 같은 포트를 다시 요청한다.
+- 다른 프로세스가 포트를 잡았거나 스크립트가 실패하면 아무것도 끝내지 않고 기존 `forwarding` 오류와 재시도로 돌아간다. 판별 조건을 느슨하게 하지 않는다.
+- 끝낸 경우 진단 기록(`terminal-disconnects.jsonl`)에 `stale-forward`를 남긴다.
 
 ### 휴대폰 보내기의 Enter 분리 (2.0.88)
 

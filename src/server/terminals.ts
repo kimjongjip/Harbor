@@ -35,6 +35,8 @@ import {
   hostFingerprint,
   restoreDurableSecrets,
   readLinuxBootId,
+  staleForwardHolders,
+  endStaleForward,
   rebootResume,
   tmux,
   tmuxTarget,
@@ -975,20 +977,28 @@ export class Terminals extends EventEmitter {
     connection: Client,
     sockets: Set<Socket>,
     requested = 0,
+    owner?: { id: string; record: DurableRecord },
   ) {
     if (!this.bridge) return 0;
-    let remotePort: number;
-    try {
-      remotePort = await new Promise<number>((resolve, reject) =>
+    const request = () =>
+      new Promise<number>((resolve, reject) =>
         connection.forwardIn("127.0.0.1", requested, (error, port) =>
           error ? reject(error) : resolve(port),
         ),
       );
+    let remotePort: number;
+    try {
+      remotePort = await request();
     } catch {
-      throw new DurableSshError(
-        "forwarding",
-        "SSH TCP forwarding을 사용할 수 없습니다. 서버 연결 설정을 확인하세요.",
-      );
+      remotePort =
+        requested && owner
+          ? await this.releaseStaleForward(connection, owner, request)
+          : 0;
+      if (!remotePort)
+        throw new DurableSshError(
+          "forwarding",
+          "SSH TCP forwarding을 사용할 수 없습니다. 서버 연결 설정을 확인하세요.",
+        );
     }
     if (requested && requested !== remotePort)
       throw new DurableSshError(
@@ -1013,6 +1023,42 @@ export class Terminals extends EventEmitter {
       stream.pipe(socket).pipe(stream);
     });
     return remotePort;
+  }
+  /**
+   * The previous port is still taken. If this terminal's own earlier SSH
+   * connection holds it (the PC lost power and the server has not noticed),
+   * end that connection and ask again. Any other holder is left alone and the
+   * reconnect keeps retrying as before. Returns 0 when the port stays taken.
+   */
+  private async releaseStaleForward(
+    connection: Client,
+    owner: { id: string; record: DurableRecord },
+    request: () => Promise<number>,
+  ) {
+    let holders: number[];
+    try {
+      holders = await staleForwardHolders(
+        connection,
+        owner.record,
+        owner.record.remotePort,
+      );
+    } catch {
+      return 0;
+    }
+    if (!holders.length) return 0;
+    for (const pid of holders)
+      await endStaleForward(connection, pid).catch(() => undefined);
+    this.registry?.trace(owner.id, "stale-forward");
+    // sshd lets the port go once it has closed the connection.
+    for (const wait of [200, 400, 800, 1600, 3000]) {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      try {
+        return await request();
+      } catch {
+        /* Not released yet. */
+      }
+    }
+    return 0;
   }
   private durableInitialization(
     host: HostConfig,
@@ -1676,6 +1722,7 @@ export class Terminals extends EventEmitter {
             connection,
             durable.sockets,
             durable.record.remotePort,
+            { id, record: durable.record },
           );
           if (!durable.secrets) {
             durable.secrets = await restoreDurableSecrets(
