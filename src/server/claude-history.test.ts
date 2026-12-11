@@ -29,6 +29,32 @@ test('Claude metadata and visible text exclude tools, meta, sidechain and thinki
   assert.deepEqual(detail.items.map(i => i.text), ['질문', '답변']); assert.equal(detail.items[0].imageCount, 1);
 });
 
+test('Claude progress notes stored as thinking "updates" show as mid-turn reports; private thinking stays hidden', () => {
+  const at = (n: number) => new Date(Date.UTC(2026, 11, 11, 0, 0, n)).toISOString();
+  const update = (uuid: string, parentUuid: string, thinking: string, stop: string, n: number) =>
+    ({ type: 'assistant', uuid, parentUuid, timestamp: at(n), thinkingDisplay: 'updates', message: { role: 'assistant', stop_reason: stop, content: [{ type: 'thinking', thinking, signature: 'sig' }] } });
+  for (const includeActivity of [false, true]) {
+    const detail = parseClaudeHistory('h', 'id', jsonl([
+      { type: 'user', uuid: 'u', timestamp: at(0), message: { role: 'user', content: '빌드 확인해줘' } },
+      update('n1', 'u', '빌드 기록을 먼저 확인하겠습니다.\n\n', 'tool_use', 1),
+      update('hidden', 'n1', '', 'tool_use', 2),
+      { type: 'assistant', uuid: 't', parentUuid: 'hidden', timestamp: at(3), thinkingDisplay: 'updates', message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'npm run build' } }] } },
+      { type: 'user', uuid: 'r', parentUuid: 't', timestamp: at(4), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }] } },
+      { type: 'assistant', uuid: 'private', parentUuid: 'r', timestamp: at(5), message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: 'private reasoning', signature: 'sig' }] } },
+      update('n2', 'private', '결과를 정리하고 있습니다.', 'end_turn', 6),
+      { type: 'assistant', uuid: 'final', parentUuid: 'n2', timestamp: at(7), thinkingDisplay: 'updates', message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: '빌드는 성공했습니다.' }] } },
+    ]), 42, { includeActivity });
+    const shown = detail.items.filter(i => i.kind === 'user' || i.kind === 'assistant');
+    assert.deepEqual(shown.map(i => [i.text, i.phase]), [
+      ['빌드 확인해줘', undefined],
+      ['빌드 기록을 먼저 확인하겠습니다.', 'commentary'],
+      ['결과를 정리하고 있습니다.', 'commentary'],
+      ['빌드는 성공했습니다.', 'final_answer'],
+    ]);
+    assert.ok(!JSON.stringify(detail).includes('private reasoning'));
+    assert.ok(shown.every(i => i.turnStatus === 'completed'), JSON.stringify(shown.map(i => i.turnStatus)));
+  }
+});
 test('IDE channel user prompts survive meta filtering without displaying their internal envelope', () => {
   const prompt = 'Question "quoted"\nC:\\fixture\\path';
   const envelope = { sender: { kind: 'user' }, userInput: { version: 1, requestId: 'fixture-request-1' }, text: prompt };

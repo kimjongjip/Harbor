@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { homedir } from 'node:os';
 import type { SFTPWrapper, Client } from 'ssh2';
+import { claudeProgressUpdates } from './claude-history-items.js';
 import type { HostConfig } from '../shared/types.js';
 import type { HistoryThread, HistoryPage, HistoryDetail, HistoryReadOptions } from '../shared/history.js';
 import { passwordConnection } from './ssh-connect.js';
@@ -60,7 +61,13 @@ function remoteRoot(connection: Client): Promise<string> {
 function records(text: string): any[] { return text.split('\n').flatMap(line => { try { const row = JSON.parse(line); return row && typeof row === 'object' && !Array.isArray(row) ? [row] : []; } catch { return []; } }); }
 function messageText(row: any): string {
   const content = row.message?.content;
-  return typeof content === 'string' ? content : Array.isArray(content) ? content.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n') : '';
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  const updates = claudeProgressUpdates(row);
+  return content.flatMap(p =>
+    p?.type === 'text' && typeof p.text === 'string' ? [p.text]
+      : updates && p?.type === 'thinking' && typeof p.thinking === 'string' && p.thinking.trim() ? [p.thinking.trim()]
+        : []).join('\n');
 }
 function ideUserInput(row: any): { requestId: string; text: string } | undefined {
   if (row.type !== 'user') return;

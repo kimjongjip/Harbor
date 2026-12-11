@@ -1,7 +1,19 @@
 import type { MessageItem } from "../shared/types.js";
 import { classifyUserMessage } from "../shared/user-message-origin.js";
 
-/** Projection of one native record; never retain image bytes or thinking blocks. */
+/**
+ * Newer Claude Code (2.1.325 and later) can ask for thinking shown as
+ * "updates": short progress notes written for the person, which its own
+ * terminal prints between tool calls. They are stored as thinking blocks on a
+ * record marked thinkingDisplay "updates"; the reasoning itself stays empty
+ * there. Those notes are shown like any mid-turn report. Thinking under any
+ * other display stays private.
+ */
+export function claudeProgressUpdates(row: any): boolean {
+  return row?.type === "assistant" && row.thinkingDisplay === "updates";
+}
+
+/** Projection of one native record; never retain image bytes or private thinking. */
 export interface ClaudeHistoryRecord {
   id: string;
   parentId?: string;
@@ -95,13 +107,16 @@ export function projectClaudeRecord(
     items: [],
   };
   const tools = content.some((part: any) => part?.type === "tool_use");
+  // A progress note is never the answer, even in the message that ends the turn.
+  const note = claudeProgressUpdates(row) && content.length > 0 &&
+    content.every((part: any) => part?.type === "thinking");
   const completed = row.type === "assistant" && row.message?.stop_reason === "end_turn" &&
-    !row.aborted && !row.isApiErrorMessage && !row.error && !tools;
+    !row.aborted && !row.isApiErrorMessage && !row.error && !tools && !note;
   if (row.type === "assistant") {
     if (row.aborted) record.outcome = "interrupted";
     else if (row.isApiErrorMessage || row.error) record.outcome = "failed";
     else if (completed) record.outcome = "completed";
-    else record.outcome = "unknown";
+    else if (!note) record.outcome = "unknown";
   } else if (row.type === "result" && record.userId) {
     // SDK result records are explicit. A duration/idle event is not completion.
     if (row.subtype === "success" && row.is_error === false && row.stop_reason === "end_turn") record.outcome = "completed";
@@ -114,7 +129,7 @@ export function projectClaudeRecord(
     imageCount: images,
     ...(generated?.origin ? { origin: generated.origin, ...(generated.detail ? { detail: generated.detail } : {}) } : {}),
     ...(row.type === "assistant" ? {
-      phase: completed ? "final_answer" : tools || row.message?.stop_reason === "tool_use" ? "commentary" : undefined,
+      phase: completed ? "final_answer" : tools || note || row.message?.stop_reason === "tool_use" ? "commentary" : undefined,
       turnStatus: record.outcome || "unknown",
     } : {}),
   });
