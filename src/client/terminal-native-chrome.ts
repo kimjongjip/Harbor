@@ -529,6 +529,23 @@ function codexStart(lines: readonly string[], row: number, floor: number) {
   return start;
 }
 
+/** Codex draws its composer as a block: a padding row (filled, no text) or a
+ * rule above the prompt, and one blank row between the transcript and that
+ * block. The chrome begins at the prompt itself; a view that shows the
+ * composer from there starts at this row instead, so the block keeps its top
+ * edge and spacing as in the terminal. Rows with text are never taken. */
+export function codexComposerTop(
+  lines: readonly string[],
+  prompt: number,
+  floor: number,
+) {
+  if (!codexPromptRow.test(lines[prompt] || "")) return prompt;
+  const edge = prompt - 1;
+  if (edge < floor || edge >= lines.length) return prompt;
+  if (lines[edge].trim() && !solidRule.test(lines[edge])) return prompt;
+  return edge - 1 >= floor && !lines[edge - 1].trim() ? edge - 1 : edge;
+}
+
 /** The lower rule and model hint can survive a tmux resize before the upper rule
  * has repainted. Anchor agy's editor to the prompt owning the live cursor. */
 export function agyComposerStart(lines: readonly string[], end:number, frame:NativeChromeFrame) {

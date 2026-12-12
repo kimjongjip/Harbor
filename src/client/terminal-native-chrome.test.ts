@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   agyComposerStart,
   agyPickerPanel,
+  codexComposerTop,
   lastNativeBlock,
   nativeChrome,
   nativeTranscriptRepaint,
@@ -486,6 +487,29 @@ test("todo lines under the spinner stay in the live area, tool output does not",
 test("Codex composer, footer and work status form the live area", () => {
   assert.deepEqual(nativeChrome(codexStreaming), { start: 5, framed: false });
   assert.deepEqual(nativeChrome(codexDone), { start: 2, framed: false });
+});
+
+test("a Codex composer shown from its prompt keeps its top edge and the blank row above it", () => {
+  const screen = (edge: string) => [
+    "• Fixture answer.",
+    "",
+    edge,
+    "› Ask Codex to do anything",
+    edge,
+    "  GPT-Fixture medium · ~/project",
+    "  ← for agents · ? for shortcuts",
+  ];
+  // A filled padding row has no text; a rule is the same edge without color.
+  assert.equal(codexComposerTop(screen(""), 3, 0), 1);
+  assert.equal(codexComposerTop(screen("─".repeat(40)), 3, 0), 1);
+  // Text right above the prompt is never taken.
+  assert.equal(codexComposerTop(["• Fixture answer.", "› Ask Codex"], 1, 0), 1);
+  assert.equal(codexComposerTop(["• Fixture answer.", "", "› Ask Codex"], 2, 0), 1);
+  // Nor rows above the visible screen, or rows that are not a Codex prompt.
+  assert.equal(codexComposerTop(screen(""), 3, 2), 2);
+  assert.equal(codexComposerTop(screen(""), 3, 3), 3);
+  assert.equal(codexComposerTop(screen(""), 5, 0), 5);
+  assert.equal(codexComposerTop(screen(""), 7, 0), 7);
 });
 
 test("a Codex prompt in its transcript far above the footer is not the composer", () => {

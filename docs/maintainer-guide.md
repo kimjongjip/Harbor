@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.93)
+## 현재 기준 (2.0.94)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,12 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 대화 보기의 Codex 입력란 위 간격 (2.0.94)
+
+- 쉬는 Codex 화면에서 `nativeChrome`은 입력 줄(`›`)을 시작으로 돌려주고, `liveTranscriptLayout`은 저장된 답 아래 빈 행을 건너뛴다. 그래서 `TerminalNativeFlow`가 받는 범위는 `start === split === 입력 줄`이다.
+- `TerminalNativeFlow`는 이때(Codex, 기록 탐색 아님) `codexComposerTop`으로 시작을 위 여백 행(글자 없음) 또는 가로줄과 그 위 빈 행 하나까지 올린다. 글자 있는 행과 `baseY` 위 행은 가져오지 않는다.
+- `nativeChrome`의 결과는 바꾸지 않는다. `codexScreenText`(기록 대조)와 `liveTranscriptLayout`의 대조 범위가 이 값을 쓴다.
 
 ### 대화 보기의 터미널 줄 폭 맞춤 (2.0.93)
 

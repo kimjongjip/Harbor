@@ -26,7 +26,11 @@ import {
   nativeFlowLinkAt,
   type NativeFlowFrame,
 } from "./terminal-native-flow";
-import { agyComposerStart, claudeWorkTimer } from "./terminal-native-chrome";
+import {
+  agyComposerStart,
+  claudeWorkTimer,
+  codexComposerTop,
+} from "./terminal-native-chrome";
 import { agyStatusFooter } from "./agy-status-footer";
 import { nativeCrewFooter } from "./native-crew-footer";
 import { NativeRow } from "./TerminalNativeRow";
@@ -347,11 +351,16 @@ export function TerminalNativeFlow({
         frame.end,
         Math.max(0, Math.floor(range.end ?? frame.end)),
       );
-      const start = Math.min(end, Math.max(0, Math.floor(range.start)));
-      const split = Math.min(
+      let start = Math.min(end, Math.max(0, Math.floor(range.start)));
+      let split = Math.min(
         end,
         Math.max(start, Math.floor(range.split ?? start)),
       );
+      // An idle Codex composer is shown from its prompt row. Include its top
+      // padding row (or rule) and the blank row above it, as in the terminal;
+      // otherwise the block sits flush against the answer above it.
+      if (latest.current.codexComposer && !range.promptHistory && start === split)
+        start = split = codexComposerTop(frame.lines, start, Math.max(0, frame.baseY));
       const displayFrame = end === frame.end ? frame : { ...frame, end };
       const rows = reader.rows(displayFrame, start).map((runs, index) => {
         const row = start + index;
