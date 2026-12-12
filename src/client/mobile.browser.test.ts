@@ -482,11 +482,19 @@ test(
       assert.ok(
         Math.abs((await flowScroll.evaluate((el) => el.scrollTop)) - 300) < 2,
       );
+      // Typing (even a single jamo) leaves the reader where they are; only
+      // sending goes to the newest output.
+      await page.keyboard.type("ㅁ");
       await terminalDraft.fill("모바일 테스트");
-      await page.waitForFunction(() => {
-        const el = document.querySelector(".terminal-scroll");
-        return el && el.scrollHeight - el.clientHeight - el.scrollTop < 2;
-      });
+      await page.waitForTimeout(300);
+      assert.ok(
+        Math.abs((await flowScroll.evaluate((el) => el.scrollTop)) - 300) < 2,
+        "typing keeps the reading position",
+      );
+      assert.equal(
+        await page.getByRole("button", { name: "맨 아래로", exact: true }).count(),
+        1,
+      );
       await page.getByRole("button", { name: "보내기 ↵", exact: true }).click();
       await page.waitForFunction(
         () =>
@@ -497,6 +505,10 @@ test(
           ).value,
       );
       assert.deepEqual(f.writes, ["\x1b[200~모바일 테스트\x1b[201~", "\r"]);
+      await page.waitForFunction(() => {
+        const el = document.querySelector(".terminal-scroll");
+        return el && el.scrollHeight - el.clientHeight - el.scrollTop < 2;
+      });
       await page.getByLabel("터미널에 보낼 입력").fill("전송 확인용");
       loseAck = true;
       await page.getByRole("button", { name: "보내기 ↵", exact: true }).click();
@@ -738,62 +750,39 @@ test(
       await page.screenshot({
         path: resolve(".cache/mobile-review/phone-terminal-ux.png"),
       });
-      // Saved questions/answers are reachable in the terminal's own scroller,
-      // even when an alternate-screen CLI has no native scrollback remaining.
+      // Where the terminal's own scrollback begins, the saved conversation is
+      // one tap away in the chat view. It is not inserted above the terminal:
+      // the scrollback already shows those turns, so they appeared twice, and
+      // pages arriving above a moving reader carried them to the top.
       await scroll.evaluate((el) => {
         el.scrollTop = 0;
       });
-      await page.locator(".terminal-history .message-user").first().waitFor();
-      for (let i = 0; i < 5; i++) {
-        if (
-          await page
-            .locator('.terminal-history [data-message-key="user::question-1"]')
-            .count()
-        )
-          break;
-        const count = await page
-          .locator(".terminal-history [data-message-key]")
-          .count();
-        await scroll.evaluate((el) => {
-          el.scrollTop = 0;
-        });
-        await page.waitForFunction(
-          (previous) =>
-            document.querySelectorAll(".terminal-history [data-message-key]")
-              .length > previous,
-          count,
-        );
-      }
-      await page
-        .locator('.terminal-history [data-message-key="user::question-1"]')
-        .waitFor();
-      assert.equal(await page.locator(".answers").count(), 0);
-      assert.equal(
-        await page.locator(".terminal-history .message-user").count(),
-        10,
-      );
-      assert.equal(
-        await page.locator(".terminal-history .message-assistant").count(),
-        10,
-      );
-      const frozenHistoryReader = f.operations.conversation!;
-      let liveHistoryReads = 0;
-      f.operations.conversation = async (...args) => {
-        if (!args[2]) liveHistoryReads++;
-        return frozenHistoryReader(...args);
-      };
+      const start = page.locator(".mobile-history-start");
+      await start.waitFor();
       const historyPosition = await scroll.evaluate((el) => el.scrollTop);
-      await page.waitForTimeout(10500);
+      await page.waitForTimeout(1500);
+      assert.equal(await page.locator(".terminal-history").count(), 0);
       assert.equal(
-        liveHistoryReads,
+        await scroll.locator("[data-message-key]").count(),
         0,
-        "terminal history does not poll and append below a frozen reader",
+        "no saved turns above the terminal's rows",
       );
       assert.ok(
         Math.abs(
           (await scroll.evaluate((el) => el.scrollTop)) - historyPosition,
         ) < 2,
+        "nothing arrives above the reader at the top",
       );
+      await start.getByRole("button", { name: "대화 보기", exact: true }).click();
+      await page
+        .locator('.chat-scroll [data-message-key="user::question-10"]')
+        .waitFor();
+      assert.equal(await scroll.isVisible(), false);
+      await page
+        .getByRole("group", { name: "보기 방식" })
+        .getByRole("button", { name: "터미널", exact: true })
+        .click();
+      await scroll.locator(".mobile-terminal-flow").waitFor();
       await page.getByLabel("최신 내용으로 이동").click();
 
       // No rich markers at all: live code, diff and long paths must use the same
@@ -1087,8 +1076,16 @@ test(
       await scroll.evaluate((el) => {
         el.scrollTop = 0;
       });
+      await page
+        .locator(".mobile-history-start")
+        .getByRole("button", { name: "대화 보기", exact: true })
+        .click();
       await page.getByText(/질문이 포함된 대화 기록은 PC Harbor/).waitFor();
-      await page.locator(".terminal-history .markdown table").first().waitFor();
+      await page.locator(".chat-scroll .markdown table").first().waitFor();
+      await page
+        .getByRole("group", { name: "보기 방식" })
+        .getByRole("button", { name: "터미널", exact: true })
+        .click();
       // The OS permission/push service is mocked; enrollment, device API, UI and
       // unsubscribe are real. This is not a claim of iPhone delivery testing.
       const pushes: any[] = [];

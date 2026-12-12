@@ -23,7 +23,6 @@ import { terminalPathForPaste } from "../terminalClipboard";
 import { uploadInChunks } from "../chunked-upload";
 import { useMobileHistoryAnswers } from "./useMobileHistoryAnswers";
 import { MobileTerminalRich } from "./MobileTerminalRich";
-import { MobileConversation } from "./MobileConversation";
 import { MobileChatView } from "./MobileChatView";
 import { MobileScreenCache } from "./screen-cache";
 import { activityLabel, mobileActivity } from "./session-activity";
@@ -289,8 +288,13 @@ function App() {
       return "chat";
     }
   });
+  // A chat card's "terminal" button shows that one session's terminal to
+  // answer a CLI prompt. It is not a choice of view: other sessions, and this
+  // one after a reload, still open in the remembered view.
+  const [terminalPeek, setTerminalPeek] = useState<string>();
   const chooseView = (next: "chat" | "terminal") => {
     setView(next);
+    setTerminalPeek(undefined);
     try {
       localStorage.setItem("harbor.mobile.view", next);
     } catch {}
@@ -318,7 +322,6 @@ function App() {
     viewportRef = useRef<ReturnType<typeof mobileTerminalViewport> | undefined>(
       undefined,
     ),
-    terminalFollowRef = useRef(true),
     termRef = useRef<Terminal | undefined>(undefined),
     socketRef = useRef<WebSocket | undefined>(undefined),
     reuseSocket = useRef(false),
@@ -338,7 +341,8 @@ function App() {
   const chatAvailable =
     !!terminal?.agentKind &&
     !!(terminal.agentSessionId || terminal.resumeThreadId);
-  const showChat = chatAvailable && view === "chat";
+  const showChat =
+    chatAvailable && view === "chat" && terminalPeek !== selected;
   // A finished or waiting turn has a reply to show; read it at once.
   const agentState = terminal?.agentState;
   useEffect(() => {
@@ -365,7 +369,6 @@ function App() {
     selected,
     terminal?.agentSessionId || terminal?.resumeThreadId,
   );
-  terminalFollowRef.current = following;
   const [workingScreen, setWorkingScreen] = useState("");
   useEffect(() => {
     setWorkingScreen("");
@@ -1579,7 +1582,7 @@ function App() {
                   revision={chatRevision}
                   latest={chatLatest}
                   renderText={(text) => <Markdown text={text} />}
-                  onOpenTerminal={() => chooseView("terminal")}
+                  onOpenTerminal={() => setTerminalPeek(selected)}
                 />
               )}
               <div
@@ -1605,23 +1608,9 @@ function App() {
                     sessionRequests.length > 0
                   }
                   renderAnswer={(text) => <Markdown text={text} />}
-                  renderHistory={(beforeTexts) => (
-                    <MobileConversation
-                      key={`${selected}:${terminal?.agentSessionId || terminal?.resumeThreadId || ""}`}
-                      terminalId={selected}
-                      sessionId={
-                        terminal?.agentSessionId || terminal?.resumeThreadId
-                      }
-                      active={tab === "terminal"}
-                      blocks={currentAnswers}
-                      answerId=""
-                      revision={0}
-                      scroller={scrollRef}
-                      following={terminalFollowRef}
-                      embeddedBefore={beforeTexts}
-                      renderText={(text) => <Markdown text={text} />}
-                    />
-                  )}
+                  onOpenChat={
+                    chatAvailable ? () => chooseView("chat") : undefined
+                  }
                 />
               </div>
               {!following && !showChat && (
@@ -1691,7 +1680,6 @@ function App() {
                   aria-label="터미널에 보낼 입력"
                   value={draft}
                   onChange={(e) => {
-                    if (!terminalFollowRef.current) viewportRef.current?.latest();
                     if (!draft)
                       draftSessions.current.set(
                         selected,

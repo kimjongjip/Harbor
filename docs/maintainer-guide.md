@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.94)
+## 현재 기준 (2.0.95)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,13 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 휴대폰 터미널 보기의 스크롤과 기록 (2.0.95)
+
+- 터미널 보기(`MobileTerminalRich`)는 더 이상 `MobileConversation`을 기록 맨 위에 넣지 않는다(`renderHistory` 제거). Claude처럼 정상 버퍼에 대화가 남는 CLI에서는 같은 턴이 두 번 보였고, 비동기로 도착하는 기록 페이지마다 스크립트 위치 보정이 필요했다. 기록 시작(`view.start === 0`)에는 `.mobile-history-start`의 **대화 보기** 버튼(`onOpenChat`)을 둔다. `MobileConversation`의 embedded 모드는 컴포넌트와 `history-notice.browser.test.ts`에 남아 있다.
+- 위쪽 400줄 추가(`setLimit`)는 scroll 이벤트가 160ms 멈추고 touch가 없을 때만 한다. iOS는 끄는 중이나 관성 중에 바꾼 `scrollTop`을 지키지 않아, 보정이 사라지면 새 맨 위에서 다시 불러오기가 이어졌다. 대화 보기처럼 column-reverse로 바꾸지 않은 것은 `terminal-viewport.ts`의 따라가기·xterm 위치 계산과 기존 테스트가 위→아래 좌표를 쓰기 때문이다.
+- 입력창 `onChange`는 `viewportRef.current.latest()`를 부르지 않는다. 전송 수신 처리만 최신으로 옮긴다.
+- 대화 카드의 **터미널에서 보기**는 `terminalPeek`(그 터미널 id)만 바꾼다. `harbor.mobile.view`에 저장하는 것은 위쪽 전환(`chooseView`)뿐이다.
 
 ### 대화 보기의 Codex 입력란 위 간격 (2.0.94)
 

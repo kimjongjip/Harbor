@@ -129,6 +129,11 @@ test(
       await page.locator(".terminal-scroll").waitFor();
       assert.equal(await chat.count(), 0);
       assert.equal(await toggle.getByRole("button", { name: "터미널" }).getAttribute("aria-pressed"), "true");
+      // Answering one prompt there does not change the view sessions open in.
+      assert.notEqual(
+        await page.evaluate(() => localStorage.getItem("harbor.mobile.view")),
+        "terminal",
+      );
       await toggle.getByRole("button", { name: "대화" }).click();
       await chat.locator(".message-user").getByText(/질문 10:/).waitFor();
       // A+ enlarges the chat text; rotation keeps it fitted.

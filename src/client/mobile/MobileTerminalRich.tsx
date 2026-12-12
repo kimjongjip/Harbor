@@ -74,7 +74,7 @@ export function MobileTerminalRich({
   preserveModal = false,
   onFlow,
   renderAnswer,
-  renderHistory,
+  onOpenChat,
   onMissingAnswer,
 }: {
   term?: Terminal;
@@ -86,11 +86,13 @@ export function MobileTerminalRich({
   preserveModal?: boolean;
   onFlow(node: HTMLElement | null): void;
   renderAnswer(text: string): ReactNode;
-  renderHistory?(beforeTexts: string[]): ReactNode;
+  /** Opens the saved conversation; offered where the terminal's own
+   * scrollback begins. The saved turns are not repeated above the terminal:
+   * its scrollback already shows them, so they appeared twice. */
+  onOpenChat?(): void;
   onMissingAnswer?(): void;
 }) {
   const [limit, setLimit] = useState(400);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [view, setView] = useState({
     lines: [] as string[],
     rows: [] as NativeRun[][],
@@ -112,6 +114,8 @@ export function MobileTerminalRich({
   latestBlocks.current = blocks;
   const showingAnswer = useRef(false);
   const restoreScroll = useRef<number | undefined>(undefined);
+  // A finger on the scroller; kept across effect runs (new output re-runs them).
+  const touching = useRef(false);
   const screen = term?.element?.querySelector<HTMLElement>(".xterm-screen");
   const scroller = screen?.closest<HTMLElement>(".terminal-scroll");
   useLayoutEffect(() => {
@@ -119,10 +123,7 @@ export function MobileTerminalRich({
     frozen.current = undefined;
   }, [term]);
   useLayoutEffect(() => {
-    if (following) {
-      setLimit(400);
-      setHistoryOpen(false);
-    }
+    if (following) setLimit(400);
   }, [following]);
   useLayoutEffect(() => {
     if (!term || !screen || !scroller || !active || !updating) return;
@@ -306,26 +307,53 @@ export function MobileTerminalRich({
     restoreScroll.current = undefined;
   }, [view, scroller]);
   useLayoutEffect(() => {
-    if (!active || !updating || !scroller) return;
-    const more = () => {
-      if (scroller.scrollTop >= 180 || prepend.current) return;
-      if (!view.start) {
-        if (!following) setHistoryOpen(true);
+    if (!active || !updating || !scroller || !view.start) return;
+    // Older rows go in above the reader, and the scroll position is corrected
+    // in the same commit. iOS keeps a finger's drag and its momentum going
+    // across that correction, so made mid-scroll it is lost: the reader is
+    // carried to the new top, which loads again, up to the very first row.
+    // Grow only once the scroll has come to rest.
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const grow = () => {
+      idle = undefined;
+      if (touching.current || prepend.current || scroller.scrollTop >= 180)
         return;
-      }
       prepend.current = {
         height: scroller.scrollHeight,
         top: scroller.scrollTop,
       };
       setLimit((value) => value + 400);
     };
+    const more = () => {
+      clearTimeout(idle);
+      idle = undefined;
+      if (touching.current || prepend.current || scroller.scrollTop >= 180)
+        return;
+      idle = setTimeout(grow, 160);
+    };
+    const touchStart = () => {
+      touching.current = true;
+      clearTimeout(idle);
+      idle = undefined;
+    };
+    const touchEnd = () => {
+      touching.current = false;
+      more();
+    };
     scroller.addEventListener("scroll", more, { passive: true });
+    scroller.addEventListener("touchstart", touchStart, { passive: true });
+    scroller.addEventListener("touchend", touchEnd, { passive: true });
+    scroller.addEventListener("touchcancel", touchEnd, { passive: true });
     const frame = requestAnimationFrame(more);
     return () => {
+      clearTimeout(idle);
       scroller.removeEventListener("scroll", more);
+      scroller.removeEventListener("touchstart", touchStart);
+      scroller.removeEventListener("touchend", touchEnd);
+      scroller.removeEventListener("touchcancel", touchEnd);
       cancelAnimationFrame(frame);
     };
-  }, [active, updating, scroller, view.start, following]);
+  }, [active, updating, scroller, view.start]);
   const parts = useMemo(
     () =>
       view.sourceBlocks === blocks
@@ -353,19 +381,17 @@ export function MobileTerminalRich({
         fontFamily: view.fontFamily,
       }}
     >
-      {historyOpen &&
-        renderHistory?.(
-          parts.flatMap((part) =>
-            part.kind === "answer" && part.block ? [part.block.text] : [],
-          ),
-        )}
-      {historyOpen && renderHistory && (
-        <div className="mobile-live-boundary">현재 터미널</div>
-      )}
-      {view.start > 0 && (
+      {view.start > 0 ? (
         <div className="mobile-history-more">
           위로 올리면 이전 출력을 불러옵니다
         </div>
+      ) : (
+        onOpenChat && (
+          <div className="mobile-history-start">
+            <span>이전 대화는 대화 보기에서 정리된 모습으로 볼 수 있습니다.</span>
+            <button onClick={onOpenChat}>대화 보기</button>
+          </div>
+        )
       )}
       {parts.map((part) =>
         part.kind === "answer" ? (
