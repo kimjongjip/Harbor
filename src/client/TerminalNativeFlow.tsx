@@ -1,10 +1,12 @@
 import {
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
@@ -28,6 +30,7 @@ import { agyComposerStart, claudeWorkTimer } from "./terminal-native-chrome";
 import { agyStatusFooter } from "./agy-status-footer";
 import { nativeCrewFooter } from "./native-crew-footer";
 import { NativeRow } from "./TerminalNativeRow";
+import { useNativeRowSpacing } from "./native-row-spacing";
 import { nativeComposerFill } from "./terminal-native-composer";
 import { projectNativeComposition } from "./terminal-native-ime";
 import { useTheme } from "./Theme";
@@ -186,6 +189,12 @@ export function TerminalNativeFlow({
 }) {
   const { theme } = useTheme();
   const root = useRef<HTMLDivElement>(null);
+  const [rootNode, setRootNode] = useState<HTMLDivElement | null>(null);
+  const rootRef = useCallback((node: HTMLDivElement | null) => {
+    root.current = node;
+    setRootNode(node);
+  }, []);
+  const [workNode, setWorkNode] = useState<HTMLDivElement | null>(null);
   const composer = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View | null>(null);
   const latest = useRef({
@@ -562,6 +571,14 @@ export function TerminalNativeFlow({
     if (historyEntry !== undefined && composer.current)
       composer.current.scrollTop = 0;
   }, [historyEntry]);
+  // Each container of rows fits a full terminal row into its own width.
+  const font = view ? `${view.fontSize}px ${view.fontFamily}` : undefined;
+  const rowSpacing = useNativeRowSpacing(rootNode, font, view?.frame.lines);
+  const workSpacing = useNativeRowSpacing(
+    workNode,
+    font,
+    (view?.historyBase ?? view?.outputBase ?? view)?.frame.lines,
+  );
   if (!view || !active) return null;
   const partsFor = (view: View, from: number, to: number) => {
     const lines = view.frame.lines.slice(from, to);
@@ -653,6 +670,10 @@ export function TerminalNativeFlow({
     minWidth: 0,
     userSelect: "text" as const,
   };
+  const spaced = (spacing: string | undefined) =>
+    spacing
+      ? ({ ...style, "--native-row-spacing": spacing } as CSSProperties)
+      : style;
   const click = (event: ReactMouseEvent<HTMLDivElement>, source: View) => {
     if (
       (event.target as Element).closest(
@@ -739,8 +760,9 @@ export function TerminalNativeFlow({
       {work && workTarget
         ? createPortal(
             <div
+              ref={setWorkNode}
               className="terminal-native-flow terminal-native-work"
-              style={style}
+              style={spaced(workSpacing)}
               onClick={(event) => click(event, transcript)}
             >
               {work}
@@ -750,8 +772,8 @@ export function TerminalNativeFlow({
         : null}
       <div
         className="terminal-native-flow"
-        ref={root}
-        style={style}
+        ref={rootRef}
+        style={spaced(rowSpacing)}
         onClick={(event) =>
           click(
             event,

@@ -35,3 +35,10 @@
 .terminal-native-row > span {
   position: relative;
 }
+
+/* Set by the conversation view when a full terminal row is a few pixels
+   wider than its box (see native-row-spacing.ts); the background fill above
+   inherits it, so colors stay aligned with the text. */
+.terminal-native-row {
+  letter-spacing: var(--native-row-spacing, normal);
+}
