@@ -2088,10 +2088,18 @@ export class Terminals extends EventEmitter {
     this.scheduleAgyRedraw(entry);
     this.emit("resize", id, cols, rows);
   }
-  close(id: string): Promise<void> {
+  /**
+   * `abandon` is the user's choice after a server terminal could not be
+   * closed because Harbor cannot reach the server: the terminal leaves the
+   * list and its tmux session is left as it is on the server.
+   */
+  close(id: string, options: { abandon?: boolean } = {}): Promise<void> {
     const entry = this.entries.get(id);
     if (!entry) return Promise.resolve();
-    if (entry.durable) return this.closeDurable(entry);
+    if (entry.durable)
+      return options.abandon
+        ? this.abandonDurable(entry)
+        : this.closeDurable(entry);
     this.registry?.trace(id, "user-close");
     this.bridge?.revoke(id);
     if (!entry.info.exited) entry.process.kill();
@@ -2173,11 +2181,30 @@ export class Terminals extends EventEmitter {
       );
     }
   }
-  private removeClosedDurable(entry: Entry, connection?: Client) {
+  private async abandonDurable(entry: Entry) {
+    const durable = entry.durable!;
+    // A reachable server gets a real close; nothing is left behind there.
+    if (entry.connection && entry.info.connectionState === "connected")
+      return this.closeDurable(entry);
+    if (durable.stopped && !entry.info.exited)
+      throw new Error("SSH 세션 종료를 처리하고 있습니다.");
+    durable.stopped = true;
+    durable.generation++;
+    clearTimeout(durable.timer);
+    clearInterval(durable.monitor);
+    // A reconnect that lands late sees `stopped` and ends its own connection.
+    if (durable.launching) await durable.launching.catch(() => undefined);
+    this.removeClosedDurable(entry, entry.connection, "user-abandon");
+  }
+  private removeClosedDurable(
+    entry: Entry,
+    connection?: Client,
+    reason: "user-close" | "user-abandon" = "user-close",
+  ) {
     connection?.end();
     for (const socket of entry.durable!.sockets) socket.destroy();
     this.bridge?.revoke(entry.info.id);
-    this.registry?.trace(entry.info.id, "user-close", { state: "exited" });
+    this.registry?.trace(entry.info.id, reason, { state: "exited" });
     this.registry?.remove(entry.info.id);
     entry.buffer.dispose();
     this.entries.delete(entry.info.id);

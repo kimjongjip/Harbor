@@ -1580,7 +1580,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.91" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.92" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -2528,7 +2528,10 @@ app.post("/api/hosts/:id/history/:threadId/resume", async (req, res) => {
   res.json(terminal);
 });
 app.post("/api/terminals/:id/close", async (req, res) => {
-  await terminals.close(String(req.params.id));
+  const { abandon } = z
+    .object({ abandon: z.boolean().optional() })
+    .parse(req.body ?? {});
+  await terminals.close(String(req.params.id), { abandon });
   richTerminals.clear(String(req.params.id));
   res.json({ ok: true });
 });

@@ -1118,6 +1118,68 @@ test(
   },
 );
 
+test(
+  "a server terminal that cannot be reached leaves the list only when the user abandons it, and a reachable one is still really closed",
+  { timeout: 12000 },
+  async () => {
+    const root = resolve(".cache/durable-session-tests");
+    mkdirSync(root, { recursive: true });
+    const directory = mkdtempSync(join(root, "abandon-"));
+    const fixture = await sshFixture();
+    let down = false,
+      connects = 0;
+    const connect = async () => {
+      connects++;
+      if (down)
+        throw Object.assign(new Error("connect ECONNREFUSED"), {
+          code: "ECONNREFUSED",
+        });
+      return fixture.connect();
+    };
+    const terminals = new Terminals({ directory, connect });
+    let left: ChildProcess | undefined;
+    try {
+      // Reachable: abandon is never a shortcut around ending the job.
+      const live = await terminals.create(host, "~");
+      await until(() => live.connectionState === "connected");
+      const liveJob = fixture.job!;
+      await terminals.close(live.id, { abandon: true });
+      assert.equal(liveJob.killed, true);
+      assert.equal(terminals.list().length, 0);
+
+      // The server goes away: a normal close keeps the terminal.
+      const info = await terminals.create(host, "~");
+      down = true;
+      fixture.disconnect();
+      await until(() => info.connectionState !== "connected");
+      await assert.rejects(terminals.close(info.id), /목록을 보존/);
+      assert.equal(terminals.list().length, 1);
+
+      left = fixture.job!;
+      await terminals.close(info.id, { abandon: true });
+      assert.equal(terminals.list().length, 0);
+      assert.equal(new DurableRegistry(directory).list().length, 0);
+      // Harbor never reached the server, so its session was left as it was.
+      assert.equal(left.killed, false);
+      // No reconnect keeps trying for a terminal that is gone.
+      const after = connects;
+      await new Promise((done) => setTimeout(done, 2500));
+      assert.equal(connects, after);
+      const journal = readFileSync(
+        join(directory, "terminal-disconnects.jsonl"),
+        "utf8",
+      );
+      assert.match(journal, /"terminalId":"[^"]+","category":"user-abandon"/);
+    } finally {
+      left?.kill();
+      await terminals.shutdown();
+      await fixture.cleanup();
+      assert.ok(directory.startsWith(root));
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 test("a verified missing remote session can be closed without retaining an unusable tab", async () => {
   const root = resolve(".cache/durable-session-tests");
   mkdirSync(root, { recursive: true });

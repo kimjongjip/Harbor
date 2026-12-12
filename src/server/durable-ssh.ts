@@ -173,6 +173,7 @@ export class DurableRegistry {
       | "power-suspend"
       | "power-resume"
       | "user-close"
+      | "user-abandon"
       | "stale-forward"
       | "state",
     detail: {
