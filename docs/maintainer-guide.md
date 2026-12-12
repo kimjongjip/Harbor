@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.90)
+## 현재 기준 (2.0.91)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,13 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### Codex 모델 목록과 기본 모델 (2.0.91)
+
+- 토론·연구의 Codex 모델 목록은 그 서버 Codex CLI의 `model/list`에서 받는다. 새 모델은 CLI가 지원하는 버전이어야 목록에 나온다(GPT-6.3 Astra는 0.177.1 이상). Harbor에 모델 이름을 따로 넣지 않는다.
+- `model/list`의 `isDefault`는 계정에 추천하는 모델이다. CLI가 `-m` 없이 실행하는 모델은 `config.toml`의 `model`(사용 중인 프로필이 있으면 그 프로필의 `model`)이다. `History.models`는 `config/read`로 이 값을 읽어 기본 모델 표시를 바꾼다(`configuredModel`, `configuredDefault`). 읽지 못하면 목록의 기본값을 그대로 둔다.
+- 추론 노력은 `researchEfforts`에 있는 값만 목록에 남긴다. GPT-6.3 Astra의 `persistent`는 일부러 넣지 않았다. 넣으려면 토론 차례 시간 제한부터 정해야 한다.
+- API 환산 비용표(`codex-usage-history.ts`)는 OpenAI 모델 페이지에서 확인한 날짜와 함께 고친다.
 
 ### Claude 진행 메모(thinking "updates") (2.0.90)
 

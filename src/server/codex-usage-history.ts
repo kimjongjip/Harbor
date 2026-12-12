@@ -13,6 +13,9 @@ const rates: Record<string, readonly [number, number, number]> = {
   // Standard, 30-minute cache write. Verified 2026-11-20:
   // https://developers.openai.com/api/docs/models/gpt-6.2-astra
   "gpt-6.2-astra": [8, 0.4, 40],
+  // Same Standard rates and 30-minute cache write ($10). Verified 2026-12-12:
+  // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+  "gpt-6.3-astra": [8, 0.4, 40],
   "gpt-6-astra": [10, 1, 50],
   "gpt-6-sol": [2, 0.2, 10],
   "gpt-6.1-sol": [2, 0.1, 10],

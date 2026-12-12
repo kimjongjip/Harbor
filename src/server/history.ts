@@ -69,6 +69,37 @@ async function connect(host: HostConfig, password?: string): Promise<Reader> {
   }
 }
 
+/**
+ * The model a CLI run without -m uses: the active profile's model, else the
+ * top-level one in config.toml. Undefined when nothing is set or the CLI
+ * cannot say; then the model list's own default stands.
+ */
+async function configuredModel(client: Reader): Promise<string | undefined> {
+  try {
+    const { config } =
+      (await client.call("config/read", { includeLayers: false }, 12000)) || {};
+    const profile =
+      typeof config?.profile === "string"
+        ? config.profiles?.[config.profile]?.model
+        : undefined;
+    const model = typeof profile === "string" ? profile : config?.model;
+    return typeof model === "string" && model.trim() ? model.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The model list marks the account's newest recommendation as default, but a
+ * model set in config.toml is what the CLI actually runs. When one is set,
+ * only it is the default, and none is when the list does not show it.
+ */
+function configuredDefault(models: ResearchModel[], configured?: string) {
+  if (!configured) return models;
+  const id = configured.toLowerCase();
+  return models.map((m) => ({ ...m, isDefault: m.id.toLowerCase() === id }));
+}
+
 /** Reads the host's Codex index across projects, never starts/resumes a conversation. */
 export class History {
   async accountUsage(host: HostConfig, password?: string) {
@@ -257,7 +288,11 @@ export class History {
               : {}),
           });
         }
-        if (!result.nextCursor) return [...models.values()];
+        if (!result.nextCursor)
+          return configuredDefault(
+            [...models.values()],
+            await configuredModel(client),
+          );
         if (
           typeof result.nextCursor !== "string" ||
           result.nextCursor.length > 4096 ||

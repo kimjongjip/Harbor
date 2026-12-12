@@ -29,6 +29,8 @@ test("model catalog is account/host scoped, paginated and read-only; labels neve
       alive: true,
       stop() {},
       async call(method, params: any) {
+        // No model set in config.toml: the list's own default stands.
+        if (method === "config/read") return { config: {} };
         calls.push({ method, params });
         assert.equal(method, "model/list");
         return params.cursor
@@ -99,6 +101,48 @@ test("malformed or cycling native model catalogs fail rather than trusting a par
       reader.shutdown();
     }
   }
+});
+test("the default model is the one config.toml runs, not the list's newest recommendation", async () => {
+  const listed = {
+    data: [
+      { model: "gpt-new", displayName: "GPT New", isDefault: true },
+      { model: "gpt-pinned", displayName: "GPT Pinned", isDefault: false },
+    ],
+    nextCursor: null,
+  };
+  const defaults = async (config: unknown) => {
+    const reader = new History(async () => ({
+      alive: true,
+      stop() {},
+      async call(method: string) {
+        if (method !== "config/read") return listed;
+        if (config instanceof Error) throw config;
+        return { config };
+      },
+    }));
+    try {
+      return (await reader.models(host))
+        .filter((m) => m.isDefault)
+        .map((m) => m.id);
+    } finally {
+      reader.shutdown();
+    }
+  };
+  assert.deepEqual(await defaults({ model: "gpt-pinned" }), ["gpt-pinned"]);
+  // An active profile's model wins over the top-level one, as in the CLI.
+  assert.deepEqual(
+    await defaults({
+      model: "gpt-new",
+      profile: "work",
+      profiles: { work: { model: "GPT-Pinned" } },
+    }),
+    ["gpt-pinned"],
+  );
+  // A configured model the list does not show leaves no default to claim.
+  assert.deepEqual(await defaults({ model: "gpt-unlisted" }), []);
+  // Nothing configured, or a CLI that cannot read its config: the list decides.
+  assert.deepEqual(await defaults({}), ["gpt-new"]);
+  assert.deepEqual(await defaults(new Error("unsupported")), ["gpt-new"]);
 });
 test("history spans all projects, keeps cursor/source filters and never resumes during preview", async () => {
   const calls: { method: string; params: any }[] = [];
