@@ -183,6 +183,34 @@ export class Hub extends EventEmitter {
     this.changed();
     return h;
   }
+  /** Forgets a registered server: Harbor's record of it and of the app
+   * sessions opened there. Nothing on the server itself is touched. The
+   * caller checks the terminals, which this hub does not own. */
+  removeHost(id: string) {
+    const host = this.host(id);
+    if (id === "local")
+      throw new Error("기본 서버(이 컴퓨터)는 삭제할 수 없습니다.");
+    if (this.hosts.size <= 1)
+      throw new Error("마지막 남은 서버는 삭제할 수 없습니다.");
+    if (host.status === "connected" || host.status === "connecting")
+      this.disconnect(id);
+    const hosts = this.store.data.hosts,
+      sessions = this.store.data.sessions;
+    this.store.data.hosts = hosts.filter((item) => item.id !== id);
+    this.store.data.sessions = sessions.filter((item) => item.hostId !== id);
+    try {
+      this.store.save();
+    } catch (error) {
+      this.store.data.hosts = hosts;
+      this.store.data.sessions = sessions;
+      throw error;
+    }
+    this.hosts.delete(id);
+    for (const session of [...this.sessions.values()])
+      if (session.hostId === id) this.sessions.delete(session.id);
+    this.passwords.delete(id);
+    this.activity("connection", `${host.name} 서버 삭제`);
+  }
   connect(id: string, password?: string): Promise<HostView> {
     if (this.host(id).status === "connected")
       return Promise.resolve(this.host(id));

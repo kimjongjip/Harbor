@@ -11,6 +11,7 @@ import {
   Settings2,
   ShieldCheck,
   Terminal,
+  Trash2,
   X,
 } from "lucide-react";
 import type { HostView, TerminalInfo } from "../shared/types";
@@ -199,6 +200,12 @@ export default function HostManager(props: Props) {
           key={editorId}
           host={hosts.find((h) => h.id === editorId)}
           available={props.credentialStorageAvailable}
+          deletable={editorId !== "local" && hosts.length > 1}
+          onDeleted={(id) => {
+            setEditorId(null);
+            const next = hosts.find((h) => h.id !== id);
+            if (props.selectedId === id && next) props.onSelect(next.id);
+          }}
           onClose={() => setEditorId(null)}
           onSaved={(id) => {
             setEditorId(null);
@@ -214,12 +221,16 @@ export default function HostManager(props: Props) {
 function HostEditor({
   host,
   available,
+  deletable,
+  onDeleted,
   onClose,
   onSaved,
   onCreated,
 }: {
   host?: HostView;
   available: boolean;
+  deletable: boolean;
+  onDeleted: (id: string) => void;
   onClose: () => void;
   onSaved: (id: string) => void;
   onCreated: (terminal: TerminalInfo) => void;
@@ -238,6 +249,7 @@ function HostEditor({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [savedId, setSavedId] = useState(host?.id);
   const local = host?.kind === "local";
   const input = {
@@ -469,6 +481,45 @@ function HostEditor({
               </label>
             </details>
           </section>
+          {host && deletable && (
+            <section className="host-delete">
+              <p>
+                Harbor 목록에서 이 서버와 저장된 로그인을 지웁니다. 서버의
+                파일과 AI 대화는 그대로 남습니다.
+              </p>
+              <button
+                type="button"
+                className={`host-delete-button ${confirmDelete ? "is-confirming" : ""}`}
+                disabled={!!busy}
+                onBlur={() => setConfirmDelete(false)}
+                onClick={async () => {
+                  if (!confirmDelete) {
+                    setError("");
+                    return setConfirmDelete(true);
+                  }
+                  setBusy("delete");
+                  setError("");
+                  setNotice("");
+                  try {
+                    await api(`/hosts/${host.id}`, undefined, "DELETE");
+                    onDeleted(host.id);
+                  } catch (err) {
+                    setConfirmDelete(false);
+                    setError((err as Error).message);
+                  } finally {
+                    setBusy("");
+                  }
+                }}
+              >
+                <Trash2 size={15} />
+                {busy === "delete"
+                  ? "삭제 중…"
+                  : confirmDelete
+                    ? "한 번 더 누르면 삭제합니다"
+                    : "서버 삭제"}
+              </button>
+            </section>
+          )}
           {error && (
             <div className="form-error" role="alert">
               {error}

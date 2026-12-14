@@ -1045,3 +1045,28 @@
     gap: 6px;
   }
 }
+.host-delete p {
+  color: var(--muted);
+  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  line-height: 1.6;
+  margin: 0 0 10px;
+}
+.host-delete-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--red);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+}
+.host-delete-button.is-confirming {
+  background: var(--red);
+  border-color: var(--red);
+  color: #fff;
+}
+.host-delete-button:disabled {
+  opacity: 0.6;
+}

@@ -1580,7 +1580,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.95" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.96" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -1692,6 +1692,21 @@ app.patch("/api/hosts/:id", (req, res) => {
   hub.passwords.delete(id);
   files.close(id);
   res.json({ ...host, hasSavedPassword: credentials.has(host) });
+});
+app.delete("/api/hosts/:id", async (req, res) => {
+  const id = hub.host(String(req.params.id)).id;
+  // Exited tabs count too: they still name this server.
+  if (terminals.list().some((terminal) => terminal.hostId === id))
+    throw new Error("이 서버의 터미널 탭을 모두 닫은 뒤 삭제하세요.");
+  hub.removeHost(id);
+  history.close(id);
+  codexUsageHistory.clear(id);
+  codexAgentTelemetry.clear(id);
+  claudeHistory.close(id);
+  files.close(id);
+  await credentials.remove(id);
+  broadcastState();
+  res.json({ ok: true });
 });
 // UI-authenticated preference only. No peer/MCP route can change approvals.
 // Unlike connection settings, this affects future launches and closes nothing.

@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.95)
+## 현재 기준 (2.0.96)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,13 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 등록 서버 삭제 (2.0.96)
+
+- `DELETE /api/hosts/:id`는 다른 변경 요청처럼 UI 토큰이 필요하다. `terminals.list()`에 그 서버의 터미널이 하나라도 있으면(끝난 탭 포함) 거절한다. 그다음 `hub.removeHost`, 기록 읽기·파일 연결 캐시 정리, `credentials.remove` 순서로 처리한다.
+- `Hub.removeHost`는 `local`과 마지막 서버를 거절한다. 앱 연결이 있으면 `disconnect`를 거쳐서, 실행 중인 작업이 있으면 그 오류로 멈춘다. `state.json`의 `hosts`와 그 서버의 `sessions`를 함께 빼고, 저장에 실패하면 둘 다 되돌린다. 원격 서버에는 접속하지 않는다.
+- 활동·전송·토론 기록은 지난 기록으로 남긴다. 연구실·IDE 대화가 지운 서버를 다시 찾으면 기존 `서버를 찾을 수 없습니다` 오류가 난다.
+- 화면은 `HostEditor`의 `.host-delete` 영역이다. 두 번 눌러야 요청하며 `local`과 하나 남은 서버에는 버튼이 없다.
 
 ### 휴대폰 터미널 보기의 스크롤과 기록 (2.0.95)
 
