@@ -197,8 +197,20 @@ export function TerminalConversation({
   const followingRef = useRef(following);
   const lastScrollTop = useRef(0);
   const scrollIntentUntil = useRef(0);
-  const scrollDownUntil = useRef(0);
   const noteScrollIntent = () => { scrollIntentUntil.current = performance.now() + 1200; };
+  // The CLI wrote while the reader held the view: the held view is older
+  // than the terminal, which the latest button says.
+  const [unread, setUnread] = useState(false);
+  const unreadRef = useRef(false);
+  const noteUnread = () => {
+    if (followingRef.current || unreadRef.current) return;
+    unreadRef.current = true;
+    setUnread(true);
+  };
+  /** The reader sees the end of the document. Fractional display scales
+   * leave up to about a pixel at the bottom. */
+  const atEnd = (node: HTMLElement) =>
+    node.scrollHeight - node.clientHeight - node.scrollTop <= 4;
   const [, setBoundaryRevision] = useState(0);
   const [proofRevision, setProofRevision] = useState(0);
   const verifiedHistory = useRef(new Map<string, string>());
@@ -397,6 +409,8 @@ export function TerminalConversation({
     followingRef.current = true;
     lastScrollTop.current = 0;
     setFollowing(true);
+    unreadRef.current = false;
+    setUnread(false);
     verifiedHistory.current.clear();
     setDetail(null);
     setError("");
@@ -458,6 +472,9 @@ export function TerminalConversation({
         setDetail(pending.current);
         pending.current = null;
       }
+      // A drag-selection that scrolled to the end, then cleared.
+      if (!present && !followingRef.current && body.current && atEnd(body.current))
+        resumeFollowing();
     };
     node.ownerDocument.addEventListener("selectionchange", changed);
     node.ownerDocument.addEventListener("visibilitychange", changed);
@@ -472,8 +489,9 @@ export function TerminalConversation({
   const resumeFollowing = () => {
     followingRef.current = true;
     scrollIntentUntil.current = 0;
-    scrollDownUntil.current = 0;
     setFollowing(true);
+    unreadRef.current = false;
+    setUnread(false);
     if (!hasSelection() && pending.current) {
       latest.current = pending.current;
       setDetail(pending.current);
@@ -739,6 +757,10 @@ export function TerminalConversation({
     },
     [provider, term],
   );
+  const frozenFrame = useCallback(() => {
+    noteUnread();
+    if (provider === "codex" || provider === "antigravity") revealInsetDialog();
+  }, [provider, revealInsetDialog]);
   const nativeRange = useCallback(
     (frame: NativeFlowFrame) => {
       if (revealInsetDialog(frame))
@@ -1041,25 +1063,29 @@ export function TerminalConversation({
         className="terminal-conversation-body"
         ref={body}
         onWheelCapture={event => {
-          if (event.deltaY < 0) { noteScrollIntent(); scrollDownUntil.current = 0; }
-          if (event.deltaY > 0) {
-            scrollDownUntil.current = performance.now() + 1000;
-            const node=event.currentTarget;
-            if (!followingRef.current && !hasSelection() && node.scrollHeight-node.clientHeight-node.scrollTop<=1)
-              resumeFollowing();
-          }
+          if (event.deltaY < 0) noteScrollIntent();
+          // Already at the end, so no scroll event follows.
+          if (event.deltaY > 0 && !followingRef.current && !hasSelection() && atEnd(event.currentTarget))
+            resumeFollowing();
         }}
         onTouchMoveCapture={noteScrollIntent}
         onPointerDownCapture={event => { if (event.target === event.currentTarget || event.button === 1) noteScrollIntent(); }}
         onPointerMoveCapture={event => { if(event.buttons && (event.target === event.currentTarget || hasSelection())) noteScrollIntent(); }}
-        onKeyDownCapture={event => { if(["PageUp","Home","ArrowUp"].includes(event.key)) noteScrollIntent(); }}
+        onKeyDownCapture={event => {
+          if (["PageUp","Home","ArrowUp"].includes(event.key)) noteScrollIntent();
+          else if (["End","PageDown","ArrowDown"].includes(event.key) && !followingRef.current &&
+              !hasSelection() && atEnd(event.currentTarget)) resumeFollowing();
+        }}
         onScroll={() => {
           if (!visible || menuVisible.current) return;
           const node = body.current;
           if (!node || !node.clientHeight) return;
+          const previous = lastScrollTop.current;
           trackReadingPosition(node);
-          if (!followingRef.current && performance.now() < scrollDownUntil.current &&
-              !hasSelection() && node.scrollHeight - node.clientHeight - node.scrollTop <= 1) resumeFollowing();
+          // Back at the end by any means (wheel, scrollbar, keys, touch):
+          // follow the terminal again instead of holding a past view there.
+          if (!followingRef.current && node.scrollTop > previous && !hasSelection() && atEnd(node))
+            resumeFollowing();
           if (node.scrollTop < 24 && detail?.nextCursor && !error)
             void load.current(true, true);
         }}
@@ -1181,9 +1207,11 @@ export function TerminalConversation({
             term={term}
             blocks={blocks}
             active={visible}
-            frozen={!nativeMenu && (selected || !following)}
+            // A selection in its own rows holds it there; one in an earlier
+            // saved answer must not stop the live rows below.
+            frozen={!nativeMenu && !following}
             nativeInteraction={nativeMenu}
-            onFrozenFrame={provider === "codex" || provider === "antigravity" ? revealInsetDialog : undefined}
+            onFrozenFrame={frozenFrame}
             startRow={nativeRange}
             workTarget={running ? workTarget : null}
             observeFrame={observeNativeCompletion}
@@ -1195,7 +1223,7 @@ export function TerminalConversation({
       </div>
       {!following && (
         <button className="conversation-bottom" onClick={resumeFollowing}>
-          <ArrowDown size={14} /> 맨 아래로
+          <ArrowDown size={14} /> {unread ? "새 출력 · 맨 아래로" : "맨 아래로"}
         </button>
       )}
     </section>,

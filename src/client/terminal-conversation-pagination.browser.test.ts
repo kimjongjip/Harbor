@@ -177,7 +177,7 @@ function Fixture(){const[term,setTerm]=useState(null),[blocks,setBlocks]=useStat
         "reading older output keeps live redraws deferred after the drag ends",
       );
       await page
-        .getByRole("button", { name: "맨 아래로", exact: true })
+        .getByRole("button", { name: /맨 아래로$/ })
         .click();
       await page.getByText("UPDATED LAST ANSWER", { exact: true }).waitFor();
       assert.equal(
