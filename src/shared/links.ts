@@ -76,7 +76,7 @@ export function normalizeMath(text: string) {
 // "/home/me/Draft Deck (1).pptx". Folders stay space-free and only document
 // extensions end the name, so prose after an ordinary path is not swallowed.
 const spacedDocumentPattern =
-  /(?<=^|[\s("'`[{<=:])(?:[A-Za-z]:[\\/]|~\/|\/)(?:[^\s<>"'`\\/]+[\\/])+([^<>"'`\t\r\n\\/]{1,160}?)\.(?:pptx|ppsx|potx|pptm|pdf|docx|xlsx)(?=$|[\s)\]}"'`,;!?]|\.(?:\s|$))/giu;
+  /(?<=^|[\s("'`[{<=:])(?:[A-Za-z]:[\\/]|~\/|\/)(?:[^\s<>"'`\\/]+[\\/])+([^<>"'`\t\r\n\\/]{1,160}?)\.(?:pptx|ppsx|potx|pptm|pdf|docx|docm|xlsx|xlsm)(?=$|[\s)\]}"'`,;!?]|\.(?:\s|$))/giu;
 /** File paths in a line of plain text, left to right. */
 export function plainFileMatches(text: string) {
   const found: { index: number; value: string }[] = [];
@@ -108,4 +108,4 @@ export function plainFileMatches(text: string) {
   return found.sort((a, b) => a.index - b.index);
 }
 export const plainFilePattern =
-  /(?:file:\/\/[^\s<>"'`]+|(?:[A-Za-z]:[\\/]|\/|\.\.?[\\/]|~\/)[^\s<>"'`]+|(?:[\p{L}\p{N}_.-]+[\\/])+[\p{L}\p{N}_.-]+\.[\w]+(?::\d+(?::\d+)?|#L?\d+(?:C\d+)?(?:-L?\d+)?)?|[\p{L}\p{N}_.-]+\.(?:png|jpe?g|webp|gif|bmp|avif|svg|pdf|html?|txt|md|markdown|csv|tsv|json|tsx?|jsx?|py|rs|go|sh|ya?ml|toml|pptx|ppsx)(?::\d+(?::\d+)?|#L?\d+(?:C\d+)?(?:-L?\d+)?)?)/giu;
+  /(?:file:\/\/[^\s<>"'`]+|(?:[A-Za-z]:[\\/]|\/|\.\.?[\\/]|~\/)[^\s<>"'`]+|(?:[\p{L}\p{N}_.-]+[\\/])+[\p{L}\p{N}_.-]+\.[\w]+(?::\d+(?::\d+)?|#L?\d+(?:C\d+)?(?:-L?\d+)?)?|[\p{L}\p{N}_.-]+\.(?:png|jpe?g|webp|gif|bmp|avif|svg|pdf|html?|txt|md|markdown|csv|tsv|json|tsx?|jsx?|py|rs|go|sh|ya?ml|toml|pptx|ppsx|xlsx|xlsm|docx|docm)(?::\d+(?::\d+)?|#L?\d+(?:C\d+)?(?:-L?\d+)?)?)/giu;

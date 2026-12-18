@@ -53,7 +53,16 @@ test("PowerPoint decks preview as slides, including a path with spaces", async (
   await fs.writeFile(join(dir, "show.PPSX"), Buffer.from([0x50, 0x4b, 3, 4, 0]));
   assert.equal((await files.preview(host, "show.PPSX", dir)).kind, "slides");
   await fs.writeFile(join(dir, "notes.docx"), Buffer.from([0x50, 0x4b, 3, 4, 0]));
-  assert.equal((await files.preview(host, "notes.docx", dir)).kind, "binary");
+  assert.equal((await files.preview(host, "notes.docx", dir)).kind, "document");
+  await fs.writeFile(join(dir, "Budget 2026.XLSX"), Buffer.from([0x50, 0x4b, 3, 4, 0]));
+  const sheet = await files.preview(host, "Budget 2026.XLSX", dir);
+  assert.equal(sheet.kind, "spreadsheet");
+  assert.equal("text" in sheet, false);
+  await fs.writeFile(join(dir, "macro.xlsm"), Buffer.from([0x50, 0x4b, 3, 4, 0]));
+  assert.equal((await files.preview(host, "macro.xlsm", dir)).kind, "spreadsheet");
+  // The older binary formats still download.
+  await fs.writeFile(join(dir, "old.xls"), Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0]));
+  assert.equal((await files.preview(host, "old.xls", dir)).kind, "binary");
 });
 
 test("preview resolves repository-relative links from a nested cwd without duplicating document folders", async (t) => {

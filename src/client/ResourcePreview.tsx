@@ -41,6 +41,8 @@ import { svgImageUrl } from "./svg-image";
 import "./resource-preview.css";
 
 const SlidesPreview = lazy(() => import("./SlidesPreview"));
+const SpreadsheetPreview = lazy(() => import("./SpreadsheetPreview"));
+const DocumentPreview = lazy(() => import("./DocumentPreview"));
 
 export interface ResourceLocation {
   hostId: string;
@@ -137,7 +139,16 @@ export function PreviewProvider({
   );
 }
 interface PreviewData {
-  kind: "image" | "text" | "binary" | "directory" | "pdf" | "html" | "slides";
+  kind:
+    | "image"
+    | "text"
+    | "binary"
+    | "directory"
+    | "pdf"
+    | "html"
+    | "slides"
+    | "spreadsheet"
+    | "document";
   name: string;
   path: string;
   size: number;
@@ -282,7 +293,10 @@ function ResourcePreview({
       ? fileUrl(target.hostId!, data.path)
       : undefined);
   const markdown = /\.(md|markdown)$/i.test(data?.name || "");
-  const documentZoom = useDocumentZoom(data?.kind === "text" && !svgPath);
+  const office = data?.kind === "spreadsheet" || data?.kind === "document";
+  const documentZoom = useDocumentZoom(
+    (data?.kind === "text" && !svgPath) || office,
+  );
   const delimited = /\.(csv|tsv)$/i.test(data?.name || "");
   return (
     <Modal
@@ -498,6 +512,42 @@ function ResourcePreview({
               size={data.size}
             />
           </Suspense>
+        ) : office && data ? (
+          <div className="office-file-preview">
+            <div className="document-zoom-toolbar">
+              <span>Ctrl + 마우스 휠로 크기 조절</span>
+              <button
+                className="button secondary small"
+                onClick={documentZoom.reset}
+                title="기본 크기로 · Ctrl+0"
+                aria-label="문서 글자 크기 초기화"
+              >
+                {documentZoom.percent}%
+              </button>
+            </div>
+            <Suspense
+              fallback={
+                <div className="preview-placeholder" role="status">
+                  <LoaderCircle size={25} className="spin" />
+                  <p>미리보기를 준비하고 있습니다…</p>
+                </div>
+              }
+            >
+              {data.kind === "spreadsheet" ? (
+                <SpreadsheetPreview
+                  url={fileUrl(target.hostId!, data.path)}
+                  name={data.name}
+                  size={data.size}
+                />
+              ) : (
+                <DocumentPreview
+                  url={fileUrl(target.hostId!, data.path)}
+                  name={data.name}
+                  size={data.size}
+                />
+              )}
+            </Suspense>
+          </div>
         ) : data?.kind === "pdf" ? (
           <iframe
             className="pdf-file-preview"
@@ -587,7 +637,11 @@ function ResourcePreview({
         ) : data?.kind === "binary" ? (
           <div className="preview-placeholder">
             <File size={34} />
-            <p>이 형식은 다운로드해서 열 수 있습니다.</p>
+            <p>
+              {/\.(xls|doc|ppt|hwp)$/i.test(data.name)
+                ? "예전 Office·한글 형식(.xls, .doc, .ppt, .hwp)은 미리볼 수 없습니다. 다운로드해서 열어 주세요."
+                : "이 형식은 다운로드해서 열 수 있습니다."}
+            </p>
           </div>
         ) : (
           <div className="preview-placeholder">

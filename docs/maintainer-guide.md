@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.98)
+## 현재 기준 (2.0.99)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,36 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 엑셀·워드 미리보기 (2.0.99)
+
+- **분류:** 서버 `files.preview`는 확장자만 보고 판단한다. `.xlsx/.xlsm/.xltx/.xltm`은 `spreadsheet`, `.docx/.docm/.dotx/.dotm`은 `document`이다. 내용은 미리보기 창이 다운로드 경로(`fileUrl`)로 받아 브라우저에서 푼다. 로컬과 SSH 파일이 같은 경로를 탄다.
+- **의존성:** npm 패키지를 추가하지 않았다. ZIP은 PowerPoint 미리보기의 `pptx/zip.ts`(DecompressionStream), XML은 DOMParser를 쓴다. 공통 부분은 `src/client/office/ooxml.ts`의 `OfficePackage`이다. 관계, 부품 경로, 그림 blob URL, `dispose`를 맡는다.
+- **엑셀 읽기:** `office/xlsx.ts`가 통합 문서, 테마, 스타일, 공유 문자열을 먼저 읽는다. 시트는 탭을 고를 때 읽고 결과를 캐시한다(`read(index)`).
+  - 시트 XML에서 `sheetData`를 떼어 나머지만 먼저 파싱한다. 행은 약 512K자 단위로 잘라 파싱하고, 조각 사이에 `setTimeout(0)`으로 양보한다. 미리보기 창이 Harbor 창과 렌더러를 같이 쓸 수 있어서 한 번에 오래 막지 않기 위해서다.
+  - 시트 XML이 64MB를 넘거나 파일이 100MB를 넘으면 다운로드를 안내한다.
+- **표시 형식:** `office/number-format.ts`가 맡는다.
+  - 기본 형식 번호(한국어 날짜 27–36, 50–58 포함)를 안다.
+  - 구역(양수;음수;0;글자)과 조건 구역을 처리한다. 색·로캘 태그는 지우고 통화 기호는 남긴다.
+  - 날짜는 1900 윤년 버그와 1904 날짜 체계를 따르고, 경과 시간 `[h]`를 처리한다.
+  - 숫자는 천 단위 쉼표, 끝 쉼표의 1/1000 배율, `?` 자리 맞춤, 분수, 지수를 처리한다.
+  - 형식 문자열은 한 번만 파싱하고 캐시한다.
+- **수식:** 계산하지 않는다. 셀에는 파일에 저장된 `<v>` 값을 보이고, 수식 입력줄에 `=수식`을 보인다. 저장된 값 없이 수식만 있는 파일(일부 생성 도구가 만든 것)은 빈칸으로 보인다.
+- **시트 그리기:** `SpreadsheetPreview.tsx`는 행 단위로 `memo`한 `SheetRow`를 쓴다. 셀 선택과 더 보기는 바뀐 행만 다시 그린다.
+  - 처음 500행을 그리고 이후 2,000행씩 더한다. 열은 256개(IV)까지다.
+  - 셀에 `position: relative`를 두지 않는다. 행이 많을 때 스타일 재계산 비용이 커지기 때문이다. 선택한 셀과 고정 셀만 위치를 지정한다.
+- **워드 읽기:** `office/docx.ts`가 블록 목록(문단, 제목, 표, 상자, 쪽 나누기)과 각주·미주를 만든다.
+  - 서식은 docDefaults → 기본 문단 스타일 → basedOn 체인 → 직접 서식 순으로 쌓는다.
+  - 번호 매기기는 카운터와 형식(decimal, roman, letter, ganada, chosung, 원 숫자, 한국어 숫자)을 처리한다. Symbol·Wingdings의 사설 영역 글머리는 일반 문자로 바꾼다.
+  - 필드는 결과 부분만 쓴다. `w:del`은 버리고 `w:ins`와 `moveTo`는 본문으로 넣는다.
+  - 쪽 매김, 머리글·바닥글, 떠 있는 개체의 배치는 재현하지 않는다.
+- **안전:**
+  - 글자는 React 텍스트 노드로만 넣는다.
+  - 링크는 `http:`·`https:`·`mailto:`만 연다. `target=_blank`, `rel=noreferrer noopener`이다.
+  - 그림은 패키지 안의 부품을 blob URL로만 쓴다. 외부 관계(`TargetMode="External"`)의 그림은 그리지 않는다.
+  - 글꼴 이름과 색은 정리한 값만 style에 넣는다.
+- **링크 인식:** `src/shared/links.ts`의 파일 이름 단독 패턴에 `xlsx|xlsm|docx|docm`을 더했다.
+- **테스트:** `office/test-office.ts`의 합성 파일을 쓴다. `pptx/test-deck.ts`의 `zip()`을 재사용한다.
 
 ### 휴대폰 AI 남은 한도 (2.0.98)
 

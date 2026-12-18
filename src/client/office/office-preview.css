@@ -1,0 +1,323 @@
+/* Excel and Word previews. The sheet and the page keep Office's own white
+   paper in every theme, because cell and text colours are chosen for it. */
+.sheet-file-preview,
+.docx-file-preview {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ── Excel ─────────────────────────────────────────────── */
+.sheet-file-preview {
+  --sheet-grid: #e1e4e8;
+  --sheet-head: #f3f4f6;
+  --sheet-head-text: #4b5563;
+  --sheet-accent: #1f7a4d;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+  background: #fff;
+  color: #111827;
+}
+.sheet-formula-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-height: 30px;
+  border-bottom: 1px solid var(--sheet-grid);
+  background: #fff;
+  font-size: 12px;
+}
+.sheet-address {
+  flex: none;
+  width: 72px;
+  padding: 0 8px;
+  border-right: 1px solid var(--sheet-grid);
+  color: var(--sheet-head-text);
+  font-variant-numeric: tabular-nums;
+  line-height: 30px;
+}
+.sheet-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--mono-font, ui-monospace, Consolas, monospace);
+}
+.sheet-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  outline: none;
+  background: #fff;
+}
+.sheet-scroll:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.sheet-grid {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-family: var(--sheet-font);
+  font-size: var(--sheet-size);
+  line-height: 1.25;
+  color: #000;
+  zoom: var(--document-zoom, 1);
+}
+.sheet-grid th {
+  position: sticky;
+  z-index: 2;
+  padding: 0 4px;
+  background: var(--sheet-head);
+  color: var(--sheet-head-text);
+  font: 500 11px/1.6 "Segoe UI", system-ui, sans-serif;
+  text-align: center;
+  border-right: 1px solid #d1d5db;
+  border-bottom: 1px solid #d1d5db;
+  user-select: none;
+}
+.sheet-grid thead th {
+  top: 0;
+  z-index: 3;
+}
+.sheet-grid tbody th {
+  left: 0;
+}
+.sheet-grid .sheet-corner {
+  left: 0;
+  z-index: 5;
+}
+.sheet-grid th.active {
+  background: #dfeee6;
+  color: var(--sheet-accent);
+  font-weight: 700;
+}
+.sheet-grid td {
+  padding: 1px 3px;
+  overflow: hidden;
+  white-space: pre;
+  vertical-align: bottom;
+  border-right: 1px solid var(--sheet-grid);
+  border-bottom: 1px solid var(--sheet-grid);
+  background-clip: padding-box;
+  cursor: cell;
+}
+.sheet-grid.no-grid td {
+  border-color: transparent;
+}
+.sheet-grid td.frozen {
+  background-color: #fff;
+}
+.sheet-grid td.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sheet-grid td.spill {
+  overflow: visible;
+}
+.sheet-grid td.selected {
+  position: relative;
+  outline: 2px solid var(--sheet-accent);
+  outline-offset: -2px;
+  z-index: 1;
+}
+.sheet-vertical {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+}
+.sheet-empty {
+  margin: 24px;
+  color: #6b7280;
+}
+.sheet-more {
+  position: sticky;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  padding: 10px 12px 14px;
+  color: #6b7280;
+  font-size: 12px;
+}
+.sheet-note {
+  flex: none;
+  margin: 0;
+  padding: 5px 10px;
+  border-top: 1px solid var(--sheet-grid);
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+}
+.sheet-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  overflow-x: auto;
+  padding: 0 8px;
+  border-top: 1px solid #d1d5db;
+  background: var(--sheet-head);
+}
+.sheet-tabs button {
+  flex: none;
+  max-width: 220px;
+  padding: 6px 14px 7px;
+  overflow: hidden;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: #374151;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.sheet-tabs button:hover {
+  background: #e5e7eb;
+}
+.sheet-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--sheet-accent);
+  background: #fff;
+  color: var(--sheet-accent);
+  font-weight: 700;
+}
+.sheet-tabs button.hidden-sheet {
+  color: #9ca3af;
+  font-style: italic;
+}
+
+/* ── Word ──────────────────────────────────────────────── */
+.docx-skipped {
+  flex: none;
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.docx-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #e5e7eb;
+}
+.docx-page {
+  box-sizing: border-box;
+  max-width: 100%;
+  margin: 0 auto;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 18%);
+  font-family: var(--docx-font);
+  line-height: 1.3;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  tab-size: 4;
+  zoom: var(--document-zoom, 1);
+}
+.docx-page p,
+.docx-page h1,
+.docx-page h2,
+.docx-page h3,
+.docx-page h4,
+.docx-page h5,
+.docx-page h6 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: normal;
+}
+.docx-page h1,
+.docx-page h2,
+.docx-page h3 {
+  font-weight: 700;
+}
+.docx-page .docx-title {
+  font-size: 2em;
+}
+.docx-marker {
+  display: inline-block;
+  padding-right: 0.4em;
+  text-indent: 0;
+  white-space: nowrap;
+}
+.docx-page img {
+  max-width: 100%;
+  height: auto;
+  vertical-align: bottom;
+}
+.docx-page a {
+  color: #0563c1;
+}
+.docx-missing {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  min-height: 2em;
+  padding: 4px 10px;
+  border: 1px dashed #9ca3af;
+  color: #6b7280;
+  font-size: 12px;
+  white-space: normal;
+  text-indent: 0;
+}
+.docx-note-ref {
+  font-size: 0.7em;
+}
+.docx-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 4px 0;
+  white-space: normal;
+}
+.docx-table {
+  max-width: none;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.docx-table td {
+  padding: 2px 6px;
+  vertical-align: top;
+  white-space: pre-wrap;
+}
+.docx-table.bordered td {
+  border: 1px solid #9ca3af;
+}
+.docx-header-row td {
+  font-weight: 700;
+}
+.docx-box {
+  margin: 6px 0;
+  padding: 6px 10px;
+  border: 1px solid #d1d5db;
+}
+.docx-page-break {
+  margin: 18px -24px;
+  border: 0;
+  border-top: 1px dashed #9ca3af;
+}
+.docx-break-before {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px dashed #d1d5db;
+}
+.docx-notes {
+  margin-top: 24px;
+  padding-top: 8px;
+  border-top: 1px solid #d1d5db;
+  font-size: 0.85em;
+}
+.docx-note {
+  display: flex;
+  gap: 6px;
+}
+.docx-note > div {
+  flex: 1;
+  min-width: 0;
+}

@@ -109,4 +109,10 @@ test("pasted document paths with spaces are one link, ordinary paths stay apart"
   );
   assert.deepEqual(values("발표자료.pptx 참고"), ["발표자료.pptx"]);
   assert.equal(classifyLink("발표자료.pptx").kind, "file");
+  // Excel and Word names alone are links too, and so are names with spaces.
+  assert.deepEqual(values("결과.xlsx와 보고서.docx를 만들었습니다"), ["결과.xlsx", "보고서.docx"]);
+  assert.deepEqual(values("저장: /home/user/out/Budget 2026 (final).xlsm"), [
+    "/home/user/out/Budget 2026 (final).xlsm",
+  ]);
+  assert.equal(classifyLink("summary.xlsx").kind, "file");
 });

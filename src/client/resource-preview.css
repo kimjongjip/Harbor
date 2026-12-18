@@ -95,6 +95,12 @@
   border: 1px solid var(--border);
   border-radius: 5px;
 }
+.resource-preview-shell .office-file-preview {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
 .resource-preview-shell .text-file-preview {
   display: flex;
   flex-direction: column;

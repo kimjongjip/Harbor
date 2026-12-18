@@ -587,6 +587,11 @@ export class Files {
     // PowerPoint decks are drawn in the window from the downloaded file.
     if (/\.(?:pptx|ppsx|potx|pptm)$/i.test(resolved))
       return { ...base, kind: "slides" };
+    // Excel workbooks and Word documents are read the same way.
+    if (/\.(?:xlsx|xlsm|xltx|xltm)$/i.test(resolved))
+      return { ...base, kind: "spreadsheet" };
+    if (/\.(?:docx|docm|dotx|dotm)$/i.test(resolved))
+      return { ...base, kind: "document" };
     const mediaKind = fileMediaKind(resolved);
     if (mediaKind) return { ...base, kind: mediaKind, streaming: true };
     const stream = sftp
