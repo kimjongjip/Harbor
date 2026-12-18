@@ -32,6 +32,7 @@ import {
   ANNOTATION_COMMENT_LIMIT,
 } from "../shared/annotations.js";
 import type { MobileState, MobileConversationPage } from "../shared/mobile.js";
+import type { AccountQuota } from "../shared/host-insights.js";
 import { HARBOR_VERSION } from "../shared/version.js";
 import type { TerminalReplayMetadata } from "../shared/types.js";
 
@@ -78,6 +79,11 @@ export interface MobileOperations {
   ): Promise<{ path: string; size: number }>;
   cancelUpload?(upload: string, owner: string): Promise<void>;
   answers(id: string): unknown;
+  /** Subscription limits of this PC's own CLI logins. */
+  quota?(
+    kind: "accounts" | "antigravity",
+    refresh: boolean,
+  ): Promise<AccountQuota[]>;
   conversation?(
     id: string,
     sessionId: string,
@@ -1084,6 +1090,22 @@ export class MobileGateway {
         res.json({ ok: true });
       },
     );
+    // This PC's own CLI subscription limits; another server's are not read here.
+    app.get("/mobile-api/quota/:kind", async (req, res) => {
+      const kind = z.enum(["accounts", "antigravity"]).parse(req.params.kind);
+      if (!this.operations.quota) {
+        res.status(404).json({ error: "호스트 Harbor를 업데이트하세요." });
+        return;
+      }
+      const accounts = await this.operations.quota(
+        kind,
+        req.query.refresh === "1",
+      );
+      this.authenticated(req, res.locals.deviceId);
+      res.json({
+        accounts: accounts.map(({ account: _account, ...quota }) => quota),
+      });
+    });
     app.get("/mobile-api/push", (_req, res) =>
       res.json(this.access.pushView(res.locals.deviceId)),
     );

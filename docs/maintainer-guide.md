@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.97)
+## 현재 기준 (2.0.98)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,13 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 휴대폰 AI 남은 한도 (2.0.98)
+
+- 휴대폰은 PC용 `/api/` 경로를 쓸 수 없다(PC 기기 등록 전용). 그래서 `MobileGateway`에 `GET /mobile-api/quota/:kind`(`accounts` | `antigravity`)를 두었다. 등록한 기기의 쿠키가 필요하다. `?refresh=1`은 강제 조회다.
+- `MobileOperations.quota`는 `index.ts`에서 `hub.host("local")`만 읽는다. `accounts`는 `HostInsights.quota`(Codex·Claude)를, `antigravity`는 `antigravityQuota.read`를 부른다. PC 패널과 캐시·최소 간격(Codex·Claude 강제 15초, agy 강제 60초·기본 10분)을 같이 쓴다. 응답에서 `account`(이메일)는 뺀다.
+- 화면은 `src/client/mobile/MobileQuota.tsx`이다. 세션 목록 탭일 때만 읽는다(`active`). 숨겨진 페이지에서는 읽지 않는다. 화면에 돌아오면 `visibilitychange`에서 기한이 지난 것만 다시 읽는다. 실패하면 30초 뒤 다시 시도한다. agy 조회는 18초 넘게 걸릴 수 있으므로 요청 제한 시간은 45초이다. 15초 제한인 공통 `api()`를 쓰지 않는다.
+- 타일의 숫자는 남은 비율이 가장 낮은 한도이다. 색 기준(30% 미만 주황, 10% 미만 빨강)은 PC 패널과 같다. 폴링 상태는 이 컴포넌트 안에만 있어서 세션 목록과 입력창을 다시 그리지 않는다.
 
 ### 대화 보기의 따라가기 복귀 (2.0.97)
 

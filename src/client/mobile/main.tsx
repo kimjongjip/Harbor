@@ -28,6 +28,7 @@ import { MobileScreenCache } from "./screen-cache";
 import { activityLabel, mobileActivity } from "./session-activity";
 import { codexWorkingFooter } from "../../shared/codex-working-footer";
 import { MobileNotifications } from "./MobileNotifications";
+import { MobileQuota } from "./MobileQuota";
 import { useSharedInputControl } from "./useSharedInputControl";
 import {
   MobileSessionPreloader,
@@ -1344,6 +1345,7 @@ function App() {
               </div>
               <span className="count">{openTerminals.length}개</span>
             </div>
+            <MobileQuota active={tab === "sessions"} />
             <label className="session-search">
               <Search size={18} />
               <input

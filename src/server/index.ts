@@ -1076,6 +1076,13 @@ const mobile: MobileGateway = new MobileGateway(
     write: (id, data) => terminals.write(id, data),
     answer: (id, answer) => requests.respond(id, answer),
     answers: (id) => richTerminals.list(id),
+    quota: async (kind, refresh) => {
+      if (!hostInsights) return [];
+      const local = hub.host("local");
+      return kind === "accounts"
+        ? hostInsights.quota(local, refresh)
+        : [await hostInsights.antigravityQuota.read(local, refresh)];
+    },
     conversation: (id, sessionId, cursor, options) =>
       mobileConversations.read(id, sessionId, cursor, options),
     upload: async (id, name, input) => {
@@ -1580,7 +1587,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.97" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.98" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
