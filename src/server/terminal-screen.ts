@@ -4,6 +4,7 @@ import serialize from "@xterm/addon-serialize";
 import { TerminalReplay } from "./terminal-replay.js";
 import { codexWorkingFooter } from "../shared/codex-working-footer.js";
 import { claudeWorkingFooter } from "../shared/claude-working-footer.js";
+import { promptInput } from "../shared/cli-prompt-input.js";
 import {
   CODEX_STATUS_ROWS,
   codexStatusTitle,
@@ -190,6 +191,18 @@ export class TerminalScreen {
       this.disposed
         ? { working: false, prompt: false }
         : claudeWorkingFooter(this.terminal.buffer.active, this.terminal.rows),
+    );
+  }
+  /** The CLI's input box: empty, a typed draft, or not shown. */
+  promptInput() {
+    return this.schedule(() =>
+      this.disposed
+        ? ("unknown" as const)
+        : promptInput(
+            this.terminal.buffer.active,
+            this.terminal.rows,
+            this.terminal.cols,
+          ),
     );
   }
   /** Codex's full-screen view: whether it is open, shows Codex's status

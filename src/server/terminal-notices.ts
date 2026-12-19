@@ -57,6 +57,31 @@ export class TerminalNotices extends EventEmitter {
       ].slice(0, 100);
     this.emit("change");
   }
+  /** One notice a night for the CLI updates; new outcomes mark it unread. */
+  cliUpdate(night: string, terminalId: string, body: string) {
+    const id = "cli-update-" + night;
+    const notice = this.notices.find((n) => n.id === id);
+    if (notice) {
+      if (notice.body === body) return;
+      notice.body = body;
+      notice.terminalId = terminalId;
+      notice.at = Date.now();
+      notice.read = false;
+      this.notices = [notice, ...this.notices.filter((n) => n !== notice)];
+    } else
+      this.notices = [
+        {
+          id,
+          title: "밤사이 AI CLI 업데이트",
+          body,
+          terminalId,
+          at: Date.now(),
+          read: false,
+        },
+        ...this.notices,
+      ].slice(0, 100);
+    this.emit("change");
+  }
   list() {
     return this.notices.map((n) => ({ ...n }));
   }

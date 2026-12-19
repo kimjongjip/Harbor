@@ -12,7 +12,11 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { isLegacySharedCodex, type PeerRuntime } from "./peer-delivery.js";
 import type * as pty from "node-pty";
-import { spawnLocalPty } from "./local-pty.js";
+import { spawnLocalPty, type LocalPty } from "./local-pty.js";
+import {
+  localSessionRecord,
+  type LocalSessionRecord,
+} from "./local-sessions.js";
 import type { Client, ClientChannel } from "ssh2";
 import type {
   HostConfig,
@@ -88,6 +92,15 @@ interface Entry {
   colors: TerminalColorResponder;
   /** This PC on Windows: ConPTY and Codex startup queries, answered here. */
   queries?: ConsoleQueryResponder;
+  /** A terminal on this PC, not on an SSH server. */
+  local?: boolean;
+  /** Resolves when the current local process ends. */
+  ended?: Promise<void>;
+  lastInput?: number;
+  lastOutput?: number;
+  size?: { cols: number; rows: number };
+  /** Stopped for a CLI update; resumeLocal reopens it in place. */
+  suspended?: boolean;
   cwdObserver: TerminalCwdObserver;
   connection?: Client;
   durable?: {
@@ -128,6 +141,9 @@ export class Terminals extends EventEmitter {
   };
   private readonly connect: typeof passwordConnection;
   private readonly monitorInterval: number;
+  /** Extra environment for CLIs started on this PC (the nightly update
+   * turns off Claude Code's own updater while it manages Claude). */
+  private localEnvironment?: () => NodeJS.ProcessEnv;
   constructor(
     options: {
       directory?: string;
@@ -142,6 +158,9 @@ export class Terminals extends EventEmitter {
       this.registry = new DurableRegistry(resolve(options.directory));
     this.connect = options.connect || passwordConnection;
     this.monitorInterval = Math.max(100, options.monitorIntervalMs || 15000);
+  }
+  configureLocalEnvironment(environment: () => NodeJS.ProcessEnv) {
+    this.localEnvironment = environment;
   }
   configureRecovery(recovery: {
     hosts(): HostConfig[];
@@ -512,6 +531,7 @@ export class Terminals extends EventEmitter {
     );
   }
   private receive(entry: Entry, data: string) {
+    entry.lastOutput = Date.now();
     const reported = entry.cwdObserver.consume(data).at(-1);
     if (reported && reported !== entry.info.cwd) {
       entry.info.cwd = reported;
@@ -771,143 +791,8 @@ export class Terminals extends EventEmitter {
           );
         }
       }
-      let command: string;
-      let args: string[];
-      const env: NodeJS.ProcessEnv = {
-        ...process.env,
-        TERM: "xterm-256color",
-        COLORTERM: "truecolor",
-      };
-      delete env.HARBOR_SESSION_TOKEN;
-      if (host.kind === "local") {
-        if (process.platform === "win32" && program !== "antigravity") {
-          const agy = findAntigravity();
-          if (agy) {
-            const key =
-              Object.keys(env).find((k) => k.toUpperCase() === "PATH") ||
-              "Path";
-            const bin = dirname(agy);
-            if (
-              !(env[key] || "")
-                .split(";")
-                .some((dir) => dir.toLowerCase() === bin.toLowerCase())
-            )
-              env[key] = bin + ";" + (env[key] || "");
-          }
-        }
-        if (!isAbsolute(cwd) || !statSync(cwd).isDirectory())
-          throw new Error("터미널의 작업 폴더를 확인하세요.");
-        if (program === "antigravity-cli") {
-          const exe = findAntigravity();
-          if (!exe)
-            throw Error("이 PC에서 Antigravity CLI(agy)를 찾을 수 없습니다.");
-          command = exe;
-          args = options.resumeThreadId
-            ? ["--conversation", options.resumeThreadId]
-            : [];
-        } else if (program === "antigravity") {
-          const exe = findAntigravity();
-          if (!exe)
-            throw Error("이 PC에서 Antigravity CLI(agy)를 찾을 수 없습니다.");
-          if (!this.bridge || !this.historyRoot)
-            throw Error("Harbor 세션 연결이 준비되지 않았습니다.");
-          const issued = this.bridge.issue(info.id);
-          env.HARBOR_SESSION_TOKEN = issued.token;
-          env.HARBOR_AGY_BRIDGE = `http://127.0.0.1:${this.bridge.port}/bridge/mcp`;
-          if (options.researchLaunch)
-            env.HARBOR_AGY_CONFIG = JSON.stringify({
-              model: options.researchLaunch.model,
-              effort: options.researchLaunch.effort,
-            });
-          command = process.execPath;
-          args = [
-            fileURLToPath(
-              new URL(
-                import.meta.url.endsWith(".ts")
-                  ? "../../desktop/antigravity.cjs"
-                  : "../desktop/antigravity.cjs",
-                import.meta.url,
-              ),
-            ),
-            exe,
-            this.historyRoot,
-            ...(options.resumeThreadId ? [options.resumeThreadId] : []),
-          ];
-          info.integration = "ready";
-        } else if (process.platform === "win32") {
-          command = "powershell.exe";
-          const issued = this.bridge?.issue(info.id);
-          if (issued) {
-            env.HARBOR_SESSION_TOKEN = issued.token;
-            if (issued.hookToken && issued.hookPath) {
-              env.HARBOR_HOOK_TOKEN = issued.hookToken;
-              env.HARBOR_HOOK_URL = `http://127.0.0.1:${this.bridge!.port}${issued.hookPath}`;
-            }
-            info.integration = "ready";
-          }
-          const url =
-            issued && `http://127.0.0.1:${this.bridge!.port}${issued.path}`;
-          const script = powershellInitialization(
-            host,
-            program,
-            url,
-            options.resumeThreadId,
-            !!issued?.hookToken,
-            options.resumeCwd,
-            options.researchLaunch,
-            options.claudePeerChannel,
-          );
-          const startup = powershellStartup(script);
-          args = startup.args;
-          Object.assign(env, startup.env);
-        } else if (program !== "shell") {
-          command = program.startsWith("claude")
-            ? "claude"
-            : host.codexPath || "codex";
-          args = program.startsWith("claude")
-            ? [
-                ...cliApprovalArgs(host, "claude"),
-                ...claudeArguments(
-                  undefined,
-                  options.resumeThreadId,
-                  program === "claude-resume",
-                ),
-              ]
-            : [
-                ...cliApprovalArgs(host, "codex"),
-                ...codexArguments(program, undefined, options.resumeThreadId),
-              ];
-        } else {
-          if (host.cliApprovalMode === "full-access")
-            throw new Error(
-              "이 로컬 셸에는 AI 실행 승인 설정을 자동 적용할 수 없습니다. Codex·Claude로 직접 시작하거나 CLI 옵션을 지정하세요.",
-            );
-          command = process.env.SHELL || "/bin/bash";
-          args = ["-l"];
-        }
-      } else {
-        if (program === "shell" && host.cliApprovalMode === "full-access")
-          throw new Error(
-            "현재 SSH 인증 방식에서는 승인 설정을 적용하는 셸 연결을 사용할 수 없습니다. 저장된 SSH 인증으로 연결하거나 CLI 설정 사용으로 바꾸세요.",
-          );
-        command = process.platform === "win32" ? "ssh.exe" : "ssh";
-        info.persistent = false;
-        info.persistenceDetail =
-          "일반 SSH 연결: 현재 인증·점프 호스트 방식에서는 작업 유지와 자동 재연결을 지원하지 않습니다. 연결이 끊기면 이 터미널의 작업도 종료될 수 있습니다.";
-        args = [
-          ...sshArgs(host, true),
-          remoteTerminalCommand(host, cwd, program, options.resumeThreadId),
-        ];
-      }
-      const child = await spawnLocalPty(command, args, {
-        useConptyDll: process.platform === "win32",
-        name: "xterm-256color",
-        cols: 100,
-        rows: 30,
-        cwd: host.kind === "local" ? cwd : process.cwd(),
-        env,
-      });
-      const entry = {
+      const child = await this.spawnTerminal(host, info, program, options, cwd);
+      const entry: Entry = {
         info,
         process: child,
         buffer: new TerminalScreen(),
@@ -915,11 +800,11 @@ export class Terminals extends EventEmitter {
         ...(host.kind === "local" && process.platform === "win32"
           ? { queries: new ConsoleQueryResponder() }
           : {}),
+        ...(host.kind === "local" ? { local: true } : {}),
         cwdObserver: new TerminalCwdObserver(),
       };
       this.entries.set(info.id, entry);
-      child.onData((data) => this.receive(entry, data));
-      child.onExit(({ exitCode }) => this.exited(entry, exitCode));
+      this.attachLocal(entry, child);
       this.registry?.trace(info.id, "state", { state: "connected" });
       this.emit("change");
       return info;
@@ -929,6 +814,166 @@ export class Terminals extends EventEmitter {
     } finally {
       this.opening--;
     }
+  }
+  /** Starts a terminal's process on this PC: the local shell or CLI, or
+   * interactive OpenSSH for an SSH server without a saved login. */
+  private async spawnTerminal(
+    host: HostConfig,
+    info: TerminalInfo,
+    program: NonNullable<TerminalOptions["program"]>,
+    options: TerminalOptions,
+    cwd: string,
+    size = { cols: 100, rows: 30 },
+  ): Promise<LocalPty> {
+    let command: string;
+    let args: string[];
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      TERM: "xterm-256color",
+      COLORTERM: "truecolor",
+    };
+    delete env.HARBOR_SESSION_TOKEN;
+    if (host.kind === "local") {
+      Object.assign(env, this.localEnvironment?.());
+      if (process.platform === "win32" && program !== "antigravity") {
+        const agy = findAntigravity();
+        if (agy) {
+          const key =
+            Object.keys(env).find((k) => k.toUpperCase() === "PATH") ||
+            "Path";
+          const bin = dirname(agy);
+          if (
+            !(env[key] || "")
+              .split(";")
+              .some((dir) => dir.toLowerCase() === bin.toLowerCase())
+          )
+            env[key] = bin + ";" + (env[key] || "");
+        }
+      }
+      if (!isAbsolute(cwd) || !statSync(cwd).isDirectory())
+        throw new Error("터미널의 작업 폴더를 확인하세요.");
+      if (program === "antigravity-cli") {
+        const exe = findAntigravity();
+        if (!exe)
+          throw Error("이 PC에서 Antigravity CLI(agy)를 찾을 수 없습니다.");
+        command = exe;
+        args = options.resumeThreadId
+          ? ["--conversation", options.resumeThreadId]
+          : [];
+      } else if (program === "antigravity") {
+        const exe = findAntigravity();
+        if (!exe)
+          throw Error("이 PC에서 Antigravity CLI(agy)를 찾을 수 없습니다.");
+        if (!this.bridge || !this.historyRoot)
+          throw Error("Harbor 세션 연결이 준비되지 않았습니다.");
+        const issued = this.bridge.issue(info.id);
+        env.HARBOR_SESSION_TOKEN = issued.token;
+        env.HARBOR_AGY_BRIDGE = `http://127.0.0.1:${this.bridge.port}/bridge/mcp`;
+        if (options.researchLaunch)
+          env.HARBOR_AGY_CONFIG = JSON.stringify({
+            model: options.researchLaunch.model,
+            effort: options.researchLaunch.effort,
+          });
+        command = process.execPath;
+        args = [
+          fileURLToPath(
+            new URL(
+              import.meta.url.endsWith(".ts")
+                ? "../../desktop/antigravity.cjs"
+                : "../desktop/antigravity.cjs",
+              import.meta.url,
+            ),
+          ),
+          exe,
+          this.historyRoot,
+          ...(options.resumeThreadId ? [options.resumeThreadId] : []),
+        ];
+        info.integration = "ready";
+      } else if (process.platform === "win32") {
+        command = "powershell.exe";
+        const issued = this.bridge?.issue(info.id);
+        if (issued) {
+          env.HARBOR_SESSION_TOKEN = issued.token;
+          if (issued.hookToken && issued.hookPath) {
+            env.HARBOR_HOOK_TOKEN = issued.hookToken;
+            env.HARBOR_HOOK_URL = `http://127.0.0.1:${this.bridge!.port}${issued.hookPath}`;
+          }
+          info.integration = "ready";
+        }
+        const url =
+          issued && `http://127.0.0.1:${this.bridge!.port}${issued.path}`;
+        const script = powershellInitialization(
+          host,
+          program,
+          url,
+          options.resumeThreadId,
+          !!issued?.hookToken,
+          options.resumeCwd,
+          options.researchLaunch,
+          options.claudePeerChannel,
+        );
+        const startup = powershellStartup(script);
+        args = startup.args;
+        Object.assign(env, startup.env);
+      } else if (program !== "shell") {
+        command = program.startsWith("claude")
+          ? "claude"
+          : host.codexPath || "codex";
+        args = program.startsWith("claude")
+          ? [
+              ...cliApprovalArgs(host, "claude"),
+              ...claudeArguments(
+                undefined,
+                options.resumeThreadId,
+                program === "claude-resume",
+              ),
+            ]
+          : [
+              ...cliApprovalArgs(host, "codex"),
+              ...codexArguments(program, undefined, options.resumeThreadId),
+            ];
+      } else {
+        if (host.cliApprovalMode === "full-access")
+          throw new Error(
+            "이 로컬 셸에는 AI 실행 승인 설정을 자동 적용할 수 없습니다. Codex·Claude로 직접 시작하거나 CLI 옵션을 지정하세요.",
+          );
+        command = process.env.SHELL || "/bin/bash";
+        args = ["-l"];
+      }
+    } else {
+      if (program === "shell" && host.cliApprovalMode === "full-access")
+        throw new Error(
+          "현재 SSH 인증 방식에서는 승인 설정을 적용하는 셸 연결을 사용할 수 없습니다. 저장된 SSH 인증으로 연결하거나 CLI 설정 사용으로 바꾸세요.",
+        );
+      command = process.platform === "win32" ? "ssh.exe" : "ssh";
+      info.persistent = false;
+      info.persistenceDetail =
+        "일반 SSH 연결: 현재 인증·점프 호스트 방식에서는 작업 유지와 자동 재연결을 지원하지 않습니다. 연결이 끊기면 이 터미널의 작업도 종료될 수 있습니다.";
+      args = [
+        ...sshArgs(host, true),
+        remoteTerminalCommand(host, cwd, program, options.resumeThreadId),
+      ];
+    }
+    return spawnLocalPty(command, args, {
+      useConptyDll: process.platform === "win32",
+      name: "xterm-256color",
+      cols: size.cols,
+      rows: size.rows,
+      cwd: host.kind === "local" ? cwd : process.cwd(),
+      env,
+    });
+  }
+  /** Output and exit of this process only: one reopened in place (a CLI
+   * update) replaces it, and the old one's last events are dropped. */
+  private attachLocal(entry: Entry, child: LocalPty) {
+    entry.process = child;
+    entry.ended = new Promise((resolve) => child.onExit(() => resolve()));
+    child.onData((data) => {
+      if (entry.process === child) this.receive(entry, data);
+    });
+    child.onExit(({ exitCode }) => {
+      if (entry.process === child) this.exited(entry, exitCode);
+    });
   }
   private state(
     entry: Entry,
@@ -2084,6 +2129,7 @@ export class Terminals extends EventEmitter {
     const entry = this.entries.get(id);
     if (!entry || entry.info.exited) throw new Error("종료된 터미널입니다.");
     if (data.length > 64000) throw new Error("터미널 입력이 너무 깁니다.");
+    entry.lastInput = Date.now();
     entry.process.write(data);
     if (data && entry.info.startupPlaceholder) {
       delete entry.info.startupPlaceholder;
@@ -2095,6 +2141,7 @@ export class Terminals extends EventEmitter {
     if (!entry || entry.info.exited) return;
     cols = Math.min(500, Math.max(10, Math.floor(cols)));
     rows = Math.min(200, Math.max(3, Math.floor(rows)));
+    entry.size = { cols, rows };
     if (!entry.buffer.resize(cols, rows)) return;
     entry.process.resize(cols, rows);
     this.scheduleAgyRedraw(entry);
@@ -2222,6 +2269,158 @@ export class Terminals extends EventEmitter {
     this.entries.delete(entry.info.id);
     this.emit("change");
     this.emit("closed", entry.info.id);
+  }
+  /** This PC's terminals with a resumable AI conversation, for the nightly
+   * CLI update. Research lab terminals belong to their lab. */
+  agentSessions() {
+    return [...this.entries.values()].flatMap((entry) => {
+      const info = entry.info;
+      const session = info.agentSessionId || info.resumeThreadId;
+      if (
+        !entry.local ||
+        entry.durable ||
+        entry.suspended ||
+        info.exited ||
+        info.researchSettings ||
+        !info.agentKind ||
+        !session
+      )
+        return [];
+      return [
+        {
+          id: info.id,
+          title: info.title,
+          kind: info.agentKind,
+          sessionId: session,
+          pid: entry.process.monitorPid,
+          state: info.agentState,
+          working: this.screenWorking(entry),
+          lastInput: entry.lastInput ?? 0,
+          lastOutput: entry.lastOutput ?? 0,
+        },
+      ];
+    });
+  }
+  /** The CLI's input box on screen: empty, a typed draft, or not shown. */
+  promptInput(id: string) {
+    const entry = this.entries.get(id);
+    return entry && !entry.info.exited
+      ? entry.buffer.promptInput()
+      : Promise.resolve("unknown" as const);
+  }
+  /**
+   * Stops a local AI terminal's process for a CLI update and keeps the tab:
+   * its id, screen and viewers stay. Returns how resumeLocal reopens the
+   * conversation, or nothing when this terminal cannot be reopened.
+   */
+  async suspendLocal(
+    id: string,
+    note: string,
+  ): Promise<LocalSessionRecord | undefined> {
+    const entry = this.entries.get(id);
+    if (
+      !entry?.local ||
+      entry.durable ||
+      entry.suspended ||
+      entry.info.exited ||
+      entry.info.researchSettings
+    )
+      return;
+    const plan = localSessionRecord(entry.info);
+    if (!plan?.resumeThreadId || plan.program === "shell") return;
+    const old = entry.process,
+      ended = entry.ended;
+    entry.suspended = true;
+    // Input and replies go nowhere until the conversation reopens.
+    entry.process = { write() {}, resize() {}, kill() {} };
+    this.bridge?.revoke(id);
+    this.announce(entry, note);
+    old.kill();
+    await Promise.race([ended, new Promise((r) => setTimeout(r, 10000))]);
+    this.emit("change");
+    return plan;
+  }
+  /** Reopens a suspended terminal's conversation in the same tab. */
+  async resumeLocal(
+    id: string,
+    host: HostConfig | undefined,
+    plan: LocalSessionRecord,
+    note?: string,
+  ): Promise<boolean> {
+    const entry = this.entries.get(id);
+    if (!entry?.suspended) return false;
+    if (host?.kind !== "local") {
+      // Never left half closed: the tab shows its terminal ended.
+      entry.suspended = false;
+      this.exited(entry, -1);
+      return false;
+    }
+    const info = entry.info;
+    info.program = plan.program;
+    info.resumeThreadId = plan.resumeThreadId;
+    info.agentConnected = false;
+    info.integration = "unavailable";
+    for (const key of [
+      "agentKind",
+      "agentState",
+      "agentSessionId",
+      "agentCompletion",
+      "peerDelivery",
+      "peerDetail",
+      "exitCode",
+      "exitSignal",
+    ] as const)
+      delete info[key];
+    entry.workingConversation = undefined;
+    entry.workingPrompt = undefined;
+    entry.screenAgent = undefined;
+    const folder = (() => {
+      try {
+        return isAbsolute(plan.cwd) && statSync(plan.cwd).isDirectory();
+      } catch {
+        return false;
+      }
+    })();
+    const cwd = folder ? plan.cwd : homedir();
+    try {
+      if (note) this.announce(entry, note);
+      const child = await this.spawnTerminal(
+        host,
+        info,
+        plan.program,
+        {
+          program: plan.program,
+          resumeThreadId: plan.resumeThreadId,
+          resumeCwd: cwd,
+          claudePeerChannel: plan.claudePeerChannel,
+        },
+        cwd,
+        entry.size,
+      );
+      if (!this.entries.has(id) || this.entries.get(id) !== entry) {
+        // Closed by the user meanwhile.
+        child.kill();
+        return false;
+      }
+      if (process.platform === "win32")
+        entry.queries = new ConsoleQueryResponder();
+      entry.suspended = false;
+      this.attachLocal(entry, child);
+      this.emit("change");
+      return true;
+    } catch {
+      entry.suspended = false;
+      this.exited(entry, -1);
+      return false;
+    }
+  }
+  /** A line from Harbor in a terminal, after the CLI's screen modes end. */
+  private announce(entry: Entry, note: string) {
+    const text =
+      "\x1b[?1049l\x1b[?1l\x1b>\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[<u\x1b[?25h\x1b[0m\r\n" +
+      `\x1b[2m[Harbor] ${note.replace(/[\x00-\x1f\x7f]/g, " ")}\x1b[0m\r\n`;
+    entry.buffer.append(text);
+    this.emit("data", entry.info.id, text);
   }
   dismissStartup(id: string): boolean {
     const entry = this.entries.get(id);

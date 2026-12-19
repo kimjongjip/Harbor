@@ -1,0 +1,66 @@
+.cli-updates .modal-body {
+  display: grid;
+  gap: 12px;
+}
+.cli-updates .modal-body p {
+  margin: 0;
+  line-height: 1.6;
+}
+.cli-updates-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cli-updates-check input {
+  width: auto;
+  margin: 0;
+}
+.cli-updates-check code {
+  font-size: 12px;
+  color: var(--muted);
+}
+.cli-updates-window {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.cli-updates-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.cli-updates-list li {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.cli-updates-list small,
+.cli-updates-muted {
+  color: var(--muted);
+}
+.cli-updates-notice {
+  color: var(--accent);
+}
+.cli-updates-report summary {
+  cursor: pointer;
+}
+.cli-updates-report ul {
+  margin: 8px 0 0;
+  padding-left: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  max-height: 180px;
+  overflow: auto;
+  font-size: 13px;
+}
+.cli-updates-report time {
+  margin-right: 8px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}

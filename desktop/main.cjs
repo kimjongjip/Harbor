@@ -105,11 +105,13 @@ const isProject = (() => {
     return false;
   }
 })();
+const defaultDataDirectory = path.resolve(
+  isProject
+    ? path.join(project, ".data")
+    : path.join(app.getPath("userData"), "workspace"),
+);
 const dataDirectory = path.resolve(
-  process.env.HARBOR_DATA_DIR ||
-    (isProject
-      ? path.join(project, ".data")
-      : path.join(app.getPath("userData"), "workspace")),
+  process.env.HARBOR_DATA_DIR || defaultDataDirectory,
 );
 const iconPath = path.join(root, "desktop", "icon.png");
 const updater = new DesktopUpdater({
@@ -319,6 +321,13 @@ async function ensureBackend() {
         HARBOR_PORT: String(port),
         HARBOR_DATA_DIR: dataDirectory,
         HARBOR_DEFAULT_CWD: isProject ? project : app.getPath("home"),
+        // Nightly CLI updates install software on this PC: only the app on
+        // its own data, never a test or check on an isolated folder.
+        HARBOR_CLI_UPDATES:
+          process.env.HARBOR_CLI_UPDATES ||
+          (dataDirectory.toLowerCase() === defaultDataDirectory.toLowerCase()
+            ? "1"
+            : "0"),
       },
       stdio: ["ignore", stdout, stderr, "ipc"],
     });

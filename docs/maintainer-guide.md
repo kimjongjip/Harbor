@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.100)
+## 현재 기준 (2.0.101)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,51 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 밤사이 AI CLI 자동 업데이트 (2.0.101)
+
+- **구성:**
+  - `src/server/cli-updates.ts`: `CliUpdates`(일정·판단·기록)와 이 PC의 `CliSystem`(설치 확인, 배포 확인, 설치, 프로세스 목록)으로 나뉜다. 테스트는 둘 다 가짜로 바꾼다.
+  - 상태는 `.data/cli-updates.json`에 둔다: 설정, 직전 버전, 되돌린 버전, Harbor가 설치한 시각, 마지막 밤의 결과.
+  - 공유 타입과 시간대 계산은 `src/shared/cli-updates.ts`, 입력창 판정은 `src/shared/cli-prompt-input.ts`에 있다.
+  - 설정 화면은 `CliUpdateSettings.tsx`이고, "이 컴퓨터" 카드에만 보인다. API는 `GET/PUT /api/cli-updates`와 `POST /api/cli-updates/:kind/rollback`이다.
+- **실행 조건:**
+  - `desktop/main.cjs`는 데이터 폴더가 기본 위치일 때만 `HARBOR_CLI_UPDATES=1`을 넘긴다. 앱 안 업데이트로 다시 시작할 때는 같은 폴더를 명시하므로 켜진다.
+  - 백엔드는 이 값일 때만 `start()`한다. 개발 서버와 테스트·스모크 검사(임시 데이터 폴더)는 일정도, Claude 환경 변수도 쓰지 않는다. 화면에는 "이 실행에서는 동작하지 않음"이 보인다.
+  - 일정은 10분마다 돈다. 시작 5초 뒤 한 번 확인하고, 시간대 밖에서는 아무것도 하지 않는다.
+- **설치 확인:** PowerShell 래퍼와 같은 `Get-Command -CommandType Application` 순서(PATH, PATHEXT)로 찾는다.
+  - Codex: 실제 경로가 `CODEX_HOME\packages\standalone\releases\<버전>-<대상>` 아래면 standalone이다. 보이는 `bin`은 junction이다. 버전은 `--version`으로 읽는다.
+  - npm 셸 스크립트(`.cmd`) 옆에 `node_modules/<패키지>/package.json`이 있으면 npm이다. Claude의 실제 실행 파일은 `bin/claude.exe`다.
+  - agy와 그 밖의 `.exe`는 self(스스로 업데이트)다.
+  - 도착 시각은 실행 파일(npm은 `package.json`)의 생성·수정 시각 중 늦은 쪽이다.
+    - 압축 해제는 수정 시각을 빌드 시각으로 남기므로 생성 시각이 필요하다.
+    - agy는 교체할 때 파일 터널링으로 생성 시각이 예전 값으로 남을 수 있어 수정 시각이 필요하다.
+    - Harbor가 설치한 버전은 설치 완료 시각도 함께 본다. 예전 폴더를 다시 고르면 폴더 시각이 오래된 값이기 때문이다.
+- **배포 확인:**
+  - Codex: `https://releases.openai.com/codex/channels/latest`의 `tag_name`과 `Last-Modified`. 공식 설치 스크립트가 쓰는 채널이다. GitHub API는 공용 IP에서 호출 제한에 걸린다.
+  - npm: 레지스트리 문서의 `time`과 `dist-tags.latest`. `latest`를 넘지 않는 일반 버전 중 24시간이 지난 가장 새 버전을 고른다.
+  - 확인 결과는 하룻밤 동안 기억한다.
+- **설치:**
+  - npm: `cmd.exe /d /c npm install -g --prefix <셸 스크립트 폴더> <패키지>@<버전>`.
+  - standalone: `codex update`와 같은 `irm https://chatgpt.com/codex/install.ps1 | iex`에 `CODEX_NON_INTERACTIVE=1`, `CODEX_RELEASE=<버전>`을 준다. 비대화 모드는 다른 설치본을 지우거나 질문하지 않는다.
+  - 설치 뒤 다시 확인한 버전이 목표와 다르면 실패로 기록한다.
+- **npm 설치를 할 수 있는 조건:**
+  - 실행 중인 프로세스 중 그 실행 파일을 쓰는 것을 모두 찾는다. 각각이 어느 터미널의 `monitorPid`(pty-worker) 아래에 있는지 부모를 따라 올라가 확인한다. 부모가 자식보다 늦게 시작했으면 재사용된 pid로 본다.
+  - Harbor 탭이 아닌 프로세스가 하나라도 있으면 미룬다. Harbor 안의 IDE 채팅도 여기에 해당한다.
+  - 모두 쉬고 있으면 전부 닫는다. 프로세스가 모두 끝난 것을 확인한 뒤 설치하고, 결과와 관계없이 다시 연다.
+- **다시 열기:**
+  - `Terminals.suspendLocal`은 프로세스를 빈 자리 표시로 바꾸고 기존 PTY를 닫는다. 이전 프로세스의 마지막 출력과 종료 이벤트는 `attachLocal`이 버리므로 화면에 `terminal-exit`가 가지 않는다.
+  - `resumeLocal`은 `localSessionRecord`(Harbor 재시작 복원과 같은 계획)로 `spawnTerminal`을 다시 부르고, 마지막 크기로 띄운다. `create()`도 같은 `spawnTerminal`을 쓴다.
+  - 닫는 사이에 사용자가 탭을 닫았으면 다시 열지 않는다. 다시 열기에 실패하면 탭은 종료 상태로 남는다.
+  - 닫을 때 대체 화면·마우스·괄호 붙여넣기·kitty 키보드 모드를 끄는 시퀀스와 안내 한 줄을 화면에 넣는다.
+- **쉬는 대화 판단(`ready`):** `agentState`와 `screenWorking`, 연구실 사용 여부, `lastInput`(15분)·`lastOutput`(10분), `promptInput`을 본다.
+  - `promptInput`은 화면 아래 24줄에서 가로줄 바로 아래의 `›`(Codex)·`❯`(Claude)·`>`(agy) 줄을 찾는다.
+  - 기호 뒤에 흐린 글씨(SGR 2)가 아닌 글자가 있으면 draft로 본다. 그런 줄이 없으면 unknown이다.
+  - Codex 0.179와 Claude Code 2.1.353은 안내 문구를 흐린 글씨로 그린다(격리 실행으로 확인). agy의 안내 문구 모양은 확인하지 못했다. 흐린 글씨가 아니면 다시 열지 않는다.
+- **알림:**
+  - `TerminalNotices.cliUpdate`가 밤마다 한 건을 만든다. 새 결과가 생기면 다시 안 읽음으로 표시한다.
+  - 알림에는 다시 연 탭(없으면 이 PC의 아무 탭)의 id를 붙인다. `/api/notices/read`가 터미널 id만 받기 때문이다.
+  - 미룸만 있는 확인은 알리지 않는다.
 
 ### Windows 터미널의 Codex 붙여넣기 (2.0.100)
 

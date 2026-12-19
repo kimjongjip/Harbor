@@ -52,6 +52,12 @@ import { WebSocketServer, WebSocket } from "ws";
 import { z } from "zod";
 import { AutoApproval } from "./auto-approval.js";
 import { LocalSessions } from "./local-sessions.js";
+import {
+  CliUpdates,
+  reportSummary,
+  windowsCliSystem,
+} from "./cli-updates.js";
+import { cliKinds, type CliKind } from "../shared/cli-updates.js";
 import { Store } from "./store.js";
 import { ViewConnections, viewConnectionEvent } from "./view-connections.js";
 import { startRuntimeDiagnostics } from "./runtime-diagnostics.js";
@@ -555,6 +561,57 @@ terminals.configureRecovery({
   hosts: () => store.data.hosts,
   password: (host) => passwordFor(host.id),
 });
+// Nightly updates of this PC's Codex, Claude Code and agy: idle conversations
+// that run an older version reopen in their tabs on the new one.
+const localCodexPath = () => {
+  try {
+    return hub.host("local").codexPath;
+  } catch {
+    return undefined;
+  }
+};
+const cliUpdates = new CliUpdates(
+  join(store.directory, "cli-updates.json"),
+  {
+    sessions: () => terminals.agentSessions(),
+    promptInput: (id) => terminals.promptInput(id),
+    suspend: (id, note) => terminals.suspendLocal(id, note),
+    resume: (id, plan, note) => {
+      let host;
+      try {
+        host = hub.host(plan.hostId);
+      } catch {
+        host = undefined;
+      }
+      return terminals.resumeLocal(id, host, plan, note);
+    },
+    busy: (id) =>
+      research
+        .list()
+        .some(
+          (lab) =>
+            lab.status !== "completed" &&
+            (lab.manager?.terminalId === id ||
+              lab.participants.some(
+                (participant) => participant.terminalId === id,
+              )),
+        ),
+    notify: (report) => {
+      const tabs = report.events.filter(
+        (event) =>
+          event.terminalId &&
+          terminals.list().some((t) => t.id === event.terminalId),
+      );
+      const terminalId =
+        tabs.at(-1)?.terminalId ||
+        terminals.list().find((t) => !t.exited && t.hostId === "local")?.id;
+      if (terminalId)
+        notices.cliUpdate(report.night, terminalId, reportSummary(report));
+    },
+  },
+  windowsCliSystem(localCodexPath),
+);
+terminals.configureLocalEnvironment(() => cliUpdates.environment());
 bridge.peers.on("change", () => {
   queueMicrotask(() => research.tick());
   for (const terminal of terminals.list())
@@ -1587,7 +1644,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.100" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.101" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -1737,6 +1794,8 @@ app.use(
     "/api/hosts/:id/account-usage",
     "/api/hosts/:id/codex-context",
     "/api/terminals/:id/work",
+    // Tab titles in the report; reading it runs each CLI's --version.
+    "/api/cli-updates",
   ],
   (req, res, next) => {
     if (
@@ -1749,6 +1808,24 @@ app.use(
     next();
   },
 );
+app.get("/api/cli-updates", async (_req, res) => {
+  res.json(await cliUpdates.refresh());
+});
+app.put("/api/cli-updates", (req, res) => {
+  res.json(cliUpdates.update(req.body));
+});
+app.post("/api/cli-updates/:kind/rollback", async (req, res) => {
+  const kind = String(req.params.kind) as CliKind;
+  if (!cliKinds.includes(kind)) {
+    res.status(404).json({ error: "알 수 없는 CLI입니다." });
+    return;
+  }
+  try {
+    res.json(await cliUpdates.rollback(kind));
+  } catch (error) {
+    res.status(409).json({ error: (error as Error).message });
+  }
+});
 app.use(
   "/api/hosts",
   createInsightsRouter(hostInsights, (id) => hub.host(id)),
@@ -3141,6 +3218,7 @@ richTerminals.on("block", (id, block) => {
     if (subscription.terminals.has(id))
       send(socket, { type: "terminal-rich", id, block });
 });
+if (process.env.HARBOR_CLI_UPDATES === "1") cliUpdates.start();
 server.listen(port, "127.0.0.1", () => {
   writeFileSync(
     join(store.directory, "server.json"),
@@ -3162,6 +3240,7 @@ function shutdown(reason: "signal-int" | "signal-term" | "desktop-request") {
   shuttingDown = true;
   // Terminals ending with the backend are not user closes; keep the list.
   localSessions.stop();
+  cliUpdates.stop();
   runtimeDiagnostics.shutdown(reason);
   void mobile.stop();
   tailscaleSetup.close();
