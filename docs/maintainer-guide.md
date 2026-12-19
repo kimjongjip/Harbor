@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.99)
+## 현재 기준 (2.0.100)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,25 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### Windows 터미널의 Codex 붙여넣기 (2.0.100)
+
+- **Codex가 붙여넣기를 받는 두 경로:**
+  - Codex(0.179 기준)는 Windows에서 콘솔을 키 레코드 모드로 둔다. 시작할 때 crossterm의 `prepare_windows_framed_paste`(250ms)로 DECRQM `?2004$p`와 `?9001$p`를 묻는다. 둘 다 인식된다는 답이 오면 `?9001h`를 쓰고 VT 입력으로 바꾼다(`negotiate_framed_paste`). 이때만 괄호 붙여넣기가 `Event::Paste` 하나로 온다.
+  - 협상이 안 되면 붙여넣기는 키 이벤트로 온다. Codex는 키 간격으로 붙여넣기를 짐작한다(`paste_burst.rs`, Windows는 활성 상태에서 60ms). 이 짐작이 끊기면 1,000자를 넘는 글도 조각마다 따로 들어가서 `[Pasted Content N chars]`가 되지 않는다. 0.179에서는 Enter(CR)가 섞인 붙여넣기가 특히 쉽게 끊긴다.
+- **Harbor 쪽 원인:**
+  - xterm.js는 `?9001$p`에 `;0`(인식 못 함)으로 답한다.
+  - ConPTY는 시작할 때 DA1(`ESC [ c`)을 보낸다. Harbor가 시작하며 다시 연 로컬 터미널에는 화면이 아직 없어서 이 질의에 아무도 답하지 않았고, Codex의 질의도 답을 못 받았다.
+- **대응:** `src/server/terminal-queries.ts`의 `ConsoleQueryResponder`를 둔다. `host.kind === "local"`이고 `process.platform === "win32"`인 터미널에만 붙인다. `TerminalColorResponder` 다음 단계에서 라이브 출력에만 적용한다(다시 보내는 화면 기록에는 적용하지 않는다).
+  - DA1(`ESC [ c`, `ESC [ 0 c`)에는 `ESC [ ? 1 ; 2 c`로 답한다. xterm.js와 같은 답이다.
+  - `?2004$p`에는 프로그램이 보낸 `?…2004h/l`을 따라 `;1` 또는 `;2`로 답한다.
+  - `?9001$p`에는 `;2`(인식함, 꺼짐)로 답한다. Windows Terminal과 같다. Codex가 이어서 `?9001h`를 보내도 xterm.js는 무시하고 키를 그대로 보낸다. Shift+Enter가 일반 Enter와 구별되지 않는 것은 전과 같다.
+  - 답한 질의는 출력에서 지운다. 화면이 열려 있어도 xterm.js가 다시 답하지 않는다. 다른 CSI 질의(`>c`, `>0q`, `?u`, 다른 DECRQM 등)와 OSC·DCS·APC·PM·SOS 내용은 그대로 넘긴다.
+- **영향 범위:**
+  - Claude Code는 시작할 때 DA1(ConPTY), `>0q`, `?u`만 보낸다. DA1 답은 전과 같다.
+  - agy 실행 파일에는 9001 질의가 없다.
+  - SSH 터미널(tmux·일반)은 이 응답기를 쓰지 않는다. 원격 Linux의 Codex는 괄호 붙여넣기를 그대로 받는다.
+- **확인 방법:** 격리된 `CODEX_HOME`(가짜 `auth.json`, `[windows] sandbox = "elevated"`)으로 `Terminals.create(..., { program: "codex" })`를 띄운다. 출력에 `?9001h`가 두 번 나오면 협상된 것이다. 한 번은 ConPTY, 한 번은 Codex가 보낸다.
 
 ### 엑셀·워드 미리보기 (2.0.99)
 

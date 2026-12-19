@@ -47,6 +47,7 @@ import {
 import { shellDirectory } from "./ssh.js";
 import { TerminalScreen } from "./terminal-screen.js";
 import { TerminalColorResponder } from "./terminal-colors.js";
+import { ConsoleQueryResponder } from "./terminal-queries.js";
 import { TerminalCwdObserver } from "./terminal-cwd.js";
 import { claudeArguments, type ClaudeHookEvent } from "./claude-hooks.js";
 import {
@@ -85,6 +86,8 @@ interface Entry {
   /** Codex runs here but its launch never reached Harbor: seen on screen. */
   screenAgent?: "codex";
   colors: TerminalColorResponder;
+  /** This PC on Windows: ConPTY and Codex startup queries, answered here. */
+  queries?: ConsoleQueryResponder;
   cwdObserver: TerminalCwdObserver;
   connection?: Client;
   durable?: {
@@ -515,7 +518,10 @@ export class Terminals extends EventEmitter {
       this.persist(entry);
       this.emit("change");
     }
-    const { output, replies } = entry.colors.consume(data);
+    const colored = entry.colors.consume(data);
+    const queried = entry.queries?.consume(colored.output);
+    const output = queried ? queried.output : colored.output;
+    const replies = queried ? [...colored.replies, ...queried.replies] : colored.replies;
     if (!entry.info.exited)
       for (const reply of replies) {
         try {
@@ -607,7 +613,10 @@ export class Terminals extends EventEmitter {
   }
   private exited(entry: Entry, code: number) {
     if (entry.info.exited) return;
-    const pending = entry.colors.flush();
+    const colorTail = entry.colors.flush();
+    const pending = entry.queries
+      ? entry.queries.consume(colorTail).output + entry.queries.flush()
+      : colorTail;
     if (pending) {
       entry.buffer.append(pending);
       this.emit("data", entry.info.id, pending);
@@ -903,6 +912,9 @@ export class Terminals extends EventEmitter {
         process: child,
         buffer: new TerminalScreen(),
         colors: new TerminalColorResponder(options.colors),
+        ...(host.kind === "local" && process.platform === "win32"
+          ? { queries: new ConsoleQueryResponder() }
+          : {}),
         cwdObserver: new TerminalCwdObserver(),
       };
       this.entries.set(info.id, entry);
