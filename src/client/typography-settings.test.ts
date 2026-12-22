@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  measuredFontFamily,
   normalizeTypography,
   parseTypography,
   terminalFontFamily,
@@ -40,6 +41,15 @@ test("corrupt, unsupported and malicious typography values do not reach CSS", ()
   });
   assert.deepEqual(settings, typographyDefaults);
   assert.ok(!terminalFontFamily(settings.terminalFont).includes("url("));
+});
+
+test("a font that arrives after a terminal was opened is measured again", () => {
+  // xterm looks at its cells only when the value it is given changes.
+  const before = measuredFontFamily("d2coding", false),
+    after = measuredFontFamily("d2coding", true);
+  assert.notEqual(before, after);
+  assert.equal(before.trim(), after);
+  assert.equal(after, terminalFontFamily("d2coding"));
 });
 
 test("sizes and line heights clamp and round to supported increments", () => {

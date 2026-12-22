@@ -11,7 +11,7 @@ import { restoreTerminalReplay } from "./terminalReplay";
 import { isTerminalPasteShortcut } from "./terminalClipboard";
 import { terminalColors, terminalTheme, useTheme } from "./Theme";
 import { useTypography } from "./Typography";
-import { terminalFontFamily } from "./typography-settings";
+import { measuredFontFamily, terminalFontFamily } from "./typography-settings";
 import type { ServerEvent, TerminalInfo } from "../shared/types";
 import "./terminal-side-shell.css";
 
@@ -373,7 +373,7 @@ function ShellView({
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
-    term.options.fontFamily = terminalFontFamily(typography.terminalFont);
+    term.options.fontFamily = measuredFontFamily(typography.terminalFont, fontsReady);
     term.options.fontSize = typography.terminalSize;
     term.options.lineHeight = typography.terminalLineHeight;
     resizeRef.current();

@@ -24,7 +24,7 @@ test(
     const screen = new TerminalScreen();
     screen.resize(100, 30);
     screen.append(
-      "› SECOND QUESTION\r\n• Ran compiler\r\n  └ NATIVE WORK OUTPUT\r\n› UNSENT DRAFT",
+      "› SECOND QUESTION\r\n\r\n• Progress report before the tool\r\n\r\n• Ran HIDDEN TOOL DETAIL\r\n  └ SAVED OUTPUT\r\n\r\n• Ran compiler\r\n  └ NATIVE WORK OUTPUT\r\n\r\n› UNSENT DRAFT",
     );
     let completed = false,
       socketsOpened = 0,
@@ -103,16 +103,18 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
           text: "HIDDEN TOOL DETAIL",
           turnStatus: completed ? "completed" : "inProgress",
         },
-        {
-          id: "a2",
-          kind: "assistant",
-          turnId: "two",
-          text: completed
-            ? "SECOND FINAL ANSWER\n\nPublished [Git](https://example.test/repository/commit/0123456789abcdef0123456789abcdef01234567)."
-            : "PARTIAL WORK",
-          phase: "final_answer",
-          turnStatus: completed ? "completed" : "inProgress",
-        },
+        ...(completed
+          ? [
+              {
+                id: "a2",
+                kind: "assistant",
+                turnId: "two",
+                text: "SECOND FINAL ANSWER\n\nPublished [Git](https://example.test/repository/commit/0123456789abcdef0123456789abcdef01234567).",
+                phase: "final_answer",
+                turnStatus: "completed",
+              },
+            ]
+          : []),
       ];
       res.json({
         thread: {
@@ -191,11 +193,10 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       );
       assert.equal(await page.locator(".terminal-view-modes").count(), 0);
       // The running turn: its saved question and steps render from history in
-      // a live work group, which also hosts the CLI rows newer than history.
-      await page
-        .locator(".conversation-live-work .terminal-native-flow")
-        .getByText("  └ NATIVE WORK OUTPUT", { exact: true })
-        .waitFor();
+      // a live work group. The step the CLI has shown since joins them.
+      const newer = page.locator(".conversation-live-work .terminal-native-tools .transcript-step");
+      await newer.waitFor();
+      assert.match(await newer.innerText(), /^●?\s*Ran compiler\s+⎿?\s*NATIVE WORK OUTPUT$/);
       assert.equal(
         await page
           .locator(

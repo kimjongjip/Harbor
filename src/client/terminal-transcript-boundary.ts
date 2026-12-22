@@ -1,12 +1,23 @@
-import type { ConversationTurn } from "./conversation-turns";
+import { stoppedTurn, type ConversationTurn } from "./conversation-turns";
 import type { RichTerminalBlock } from "../shared/rich-terminal";
 import { typedPrompt } from "./user-origin";
 import { transcriptEntries } from "./transcript-steps";
+import { questionText } from "./terminal-live-text";
+import type { AgentProvider } from "../shared/agent-provider";
+import {
+  liveTail,
+  questionEnd,
+  type LiveTail,
+  type LiveTextRange,
+  type LiveTool,
+  type RowMark,
+  type ShownText,
+} from "./terminal-live-tail";
 import {
   promptHistoryStart,
   claudeActivityStart,
   agyComposerStart,
-  lastNativeBlock,
+  foregroundTask,
   nativeChrome,
   nativeChoiceDialog,
   type NativeChromeFrame,
@@ -17,22 +28,89 @@ export interface TranscriptFrame extends NativeChromeFrame {
   cursorRow: number;
   baseY: number;
   end: number;
+  marks?: readonly (RowMark | undefined)[];
 }
 
 const comparable = (text: string) =>
   text.replace(/[*`#_]/g, "").replace(/\s+/g, "");
 const promptPrefix = /^\s*[›❯»>]\s?/;
+/** The rule above a composer, or its prompt. */
+const composerEdge = /^\s*[─━]{12,}|^\s{0,2}[❯›»>](?:\s|$)/;
 const markdownListPrefix = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+/;
 const nativeListPrefix = /^\s*(?:[-+*•·]|\d{1,9}[.)])[ \t]+/;
-const pendingToolCache = new WeakMap<ConversationTurn["items"], boolean>();
-function hasPendingClaudeTool(items: ConversationTurn["items"]) {
-  const cached = pendingToolCache.get(items);
-  if (cached !== undefined) return cached;
-  const pending = transcriptEntries(items).some(
-    (entry) => entry.kind === "step" && !!entry.call && !entry.result,
-  );
-  pendingToolCache.set(items, pending);
-  return pending;
+/** What a turn's saved records put on the CLI's screen, in order. */
+interface TurnOutline {
+  shown: ShownText[];
+  /** Saved calls; a Claude call counts from the moment it starts. */
+  calls: number;
+  /** Those without a result. One before a text has ended: its result has only
+   * not been read yet. */
+  pending: number;
+}
+const outlines = new WeakMap<ConversationTurn["items"], TurnOutline>();
+function turnOutline(items: ConversationTurn["items"]): TurnOutline {
+  const cached = outlines.get(items);
+  if (cached) return cached;
+  const shown: ShownText[] = [];
+  let calls = 0,
+    pending = 0;
+  for (const entry of transcriptEntries(items)) {
+    if (entry.kind === "step" || entry.kind === "item") {
+      calls++;
+      if (entry.kind === "step" ? !entry.result : entry.item.status === "inProgress") pending++;
+      continue;
+    }
+    const { id, kind, text } = entry.item;
+    if (kind === "assistant") pending = 0;
+    if (entry.kind !== "system" && text.trim())
+      shown.push({
+        kind: kind === "user" ? "question" : "text",
+        id,
+        text,
+        callsAfter: calls,
+      });
+  }
+  for (const item of shown) item.callsAfter = calls - item.callsAfter;
+  const outline = { shown, calls, pending };
+  outlines.set(items, outline);
+  return outline;
+}
+
+/** Rows above the live area worth comparing with the running turn. */
+const tailRows = 200;
+function runningTail(
+  turns: ConversationTurn[],
+  frame: TranscriptFrame,
+  blocks: RichTerminalBlock[],
+  limit: number,
+  state: { provider?: string; toolOnDisplay?: boolean },
+  toolBelow: boolean,
+) {
+  const { shown, calls, pending } = turnOutline(turns.at(-1)!.items);
+  let index = turns.length - 2;
+  while (index >= 0 && !turns[index].complete) index--;
+  const previous = turns[index];
+  return liveTail({
+    lines: frame.lines,
+    marks: frame.marks,
+    floor: Math.max(0, limit - tailRows),
+    limit,
+    codex: state.provider === "codex",
+    shown,
+    calls,
+    pending,
+    previous: previous?.items
+      .filter((item) => previous.finalIds.has(item.id))
+      .at(-1)?.text,
+    answers: new Map(
+      blocks.map((block) => [
+        block.id,
+        { messageId: block.requestId, text: block.text },
+      ]),
+    ),
+    toolOnDisplay: !!state.toolOnDisplay,
+    toolBelow,
+  });
 }
 
 /** Comparison only: terminal Markdown renders link labels, not their targets.
@@ -211,12 +289,19 @@ function answerEnd(
 ): number {
   const { lines, normalized, normalizedProse } = lookup;
   const text = message.text;
-  const block = [...blocks].reverse().find((item) => item.text === text);
-  if (block) {
+  // Two messages can say the same: the rows belong to the one with this id.
+  // It gets new rows, with a new number, after every resize.
+  const own = blocks.filter((item) => item.requestId === message.id),
+    reserved = own.length ? own : blocks.filter((item) => item.text === text);
+  if (reserved.length) {
     for (let row = lines.length - 1; row >= 0; row--)
       if (
-        lines[row].includes(`~HBR:${block.id}:`) ||
-        (block.marker && lines[row].includes(block.marker))
+        lines[row].includes("~HBR:") &&
+        reserved.some(
+          (block) =>
+            lines[row].includes(`~HBR:${block.id}:`) ||
+            (block.marker && lines[row].includes(block.marker)),
+        )
       )
         return row + 1;
   }
@@ -298,20 +383,6 @@ export function transcriptBoundary(
   };
 }
 
-/** Rows after a typed prompt's own rows (it may wrap or continue indented). */
-function questionEnd(lookup: FrameLookup, text: string, limit: number): number {
-  const row = questionRow(lookup, text);
-  if (row < 0 || row >= limit) return -1;
-  const wanted = comparable(text);
-  let value = comparable(lookup.lines[row].replace(promptPrefix, ""));
-  let end = row + 1;
-  while (end < limit && value.length < wanted.length && end - row < 64) {
-    value += lookup.normalized(end);
-    end++;
-  }
-  return end;
-}
-
 export interface LiveTranscriptLayout {
   promptHistory?: boolean;
   historyCount: number;
@@ -320,8 +391,141 @@ export interface LiveTranscriptLayout {
   /** First row of the CLI's composer/spinner/dialog. Rows in between are
    * newer than the saved transcript (streaming text, a running step). */
   chromeStart: number;
+  /** Rows in between that the transcript shows as well. */
+  hidden?: ReadonlySet<number>;
+  /** Rows in between that are a text the transcript does not have yet. */
+  texts?: LiveTextRange[];
+  /** Rows in between that are a tool the transcript does not show. */
+  tools?: LiveTool[];
+  /** What the newest rows follow, to know a tool that is off the screen for a
+   * moment from one that is over. */
+  place?: LiveTail["place"];
+  /** The native rows show the running tool: its saved call would repeat it. */
+  running?: boolean;
   /** False when the live area is unknown: the legacy whole-screen tail. */
   live: boolean;
+}
+
+/** The CLI's own area below its transcript; none when it cannot be told. */
+function liveArea(frame: TranscriptFrame, provider?: AgentProvider) {
+  let chrome = nativeChrome(frame.lines, frame.end, frame);
+  if (provider === "antigravity") {
+    const start = agyComposerStart(frame.lines, frame.end, frame);
+    if (start !== undefined) chrome = { start, framed: true };
+  }
+  if (provider === "claude") {
+    const activity = claudeActivityStart(frame.lines, frame.end, frame.baseY);
+    if (activity !== undefined) {
+      chrome = {
+        start: Math.min(activity, chrome?.start ?? activity),
+        framed: chrome?.framed ?? false,
+      };
+    }
+  }
+  // A hook's waiting state includes idle composers, tool waits and approvals.
+  // Keep the question above actual choices, but do not use the hook as a
+  // display-mode switch (it can lag the native terminal by several seconds).
+  return !chrome ||
+    (!chrome.framed &&
+      nativeChoiceDialog(frame.lines, frame.end, chrome.start, frame))
+    ? undefined
+    : chrome;
+}
+
+let answerFound:
+  | { turn: ConversationTurn; frame: TranscriptFrame; limit: number; blocks: RichTerminalBlock[]; end: number }
+  | undefined;
+/** The final answer of a finished turn, and the row after it on the screen.
+ * Both a new question and the layout of the same frame ask for it. */
+function finalAnswerEnd(
+  turn: ConversationTurn,
+  frame: TranscriptFrame,
+  limit: number,
+  blocks: RichTerminalBlock[],
+) {
+  const known = answerFound;
+  if (known && known.turn === turn && known.frame === frame && known.limit === limit && known.blocks === blocks)
+    return known.end;
+  const end = findFinalAnswer(turn, frame, limit, blocks);
+  answerFound = { turn, frame, limit, blocks, end };
+  return end;
+}
+
+function findFinalAnswer(
+  turn: ConversationTurn,
+  frame: TranscriptFrame,
+  limit: number,
+  blocks: RichTerminalBlock[],
+) {
+  const answer = [...turn.items]
+    .reverse()
+    .find((item) => item.kind === "assistant" && turn.finalIds.has(item.id));
+  if (!answer) return -1;
+  const end = answerEnd(frameLookup(frame.lines.slice(0, limit)), answer, blocks),
+    whole = comparable(answer.text);
+  if (end >= 0 || whole.length >= 12) return end;
+  // Too short to be found by its end alone, but all of it is on one row.
+  for (let row = limit - 1; row >= Math.max(0, limit - tailRows); row--)
+    if (/^\s{0,2}[●⏺•]\s/.test(frame.lines[row]) && comparable(frame.lines[row].slice(2)) === whole)
+      return row + 1;
+  return -1;
+}
+
+/** The row after the CLI's note that the user stopped the turn. */
+function stopNotice(lines: readonly string[], limit: number) {
+  for (let row = limit - 1; row >= Math.max(0, limit - tailRows); row--)
+    if (/^\s{0,6}(?:[⎿└]\s*)?(?:Interrupted|■ Conversation interrupted)\b/.test(lines[row])) return row + 1;
+  return -1;
+}
+
+const unspaced = (text: string) => text.replace(/\s+/g, "");
+
+/** A question the CLI has taken and no saved turn has yet. The CLI repeats it
+ * on its screen at once; its record can follow many seconds later. */
+export function unsavedQuestion(
+  turns: ConversationTurn[],
+  frame: TranscriptFrame,
+  blocks: RichTerminalBlock[],
+  state: {
+    provider?: AgentProvider;
+    columns: number;
+    /** The one already found. */
+    known?: string;
+  },
+): string | undefined {
+  const codex = state.provider === "codex",
+    // A command such as /model is a turn of its own that never ends.
+    last = [...turns]
+      .reverse()
+      .find((turn) => turn.items.some((item) => item.kind !== "user" || typedPrompt(item)));
+  const stopped = stoppedTurn(last);
+  if ((!codex && state.provider !== "claude") || (last && !last.complete && !stopped)) return;
+  const limit = liveArea(frame, state.provider)?.start;
+  if (limit === undefined) return;
+  const answered = stopped
+    ? stopNotice(frame.lines, limit)
+    : last
+      ? finalAnswerEnd(last, frame, limit, blocks)
+      : 0;
+  // Unless it stands below the last answer it can be an earlier question.
+  if (answered < 0) return;
+  const questions: string[] = [];
+  for (let row = limit - 1; row >= Math.max(answered, limit - tailRows); row--) {
+    const end = questionEnd(frame.lines, row, limit, frame.marks);
+    if (end === undefined) continue;
+    const text = questionText(frame.lines.slice(row, end), { codex, columns: state.columns });
+    // A command does not always start a turn.
+    if (text && !/^[/!#]/.test(text)) questions.push(text);
+  }
+  const seen = (known: string) => questions.some((text) => unspaced(text) === unspaced(known));
+  // A Codex turn that still runs is read as interrupted as well. Then the
+  // notice belongs to an earlier turn, and this one's question is below it.
+  if (stopped && last!.items.some((item) => typedPrompt(item) && seen(item.text))) return;
+  if (state.known && seen(state.known)) return state.known;
+  const [text] = questions;
+  // Without any record, earlier questions on the screen would be lost. And
+  // Codex pins the first line of a question that has scrolled away: a part.
+  return !text || (!last && questions.length > 1) || (codex && text.endsWith("…")) ? undefined : text;
 }
 
 /**
@@ -336,8 +540,10 @@ export function liveTranscriptLayout(
   state: {
     waiting: boolean;
     pendingHistory?: boolean;
-    provider?: import("../shared/agent-provider").AgentProvider;
+    provider?: AgentProvider;
     navigatingHistory?: boolean;
+    /** The transcript shows the running tool, so the native rows need not. */
+    toolOnDisplay?: boolean;
   },
 ): LiveTranscriptLayout {
   const historyInput = promptHistoryStart(
@@ -361,28 +567,8 @@ export function liveTranscriptLayout(
       promptHistory: true,
     };
   }
-  let chrome = nativeChrome(frame.lines, frame.end, frame);
-  if (state.provider === "antigravity") {
-    const start = agyComposerStart(frame.lines,frame.end,frame);
-    if (start !== undefined) chrome={start,framed:true};
-  }
-  if (state.provider === "claude") {
-    const activity = claudeActivityStart(frame.lines, frame.end, frame.baseY);
-    if (activity !== undefined) {
-      chrome = {
-        start: Math.min(activity, chrome?.start ?? activity),
-        framed: chrome?.framed ?? false,
-      };
-    }
-  }
-  // A hook's waiting state includes idle composers, tool waits and approvals.
-  // Keep the question above actual choices, but do not use the hook as a
-  // display-mode switch (it can lag the native terminal by several seconds).
-  if (
-    !chrome ||
-    (!chrome.framed &&
-      nativeChoiceDialog(frame.lines, frame.end, chrome.start, frame))
-  ) {
+  const chrome = liveArea(frame, state.provider);
+  if (!chrome) {
     const legacy = transcriptBoundary(turns, frame, blocks, false);
     return { ...legacy, chromeStart: frame.end, live: false };
   }
@@ -395,63 +581,68 @@ export function liveTranscriptLayout(
       chromeStart: limit,
       live: true,
     };
-  const lookup = frameLookup(frame.lines.slice(0, limit));
-  const ending = (turn: ConversationTurn) => {
-    if (!turn.complete) return -1;
-    const answer = [...turn.items]
-      .reverse()
-      .find((item) => item.kind === "assistant" && turn.finalIds.has(item.id));
-    return answer ? answerEnd(lookup, answer, blocks) : -1;
-  };
   if (last.complete) {
     // Anything after the saved final answer is newer than history (a prompt
     // just submitted); an unmatched screen only repeats saved turns.
-    const end = ending(last);
-    return {
-      historyCount: turns.length,
-      nativeStart:
+    const end = finalAnswerEnd(last, frame, limit, blocks),
+      start =
         end >= 0
           ? skipBlankRows(frame.lines, Math.min(end, limit), limit)
           : limit,
-      chromeStart: limit,
-      live: true,
-    };
-  }
-  // Claude redraws earlier edits/diffs while a foreground tool runs. The saved
-  // tool invocation is already rendered above; showing a second, guessed raw
-  // block makes the document height and bottom-follow jump on every repaint.
-  // Keep the native controls/status live and let the persisted tool result
-  // replace its pending card. Once the tool returns, native prose can stream.
-  if (state.provider === "claude" && hasPendingClaudeTool(last.items)) {
+      hidden = spareRows(frame, start, limit);
     return {
       historyCount: turns.length,
-      nativeStart: limit,
+      nativeStart: start,
       chromeStart: limit,
       live: true,
+      ...(hidden.size ? { hidden } : {}),
     };
   }
-  let anchor = -1;
-  const latest = [...last.items]
-    .reverse()
-    .find((item) => item.kind === "assistant" && item.text.trim());
-  if (latest) anchor = answerEnd(lookup, latest, blocks);
-  if (anchor < 0) {
-    const question = last.items.find(typedPrompt);
-    if (question) anchor = questionEnd(lookup, question.text, limit);
+  // The saved part of the running turn is drawn above. Of the CLI's screen
+  // only what is newer than that belongs below it.
+  // A command that can go on in the background belongs to it as any other.
+  const task =
+    state.provider === "claude"
+      ? foregroundTask(frame.lines, frame.end - 1, frame.baseY)
+      : undefined;
+  let split = limit;
+  if (task?.start === limit) {
+    split = task.end;
+    while (split < frame.end && !frame.lines[split]?.trim()) split++;
   }
-  if (anchor < 0) {
-    let index = turns.length - 2;
-    while (index >= 0 && !turns[index].complete) index--;
-    if (index >= 0) anchor = ending(turns[index]);
-  }
-  // Nothing on screen is saved yet: keep the newest block being written.
-  if (anchor < 0) anchor = lastNativeBlock(frame.lines, limit);
+  const tail = runningTail(turns, frame, blocks, split, state, !!task && split === limit),
+    hidden = new Set([...tail.hidden, ...spareRows(frame, tail.start, split)]);
   return {
     historyCount: turns.length,
-    nativeStart: skipBlankRows(frame.lines, Math.min(anchor, limit), limit),
-    chromeStart: limit,
+    nativeStart: tail.start,
+    chromeStart: split,
     live: true,
+    ...(hidden.size ? { hidden } : {}),
+    ...(tail.texts.length ? { texts: tail.texts } : {}),
+    ...(tail.tools.length ? { tools: tail.tools } : {}),
+    ...(tail.runningTool ? { running: true } : {}),
+    ...(tail.place ? { place: tail.place } : {}),
   };
+}
+
+/** A CLI keeps its composer at the bottom of a screen it has not filled yet.
+ * Below the transcript one empty row separates as well as twenty, and the
+ * composer stays where it was while the turn ran. */
+function spareRows({ lines, marks, end }: TranscriptFrame, start: number, limit: number) {
+  const hidden = new Set<number>(),
+    filled = (row: number) => !!marks?.[row]?.filled;
+  let edge = limit;
+  while (edge < end && !filled(edge) && !composerEdge.test(lines[edge])) edge++;
+  // Codex draws an empty row of the composer's colour above its prompt.
+  while (edge > start && filled(edge - 1) && !lines[edge - 1].trim()) edge--;
+  for (let row = start; row < edge; row++) {
+    const first = row;
+    while (row < edge && !lines[row].trim() && !filled(row)) row++;
+    // Two of them can also belong to a command's output.
+    if (row === edge || row - first > 2 || first >= limit)
+      for (let spare = first; spare < row - 1; spare++) hidden.add(spare);
+  }
+  return hidden;
 }
 
 /** Separator rows before newer native output carry nothing to show. */

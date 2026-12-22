@@ -1,6 +1,6 @@
 import type { MessageItem } from "../shared/types.js";
 import { normalizeItem } from "./session.js";
-import { classifyUserMessage } from "../shared/user-message-origin.js";
+import { classifyUserMessage, codexQuestionReply } from "../shared/user-message-origin.js";
 
 const text = (value: unknown): string => typeof value === "string" ? value : "";
 /** Only explicit public text blocks, never hidden reasoning/image/binary fields. */
@@ -21,6 +21,7 @@ export function historyItem(raw: any, turnId?: string): MessageItem | null {
   switch (raw.type) {
     case "userMessage": {
       item.text = textBlocks(raw.content);
+      item.text = codexQuestionReply(item.text) ?? item.text;
       // Harbor's own peer/research deliveries are queued as user input.
       const generated = classifyUserMessage(item.text);
       if (generated.hidden) return null;

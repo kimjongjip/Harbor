@@ -3,6 +3,7 @@ import type {
   SessionStatus,
   SessionView,
 } from "../shared/types.js";
+import { codexQuestionReply } from "../shared/user-message-origin.js";
 
 export function statusOf(status: any): SessionStatus {
   if (status?.type === "active")
@@ -17,21 +18,21 @@ const cap = (value: unknown, size = 48000) =>
 export function normalizeItem(item: any, turnId?: string): MessageItem | null {
   const base = { id: String(item.id), turnId, status: item.status };
   switch (item.type) {
-    case "userMessage":
+    case "userMessage": {
+      const text = item.content
+        ?.map((c: any) => c.text || "")
+        .filter(Boolean)
+        .join("\n");
       return {
         ...base,
         kind: "user",
-        text: cap(
-          item.content
-            ?.map((c: any) => c.text || "")
-            .filter(Boolean)
-            .join("\n"),
-        ),
+        text: cap(codexQuestionReply(text ?? "") ?? text),
         imageCount:
           item.content?.filter(
             (c: any) => c.type === "image" || c.type === "localImage",
           ).length || undefined,
       };
+    }
     case "agentMessage":
       return {
         ...base,

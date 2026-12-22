@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.102)
+## 현재 기준 (2.0.103)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,45 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 실행 중 차례의 화면 (2.0.103)
+
+원칙은 하나다. **글마다 자리는 하나뿐이다.** 저장된 것은 저장된 기록에서 그리고, 터미널 줄은 기록에 아직 없는 것만 보여 준다. 같은 글이 두 곳을 오가거나, 저장 전과 후의 모습이 다르면 깜빡인다.
+
+- **무엇이 새것인가 (`terminal-live-tail.ts`):** `liveTail`이 CLI 영역 위의 줄(최근 200줄)을 실행 중 차례의 저장 기록(`turnOutline`: 질문·글의 순서와 도구 호출 수)과 대조한다.
+  - 글자와 숫자만 비교한다. 줄바꿈·목록 기호·표 선·강조는 CLI 화면과 저장된 Markdown이 다르다.
+  - `●`의 위치로 짐작하지 않는다. Claude는 실행 중인 도구의 `●`를 깜빡이고, 예약된 답변 행에는 `●`가 없다. 도구인지 글인지는 줄 모양과 첫 글자의 색·굵기(`RowMark`, `terminal-native-flow.ts`의 `rowMarks`)로 정한다.
+  - 결과는 `start`(보여 줄 첫 줄), `hidden`(기록에 이미 있는 줄), `texts`(새 글), `tools`(새 도구), `place`(무엇 다음에 나왔는지)다.
+- **쓰고 있는 글 (`terminal-live-text.ts`):** `LiveTexts`가 화면의 줄을 Markdown으로 되돌려 조판한다. 이어진 줄, 굵은 글씨, 코드, 제목, 목록, 인용, 표를 다룬다. 알아볼 수 없는 것은 원래 글자로 둔다.
+  - Codex는 글자 단위로 쓰고 화면에 스크롤백이 없다. 위로 밀려난 줄은 이전 프레임에서 이어 붙인다.
+  - Codex는 가끔 줄 하나가 빠진 프레임을 그린다. 글이 줄어들면 120ms(`incompleteMs`) 동안 앞의 모습을 유지한다.
+- **Claude의 완성된 글:** `runningTurns`·`unsavedAnswers`(`conversation-turns.ts`)가 `harbor-rich`에서 받은 조판 블록을 기록보다 먼저 차례에 넣는다. 블록의 `requestId`는 저장 기록의 `id`와 같으므로 나중에 바뀌는 것이 없다.
+  - 크기를 바꾸거나 다시 그리면 옛 답변의 블록도 다시 온다. 처음 받은 순서(`receivedAt`)로 새 답변만 고른다. 30초 안에 저장되지 않으면 뺀다.
+  - Claude는 글을 한 번에 그린 직후 블록을 보낸다. 그 사이 원문 줄을 150ms(`typesetGraceMs`)까지 보여 주지 않는다.
+- **질문:** `unsavedQuestion`이 마지막 답 아래의 제출된 질문 상자를 읽고 `askedTurn`으로 차례를 만든다. 저장된 질문이 오면 그것으로 바뀐다. Esc로 되돌린 질문은 화면에서 없어지면 5초 안에 지운다.
+  - 사용자가 중단한 차례(`stoppedTurn`)는 끝나지 않은 채 남는다. 그 뒤에 받은 글은 이 차례에 넣지 않는다. 다음 질문은 CLI의 중단 안내 줄 아래에서 찾는다.
+  - 질문에는 사용자가 쓴 `•`나 붙여넣은 도구 줄이 있을 수 있다. `plainQuestions`가 색이 채워진 질문 줄의 기호를 보통 목록 기호로 바꿔 읽는다. 그러지 않으면 새 답변으로 보고 한 번 더 그린다.
+- **CLI가 물을 때:** 답하는 창이 항상 온전히 보여야 한다. 창을 놓치면 사용자는 보이지 않는 곳에 답을 적게 된다.
+  - Codex의 창(질문, 실행 승인)은 `codexPanelStart`(`terminal-native-chrome.ts`)가 찾는다. 화면 끝의 색칠된 한 덩어리이고 마지막 줄이 키 이름으로 시작한다(`panelKeyRow`). `›`로 찾지 않는다. 화살표를 누를 때마다 자리가 바뀌고 입력칸에는 없다. 색이 없는 테마에서는 `Queued follow-up inputs` 제목 아래를 창으로 본다.
+  - Claude의 창은 위쪽 구분선으로 찾는다. 선택지(`selectedChoiceRow`)가 있으면 화면 높이만큼, 없으면 30줄까지만 올라간다. 창에 밀려 질문과 앞 글이 화면에서 사라져도 진행 중인 차례는 기록에서 그린다.
+  - 창이 열리면 앞 상태 줄을 350ms 붙잡아 두지 않는다(`asks`). 입력이 `❯`로 시작하지 않으면 창이다. `1. …`로 시작하는 초안은 창이 아니다.
+  - `codexStart`는 입력란·창 위로 대기 목록(`codexQueueRow`)과 상태 줄까지 올라간다. 대기 목록은 답변이 아니다.
+  - Codex가 물어본 내용은 화면에 `? 질문`과 강조색 `•` 목록으로 나오고 저장 기록에는 글 하나다. `codexQuestions`(`terminal-live-tail.ts`)가 줄 모양을 맞춘다. 보낸 답은 화면에 `↪ Re: 질문`으로, 기록에 `<send_user_message_question_reply>` JSON으로 남는다. `codexQuestionReply`(`user-message-origin.ts`)가 화면과 같은 글로 바꾼다.
+  - 입력 영역을 잃으면(`defer: "lost"`) 앞 화면을 1.5초(`lostInputMs`)까지만 유지하고 화면의 줄을 그대로 보여 준다. 무한정 유지하면 모르는 창이 영영 보이지 않는다.
+  - 위로 스크롤한 화면은 글자뿐 아니라 화살표(수정키 포함)를 눌러도 맨 아래로 돌아온다.
+- **작업 묶음:** `WorkView`는 `closed`·`newest`·`lines`·`full`이다. 실행 중에는 `newest`로 최근 3개(`newestSteps`)를 한 줄(`compact`)씩 그린다. 기록에 없는 도구는 `LiveSteps`가 같은 모양으로 그린다. 저장 전후의 높이가 같아야 한다.
+  - 묶음은 다음 글이 시작될 때(`writing`) 접는다. 글이 저장된 뒤에 접으면 화면이 두 번 움직인다. 사용자가 단계를 펼쳤으면(`onOpened`) 묶음도 직접 고른 것으로 보고 접지 않는다.
+  - 실행 중인 도구는 한 곳에만 보인다. 먼저 보인 쪽(화면 또는 기록, `recordedCalls`)이 끝날 때까지 맡는다. Claude가 도구를 실행하기 직전에 잠깐 지우면 600ms(`missingToolMs`)까지 붙잡아 둔다.
+- **입력란의 자리:** Codex는 글을 쓰는 동안 상태 줄(Working)을 지운다. 그 높이만큼 빈 자리(`room`)를 남긴다. CLI가 덜 찬 화면의 맨 아래에 입력란을 두면서 생긴 빈 줄은 `spareRows`가 한 줄로 줄인다.
+- **알림 띠:** `TerminalPane`의 `notice`를 `.terminal-attentions`가 터미널 위에 겹쳐 그린다. 띠가 자리를 차지하면 PTY 크기가 바뀌고 CLI가 화면 전체를 다시 그린다.
+- **글꼴:** xterm은 `fontFamily` 값이 바뀔 때만 칸을 다시 잰다. `measuredFontFamily(font, loaded)`는 글꼴을 받기 전과 후의 값을 다르게 준다.
+- **새 Claude 대화:** `ClaudeHistory.read`는 훅이 알려 준 파일(`noteTranscript`)을 10초 목록 캐시보다 먼저 쓴다. SSH 서버도 같다. 파일이 아직 없으면 목록에서 한 번 찾아보고(다른 폴더에서 이어 연 대화), 거기에도 없으면 오류 대신 빈 대화를 돌려준다. 자동으로 반복되는 읽기는 성공할 때까지 오류 안내를 지우지 않는다.
+- **붙여넣은 글:** Claude 2.1.35x는 붙여넣은 글을 `<pasted_content id="…">`로 감싸 저장한다. `withoutPasteMarks`(`user-message-origin.ts`)가 화면과 제목에서 표시만 뺀다.
+- **agy:** 대화 보기는 저장된 글만 그리고 입력란만 화면에서 가져온다. 실행 중에도 모든 단계를 한 줄씩(`lines`) 보여 준다. 최근 3개만 보이면 추론 단계가 섞여 명령이 한두 개만 남고, 차례가 끝날 때 묶음이 크게 늘어난다.
+- **휴대폰의 작업 카드:** `liveActivityLines(lines, max, answers)`는 예약된 답변의 여러 행을 그 답변의 첫 줄 하나로 바꾼다. 깜빡이는 `●`와 회전 기호는 한 모양으로 둔다.
+  - Claude는 작업 종료를 알린 뒤 0.1~0.4초 지나 마지막 답을 저장한다. 그래서 `MobileConversation`은 보내기·종료 뒤 첫 읽기 다음에 1.5초 만에 한 번 더 읽는다. `MobileChatView`의 `ending`은 새 글이 올 때까지(최대 2.5초) 카드를 남긴다.
+- **테스트:** `terminal-live-tail`, `terminal-live-text`, `terminal-transcript-boundary`, `conversation-turns`, `mobile-live-activity` 단위 테스트. 브라우저 테스트는 `terminal-live-answer`(글·질문·도구가 프레임마다 한 번만, 같은 자리에 있는지, 답하는 창이 계속 보이는지), `terminal-attention`(알림 띠가 크기를 바꾸지 않는지), `terminal-conversation*`, `mobile-chat`이다.
+- **CLI 화면이 바뀌면:** 실제 CLI를 격리된 폴더·포트에서 실행해 PTY 출력, 저장 기록, 조판 블록을 시각과 함께 녹화한다. 그 녹화를 새 화면 코드로 다시 재생하며 프레임마다 글이 있는지, 조판됐는지, 높이가 얼마인지 비교한다. 녹화에는 개인 경로가 있으므로 저장소에 넣지 않는다. 필요한 화면만 합성해서 테스트로 옮긴다. 녹화하는 Claude에는 `DISABLE_AUTOUPDATER=1`을 준다. 빼면 테스트 중에 설치본이 바뀐다.
 
 ### 밤사이 AI CLI 자동 업데이트 (2.0.101)
 
@@ -216,9 +255,9 @@
 ### 작업 중 차례의 보고와 접힘 (2.0.85)
 
 - `TerminalConversation`은 차례마다 `transcriptSections`를 한 번 계산하고, 뒤에서부터 훑어 각 작업 묶음 뒤에 보고가 있는지(`reported`) 정한다. 보고는 `final_answer`가 아닌 assistant 항목이다. 차례 상태가 `live`이고 보고가 뒤따르는 묶음은 기본으로 접히고, `WorkGroup`이 이름을 "작업 과정"으로 바꾸고 작업 중 표시를 뺀다.
-- `workOpen` 키는 그대로 `차례:상태:묶음`이다. 사용자가 고른 열림 상태는 보고가 와도 유지된다.
-- `TranscriptItems`의 `stepsOpen`은 `true`, `false`, `"latest"` 중 하나다. 진행 중 묶음은 `"latest"`로 마지막 단계만 연다. `WorkStep`은 기본 열림값의 변화를 따르고, 사용자가 누른 뒤에는 그 선택(`chosen`)을 따른다.
-- Claude 기록은 차례가 끝나야 중간 글에 `commentary`를 붙인다(`claude-history-items.ts`). 그래서 작업 중에는 phase 없는 assistant 항목도 보고로 본다.
+- `workViews` 키는 `차례:상태:묶음`이다. 사용자가 고른 열림 상태는 보고가 와도 유지된다.
+- 진행 중 묶음은 최근 단계만 한 줄씩 보여 준다(2.0.103, 위 "실행 중 차례의 화면"). `WorkStep`은 묶음의 기본값을 따르고, 사용자가 누른 뒤에는 그 선택(`chosen`)을 따른다.
+- Claude 기록은 차례가 끝나야 중간 글에 `commentary`를 붙인다(`claude-history-items.ts`). 그래서 작업 중에는 phase 없는 assistant 항목도 보고로 본다. 최종 답도 차례가 끝났다고 알려지기 전까지는 앞의 묶음을 접는다(2.0.103).
 
 ### 진행 중 사회자와 따로 대화·바로잡기 (2.0.84)
 
@@ -471,7 +510,7 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
 
 ## 1.18.36 중간 보고
 
-`transcriptSections`는 호출·결과를 먼저 연결한 뒤 연속된 도구 기록과 메시지를 나눈다. Claude의 phase 없는 assistant 메시지와 Codex commentary 모두 작업 그룹 밖에서 Markdown으로 표시한다. 그룹 키는 첫 도구의 ID를 사용하므로 뒤에 보고·결과가 추가되어도 사용자가 접은 상태를 유지한다. native 출력 포털은 그룹 바깥의 고정 노드에 두어 저장 전 중간 보고도 접기에 숨지 않는다. 진행 중 Claude 도구의 중복 native 블록 차단은 그대로 유지한다.
+`transcriptSections`는 호출·결과를 먼저 연결한 뒤 연속된 도구 기록과 메시지를 나눈다. Claude의 phase 없는 assistant 메시지와 Codex commentary 모두 작업 그룹 밖에서 Markdown으로 표시한다. 그룹 키는 첫 도구의 ID를 사용하므로 뒤에 보고·결과가 추가되어도 사용자가 접은 상태를 유지한다. native 출력 포털은 그룹 바깥의 고정 노드에 두어 저장 전 중간 보고도 접기에 숨지 않는다. 진행 중 도구를 한 곳에만 보여 주는 방법은 2.0.103에서 바뀌었다(위 "실행 중 차례의 화면").
 
 격리 브라우저 테스트는 양쪽 제공자의 작업 중 보고·Markdown·접은 상태에서 새 보고 갱신, 완료 후 보고 유지, 기존 diff 재그리기·입력·승인·복사 동작을 함께 검증한다.
 
@@ -727,6 +766,8 @@ PC IDE의 기존 세션은 같은 `TerminalWorkspace` DOM·xterm·WebSocket을 C
 클라이언트와 desktop 시작 파일만 현재 설치에 반영할 경우 기존 index·시작 파일을 비공개 폴더에 백업하고 해시 자산을 추가한다. 실행 중 백엔드와 사용자 터미널은 유지한다. Ctrl+R은 화면·배경 수정을, 앱 완전 종료 후 재실행은 입력 후 task 지연 수정을 적용한다. 코드 수정·로컬 설치 반영·Git 게시·앱 재실행은 각각 구분해서 보고한다.
 
 ## 1.17.0 작업 중 표시와 CLI 작업 로그
+
+실행 중 차례를 그리는 방법은 2.0.103에서 바뀌었다(위 "실행 중 차례의 화면"). 아래는 하단 CLI 영역 찾기와 끝난 차례의 표시에 여전히 해당한다.
 
 Claude Code 2.1.3xx와 Codex 0.16x는 기본으로 대체 화면(전체 화면)을 쓰므로 xterm에는 화면 한 장만 남는다. 1.16.x는 이 화면을 저장 기록과 문자열로 맞춰 이어 붙였고, 표로 끝나는 답변이나 긴 작업에서 맞추기에 실패하면 화면 전체가 "칸"처럼 붙고 현재 턴 앞부분이 사라졌다. `terminal-native-chrome.ts`는 하단의 CLI 영역만 찾는다. Claude는 맨 아래 실선 묶음(입력창 위·아래 줄 또는 승인 상자 윗줄)과 바로 위 진행 표시·할 일 줄, Codex는 바닥 근처 `›` 입력줄과 상태줄이다. `liveTranscriptLayout`은 진행 중 턴을 포함한 모든 턴을 기록에서 그리고, 마지막 저장 텍스트(또는 현재 질문·직전 완료 답변) 이후의 화면 행과 하단 영역만 네이티브로 남긴다. 아무것도 맞지 않으면 최신 블록부터 보여준다. 하단 영역을 찾지 못하거나 프레임 없는(Codex형) 선택지가 승인 대기 중이면 기존 `transcriptBoundary`로 화면 전체를 유지한다. 실제 녹화 화면으로 만든 `terminal-native-chrome.test.ts`를 CLI 화면이 바뀔 때 갱신한다.
 

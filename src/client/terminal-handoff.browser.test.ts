@@ -197,6 +197,8 @@ createRoot(document.getElementById('root')).render(<div style={{height:'100vh',d
       await page
         .getByRole("button", { name: "여기서 제어", exact: true })
         .waitFor({ state: "detached" });
+      // Its label changes at once; control follows with the server's answer.
+      await page.waitForFunction(() => !(window as any).term.options.disableStdin);
       await page.keyboard.type("new");
       await page.waitForTimeout(100);
       assert.deepEqual(

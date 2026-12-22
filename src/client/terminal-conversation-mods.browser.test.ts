@@ -246,15 +246,11 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       );
       await page.evaluate(() => (window as any).paint("slash"));
       await page.waitForTimeout(150);
-      bounds = await measure();
-      assert.equal(await page.locator('[data-native-mods="preserved"]').count(), 1);
-      assert.ok(Math.abs(bounds.overlay.right -
-        (bounds.screen.left + bounds.screen.width * 109 / 160)) < 1,
+      // The reader steps aside for a menu of the CLI: the menu and the live
+      // dock beside it are the terminal itself.
+      assert.equal(await page.locator('[data-native-mods="preserved"][data-native-menu="true"]').count(), 1);
+      assert.equal(await page.locator(".terminal-conversation").isVisible(), false,
         "opening slash commands keeps the live right dock visible");
-      assert.ok(Math.abs(bounds.overlay.bottom -
-        (bounds.screen.top + bounds.screen.height * 28 / 40)) < 1,
-        "the reader stops above the native slash picker");
-      assert.doesNotMatch(await page.locator(".terminal-conversation").innerText(), /Show help|Change theme|CREW FRAME/);
       await page.screenshot({ path: join(root, "mods-slash-picker.png") });
       // The CLI can leave sync output open; xterm's safety timeout commits
       // without another parsed write. The reader must recover with that paint.

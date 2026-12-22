@@ -4,13 +4,16 @@ import {
   agyComposerStart,
   agyPickerPanel,
   codexComposerTop,
-  lastNativeBlock,
+  codexPanelStart,
+  codexStatusRows,
+  foregroundTask,
   nativeChrome,
   nativeTranscriptRepaint,
   nativeInteractiveReplacement,
   nativeChoiceDialog,
   nativeMenuVisible,
   promptHistoryStart,
+  showsWork,
 } from "./terminal-native-chrome";
 
 // Bottom rows recorded from real fullscreen CLIs (Claude Code 2.1.319, Codex
@@ -329,6 +332,7 @@ test("foreground command progress is live chrome even without a composer", () =>
     "    (ctrl+b ctrl+b (twice) to run in background)",
   ];
   assert.deepEqual(nativeChrome(lines), { start: 2, framed: false });
+  assert.deepEqual(foregroundTask(lines, lines.length - 1), { start: 2, end: 6 });
   assert.equal(nativeInteractiveReplacement(lines), false);
   assert.equal(
     nativeInteractiveReplacement([
@@ -447,7 +451,29 @@ test("Claude composer rules, prompt and status form the idle live area", () => {
 
 test("Claude spinner stays with the composer while running work remains output", () => {
   assert.deepEqual(nativeChrome(claudeWorking), { start: 6, framed: true });
-  assert.equal(lastNativeBlock(claudeWorking, 6), 1);
+});
+
+test("only the CLI's own area tells that a turn runs", () => {
+  assert.equal(showsWork(["  ⏵⏵ auto mode on · esc to interrupt"], "codex"), true);
+  assert.equal(showsWork(["✻ Marinating… (3s · ↓ 47 tokens)"], "claude"), true);
+  assert.equal(showsWork(["✻ Churned for 8s · done"], "claude"), false);
+  assert.equal(showsWork(["  ? for shortcuts"], "claude"), false);
+});
+
+test("Codex's tip stays with the status row it hangs below", () => {
+  assert.deepEqual(
+    nativeChrome([
+      "• 답변의 마지막 문장입니다.",
+      "",
+      "• Working (12s • esc to interrupt)",
+      "  └ Tip: Press ctrl+r to search previously entered prompts.",
+      "",
+      "› Ask Codex to do anything",
+      "",
+      "  gpt-5.4 default · ~\\workspace",
+    ]),
+    { start: 2, framed: false },
+  );
 });
 
 test("finished Claude status line belongs to the live area", () => {
@@ -675,4 +701,180 @@ test("long positioned drafts recognize the native warning suffix without accepti
       suffix,
     );
   }
+});
+
+// Rows of Codex 0.179.0 with synthetic questions. `#` is a filled row.
+const panelScreen = (...rows: string[]) => {
+  const lines = rows.map((row) => row.replace(/^#/, "")),
+    end = lines.length;
+  return {
+    lines,
+    end,
+    frame: {
+      baseY: 0,
+      cursorRow: end - 3,
+      cursorColumn: 2,
+      bracketedPasteMode: true,
+      marks: rows.map((row) => ({ tone: "text" as const, filled: row.startsWith("#") })),
+    },
+  };
+};
+const chromeOf = ({ lines, end, frame }: ReturnType<typeof panelScreen>) =>
+  nativeChrome(lines, end, frame);
+const askedAbove = [
+  "• I will ask first and go on meanwhile.",
+  "",
+  "? Which color?",
+  "",
+  "  • Red",
+  "  • Blue",
+  "",
+  "• Working (12s • esc to interrupt)",
+  "  └ Tip: Press ctrl+r to search previously entered prompts.",
+  "",
+  "• Queued follow-up inputs",
+];
+const codexInput = [
+  "#",
+  "#› Ask Codex to do anything",
+  "#",
+  "  gpt-5.4 default · ~\\workspace",
+  "  ← for agents · ? for shortcuts",
+];
+
+test("what Codex keeps above its input belongs to its live area", () => {
+  for (const waiting of [
+    ["  ? 1 question · 15s", "    ctrl+↑ to answer"],
+    ["  ? 2 questions", "    ctrl+↑ to answer"],
+  ]) {
+    const screen = panelScreen(...askedAbove, ...waiting, "", ...codexInput);
+    assert.equal(chromeOf(screen)?.start, 7);
+    // Only the status itself comes and goes; the rest stays above the input.
+    assert.equal(codexStatusRows(screen.lines, 7, screen.end, 0), 3);
+  }
+  const answered = panelScreen(
+    ...askedAbove.slice(0, 7),
+    "• Working (14s • esc to interrupt)",
+    "",
+    "• Messages to be submitted after next tool call (press esc to interrupt and send immediately)",
+    "  ↳ > Which color?",
+    "",
+    "    Blue",
+    "",
+    ...codexInput,
+  );
+  assert.equal(chromeOf(answered)?.start, 7);
+  // Without a status the headings are the first of it.
+  const idle = panelScreen("• Done.", "", "• Queued follow-up inputs", "  ? 1 question", "    ctrl+↑ to answer", "", ...codexInput);
+  assert.equal(chromeOf(idle)?.start, 2);
+  assert.equal(codexStatusRows(idle.lines, 2, idle.end, 0), 0);
+  // A tip on a narrow screen.
+  const narrow = panelScreen(
+    "• Done.",
+    "",
+    "• Working (12s • esc to interrupt)",
+    "  └ Tip: Press ctrl+r to search",
+    "    previously entered prompts and",
+    "    press it again for older ones.",
+    "",
+    ...codexInput,
+  );
+  assert.equal(chromeOf(narrow)?.start, 2);
+  // A list of the answer with such words is no heading.
+  const answer = panelScreen("• Messages to be sent are kept:", "  first, second", "", ...codexInput);
+  assert.equal(chromeOf(answer)?.start, 4);
+});
+
+test("arrows in a panel recall no earlier prompt", () => {
+  for (const chosen of [1, 2]) {
+    const { lines, end, frame } = panelScreen(
+      "• I need to know one thing.",
+      "",
+      "#",
+      "#  Question 1/2 (2 unanswered)",
+      "#  Which database should the example use?",
+      "#",
+      `#  ${chosen === 1 ? "›" : " "} 1. PostgreSQL`,
+      `#  ${chosen === 2 ? "›" : " "} 2. SQLite`,
+      "#",
+      "#  tab to add notes | enter to submit answer | ←/→ to navigate questions",
+      "#  esc to interrupt",
+    );
+    assert.equal(promptHistoryStart(lines, end, frame, true), undefined);
+    assert.equal(nativeChrome(lines, end, frame)?.start, 2);
+  }
+});
+
+test("a question that quotes a prompt keeps its panel whole", () => {
+  const screen = panelScreen("• Done.", "", "#", "#  > npm test", "#  Should I run it?", "#", "#  › 1. Yes", "#    2. No", "#", "#  enter submit   ctrl+] skip");
+  assert.equal(codexPanelStart(screen.lines, screen.end - 1, 0, screen.frame.marks), 2);
+});
+
+test("the panel for an answer is whole, wherever the arrows and the text are", () => {
+  const keys = "#  enter submit   ctrl+] skip   shift+→ main prompt   ctrl+↑ next question";
+  const panels = [
+    ...[1, 2, 3, 4].map((chosen) => [
+      "#  1 of 2",
+      "#  Which color?",
+      "#",
+      ...["Red", "Blue", "Green", "Other"].map(
+        (choice, index) => `#  ${index + 1 === chosen ? "›" : " "} ${index + 1}. ${choice}`,
+      ),
+      "#",
+      keys,
+    ]),
+    ["#  1 of 2", "#  Which color?", "#", "#    1. Red", "#  › 2. blue 3", "#", keys],
+    ["#  What name?", "#", "#  Type your answer", "#", "#  enter submit   ctrl+] skip   shift+→ main prompt"],
+    ["#  What name?", "#", "#  harbor", "#", "#  enter submit   ctrl+] skip   shift+→ main prompt"],
+    ["#  Would you like to run the following command?", "#", "#  $ npm test", "#", "#› 1. Yes, proceed (y)", "#  2. No (esc)", "#", "#  Press enter to confirm or esc to cancel"],
+  ];
+  for (const panel of panels) {
+    const screen = panelScreen(...askedAbove, "", "#", ...panel);
+    assert.deepEqual(chromeOf(screen), { start: 7, framed: true }, panel.join("\n"));
+    assert.equal(codexPanelStart(screen.lines, screen.end - 1, 0, screen.frame.marks), 12);
+    // A theme without a colour for it: all below the heading.
+    const plain = { ...screen, frame: { ...screen.frame, marks: undefined } };
+    assert.equal(chromeOf(plain as unknown as typeof screen)?.start, 7, panel.join("\n"));
+  }
+});
+
+test("the composer and submitted questions are no panel", () => {
+  const start = (...rows: string[]) => {
+    const { lines, end, frame } = panelScreen(...rows);
+    return codexPanelStart(lines, end - 1, 0, frame.marks);
+  };
+  assert.equal(start(...askedAbove, "", ...codexInput), undefined);
+  // The shortcuts of an ordinary composer name keys as well.
+  assert.equal(start("• Done.", "", "#", "#› draft", "#", "  tab to queue message"), undefined);
+  assert.equal(start("#", "#› Press enter to continue, then", "#  esc to go back", "#"), undefined);
+  // Nor is an answer that ends with such a row.
+  assert.equal(start("• These are the keys:", "", "  enter submit   ctrl+] skip"), undefined);
+});
+
+test("a question with a field to type in waits for an answer too", () => {
+  const keys = "  enter submit   ctrl+] skip   shift+→ main prompt";
+  assert.equal(nativeChoiceDialog(["  What name?", "", "  Type your answer", "", keys]), true);
+  assert.equal(nativeChoiceDialog(["  Which color?", "", "  › 1. Red", "    2. Blue", "", keys]), true);
+  // It is still open while an earlier choice of the same row is in the text.
+  assert.equal(nativeChoiceDialog(["• The keys: enter submit   ctrl+] skip", "", "› draft"]), false);
+});
+
+test("a dialog as tall as the screen is found from its rule", () => {
+  const dialog = (rows: number) => [
+    "● 보고서를 만들겠습니다.",
+    "",
+    rule,
+    "  Bash command",
+    "",
+    ...Array.from({ length: rows }, (_, row) => `   printf 'line ${row}' >> report.txt`),
+    "",
+    "  Do you want to proceed?",
+    "  ❯ 1. Yes",
+    "    2. No",
+    "",
+    "  tab to amend · esc to cancel",
+  ];
+  for (const rows of [4, 28, 36]) assert.deepEqual(nativeChrome(dialog(rows)), { start: 2, framed: true }, String(rows));
+  // Without a choice such a rule belongs to the conversation.
+  assert.equal(nativeChrome(dialog(36).filter((line) => !/^\s+(?:❯ 1|2)\./.test(line))), undefined);
 });

@@ -326,6 +326,7 @@
 }
 .terminal-instance > .terminal-mount,
 .terminal-surface > .terminal-mount {
+  position: relative;
   order: 1;
   flex: 1 1 0;
   min-height: 0;

@@ -1,5 +1,11 @@
-import type { IBufferLine, IMarker, Terminal } from "@xterm/xterm";
+import type {
+  IBufferCell,
+  IBufferLine,
+  IMarker,
+  Terminal,
+} from "@xterm/xterm";
 import { classifyLink, plainFileMatches } from "../shared/links";
+import type { RowMark } from "./terminal-live-tail";
 import {
   nativeRow,
   terminalContentEnd,
@@ -17,6 +23,68 @@ export interface NativeFlowFrame {
   end: number;
   bufferType: "normal" | "alternate";
   bracketedPasteMode?: boolean;
+  /** How the newest rows are drawn; older ones have no entry. */
+  marks?: (RowMark | undefined)[];
+}
+
+function cellTone(cell: IBufferCell): RowMark["tone"] {
+  if (cell.isDim()) return "muted";
+  if (cell.isFgDefault()) return "text";
+  const color = cell.getFgColor();
+  let red: number, green: number, blue: number;
+  if (cell.isFgRGB()) {
+    red = color >> 16;
+    green = (color >> 8) & 255;
+    blue = color & 255;
+  } else if (color < 16)
+    return [0, 7, 15].includes(color) ? "text" : color === 8 ? "muted" : "accent";
+  else if (color >= 232) red = green = blue = 8 + (color - 232) * 10;
+  else {
+    const level = (value: number) => (value ? 55 + value * 40 : 0);
+    red = level(Math.floor((color - 16) / 36));
+    green = level(Math.floor((color - 16) / 6) % 6);
+    blue = level((color - 16) % 6);
+  }
+  const high = Math.max(red, green, blue),
+    low = Math.min(red, green, blue);
+  if (high - low > 24) return "accent";
+  // Black and white are the text colours of a light and a dark theme.
+  return high < 48 || low > 215 ? "text" : "muted";
+}
+
+function rowMark(line: IBufferLine | undefined, columns: number): RowMark | undefined {
+  if (!line) return;
+  let cell: IBufferCell | undefined;
+  const limit = Math.min(columns, 12);
+  const visible = (from: number) => {
+    for (let column = from; column < limit; column++) {
+      cell = line.getCell(column, cell);
+      if (cell?.getChars().trim() && !cell.isInvisible()) return column;
+    }
+    return -1;
+  };
+  cell = line.getCell(0, cell);
+  const filled = !!cell && !cell.isBgDefault();
+  const first = visible(0);
+  if (first < 0) return filled ? { tone: "text", filled } : undefined;
+  const tone = cellTone(cell!);
+  const word = /^[●⏺•]$/.test(cell!.getChars()) ? visible(first + 1) : first;
+  return {
+    tone,
+    ...(word >= 0 && cell!.isBold() ? { bold: true } : {}),
+    ...(filled ? { filled } : {}),
+  };
+}
+
+/** Only the newest rows are compared with the transcript. */
+const markedRows = 240;
+/** `known`: those of rows that cannot have changed. */
+function rowMarks(term: Terminal, end: number, known: (RowMark | undefined)[] = []) {
+  const marks: (RowMark | undefined)[] = [];
+  const buffer = term.buffer.active;
+  for (let row = Math.max(0, end - markedRows); row < end; row++)
+    marks[row] = row in known ? known[row] : rowMark(buffer.getLine(row), term.cols);
+  return marks;
 }
 
 export function nativeFlowFrame(term: Terminal): NativeFlowFrame {
@@ -39,6 +107,7 @@ export function nativeFlowFrame(term: Terminal): NativeFlowFrame {
     columns: term.cols,
     bufferType: buffer.type,
     bracketedPasteMode: term.modes.bracketedPasteMode,
+    marks: rowMarks(term, end),
   };
 }
 
@@ -143,6 +212,7 @@ export class NativeFlowReader {
       columns: term.cols,
       bufferType: buffer.type,
       bracketedPasteMode: term.modes.bracketedPasteMode,
+      marks: rowMarks(term, end, prefix ? old!.marks?.slice(shift, shift + prefix) : undefined),
     };
     const theme = JSON.stringify(term.options.theme || {});
     this.compareRows =

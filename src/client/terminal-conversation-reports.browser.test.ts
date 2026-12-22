@@ -9,7 +9,7 @@ import { build } from "esbuild";
 import { _electron } from "playwright";
 
 test(
-  "while a turn runs, the agent's reports stay in view: reported work folds and only the newest step opens",
+  "while a turn runs, the agent's reports stay in view: reported work folds and the newest steps are one line each",
   { skip: process.platform !== "win32", timeout: 90000 },
   async () => {
     const root = resolve(".cache/terminal-conversation-browser-tests");
@@ -30,9 +30,10 @@ const stages=[
  [m('q','user','합성 실험을 돌리고 정리해 주세요'),...tool(1,'ls synthetic'),...tool(2,'cat synthetic.json')],
  // Claude's text in a running turn has no phase yet.
  [m('report1','assistant','첫 보고: 1차 합성 실험이 끝났고 A안이 12% 빠릅니다. 이제 2차를 돌립니다.',{turnStatus:'unknown'}),...tool(3,'python synthetic_bench.py')],
- [...tool(4,'tail synthetic.log')],
+ [...tool(4,'tail synthetic.log'),...tool(6,'wc -l synthetic.log'),...tool(7,'python synthetic_plot.py --title "'+'a very long title '.repeat(12)+'"')],
  // Codex marks its progress messages as commentary.
  [m('report2','assistant','둘째 보고: 큰 입력에서는 차이가 4%로 줄었습니다.',{phase:'commentary',turnStatus:'inProgress'}),...tool(5,'free -m')],
+ [m('report3','assistant','셋째 보고: 메모리도 충분합니다.',{turnStatus:'unknown'}),...tool(8,'df -h')],
 ];
 window.stage=0;
 window.fetch=async()=>{const timeline=stages.slice(0,window.stage+1).flat();
@@ -89,15 +90,21 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         await page.waitForTimeout(150);
       };
 
-      // One running group: only its newest step shows its output.
+      // One running group: every step is one line, so that a new one, or its
+      // result, does not push the page around.
       await step(2).waitFor({ timeout: 15000 });
       assert.equal(await groups.count(), 1);
       assert.match(await summary(0), /^작업 중 · 2개/);
-      assert.equal(await opened(1), false);
-      assert.equal(await opened(2), true);
+      const lineHeight = (n: number) => step(n).evaluate((node) => Math.round(node.getBoundingClientRect().height));
+      const oneLine = await lineHeight(1);
+      assert.ok(oneLine > 10 && oneLine < 40, String(oneLine));
+      for (const n of [1, 2]) {
+        assert.equal(await opened(n), false);
+        assert.equal(await lineHeight(n), oneLine);
+      }
 
       // A report after the run: the run is over and folds, the report shows,
-      // and the next run opens its step.
+      // and the next run begins.
       await advance(1, '.transcript-step[data-work-item="r3"]');
       assert.equal(await groups.count(), 2);
       assert.match(await summary(0), /^작업 과정 · 2개/);
@@ -105,7 +112,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       assert.equal(await groups.nth(0).locator(".conversation-work-spinner").count(), 0);
       assert.match(await summary(1), /^작업 중 · 1개/);
       assert.match(await page.locator('[data-history-message="report1"]').innerText(), /첫 보고: 1차 합성 실험이 끝났고/);
-      assert.equal(await opened(3), true);
+      assert.equal(await opened(3), false);
       // Opened by the reader, a folded run shows every step like a finished
       // one; the reader then closes one of them.
       await groups.nth(0).locator(":scope > summary").click();
@@ -114,10 +121,21 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       await step(1).locator(":scope > summary").click();
       assert.equal(await opened(1), false);
 
-      // A newer step folds the one before it, unless the reader chose.
-      await advance(2, '.transcript-step[data-work-item="r4"]');
+      // The reader opens a step of the running group: it stays, however many
+      // follow. Of the others the newest three are shown.
+      await step(3).locator(":scope > summary").dispatchEvent("click");
+      assert.equal(await opened(3), true);
+      await advance(2, '.transcript-step[data-work-item="r7"]');
+      assert.match(await summary(1), /^작업 중 · 4개/);
+      assert.equal(await opened(3), true);
+      await step(3).locator(":scope > summary").dispatchEvent("click");
+      await step(3).waitFor({ state: "detached" });
+      for (const n of [4, 6, 7]) assert.equal(await lineHeight(n), oneLine);
+      const earlier = groups.nth(1).getByRole("button", { name: "… 앞의 작업 1개 더 보기" });
+      await earlier.dispatchEvent("click");
+      await step(3).waitFor();
+      assert.equal(await earlier.count(), 0);
       assert.equal(await opened(3), false);
-      assert.equal(await opened(4), true);
       // What the reader chose stays as it was.
       assert.equal(await groups.nth(0).evaluate((node) => (node as HTMLDetailsElement).open), true);
       assert.equal(await opened(1), false);
@@ -127,7 +145,9 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       // Codex-style commentary also closes the run before it.
       await advance(3, '.transcript-step[data-work-item="r5"]');
       assert.equal(await groups.count(), 3);
-      assert.match(await summary(1), /^작업 과정 · 2개/);
+      assert.match(await summary(1), /^작업 과정 · 4개/);
+      // The reader has opened this run and closes it.
+      await groups.nth(1).getByRole("button", { name: "작업 과정 접기" }).dispatchEvent("click");
       assert.equal(await groups.nth(1).evaluate((node) => (node as HTMLDetailsElement).open), false);
       assert.match(await summary(2), /^작업 중 · 1개/);
       // Following the bottom, both reports are in view above the running work.
@@ -142,6 +162,17 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         });
       assert.equal(await inView("report1"), true);
       assert.equal(await inView("report2"), true);
+
+      // A step the reader is reading does not fold away with its run.
+      await step(5).locator(":scope > summary").dispatchEvent("click");
+      assert.equal(await opened(5), true);
+      await advance(4, '.transcript-step[data-work-item="r8"]');
+      assert.match(await summary(2), /^작업 과정 · 1개/);
+      assert.equal(
+        await step(5).getByText("synthetic output 5.0").evaluate((node) => node.checkVisibility()),
+        true,
+      );
+      assert.match(await summary(3), /^작업 중 · 1개/);
       await page.screenshot({ path: join(directory, "reports.png") });
       assert.deepEqual(errors, []);
     } finally {

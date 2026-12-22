@@ -53,7 +53,7 @@ import {
 import { usePreview } from "./ResourcePreview";
 import { terminalTheme, terminalColors, useTheme } from "./Theme";
 import { useTypography } from "./Typography";
-import { terminalFontFamily } from "./typography-settings";
+import { measuredFontFamily, terminalFontFamily } from "./typography-settings";
 import { richSelectedText } from "./TerminalRich";
 import { TerminalReader } from "./TerminalReader";
 import { useTerminalHistorySession } from "./useTerminalHistorySession";
@@ -122,12 +122,17 @@ export default function TerminalPane({
   terminalColorsSupported = false,
   showHarborPanel = true,
   hostName,
+  notice,
+  onNoticeRead,
 }: {
   info: TerminalInfo;
   active: boolean;
   focused?: boolean;
   terminalColorsSupported?: boolean;
   showHarborPanel?: boolean;
+  /** This terminal's unread alert. */
+  notice?: string;
+  onNoticeRead?(): void;
   hostName?: string;
 }) {
   const open = usePreview();
@@ -1495,7 +1500,7 @@ export default function TerminalPane({
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
-    term.options.fontFamily = terminalFontFamily(typography.terminalFont);
+    term.options.fontFamily = measuredFontFamily(typography.terminalFont, fontsReady);
     term.options.fontSize = typography.terminalSize;
     term.options.lineHeight = typography.terminalLineHeight;
     term.refresh(0, term.rows - 1);
@@ -1545,14 +1550,6 @@ export default function TerminalPane({
           termRef.current?.focus();
         }}
       />
-      {inputError && (
-        <div className="terminal-attention" role="alert">
-          <span>{inputError}</span>
-          <button type="button" onClick={() => setInputError("")}>
-            닫기
-          </button>
-        </div>
-      )}
       {annotation && (
         <TerminalAnnotationDialog
           annotations={annotation}
@@ -1910,7 +1907,30 @@ export default function TerminalPane({
           className="terminal-mount"
           ref={element}
           data-testid={`terminal-${info.id}`}
-        />
+        >
+          {/* Over the oldest visible rows: a strip of its own would take a row
+              from the terminal, and the CLI paints everything again then. */}
+          {(inputError || notice) && (
+            <div className="terminal-attentions">
+              {inputError && (
+                <div className="terminal-attention" role="alert">
+                  <span>{inputError}</span>
+                  <button type="button" onClick={() => setInputError("")}>
+                    닫기
+                  </button>
+                </div>
+              )}
+              {notice && (
+                <div className="terminal-attention" role="status">
+                  <span title={notice}>{notice}</span>
+                  <button type="button" onClick={onNoticeRead}>
+                    읽음
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
         {(info.agentKind || info.screenAgent) && !info.exited && (
           <TerminalUsageBar
             terminal={nativeTerminal}

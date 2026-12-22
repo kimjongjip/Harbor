@@ -45,6 +45,18 @@ const clean = (value: string | undefined) =>
 const attribute = (tag: string, name: string) =>
   new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
 
+/** Claude 2.1.35x marks a pasted text for the model, with an id of its own.
+ * The person only pasted what is inside. */
+const pasted = /\n*<pasted_content id="([^"\n]{1,64})">\n?([\s\S]*?)\n?<\/pasted_content(?: id="\1")?>\n*/g;
+export const withoutPasteMarks = (raw: string) =>
+  raw.includes("<pasted_content ")
+    ? raw.replace(pasted, "\0$2\0").replace(/\0+/g, "\n\n").replace(/^\n+|\n+$/g, "")
+    : raw;
+const typed = (raw: string): ClassifiedUserMessage => ({
+  text: withoutPasteMarks(raw),
+  startsTurn: true,
+});
+
 // Exact first lines of Harbor's own Codex peer/research deliveries.
 const harborCodexPrefixes = [
   "The user asked you to prepare a research proposal from this native conversation.",
@@ -78,6 +90,30 @@ function harborEnvelope(text: string): ClassifiedUserMessage | undefined {
   }
 }
 
+/** Codex stores the user's answer to a question of its own as JSON in this
+ * tag, and shows it as `Re: question` with the answer below. */
+export function codexQuestionReply(text: string): string | undefined {
+  const body =
+    /^\s*<send_user_message_question_reply>([\s\S]*)<\/send_user_message_question_reply>\s*$/.exec(
+      text,
+    )?.[1];
+  if (!body) return;
+  try {
+    const replies: unknown = JSON.parse(body);
+    if (!Array.isArray(replies) || !replies.length) return;
+    if (replies.some((reply) => typeof reply?.answer !== "string")) return;
+    return replies
+      .map(({ question, answer }) =>
+        typeof question === "string" && question.trim()
+          ? `Re: ${question.trim()}\n\n${answer}`
+          : answer,
+      )
+      .join("\n\n");
+  } catch {
+    return;
+  }
+}
+
 /**
  * Classify a stored user record for display. Typed prompts keep their text;
  * slash commands, command output, background notices, interrupts and channel
@@ -89,7 +125,7 @@ export function classifyUserMessage(
 ): ClassifiedUserMessage {
   const text = raw.trim();
   if (typeof originKind === "string") {
-    if (typedOrigins.has(originKind)) return { text: raw, startsTurn: true };
+    if (typedOrigins.has(originKind)) return typed(raw);
     const generated = generatedOrigins[originKind];
     if (generated && !/^<(?:task-notification|channel)[\s>]/.test(text))
       return {
@@ -170,5 +206,5 @@ export function classifyUserMessage(
       text: clean(inner(text, "user-prompt-submit-hook")),
       startsTurn: false,
     };
-  return harborEnvelope(text) || { text: raw, startsTurn: true };
+  return harborEnvelope(text) || typed(raw);
 }

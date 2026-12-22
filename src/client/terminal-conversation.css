@@ -72,6 +72,11 @@
 .terminal-conversation-body .history-message.user > b {
   color: var(--accent);
 }
+/* As wide as a report beside its bullet: the last text of a turn keeps its
+   lines when it becomes the answer. */
+.terminal-conversation-body .transcript-message.assistant {
+  padding-left: 17px;
+}
 .conversation-question {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -148,14 +153,38 @@
   vertical-align: middle;
   animation: transcript-step-pulse 1.2s ease-in-out infinite;
 }
+/* Steps that only the CLI's screen has yet go on with the group above. */
+.terminal-native-tools {
+  font-family: var(--font-ui, sans-serif);
+  font-size: var(--document-font-size, 16px);
+  line-height: var(--document-line-height, 1.7);
+}
+.conversation-turn:has(> .conversation-work.live:not([open]):last-child)
+  + .conversation-live-work
+  > .terminal-native-work
+  > .terminal-native-tools.reported:first-child {
+  display: none;
+}
+.conversation-turn:has(> .conversation-work.live[open]:last-child)
+  + .conversation-live-work
+  > .terminal-native-work
+  > .terminal-native-tools:first-child
+  > .conversation-work {
+  margin-top: -12px;
+}
+.conversation-turn:has(> .conversation-work.live[open]:last-child)
+  + .conversation-live-work
+  > .terminal-native-work
+  > .terminal-native-tools:first-child
+  > .conversation-work
+  > summary {
+  display: none;
+}
 .conversation-live-work:empty {
   display: none;
 }
-.conversation-live-work {
-  margin-top: 4px;
-}
 div.terminal-native-answer-text {
-  margin: 4px 0;
+  margin: 6px 0;
   font-family: var(--font-ui, sans-serif);
   font-size: var(--document-font-size, 16px);
   line-height: var(--document-line-height, 1.7);

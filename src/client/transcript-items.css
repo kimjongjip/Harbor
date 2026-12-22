@@ -92,6 +92,9 @@
 .transcript-step > summary {
   cursor: pointer;
   list-style: none;
+}
+.transcript-step > summary,
+.transcript-step-head {
   display: block;
   min-width: 0;
   padding: 2px 0;
@@ -136,12 +139,59 @@
 .transcript-step-target {
   color: var(--muted);
 }
+/* While the work runs every step is one row, before and after it is saved and
+   with or without its result: the page above it does not move. */
+.transcript-step.compact {
+  margin: 0;
+}
+.transcript-step.compact > summary,
+.transcript-step.compact > .transcript-step-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.transcript-step.compact .transcript-step-line {
+  flex: 0 1 auto;
+}
+.transcript-step.compact .transcript-step-title,
+.transcript-step.compact .transcript-step-summary {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .transcript-step-summary {
   display: block;
   margin: 0 0 2px 18px;
   color: var(--muted);
   font-family: var(--font-mono, monospace);
   font-size: 0.88em;
+}
+.transcript-step.compact .transcript-step-summary {
+  flex: none;
+  max-width: 45%;
+  margin: 0;
+}
+/* "Running 1 shell command…": what it runs stands beside it. */
+.transcript-step.compact.plain .transcript-step-line {
+  flex: none;
+  max-width: 60%;
+}
+.transcript-step.compact.plain .transcript-step-summary {
+  flex: 0 1 auto;
+  max-width: none;
+}
+.transcript-step-hint {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.82em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.transcript-step.compact .transcript-step-summary > [aria-hidden] {
+  display: none;
 }
 .transcript-step-body {
   margin-left: 18px;
@@ -173,6 +223,9 @@
   font-family: var(--font-mono, monospace);
   font-size: 0.82em;
   cursor: pointer;
+}
+.transcript-earlier {
+  margin: 2px 0;
 }
 .transcript-diff {
   margin: 2px 0 6px;
@@ -233,17 +286,23 @@
   min-width: 0;
 }
 .transcript-commentary > .transcript-step-bullet {
+  width: 11px;
   color: var(--text);
 }
 .transcript-commentary .conversation-message-content {
   min-width: 0;
   flex: 1;
 }
-.transcript-commentary .markdown > :first-child {
+.transcript-commentary .markdown:first-child > :first-child {
   margin-top: 0;
 }
-.transcript-commentary .markdown > :last-child {
+.transcript-commentary .markdown:last-child > :last-child {
   margin-bottom: 0;
+}
+/* A text still being written is one .markdown per block. A paragraph before
+   another block keeps the space it has inside one document. */
+.transcript-commentary .markdown:not(:last-child) > p:last-child {
+  margin-bottom: 10px;
 }
 .transcript-system {
   display: flex;

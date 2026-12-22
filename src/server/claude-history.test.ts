@@ -321,3 +321,91 @@ test('Claude partial pages do not invent an earlier prompt or merge across a lat
   assert.equal(detail.items[3].turnId, 'claude-user:new');
   assert.equal(detail.items[3].turnStatus, 'unknown');
 });
+
+test('a conversation that has just begun is read from the file its CLI named, without another scan', async () => {
+  const folder = '/claude/projects/project', file = `${folder}/fresh.jsonl`;
+  const files: Record<string, Buffer> = { [`${folder}/old.jsonl`]: Buffer.from(jsonl([{ type: 'user', uuid: 'o', message: { content: 'Old question' } }])) };
+  let scans = 0;
+  const reader: ClaudeHistoryReader = {
+    root: '/claude/projects', join: (...parts) => parts.join('/'),
+    async entries(directory) {
+      if (directory === this.root) { scans++; return [{ name: 'project', directory: true, size: 0, modified: 0 }]; }
+      return Object.entries(files).map(([name, text]) => ({ name: name.split('/').at(-1)!, directory: false, size: text.length, modified: 1 }));
+    },
+    async stat(name) {
+      if (!files[name]) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      return { directory: false, size: files[name].length, modified: 1 };
+    },
+    async read(name, start, length) { return files[name].subarray(start, start + length).toString('utf8'); },
+    close() {},
+  };
+  const history = new ClaudeHistory(async () => reader);
+  try {
+    // The catalog is remembered for a while, and is older than the new session.
+    await history.list(host);
+    assert.equal(scans, 1);
+    history.noteTranscript(host.id, 'fresh', file);
+    // Claude makes the file with the first message. Until then there is nothing
+    // to read, which is not an error: a view that polls would blink it.
+    const empty = await history.read(host, undefined, 'fresh', undefined, { includeActivity: true });
+    assert.deepEqual([empty.thread.id, empty.items, empty.timeline, empty.nextCursor], ['fresh', [], [], null]);
+    assert.equal(await history.usage(host, undefined, 'fresh'), null);
+
+    const rows: object[] = [{ type: 'user', uuid: 'q', sessionId: 'fresh', cwd: '/project', message: { content: 'First question' } }];
+    files[file] = Buffer.from(jsonl(rows));
+    const asked = await history.read(host, undefined, 'fresh');
+    assert.deepEqual(asked.items.map(item => item.text), ['First question']);
+    assert.equal(asked.thread.cwd, '/project');
+    rows.push({ type: 'assistant', uuid: 'a', sessionId: 'fresh', message: { content: 'First answer', usage: { input_tokens: 1200 } } });
+    files[file] = Buffer.from(jsonl(rows) + '\n');
+    assert.deepEqual((await history.read(host, undefined, 'fresh')).items.map(item => item.text), ['First question', 'First answer']);
+    assert.equal((await history.usage(host, undefined, 'fresh'))?.usedTokens, 1200, 'the named file is still known');
+    assert.equal(scans, 1, 'no other project is read for it');
+
+    // A saved conversation whose file has gone is something else.
+    history.noteTranscript(host.id, 'old', `${folder}/old.jsonl`);
+    delete files[`${folder}/old.jsonl`];
+    await assert.rejects(history.read(host, undefined, 'old'), /찾을 수 없습니다/);
+    // And only a session's own file below the history folder counts.
+    history.noteTranscript(host.id, 'outside', '/elsewhere/outside.jsonl');
+    await assert.rejects(history.read(host, undefined, 'outside'), /찾을 수 없습니다/);
+  } finally { history.shutdown(); }
+});
+
+test('a conversation resumed from another folder is found where its file is', async () => {
+  const files: Record<string, Buffer> = { '/claude/projects/first/moved.jsonl': Buffer.from(jsonl([{ type: 'user', uuid: 'q', message: { content: 'Saved question' } }])) };
+  let scans = 0;
+  const reader: ClaudeHistoryReader = {
+    root: '/claude/projects', join: (...parts) => parts.join('/'),
+    async entries(directory) {
+      if (directory === this.root) { scans++; return ['first', 'second'].map(name => ({ name, directory: true, size: 0, modified: 0 })); }
+      return Object.entries(files).filter(([name]) => name.startsWith(`${directory}/`)).map(([name, text]) => ({ name: name.split('/').at(-1)!, directory: false, size: text.length, modified: 1 }));
+    },
+    async stat(name) {
+      if (!files[name]) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      return { directory: false, size: files[name].length, modified: 1 };
+    },
+    async read(name, start, length) { return files[name].subarray(start, start + length).toString('utf8'); },
+    close() {},
+  };
+  const history = new ClaudeHistory(async () => reader);
+  try {
+    // The CLI names the file after the folder it runs in now.
+    history.noteTranscript(host.id, 'moved', '/claude/projects/second/moved.jsonl');
+    for (let poll = 0; poll < 3; poll++)
+      assert.deepEqual((await history.read(host, undefined, 'moved')).items.map(item => item.text), ['Saved question']);
+    // One that has not begun is nowhere, and that is no error.
+    history.noteTranscript(host.id, 'fresh', '/claude/projects/second/fresh.jsonl');
+    assert.deepEqual((await history.read(host, undefined, 'fresh')).items, []);
+    assert.equal(scans, 1);
+  } finally { history.shutdown(); }
+});
+
+test('the marks Claude puts around a pasted text show up neither in the question nor in the title', () => {
+  const detail = parseClaudeHistory('fixture', 'native-session', jsonl([
+    { type: 'user', uuid: 'q', message: { content: '\n\n<pasted_content id="4a84">\n붙여넣은 첫 줄\n둘째 줄\n</pasted_content id="4a84">\n' } },
+  ]), 42);
+  assert.deepEqual(detail.items.map(item => item.text), ['붙여넣은 첫 줄\n둘째 줄']);
+  assert.ok(!JSON.stringify(detail.thread).includes('pasted_content'), JSON.stringify(detail.thread));
+  assert.match(detail.thread.title, /^붙여넣은 첫 줄/);
+});

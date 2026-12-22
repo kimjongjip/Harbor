@@ -555,6 +555,12 @@
 .terminal-card.has-notice {
   border-color: var(--warning);
 }
+.terminal-attentions {
+  position: absolute;
+  z-index: 9;
+  inset: 0 0 auto;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 12%);
+}
 .terminal-attention {
   padding: 7px 10px;
   background: var(--warning-soft);

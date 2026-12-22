@@ -1,5 +1,6 @@
 import type { MessageItem } from "../shared/types";
 import type { HistoryDetail } from "../shared/history";
+import type { RichTerminalBlock } from "../shared/rich-terminal";
 
 /** Older servers send a full timeline; compact responses carry each Q/A only once. */
 export function expandTimeline(
@@ -86,6 +87,92 @@ export function conversationTurns(
     }
   }
   return result;
+}
+
+const reports = new WeakMap<object, MessageItem>();
+const report = (source: object, make: () => MessageItem) => {
+  let item = reports.get(source);
+  if (!item) reports.set(source, (item = make()));
+  return item;
+};
+
+/** The user stopped this turn. What the CLI prints next answers something
+ * else, which the transcript may not have yet. */
+export function stoppedTurn(turn?: ConversationTurn) {
+  const last = turn?.items.at(-1);
+  return !turn?.complete && (last?.origin === "interrupt" || last?.turnStatus === "interrupted");
+}
+
+/**
+ * The turns as they read while the last one runs: each of its texts is a
+ * report until the turn ends. An answer Harbor received from the CLI before
+ * the transcript was read again takes its place at once. The saved record has
+ * the same id and text, so replacing it later changes nothing on display.
+ */
+export function runningTurns(
+  turns: ConversationTurn[],
+  received: readonly RichTerminalBlock[] = [],
+): ConversationTurn[] {
+  const last = turns.at(-1);
+  if (!last || last.complete) return turns;
+  const items = last.items.map((item) =>
+    item.kind === "assistant" && !item.phase
+      ? report(item, () => ({ ...item, phase: "commentary" }))
+      : item,
+  );
+  for (const block of stoppedTurn(last) ? [] : received)
+    items.push(
+      report(block, () => ({
+        id: block.requestId,
+        kind: "assistant",
+        text: block.text,
+        phase: "commentary",
+        turnStatus: "inProgress",
+        ...(last.items[0].turnId ? { turnId: last.id } : {}),
+      })),
+    );
+  if (
+    items.length === last.items.length &&
+    items.every((item, index) => item === last.items[index])
+  )
+    return turns;
+  return [...turns.slice(0, -1), { ...last, items }];
+}
+
+/** The turn of a question the CLI has taken but not saved yet. */
+export function askedTurn(text: string): ConversationTurn {
+  return {
+    id: "asked",
+    items: [{ id: "asked", kind: "user", text, turnStatus: "inProgress" }],
+    complete: false,
+    finalIds: new Set(),
+  };
+}
+
+/** Received answers that follow everything saved. When none of the saved ones
+ * was received, their place in the conversation is unknown. A repainted or
+ * resized terminal asks for its answers once more, so only the order in which
+ * they came first (`arrived`) tells which of them is new. */
+export function unsavedAnswers(
+  turns: ConversationTurn[],
+  blocks: readonly RichTerminalBlock[],
+  sessionId: string | undefined,
+  arrived: Iterable<string> = blocks.map((block) => block.requestId),
+): RichTerminalBlock[] {
+  const saved = new Set(
+    turns.flatMap((turn) =>
+      turn.items.flatMap((item) => (item.kind === "assistant" ? item.id : [])),
+    ),
+  );
+  const order = [...new Set(arrived)];
+  let newest = order.length - 1;
+  while (newest >= 0 && !saved.has(order[newest])) newest--;
+  if (newest < 0 && saved.size) return [];
+  const answers = new Map<string, RichTerminalBlock>();
+  for (const block of blocks)
+    if (block.sessionId === sessionId && block.text.trim())
+      answers.set(block.requestId, block);
+  return order.slice(newest + 1).flatMap((id) => answers.get(id) ?? []);
 }
 
 /** Older pages cannot replace a newer answer or move it earlier in the transcript. */

@@ -1,4 +1,4 @@
-import { providerName as agentLabel } from "../shared/agent-provider";
+import { providerName as agentLabel, type AgentProvider } from "../shared/agent-provider";
 import {
   Fragment,
   memo,
@@ -19,10 +19,13 @@ import type { RichTerminalBlock } from "../shared/rich-terminal";
 import { api } from "./api";
 import { TranscriptItems, type TranscriptItemsProps } from "./TranscriptItems";
 import { Markdown } from "./RichMarkdown";
-import { transcriptEntries, transcriptSections } from "./transcript-steps";
+import { toolArguments, transcriptEntries, transcriptSections } from "./transcript-steps";
+import { LiveSteps } from "./TranscriptWork";
+import { drawnCalls, toolWords, type LiveTool } from "./terminal-live-tail";
 import { TerminalNativeFlow, type NativeFlowFrame } from "./TerminalNativeFlow";
 import {
   liveTranscriptLayout,
+  unsavedQuestion,
   type LiveTranscriptLayout,
 } from "./terminal-transcript-boundary";
 import { agyBusyHint, agyGeneratingRow, agyQueuedStart, agyStatusFooter } from "./agy-status-footer";
@@ -30,9 +33,13 @@ import { agyWorkSummary } from "./agy-work-summary";
 import { TerminalCompletionCue } from "./terminal-completion-cue";
 import { isLegacyClaudeHistoryLimit } from "./history-errors";
 import {
+  askedTurn,
   conversationTurns,
   mergeTimeline,
   expandTimeline,
+  runningTurns,
+  unsavedAnswers,
+  type ConversationTurn,
 } from "./conversation-turns";
 import { conversationSelection } from "./conversation-selection";
 import {
@@ -46,7 +53,7 @@ import { frameWithoutModPanels } from "./terminal-mod-surface";
 import {
   agyComposerStart,
   insetChoiceDialog,
-  claudeWorkTimer,
+  showsWork,
   agyPickerPanel,
   nativeChoiceDialog,
   nativeInteractiveReplacement,
@@ -64,18 +71,47 @@ function viewportLines(term: Terminal) {
   );
 }
 const emptyTimeline: NonNullable<HistoryDetail["timeline"]> = [];
+/** An answer missing from the transcript for longer is not part of it (a
+ * helper agent's screen); saving takes a few seconds at most. */
+const unsavedAnswerMs = 30_000;
 const turnKey = (turn: ReturnType<typeof conversationTurns>[number]) => {
   const last = turn.items.at(-1)!;
   return `${last.kind}:${last.id}`;
 };
+/** What a work group shows: the newest steps as lines while it runs, every
+ * step as a line, or every step with its output. */
+type WorkView = "closed" | "newest" | "lines" | "full";
+const newestSteps = 3;
+const emptyTools: readonly LiveTool[] = [];
+/** For the group they join; the time in them is up to the native rows. */
+const sameTools = (a = emptyTools, b = emptyTools) =>
+  a.length === b.length &&
+  a.every(
+    (tool, index) =>
+      tool.count === b[index].count &&
+      tool.joins === b[index].joins &&
+      toolWords(tool) === toolWords(b[index]),
+  );
+/** Claude's saved calls after its newest text that have no result yet. */
+function unfinishedCalls(turns: readonly ConversationTurn[], provider: AgentProvider | undefined) {
+  const last = turns.at(-1);
+  let calls: string[] = [];
+  if (provider !== "claude" || !last || last.complete) return calls;
+  for (const entry of transcriptEntries(last.items))
+    if (entry.kind === "step") {
+      if (entry.call && !entry.result) calls.push(entry.call.id);
+    } else if (entry.item.kind === "assistant") calls = [];
+  return calls;
+}
 /** A consecutive run of tool records; progress reports remain outside. */
 const WorkGroup = memo(function WorkGroup({
   items,
   state,
   busy = false,
   reported = false,
-  open,
-  onToggle,
+  below = emptyTools,
+  view,
+  onView,
   props,
 }: {
   items: TranscriptItemsProps["items"];
@@ -85,11 +121,15 @@ const WorkGroup = memo(function WorkGroup({
   /** The agent reported after this run while its turn goes on: the run is
    * over, and its report reads better with the run folded. */
   reported?: boolean;
-  open: boolean;
-  onToggle(open: boolean): void;
+  /** Steps of this run that only the CLI's screen has yet, drawn below it. */
+  below?: readonly LiveTool[];
+  view: WorkView;
+  onView(view: WorkView): void;
   props: Omit<TranscriptItemsProps, "items">;
 }) {
-  const count = useMemo(() => transcriptEntries(items).length, [items]);
+  const open = view !== "closed";
+  const saved = useMemo(() => transcriptEntries(items).length, [items]);
+  const count = below.reduce((sum, tool) => sum + tool.count, saved);
   const summary = useRef<HTMLElement>(null);
   const collapse = () => {
     const node = summary.current;
@@ -103,7 +143,7 @@ const WorkGroup = memo(function WorkGroup({
           node.getBoundingClientRect().top - body.getBoundingClientRect().top;
       node.focus({ preventScroll: true });
     }
-    onToggle(false);
+    onView("closed");
   };
   return (
     <details
@@ -116,7 +156,9 @@ const WorkGroup = memo(function WorkGroup({
         aria-expanded={open}
         onClick={(event) => {
           event.preventDefault();
-          onToggle(!open);
+          onView(
+            open ? "closed" : state === "live" && !reported ? "lines" : "full",
+          );
         }}
       >
         {state === "live" && busy && !reported && (
@@ -137,10 +179,16 @@ const WorkGroup = memo(function WorkGroup({
         <TranscriptItems
           items={items}
           {...props}
-          stepsOpen={state === "live" && !reported ? "latest" : true}
+          stepsOpen={view === "full"}
+          newest={
+            view === "newest" ? Math.max(1, newestSteps - below.length) : undefined
+          }
+          onAll={() => onView("lines")}
+          // Its output is being read: the next text must not fold it away.
+          onOpened={() => onView(view)}
         />
       )}
-      {open && (
+      {open && view !== "newest" && (
         <button
           type="button"
           className="conversation-work-collapse"
@@ -317,8 +365,12 @@ export function TerminalConversation({
     busy.current = true;
     retryMore.current = more;
     setLoading(true);
-    setError("");
-    if (!automatic) setHistoryPaused(false);
+    // A read that repeats on its own leaves the notice until it succeeds:
+    // taking it away for each attempt would move the page up and down.
+    if (!automatic) {
+      setError("");
+      setHistoryPaused(false);
+    }
     let failed = false;
     try {
       if (more && olderCursors.current.has(previous!.nextCursor!))
@@ -357,6 +409,7 @@ export function TerminalConversation({
         result.thread.hostId !== info.hostId
       )
         return;
+      setError("");
       if (more && result.nextCursor === previous?.nextCursor)
         throw new Error("이전 대화를 읽지 못했습니다. 다시 시도하세요.");
       if (more) olderCursors.current.add(previous!.nextCursor!);
@@ -506,9 +559,12 @@ export function TerminalConversation({
   useEffect(() => {
     const input = term.onData?.((data) => {
       // onData also carries focus changes, mouse reports and terminal replies.
-      // Only text edits or submission should take the reader back to the prompt.
+      // Only text edits or submission should take the reader back to the prompt,
+      // and the arrows, which recall one or choose an answer there (Codex opens
+      // its question with Ctrl+Up): what they do would be out of sight.
       const editsPrompt =
         /^[^\x00-\x1f\x7f-\x9f]/u.test(data) ||
+        /^\x1b(?:\[(?:1;\d)?|O)[ABCD]$/.test(data) ||
         data === "\r" ||
         data === "\b" ||
         data === "\x7f" ||
@@ -656,44 +712,95 @@ export function TerminalConversation({
     if (!frozen || nativeTurn) wasWorking.current = working;
   }, [nativeWhileWorking, nativeTurn, unfinished, endKey, info.agentState, info.exited, frozen]);
   const visible = automaticView;
-  // Keep completed turns in the same DOM (including selections and tables).
-  // Keep saved questions and tool records; active assistant prose belongs to
-  // the PTY tail until it has a verified final answer.
+  // One place for every text: what the transcript has is drawn from it, also
+  // while the turn runs, and the native rows show only what is newer. A text
+  // that moved between the two on each redraw would flicker.
+  const receivedAt = useRef(new Map<string, number>());
+  const heldBlocks = useRef(blocks);
+  if (!frozen) heldBlocks.current = blocks;
+  const received = heldBlocks.current;
+  // So does the question, from the moment the CLI has taken it. Its record can
+  // follow seconds later and then takes its place.
+  const [asked, setAsked] = useState<{ after?: string; turn: ConversationTurn }>();
+  const question = asked && asked.after === turns.at(-1)?.id ? asked.turn : undefined;
   const displayTurns = useMemo(() => {
-    const last = turns.at(-1);
-    if (provider === "antigravity" || !nativeTurn || !last || last.complete) return turns;
-    const saved = last.items.filter(item => item.kind !== "assistant");
-    return saved.length
-      ? [...turns.slice(0, -1), {...last, items: saved}]
-      : turns.slice(0, -1);
-  }, [turns, nativeTurn, provider]);
+    const own = question ? [...turns, question] : turns;
+    if (provider !== "claude" || !(nativeTurn || question)) return own;
+    const now = Date.now(),
+      times = receivedAt.current;
+    for (const { requestId } of received)
+      if (!times.has(requestId)) times.set(requestId, now);
+    while (times.size > 256) times.delete(times.keys().next().value!);
+    return runningTurns(
+      own,
+      unsavedAnswers(own, received, sessionId, times.keys()).filter(
+        ({ requestId }) => now - times.get(requestId)! <= unsavedAnswerMs,
+      ),
+    );
+  }, [turns, question, nativeTurn, provider, received, sessionId]);
+  /** Tools the transcript knows as started, without a result. One before a
+   * text has ended: its result has only not been read yet. */
+  const pendingCalls = useMemo(() => unfinishedCalls(displayTurns, provider), [displayTurns, provider]);
+  // A running tool is shown once, and where it was first: by its native rows
+  // until it ends, or by its saved record once that has been on display.
+  const recordedCalls = useRef(new Set<string>());
   const pendingHistory = !detail && !error;
   // Echoed keystrokes belong to the native tail. They must not rerender every
   // saved Markdown/tool block or schedule a second full native capture.
   const navigatingHistory = useRef(false);
   const layoutForFrame = useMemo(() => {
     let cachedFrame: NativeFlowFrame | undefined;
-    let cachedLayout: LiveTranscriptLayout;
+    let cachedLayout: LiveTranscriptLayout & { asked?: typeof asked };
     return (frame: NativeFlowFrame) => {
       if (frame !== cachedFrame) {
         cachedFrame = frame;
+        const own = frameWithoutModPanels(term, frame, modSurface?.native),
+          known = question?.items[0].text,
+          text = detail
+            ? unsavedQuestion(turns, own, blocks, { provider, columns: frame.columns, known })
+            : undefined,
+          next = text && text !== known ? askedTurn(text) : undefined;
         cachedLayout = liveTranscriptLayout(
-          displayTurns,
-          frameWithoutModPanels(term, frame, modSurface?.native),
+          next ? [...turns, next] : displayTurns,
+          own,
           blocks,
           {
             waiting,
             pendingHistory,
             provider,
             navigatingHistory: navigatingHistory.current,
+            toolOnDisplay: pendingCalls.some((id) =>
+              recordedCalls.current.has(id),
+            ),
           },
         );
+        if (next)
+          cachedLayout = { ...cachedLayout, asked: { after: turns.at(-1)?.id, turn: next } };
       }
       return cachedLayout;
     };
-  }, [displayTurns, blocks, waiting, pendingHistory, term, modSurface, provider]);
+  }, [turns, question, displayTurns, pendingCalls, blocks, waiting, !detail, pendingHistory, term, modSurface, provider]);
   const publishedLayout = useRef<LiveTranscriptLayout | undefined>(undefined);
+  const publishedFrame = useRef<NativeFlowFrame | undefined>(undefined);
   const [nativeBusy, setNativeBusy] = useState(false);
+  const [writing, setWriting] = useState(false);
+  useEffect(() => {
+    if (!question || nativeBusy || writing) return;
+    // Esc right after Enter takes a question back, and nothing records it.
+    const timer = setInterval(() => {
+      const frame = publishedFrame.current;
+      if (
+        !frame ||
+        !unsavedQuestion(turns, frameWithoutModPanels(term, frame, modSurface?.native), blocks, {
+          provider,
+          columns: frame.columns,
+          known: question.items[0].text,
+        })
+      )
+        setAsked(undefined);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [question, nativeBusy, writing, turns, blocks, provider, term, modSurface]);
   const publishedBuffer = useRef<NativeFlowFrame["bufferType"] | undefined>(
     undefined,
   );
@@ -791,6 +898,10 @@ export function TerminalConversation({
       }
       return {
         start: next.nativeStart,
+        hidden: next.hidden,
+        texts: next.texts,
+        tools: next.tools,
+        place: next.place,
         streamingOutput: provider === "antigravity" && next.live &&
           (!!turns.length && !turns.at(-1)?.complete || info.agentState === "working"),
         promptHistory: next.promptHistory,
@@ -812,7 +923,7 @@ export function TerminalConversation({
                 info.agentState === "waiting" ||
                   (info.agentState !== "working" && !nativeBusy),
               )
-              ? ("repaint" as const)
+              ? ("lost" as const)
               : true
             : false,
       };
@@ -888,42 +999,67 @@ export function TerminalConversation({
     }, [completionCue, provider, term, modSurface, needsNativeSummary, currentQuestion, nativeWhileWorking, sessionId],
   );
   const updateNativeFrame = useCallback(
-    (frame: NativeFlowFrame) => {
+    (frame: NativeFlowFrame, held: boolean, text: boolean) => {
       const next = layoutForFrame(frame);
       const current = publishedLayout.current;
+      if (next.asked && !held) setAsked(next.asked);
+      publishedFrame.current = frame;
       publishedBuffer.current = frame.bufferType;
+      // Rows of an earlier frame are still on display: keep what belongs to
+      // them, or the transcript would show the same thing a second time.
       if (
         !current ||
-        next.historyCount !== current.historyCount ||
-        next.promptHistory !== current.promptHistory ||
-        next.nativeStart !== current.nativeStart ||
-        next.chromeStart !== current.chromeStart ||
-        next.live !== current.live
+        (!held &&
+          (next.historyCount !== current.historyCount ||
+            next.promptHistory !== current.promptHistory ||
+            next.nativeStart !== current.nativeStart ||
+            next.chromeStart !== current.chromeStart ||
+            next.running !== current.running ||
+            !sameTools(next.tools, current.tools) ||
+            next.live !== current.live))
       ) {
         publishedLayout.current = next;
         setBoundaryRevision((value) => value + 1);
       }
       const busy =
-        next.live &&
-        frame.lines
-          .slice(next.chromeStart, frame.end)
-          .some((line) => line.includes("esc to interrupt") || (provider === "claude" && claudeWorkTimer(line)));
+        next.live && showsWork(frame.lines.slice(next.chromeStart, frame.end), provider);
       setNativeBusy((value) => (value === busy ? value : busy));
+      setWriting(text);
     },
     [layoutForFrame,provider],
   );
   // A completed answer the CLI reserved rows for is typeset at once from its
-  // received text, instead of raw Markdown until history catches up.
-  const renderNativeAnswer = useCallback(
-    (text: string) => (
-      <div className="terminal-native-answer-text">
-        <Markdown
-          text={text}
-          location={{ hostId: info.hostId, cwd: info.cwd }}
-        />
+  // received text, and already looks like the report it is saved as.
+  // So is a text it is still writing, one Markdown block after the other:
+  // only the block being written is read again.
+  const renderNativeText = useCallback(
+    (blocks: readonly string[]) => (
+      <div className="terminal-native-answer-text transcript-commentary">
+        <span className="transcript-step-bullet" aria-hidden="true">
+          ●
+        </span>
+        <div className="conversation-message-content">
+          {blocks.map((text, index) => (
+            <Markdown
+              key={index}
+              text={text}
+              location={{ hostId: info.hostId, cwd: info.cwd }}
+            />
+          ))}
+        </div>
       </div>
     ),
     [info.hostId, info.cwd],
+  );
+  const renderNativeAnswer = useCallback(
+    (text: string) => renderNativeText([text]),
+    [renderNativeText],
+  );
+  const renderNativeTools = useCallback(
+    (tools: readonly LiveTool[], reported: boolean) => (
+      <LiveSteps tools={tools} reported={reported} />
+    ),
+    [],
   );
   const lastLayout = useRef<
     (LiveTranscriptLayout & { turnCount: number }) | undefined
@@ -952,13 +1088,46 @@ export function TerminalConversation({
   // History polls continue during recall. Publish them together with the
   // current native activity when the user returns to the ordinary composer.
   const lastBody = useRef<
-    { turns: typeof turns; count: number; live: boolean } | undefined
+    | {
+        turns: typeof turns;
+        count: number;
+        live: boolean;
+        toolNative?: boolean;
+        tools?: readonly LiveTool[];
+      }
+    | undefined
   >(undefined);
   if (!layout.promptHistory || !lastBody.current)
-    lastBody.current = nativeTurn || (nativeWhileWorking && provider === "antigravity")
-      ? {turns: displayTurns, count: displayTurns.length, live: true}
-      : { turns, count: layout.historyCount, live: layout.live };
+    lastBody.current = (nativeTurn && (layout.live || !publishedLayout.current || !layout.nativeStart)) || (nativeWhileWorking && provider === "antigravity")
+      ? {turns: displayTurns, count: displayTurns.length, live: true, toolNative: layout.running, tools: layout.tools}
+      : { turns: displayTurns, count: layout.historyCount, live: layout.live, toolNative: layout.running, tools: layout.tools };
   const shown = lastBody.current;
+  const joiningTools = useMemo(
+    () => shown.tools?.filter((tool) => tool.joins) ?? emptyTools,
+    [shown.tools],
+  );
+  // Claude names one of several commands it runs at once. The others are only
+  // in the record, so they stay on display.
+  const shownCalls = useMemo(() => unfinishedCalls(shown.turns, provider), [shown.turns, provider]);
+  const callsOnScreen = () => {
+    const calls = shownCalls.filter(
+      (id) => joiningTools.some((tool) => tool.hint) || !recordedCalls.current.has(id),
+    );
+    if (!joiningTools.length) return calls;
+    const items = shown.turns.at(-1)?.items ?? [];
+    return drawnCalls(
+      calls.map((id) => {
+        const input = toolArguments(items.find((item) => item.id === id)?.detail);
+        return {
+          id,
+          command: input.command ?? input.file_path?.split(/[\\/]/).at(-1) ?? input.description ?? "",
+        };
+      }),
+      joiningTools,
+    );
+  };
+  const hiddenCalls =
+    shown.toolNative && shownCalls.length ? new Set(callsOnScreen()) : undefined;
   // Compare against what is actually on screen (including a frozen history
   // view), not every message in the most recently fetched page.
   const renderedAnswers = useMemo(() => {
@@ -969,6 +1138,11 @@ export function TerminalConversation({
         if (item.kind === "assistant") messages.set(item.id, item.text);
     return { sessionId, messages };
   }, [provider, sessionId, shown.turns, shown.count]);
+  const shownTexts = useMemo(
+    () =>
+      shown.turns.at(-1)?.items.flatMap((item) => (item.kind === "assistant" ? [item.text] : [])),
+    [shown.turns],
+  );
   const running =
     shown.live && shown.turns.length > 0 && !shown.turns.at(-1)!.complete;
   // Saved steps of a running turn stream in while its CLI works.
@@ -981,7 +1155,13 @@ export function TerminalConversation({
     const timer = setInterval(() => void load.current(false, true), provider === "antigravity" ? 2500 : 2000);
     return () => clearInterval(timer);
   }, [refreshing, provider]);
-  const [workOpen, setWorkOpen] = useState<Record<string, boolean>>({});
+  const [workViews, setWorkViews] = useState<Record<string, WorkView>>({});
+  // Recorded after the native rows published their part of this frame.
+  useLayoutEffect(() => {
+    const current = publishedLayout.current;
+    if (!current || current.running || current.promptHistory) return;
+    for (const id of pendingCalls) recordedCalls.current.add(id);
+  });
   const [workTarget, setWorkTarget] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const node = body.current,
@@ -1140,18 +1320,22 @@ export function TerminalConversation({
               ? nativeWorkSummary.get(question.id) : undefined;
             const live = running && turnIndex === shown.turns.length - 1;
             const state = turn.complete ? "done" : live ? "live" : "saved";
-            const sections = transcriptSections(turn.items);
-            // A report from the agent after a run of work means that run is
+            const sections = transcriptSections(
+              live && hiddenCalls
+                ? turn.items.filter((item) => !hiddenCalls.has(item.id))
+                : turn.items,
+            );
+            // A text from the agent after a run of work means that run is
             // over. While the turn goes on it folds, so the reports stay in
-            // view and only the run still going is open.
+            // view and only the run still going is open. It folds as soon as
+            // the text begins: the page then moves once, not twice. A final
+            // answer is saved before its turn is known to have ended.
             const reported: boolean[] = [];
-            for (let index = sections.length - 1, later = false; index >= 0; index--) {
+            for (let index = sections.length - 1, later = live && writing; index >= 0; index--) {
               reported[index] = later;
               later ||=
                 sections[index].kind === "message" &&
-                sections[index].items.some(
-                  (item) => item.kind === "assistant" && item.phase !== "final_answer",
-                );
+                sections[index].items.some((item) => item.kind === "assistant");
             }
             return (
               <section
@@ -1173,12 +1357,26 @@ export function TerminalConversation({
                       state={state}
                       busy={live && agentBusy}
                       reported={folded}
-                      open={workOpen[workKey] ?? (!folded && (live || (provider === "antigravity" && turnIndex === shown.turns.length-1)))}
-                      onToggle={(open) =>
-                        setWorkOpen((value) => ({
-                          ...value,
-                          [workKey]: open,
-                        }))
+                      below={
+                        live && index === sections.length - 1
+                          ? joiningTools
+                          : undefined
+                      }
+                      view={
+                        workViews[workKey] ??
+                        (folded
+                          ? "closed"
+                          : live
+                            ? provider === "antigravity"
+                              ? "lines"
+                              : "newest"
+                            : provider === "antigravity" &&
+                                turnIndex === shown.turns.length - 1
+                              ? "full"
+                              : "closed")
+                      }
+                      onView={(view) =>
+                        setWorkViews((value) => ({ ...value, [workKey]: view }))
                       }
                       props={props}
                     />
@@ -1199,10 +1397,11 @@ export function TerminalConversation({
           {provider === "antigravity" && agyGenerating && <div role="status" className="agy-work-summary-row">Generating…</div>}
           <div className="conversation-live-work" ref={setWorkTarget} />
           <TerminalNativeFlow
+            shownTexts={shownTexts}
             renderedAnswers={renderedAnswers}
             codexComposer={provider === "codex"}
             agyComposer={provider === "antigravity"}
-            historyIdentity={turns}
+            historyIdentity={displayTurns}
             mirroredCrew={mirroredCrew}
             term={term}
             blocks={blocks}
@@ -1218,6 +1417,8 @@ export function TerminalConversation({
             onFrame={updateNativeFrame}
             onLink={onLink}
             renderAnswer={renderNativeAnswer}
+            renderText={renderNativeText}
+            renderTools={renderNativeTools}
           />
         </div>
       </div>

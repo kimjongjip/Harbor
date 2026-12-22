@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import type { MessageItem } from "../shared/types";
+import type { LiveTool } from "./terminal-live-tail";
 import { api } from "./api";
 import { Markdown } from "./RichMarkdown";
 import { AnsiText, stripAnsi } from "./ansi-text";
@@ -198,6 +199,8 @@ export const WorkStep = memo(function WorkStep({
   item,
   context,
   defaultOpen = false,
+  compact = false,
+  onChoose,
 }: {
   call?: MessageItem;
   result?: MessageItem;
@@ -205,9 +208,11 @@ export const WorkStep = memo(function WorkStep({
   item?: MessageItem;
   context: WorkContext;
   defaultOpen?: boolean;
+  /** One line while it is closed, however long its command is. */
+  compact?: boolean;
+  onChoose?(id: string, open: boolean): void;
 }) {
-  // A step follows its default (the newest step of a running group opens,
-  // older ones fold) until the reader opens or closes it.
+  // A step follows its group until the reader opens or closes it.
   const [chosen, setChosen] = useState<boolean>();
   const open = chosen ?? defaultOpen;
   // Opening a step by hand reads its exact original at once; steps shown open
@@ -309,7 +314,7 @@ export const WorkStep = memo(function WorkStep({
     : `${name}${target ? `(${target})` : ""}`;
   return (
     <details
-      className={`transcript-step${failed ? " failed" : ""}${running ? " running" : ""}`}
+      className={`transcript-step${failed ? " failed" : ""}${running ? " running" : ""}${compact && !open ? " compact" : ""}`}
       data-work-item={(source || call)?.id}
       open={open}
     >
@@ -319,6 +324,7 @@ export const WorkStep = memo(function WorkStep({
           event.preventDefault();
           if (!open) setRequested(true);
           setChosen(!open);
+          onChoose?.((call || source)!.id, !open);
         }}
       >
         <span className="transcript-step-line">
@@ -375,6 +381,71 @@ export const WorkStep = memo(function WorkStep({
     </details>
   );
 });
+
+/** Tools the CLI's screen shows before the transcript has them, in the form
+ * their saved steps will have. They fold as those do once a text follows. */
+export function LiveSteps({
+  tools,
+  reported = false,
+}: {
+  tools: readonly LiveTool[];
+  reported?: boolean;
+}) {
+  const [chosen, setChosen] = useState<boolean>();
+  const count = tools.reduce((sum, tool) => sum + tool.count, 0),
+    open = chosen ?? !reported;
+  return (
+    <details className="conversation-work live" data-work-state="live" open={open}>
+      <summary
+        aria-expanded={open}
+        onClick={(event) => {
+          event.preventDefault();
+          setChosen(!open);
+        }}
+      >
+        {!reported && <span className="conversation-work-spinner" aria-hidden="true" />}
+        {reported ? "작업 과정" : "작업 중"} · {count}개
+      </summary>
+      {tools.map((tool, index) => {
+        const [, name, target] = /^([^\s(][^(]*)(\(.*)$/.exec(tool.title) ?? [];
+        const detail = /^(?:Running|Waiting)(?:…|\.{3})?$/.test(tool.detail)
+          ? "실행 중…"
+          : tool.detail;
+        return (
+          <div
+            key={index}
+            className={`transcript-step compact${name ? "" : " plain"}${tool.running ? " running" : ""}`}
+          >
+            <div className="transcript-step-head" title={tool.title}>
+              <span className="transcript-step-line">
+                <span className="transcript-step-bullet" aria-hidden="true">
+                  ●
+                </span>
+                <span className="transcript-step-title">
+                  {name ? (
+                    <>
+                      <b>{name}</b>
+                      <span className="transcript-step-target">{target}</span>
+                    </>
+                  ) : (
+                    tool.title
+                  )}
+                </span>
+              </span>
+              {(detail || tool.running) && (
+                <span className="transcript-step-summary">
+                  <span aria-hidden="true">⎿ </span>
+                  {detail || "실행 중…"}
+                </span>
+              )}
+              {tool.hint && <span className="transcript-step-hint">{tool.hint}</span>}
+            </div>
+          </div>
+        );
+      })}
+    </details>
+  );
+}
 
 export const CommentaryLine = memo(function CommentaryLine({
   item,

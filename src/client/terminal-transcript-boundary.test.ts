@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   liveTranscriptLayout,
   transcriptBoundary,
+  unsavedQuestion,
   type TranscriptFrame,
 } from "./terminal-transcript-boundary";
 import { conversationTurns, type ConversationTurn } from "./conversation-turns";
@@ -66,17 +67,23 @@ test("pending Claude tool uses one work source across old diff and active comman
     "─".repeat(50),
     "  esc to interrupt",
   ];
-  for (const output of [
+  for (const [running, output] of [
     [
-      "● Update(fixture.py)",
-      ...Array.from({ length: 20 }, (_, i) => `${i + 80} + previous edit`),
+      false,
+      [
+        "● Update(fixture.py)",
+        ...Array.from({ length: 20 }, (_, i) => `${i + 80} + previous edit`),
+      ],
     ],
     [
-      "● Running the fixture · 49s",
-      "  command preview",
-      "  more command preview",
+      true,
+      [
+        "● Running the fixture · 49s",
+        "  command preview",
+        "  more command preview",
+      ],
     ],
-  ]) {
+  ] as const) {
     const lines = [...output, ...chrome];
     const frame = {
       ...liveFrame(lines),
@@ -84,15 +91,33 @@ test("pending Claude tool uses one work source across old diff and active comman
       cursorColumn: 7,
       bracketedPasteMode: true,
     };
-    const layout = liveTranscriptLayout(conversationTurns(items), frame, [], {
-      waiting: false,
-      provider: "claude",
-    });
-    assert.equal(layout.live, true);
-    assert.equal(
-      layout.nativeStart,
-      layout.chromeStart,
-      "recorded pending tool must not also project an old native diff",
+    const layout = (toolOnDisplay: boolean) =>
+      liveTranscriptLayout(conversationTurns(items), frame, [], {
+        waiting: false,
+        provider: "claude",
+        toolOnDisplay,
+      });
+    // Its saved call is on display: neither the old diff nor the command adds
+    // a second one.
+    const recorded = layout(true);
+    assert.equal(recorded.live, true);
+    assert.equal(recorded.nativeStart, recorded.chromeStart);
+    // Until then its own rows show it, as the one line its step will be. The
+    // diff of a finished edit is still not repeated.
+    const native = layout(false);
+    assert.equal(native.nativeStart, running ? 0 : native.chromeStart);
+    assert.equal(!!native.running, running);
+    assert.deepEqual(
+      native.tools?.map(({ title, running, joins }) => ({ title, running, joins })),
+      running
+        ? [
+            {
+              title: "Running the fixture · 49s command preview more command preview",
+              running: true,
+              joins: true,
+            },
+          ]
+        : undefined,
     );
   }
   const complete = [
@@ -760,12 +785,35 @@ test("a running turn renders from history and keeps rows after its latest saved 
     "",
     ...composer,
   ];
-  assert.deepEqual(
-    liveTranscriptLayout(conversationTurns(items), liveFrame(lines), [], {
-      waiting: false,
-    }),
-    { historyCount: 2, nativeStart: 2, chromeStart: 5, live: true },
+  const { tools, place, ...rows } = liveTranscriptLayout(
+    conversationTurns(items),
+    liveFrame(lines),
+    [],
+    { waiting: false },
   );
+  assert.deepEqual(rows, {
+    historyCount: 2,
+    nativeStart: 2,
+    chromeStart: 5,
+    live: true,
+    running: true,
+  });
+  assert.deepEqual(tools, [
+    {
+      start: 2,
+      end: 4,
+      running: true,
+      count: 1,
+      joins: true,
+      title: "Running 1 shell command…",
+      detail: "$ make pass2",
+    },
+  ]);
+  assert.deepEqual(place, {
+    after: "Nowrunningthesecondcompi",
+    calls: 0,
+    tools: 1,
+  });
 });
 
 test("a running turn with no saved text yet starts after its typed prompt", () => {
@@ -887,4 +935,346 @@ test("typing a long Korean draft never expands the live tail to thousands of sav
       }
     }
   }
+});
+
+/** Rows from `from` on, before `to`, filled as a submitted question is. */
+const filled = (lines: string[], from: number, to: number) =>
+  lines.map((_, row) =>
+    row >= from && row < to ? { tone: "text" as const, filled: true } : undefined,
+  );
+const asking = (lines: string[], from = -1, to = from + 1): TranscriptFrame => ({
+  ...liveFrame(lines),
+  marks: filled(lines, from, to),
+});
+
+test("a question the CLI has taken is known before it is saved", () => {
+  const turns = conversationTurns(records());
+  const state = { provider: "claude" as const, columns: 60 };
+  const lines = [
+    "● This is the complete final answer.",
+    "",
+    "✻ Churned for 8s · done",
+    "",
+    "❯ Now run the second pass and",
+    "  report what it prints",
+    "",
+    "✢ Working… (1s)",
+    "",
+    ...composer,
+  ];
+  assert.equal(
+    unsavedQuestion(turns, asking(lines, 4, 6), [], { ...state, columns: 34 }),
+    "Now run the second pass and report what it prints",
+  );
+  // Its row lacks the colour of a submitted question: something else.
+  assert.equal(unsavedQuestion(turns, asking(lines), [], state), undefined);
+  // The answer before it is not on the screen: it can be an old question.
+  assert.equal(
+    unsavedQuestion(turns, asking(["● Something else", ...lines.slice(1)], 4, 6), [], state),
+    undefined,
+  );
+  // While a turn runs its question is saved, and what is typed then only waits.
+  assert.equal(
+    unsavedQuestion(conversationTurns(records(false)), asking(lines, 4, 6), [], state),
+    undefined,
+  );
+  // agy writes its record at once.
+  assert.equal(
+    unsavedQuestion(turns, asking(lines, 4, 6), [], { ...state, provider: "antigravity" }),
+    undefined,
+  );
+});
+
+test("a question after a turn the user stopped is known before it is saved", () => {
+  const state = { columns: 60 };
+  const stopped = (codex: boolean) =>
+    conversationTurns([
+      { id: "q", kind: "user", text: "First question", turnId: "t", ...(codex ? { turnStatus: "interrupted" } : {}) },
+      ...(codex ? [] : [{ id: "i", kind: "user", text: "stopped", turnId: "t", origin: "interrupt" }]),
+    ] as MessageItem[]);
+  const claude = [
+    "❯ First question",
+    "",
+    "  ⎿  Interrupted · What should Claude do instead?",
+    "",
+    "❯ Another question",
+    "",
+    "✢ Working… (1s)",
+    "",
+    ...composer,
+  ];
+  const ask = (lines: string[], from: number) =>
+    unsavedQuestion(stopped(false), asking(lines, from), [], { ...state, provider: "claude" });
+  assert.equal(ask(claude, 4), "Another question");
+  // Only the stopped turn's own question: nothing new was asked.
+  assert.equal(ask([...claude.slice(0, 4), ...claude.slice(6)], 0), undefined);
+  const codex = [
+    "› First question",
+    "",
+    "■ Conversation interrupted - tell the model what to do differently.",
+    "",
+    "› Another question",
+    "",
+    "• Working (3s • esc to interrupt)",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  gpt-5.4 default",
+  ];
+  assert.equal(
+    unsavedQuestion(stopped(true), { ...asking(codex, 4), cursorRow: 8, end: codex.length }, [], { ...state, provider: "codex" }),
+    "Another question",
+  );
+});
+
+test("an answer that repeats the last one word for word is still a new one", () => {
+  const [first, second] = ["a", "b"].map((letter) => letter.repeat(20));
+  const text = "This is the complete final answer.";
+  const lines = [
+    `  ~HBR:${first}:0~`,
+    "",
+    `  ~HBR:${second}:0~`,
+    "",
+    "✻ Churned for 8s · done",
+    "",
+    ...composer,
+  ];
+  const layout = liveTranscriptLayout(
+    conversationTurns(records()),
+    liveFrame(lines),
+    [
+      { id: first, requestId: "a2", text },
+      { id: second, requestId: "a3", text },
+    ] as RichTerminalBlock[],
+    { waiting: false, provider: "claude" },
+  );
+  assert.equal(layout.nativeStart, 2);
+});
+
+test("an answer is found by any of the numbers its rows had", () => {
+  const [old, now] = ["a", "b"].map((letter) => letter.repeat(20));
+  const text = "This is the complete final answer.";
+  const blocks = [old, now].map((id) => ({ id, requestId: "a2", text })) as RichTerminalBlock[];
+  for (const [id, order] of [[now, blocks], [old, blocks], [now, [...blocks].reverse()]] as const) {
+    const layout = liveTranscriptLayout(
+      conversationTurns(records()),
+      liveFrame([`  ~HBR:${id}:0~`, "", "✻ Churned for 8s · done", "", ...composer]),
+      [...order],
+      { waiting: false, provider: "claude" },
+    );
+    assert.equal(layout.nativeStart, 2);
+  }
+});
+
+test("commands and earlier questions are no new question", () => {
+  const state = { provider: "claude" as const, columns: 60 };
+  const one = ["❯ First question of a new conversation", "", "✢ Working… (1s)", "", ...composer];
+  assert.equal(
+    unsavedQuestion([], asking(one, 0), [], state),
+    "First question of a new conversation",
+  );
+  assert.equal(
+    unsavedQuestion([], asking(["❯ /model", ...one.slice(1)], 0), [], state),
+    undefined,
+  );
+  // Two of them and no record at all: the first one would be lost.
+  const two = ["❯ First question", "● Answer", "❯ Second question", "", ...composer];
+  const frame = {
+    ...liveFrame(two),
+    marks: two.map((line) =>
+      line.startsWith("❯ F") || line.startsWith("❯ S")
+        ? { tone: "text" as const, filled: true }
+        : undefined,
+    ),
+  };
+  assert.equal(unsavedQuestion([], frame, [], state), undefined);
+  // The one already on display stays as long as the screen has it.
+  assert.equal(
+    unsavedQuestion([], frame, [], { ...state, known: "First  question" }),
+    "First  question",
+  );
+});
+
+test("a question Codex has shortened to its first line is not read back", () => {
+  const lines = ["› A long question whose rest has scrolled away …", "", "• Working (3s • esc to interrupt)", "", "› Ask Codex to do anything", "", "  gpt-5.4 default"];
+  const frame: TranscriptFrame = {
+    lines,
+    cursorRow: 4,
+    cursorColumn: 2,
+    baseY: 0,
+    end: lines.length,
+    marks: filled(lines, 0, 1),
+  };
+  const state = { provider: "codex" as const, columns: 80 };
+  assert.equal(unsavedQuestion([], frame, [], state), undefined);
+  const whole = [lines[0].replace(" …", ""), ...lines.slice(1)];
+  assert.equal(
+    unsavedQuestion([], { ...frame, lines: whole }, [], state),
+    "A long question whose rest has scrolled away",
+  );
+});
+
+test("a short final answer is found on its bullet row", () => {
+  const items: MessageItem[] = [
+    { id: "q", kind: "user", turnId: "1", text: "Ready?" },
+    {
+      id: "a",
+      kind: "assistant",
+      turnId: "1",
+      text: "Yes.",
+      phase: "final_answer",
+      turnStatus: "completed",
+    },
+  ];
+  const lines = ["❯ Ready?", "", "● Yes.", "", "❯ Then begin with the first file", "", ...composer];
+  assert.equal(
+    unsavedQuestion(conversationTurns(items), asking(lines, 4), [], {
+      provider: "claude",
+      columns: 60,
+    }),
+    "Then begin with the first file",
+  );
+});
+
+test("a screen that is not full does not push the composer away from the text", () => {
+  const answer = "● This is the complete final answer.";
+  const empty = Array.from({ length: 9 }, () => "");
+  const lines = [answer, ...empty, ...composer];
+  const done = liveTranscriptLayout(
+    conversationTurns(records()),
+    liveFrame(lines),
+    [],
+    { waiting: false, provider: "claude" },
+  );
+  assert.equal(done.chromeStart, 10);
+  assert.equal(done.nativeStart, 10);
+  // A turn that still runs: the empty rows between its tool and the composer.
+  const items = [
+    ...records(false).slice(0, 4),
+    {
+      id: "c2",
+      kind: "assistant" as const,
+      turnId: "2",
+      text: "Now running the second compiler pass.",
+      phase: "commentary",
+      turnStatus: "inProgress" as const,
+    },
+  ];
+  const running = [
+    "● Now running the second compiler pass.",
+    "",
+    "● Bash(make pass2)",
+    "  ⎿  first line",
+    ...empty,
+    ...composer,
+  ];
+  const layout = liveTranscriptLayout(
+    conversationTurns(items),
+    liveFrame(running),
+    [],
+    { waiting: false, provider: "claude" },
+  );
+  assert.equal(layout.nativeStart, 2);
+  assert.equal(layout.chromeStart, 4 + empty.length);
+  // One empty row stays between the output and the composer.
+  assert.deepEqual(
+    [...layout.hidden!],
+    Array.from({ length: empty.length - 1 }, (_, index) => 4 + index),
+  );
+});
+
+test("a command that can go to the background is one more step of the turn", () => {
+  const items: MessageItem[] = [
+    ...records(false).slice(0, 2),
+    { id: "q2", kind: "user", turnId: "2", text: "Run the simulation" },
+    {
+      id: "c2",
+      kind: "assistant",
+      turnId: "2",
+      text: "Starting the simulation now.",
+      phase: "commentary",
+      turnStatus: "inProgress",
+    },
+  ];
+  const lines = [
+    "● Starting the simulation now.",
+    "",
+    "  Run synthetic simulation · 13s",
+    "  ⎿  $ python simulator.py",
+    "     (ctrl+b to run in background)",
+    "",
+  ];
+  const layout = liveTranscriptLayout(
+    conversationTurns(items),
+    { lines, cursorRow: 5, cursorColumn: 0, baseY: 0, end: lines.length },
+    [],
+    { waiting: false, provider: "claude" },
+  );
+  assert.equal(layout.live, true);
+  assert.equal(layout.running, true);
+  assert.deepEqual(
+    layout.tools?.map(({ title, detail, hint }) => ({ title, detail, hint })),
+    [
+      {
+        title: "Run synthetic simulation · 13s",
+        detail: "$ python simulator.py",
+        hint: "(ctrl+b to run in background)",
+      },
+    ],
+  );
+});
+
+test("a question after a command such as /model is known before it is saved", () => {
+  const items: MessageItem[] = [
+    { id: "q1", kind: "user", turnId: "1", text: "First question", turnStatus: "completed" },
+    { id: "a1", kind: "assistant", turnId: "1", text: "The first answer is here.", phase: "final_answer", turnStatus: "completed" },
+    { id: "c1", kind: "user", turnId: "2", text: "/model sonnet", origin: "command" },
+  ];
+  const lines = ["❯ First question", "", "● The first answer is here.", "", "❯ Second question", "", "✢ Working… (1s)", "", ...composer];
+  const frame: TranscriptFrame = {
+    ...liveFrame(lines),
+    marks: lines.map((line) =>
+      /^❯ (?:First|Second)/.test(line) ? { tone: "text" as const, filled: true } : undefined,
+    ),
+  };
+  assert.equal(
+    unsavedQuestion(conversationTurns(items), frame, [], { provider: "claude", columns: 60 }),
+    "Second question",
+  );
+});
+
+test("a running Codex turn after a stopped one shows its question once", () => {
+  // Codex's record calls a turn interrupted for as long as it runs.
+  const turn = (turnId: string, question: string, text: string): MessageItem[] => [
+    { id: `q${turnId}`, kind: "user", turnId, text: question, turnStatus: "interrupted" },
+    { id: `a${turnId}`, kind: "assistant", turnId, text, phase: "commentary", turnStatus: "interrupted" },
+  ];
+  const lines = [
+    "› 첫 번째 질문입니다",
+    "",
+    "• 첫 번째 일을 시작합니다.",
+    "",
+    "■ Conversation interrupted - use /feedback if something went wrong",
+    "",
+    "› 두 번째 질문입니다",
+    "",
+    "• 두 번째 일을 시작합니다.",
+    "",
+    "• Working (3s • esc to interrupt)",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  gpt-5.4 default",
+  ];
+  const frame: TranscriptFrame = {
+    ...liveFrame(lines),
+    marks: lines.map((line) => (line.startsWith("› ") ? { tone: "text" as const, filled: true } : undefined)),
+  };
+  const state = { provider: "codex" as const, columns: 60 };
+  const first = turn("1", "첫 번째 질문입니다", "첫 번째 일을 시작합니다.");
+  // Not saved yet, then saved.
+  assert.equal(unsavedQuestion(conversationTurns(first), frame, [], state), "두 번째 질문입니다");
+  const both = conversationTurns([...first, ...turn("2", "두 번째 질문입니다", "두 번째 일을 시작합니다.")]);
+  assert.equal(unsavedQuestion(both, frame, [], state), undefined);
+  assert.equal(unsavedQuestion(both, frame, [], { ...state, known: "두 번째 질문입니다" }), undefined);
 });

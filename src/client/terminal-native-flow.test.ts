@@ -176,7 +176,8 @@ test("typing reads styles only in the live viewport, not thousands of history ro
       nextRows = reader.rows(next, 0);
     assert.equal(historyCells, 0);
     assert.equal(historyText, 0);
-    assert.ok(liveCells <= term.rows * term.cols, String(liveCells));
+    // Every live cell once, and the first few of a row for how it is drawn.
+    assert.ok(liveCells <= term.rows * (term.cols + 14), String(liveCells));
     assert.equal(nextRows[0], rows[0]);
     assert.ok(next.lines.at(-1)?.endsWith("typing 한글🙂"));
     // Expanding a previously hidden prefix still reads the real history.

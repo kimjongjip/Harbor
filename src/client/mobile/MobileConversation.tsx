@@ -86,8 +86,9 @@ export function MobileConversation({
   /** Re-read interval; shorter while the CLI works so a reply shows soon. */
   pollMs?: number;
   /** Called right after the chat's content changed in the DOM, before it is
-   * painted, so the parent can keep the reader's place in the same frame. */
-  onRendered?: () => void;
+   * painted, so the parent can keep the reader's place in the same frame.
+   * `ended`: a message was read, and with it the turn is over. */
+  onRendered?: (ended: boolean) => void;
 }) {
   const pollRef = useRef(pollMs);
   pollRef.current = pollMs;
@@ -210,10 +211,14 @@ export function MobileConversation({
       }
     };
     request.current = load;
+    // A new revision is a prompt just sent or a turn just finished. The CLI
+    // saves that message a moment later, so the first read can miss it.
+    let soon = refreshRevision > 0;
     const poll = async () => {
       await load(false);
       if (!stopped && !paused.current && !embedded)
-        timer = setTimeout(poll, pollRef.current);
+        timer = setTimeout(poll, soon ? 1500 : pollRef.current);
+      soon = false;
     };
     void poll();
     return () => {
@@ -246,11 +251,19 @@ export function MobileConversation({
   // (The standalone chat's own scroller keeps its place; it is told here.)
   const renderedRef = useRef(onRendered);
   renderedRef.current = onRendered;
+  const told = useRef(items);
   useLayoutEffect(() => {
     const node = scroller.current;
     if (!node || !active) return;
     if (!embedded) {
-      renderedRef.current?.();
+      const last = items.at(-1),
+        news = told.current !== items;
+      told.current = items;
+      renderedRef.current?.(
+        news &&
+          !!last &&
+          !["unknown", "inProgress"].includes(last.turnStatus ?? (last.kind === "user" ? "unknown" : "")),
+      );
       return;
     }
     const height = root.current?.getBoundingClientRect().height || 0;

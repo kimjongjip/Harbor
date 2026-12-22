@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, TerminalSquare } from "lucide-react";
 import type { Terminal } from "@xterm/xterm";
 import type { TerminalInfo } from "../../shared/types";
@@ -48,7 +48,24 @@ export function MobileChatView({
   const [choice, setChoice] = useState(false);
   const working = terminal.agentState === "working";
   const waiting = terminal.agentState === "waiting";
+  // The last answer is saved just after the turn ends. The card stays until
+  // it is here, so the chat does not drop by a card and jump back up.
+  const [before, setBefore] = useState(working);
+  const [ending, setEnding] = useState(false);
+  if (before !== working) {
+    setBefore(working);
+    setEnding(before);
+  }
+  useEffect(() => {
+    if (!ending) return;
+    const timer = setTimeout(() => setEnding(false), 2500);
+    return () => clearTimeout(timer);
+  }, [ending]);
   const sessionId = terminal.agentSessionId || terminal.resumeThreadId;
+  const answers = useMemo(
+    () => new Map(blocks.map((block) => [block.id, block.text])),
+    [blocks],
+  );
   // Read the mirror for the live card and for a CLI choice dialog.
   useEffect(() => {
     if (!term || !active) return;
@@ -58,7 +75,7 @@ export function MobileChatView({
       const lines = screenLines(term);
       setChoice(nativeChoiceDialog(lines) || agyPickerPanel(lines));
       setLive((old) => {
-        const next = liveActivityLines(lines);
+        const next = liveActivityLines(lines, undefined, answers);
         return old.length === next.length && old.every((line, i) => line === next[i])
           ? old
           : next;
@@ -72,7 +89,7 @@ export function MobileChatView({
       listener.dispose();
       clearTimeout(timer);
     };
-  }, [term, active]);
+  }, [term, active, answers]);
   // The scroller is column-reverse: scrollTop 0 is the newest line and older
   // pages grow above without moving anything, so following the bottom and
   // loading history need no script (iOS Safari has no scroll anchoring, and
@@ -128,7 +145,7 @@ export function MobileChatView({
       observer.disconnect();
     };
   }, []);
-  useLayoutEffect(() => keepPlace.current(), [live, choice, working, waiting]);
+  useLayoutEffect(() => keepPlace.current(), [live, choice, working, waiting, ending]);
   useLayoutEffect(() => {
     const node = scroller.current;
     if (!node || !latest) return;
@@ -143,7 +160,7 @@ export function MobileChatView({
         <TerminalSquare size={16} /> 터미널에서 보기
       </button>
     </div>
-  ) : working ? (
+  ) : working || (ending && !waiting) ? (
     <div className="chat-live" role="status" aria-label="작업 중">
       <header>
         <span className="chat-live-dots" aria-hidden="true">
@@ -182,7 +199,11 @@ export function MobileChatView({
             following={following}
             renderText={renderText}
             pollMs={working ? 3000 : 10000}
-            onRendered={() => keepPlace.current()}
+            onRendered={(ended) => {
+              // Not without need: React would apply it after the card's start.
+              if (ending && ended) setEnding(false);
+              keepPlace.current();
+            }}
           />
           {card}
         </div>

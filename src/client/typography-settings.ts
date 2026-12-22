@@ -89,6 +89,12 @@ export function terminalFontFamily(font: TerminalFont) {
   return `"Harbor D2Coding", "D2Coding", "Cascadia Code", Consolas, "Malgun Gothic", monospace`;
 }
 
+/** xterm measures its cells only when this value changes. A font that arrives
+ * after a terminal was opened needs a new measurement: without one the columns
+ * stay those of the fallback font until some later resize. */
+export const measuredFontFamily = (font: TerminalFont, loaded: boolean) =>
+  terminalFontFamily(font) + (loaded ? "" : " ");
+
 export const uiFontFamily =
   '"Harbor Pretendard", Pretendard, "Segoe UI", "Malgun Gothic", sans-serif';
 

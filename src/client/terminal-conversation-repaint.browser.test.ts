@@ -119,15 +119,27 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
           await w.write(
             "\x1b[2J\x1b[H" +
               prompt +
-              " Update the sample\r\n● Unrecorded fixture progress · summary\r\n  Active fixture command",
+              " Update the sample\r\n\r\n● Unrecorded fixture progress\r\n\r\n" +
+              (prompt === "›"
+                ? "    ▸ Running active fixture command"
+                : "● Running 1 shell command…\r\n  ⎿  $ active fixture command"),
           );
           await w.footer();
         }, prompt);
-        const progress = surface.getByText(
-          "● Unrecorded fixture progress · summary",
-          { exact: true },
-        );
+        // A text that is not saved yet already looks like a saved one.
+        const progress = surface
+          .locator(".terminal-native-text")
+          .getByText("Unrecorded fixture progress", { exact: true });
         await progress.waitFor();
+        // It ends the run of work above it, which folds. A reader who opens
+        // that run again keeps it open.
+        const run = surface.locator(".conversation-turn .conversation-work");
+        assert.equal(
+          await run.evaluate((node) => (node as HTMLDetailsElement).open),
+          false,
+        );
+        await run.locator(":scope > summary").click();
+        await work.waitFor();
         const initialY = await progress.evaluate(
           (el) => el.getBoundingClientRect().top,
         );
@@ -582,11 +594,18 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
             ),
           );
           await surface
-            .getByText("● The measurement is ready", { exact: true })
+            .locator(".terminal-native-text")
+            .getByText("The measurement is ready and validation continues", {
+              exact: true,
+            })
             .waitFor();
-          await surface
-            .getByText("  Run validation · 2m 31s", { exact: true })
+          // The job is a step like those that are saved, with its shortcut.
+          const job = surface.locator(".terminal-native-tools .transcript-step");
+          await job.getByText("Run validation · 2m 31s", { exact: true }).waitFor();
+          await job
+            .getByText("(ctrl+b ctrl+b (twice) to run in background)", { exact: true })
             .waitFor();
+          assert.equal(await job.count(), 1);
           assert.equal(await surface.getByText("42 + OLD EDIT").count(), 0);
           await page.evaluate(async () => {
             const w = window as any;
@@ -829,13 +848,18 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
             };
             w.setBlocks([w.block]);
             await w.write(
-              "\x1b[2J\x1b[H● Progress before completion · summary\r\n\r\n  Ran 1 shell command\r\n~HBR:0123456789abcdef0123:0~\r\n✻ Finished · 2 shells still running",
+              "\x1b[2J\x1b[H● INTERMEDIATE REPORT: testing continues — NEW FINDING\r\n\r\n● Progress before completion · summary\r\n\r\n  Ran 1 shell command\r\n~HBR:0123456789abcdef0123:0~\r\n✻ Finished · 2 shells still running",
             );
             await w.footer();
           });
           await surface.locator(".terminal-native-answer table").waitFor();
+          const note = surface.getByText("Progress before completion", {
+            exact: true,
+          });
+          await note.waitFor();
           await page.evaluate(() => {
             const w = window as any;
+            w.reportText = "Progress before completion";
             w.finalRow = {
               id: w.block.requestId,
               kind: "assistant",
@@ -854,17 +878,20 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
             1,
             "saved final and its live reservation must render once",
           );
-          await surface
-            .getByText("● Progress before completion · summary", {
-              exact: true,
-            })
-            .waitFor();
+          assert.equal(await note.count(), 1, "nor is the note before it repeated");
           await surface
             .getByText("✻ Finished · 2 shells still running", { exact: true })
             .waitFor();
-          await page.evaluate(() => {
+          await page.evaluate(async () => {
             const w = window as any;
-            w.setBlocks([{ ...w.block, requestId: "another-request" }]);
+            w.setBlocks([
+              w.block,
+              { ...w.block, id: "fedcba9876543210fedc", requestId: "another-request", marker: "~HBR:fedcba9876543210fedc~" },
+            ]);
+            await w.write(
+              "\x1b[2J\x1b[H~HBR:0123456789abcdef0123:0~\r\n\r\n~HBR:fedcba9876543210fedc:0~\r\n✻ Finished · 2 shells still running",
+            );
+            await w.footer();
           });
           await surface.locator(".terminal-native-answer table").waitFor();
           assert.equal(
@@ -884,7 +911,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
             await w.footer();
           });
           await surface.getByText("Run another check", {exact:true}).first().waitFor();
-          await surface.getByText("● Checking the new sample",{exact:true}).waitFor();
+          await surface.getByText("Checking the new sample",{exact:true}).waitFor();
           assert.equal(await previousAnswer?.evaluate(node=>node.isConnected && node.getBoundingClientRect().height>0),true);
           assert.doesNotMatch(await surface.innerText(), /~HBR:/);
         }

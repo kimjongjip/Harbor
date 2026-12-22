@@ -30,6 +30,9 @@ import {
   agyComposerStart,
   claudeWorkTimer,
   codexComposerTop,
+  codexPanelStart,
+  codexStatusRows,
+  selectedChoiceRow,
 } from "./terminal-native-chrome";
 import { agyStatusFooter } from "./agy-status-footer";
 import { nativeCrewFooter } from "./native-crew-footer";
@@ -37,6 +40,8 @@ import { NativeRow } from "./TerminalNativeRow";
 import { useNativeRowSpacing } from "./native-row-spacing";
 import { nativeComposerFill } from "./terminal-native-composer";
 import { projectNativeComposition } from "./terminal-native-ime";
+import { letters, type LiveTail, type LiveTextRange, type LiveTool } from "./terminal-live-tail";
+import { LiveTexts, type LiveText } from "./terminal-live-text";
 import { useTheme } from "./Theme";
 import {
   projectNativeRow,
@@ -48,6 +53,14 @@ const emptyBlocks: RichTerminalBlock[] = [];
 /** Rows [start, split) are newer than saved history; [split, end) is the CLI's live area. */
 export interface NativeFlowRange {
   start: number;
+  /** Rows after `start` that the saved history shows as well. */
+  hidden?: ReadonlySet<number>;
+  /** Rows after `start` that are a text to typeset like a saved one. */
+  texts?: readonly LiveTextRange[];
+  /** Rows after `start` that are a tool to draw like a saved step. */
+  tools?: readonly LiveTool[];
+  /** What the newest of them follow. */
+  place?: LiveTail["place"];
   promptHistory?: boolean;
   split?: number;
   streamingOutput?: boolean;
@@ -56,13 +69,15 @@ export interface NativeFlowRange {
   panels?: readonly NativePanelRectangle[];
   /** A previously recognized surface disappeared mid-repaint. Keep the last
    * committed frame briefly; a persistent replacement still becomes visible. */
-  defer?: boolean | "repaint";
+  defer?: boolean | "repaint" | "lost";
 }
 interface View {
   /** Last ordinary frame; never chain snapshots as the user moves up/down. */
   historyBase?: View;
   outputBase?: View;
   historyIdentity?: object;
+  /** Texts that were on display when these rows were read. */
+  shownTexts?: readonly string[];
   outputSize:number;
   promptHistory?: boolean;
   historyHeight?: number;
@@ -70,12 +85,21 @@ interface View {
   rows: NativeRun[][];
   start: number;
   split: number;
+  hidden?: ReadonlySet<number>;
+  texts?: (LiveText & LiveTextRange)[];
+  tools?: readonly LiveTool[];
+  /** A running one the screen lacks for a moment; it stays the last. */
+  heldTool?: LiveTool;
+  /** Rows to leave empty above the composer. */
+  room?: number;
   cursorOffset: number;
   fontSize: number;
   fontFamily: string;
   lineHeight: number;
   blocks: RichTerminalBlock[];
   agyPromptRow?: number;
+  /** First row of the panel in which Codex takes an answer. */
+  panel?: number;
   agyCaret?: { row: number; offset: number };
   composerFill?: ReturnType<typeof nativeComposerFill>;
 }
@@ -84,15 +108,29 @@ interface View {
 const typingWindowMs = 250;
 const outputCoalesceMs = 40;
 const incompleteFrameGraceMs = 160;
+/** Claude draws a text at once. Its typeset form, which also has the rows that
+ * did not fit on the screen, follows within this time or not until later. */
+const typesetGraceMs = 150;
+/** Claude takes a tool it is about to run off the screen for a moment. */
+const missingToolMs = 600;
+/** Codex takes its status off the screen while it types a text. */
+const missingStatusMs = 2000;
+const samePlace = (a: LiveTail["place"], b: LiveTail["place"]) =>
+  !!b.after && a.calls === b.calls && (a.after.startsWith(b.after) || b.after.startsWith(a.after));
 const maxSynchronizedPaintMs = 1000;
+/** A CLI whose input is gone for longer shows something the reader does not
+ * know. The user may be answering it, so it is better shown raw than not. */
+const lostInputMs = 1500;
 
 function composerStart(view: View) {
   const { lines, end, baseY } = view.frame;
+  if (view.panel !== undefined) return Math.max(view.split, view.panel);
   for (let row = end - 1; row >= Math.max(view.split, baseY); row--) {
-    if (/^\s{0,2}[❯›»>](?:\s|$)/u.test(lines[row]))
-      return row > view.split && nativeSeparator(lines[row - 1])
-        ? row - 1
-        : row;
+    if (!/^\s{0,2}[❯›»>](?:\s|$)/u.test(lines[row])) continue;
+    if (row > view.split && nativeSeparator(lines[row - 1])) return row - 1;
+    // The selected choice of a dialog: all of it is input, not just what is
+    // below the row that the arrows have reached.
+    return selectedChoiceRow.test(lines[row]) ? view.split : row;
   }
   return end;
 }
@@ -147,9 +185,76 @@ const NativeAnswer = memo(function NativeAnswer({
   );
 });
 
+/** A text the CLI is still writing. */
+const NativeText = memo(
+  function NativeText({
+    id,
+    blocks,
+    renderText,
+  }: {
+    id: number;
+    blocks: readonly string[];
+    renderText(blocks: readonly string[]): ReactNode;
+  }) {
+    return (
+      <section
+        data-rich-block={`native-text:${id}`}
+        data-terminal-rich="true"
+        className="terminal-native-answer terminal-native-text"
+      >
+        {renderText(blocks)}
+      </section>
+    );
+  },
+  (previous, next) =>
+    previous.id === next.id &&
+    previous.renderText === next.renderText &&
+    previous.blocks.length === next.blocks.length &&
+    previous.blocks.every((block, index) => block === next.blocks[index]),
+);
+
+const NativeTools = memo(
+  function NativeTools({
+    tools,
+    reported,
+    renderTools,
+  }: {
+    tools: readonly LiveTool[];
+    reported: boolean;
+    renderTools(tools: readonly LiveTool[], reported: boolean): ReactNode;
+  }) {
+    return (
+      <section
+        data-rich-block={`native-tools:${tools[0].start}`}
+        data-terminal-rich="true"
+        className={`terminal-native-tools${reported ? " reported" : ""}`}
+      >
+        {renderTools(tools, reported)}
+      </section>
+    );
+  },
+  (previous, next) =>
+    previous.renderTools === next.renderTools &&
+    previous.reported === next.reported &&
+    previous.tools.length === next.tools.length &&
+    previous.tools.every((tool, index) => {
+      const other = next.tools[index];
+      return (
+        tool.title === other.title &&
+        tool.detail === other.detail &&
+        tool.running === other.running &&
+        tool.count === other.count &&
+        tool.hint === other.hint
+      );
+    }),
+);
+
+type ViewPart = FlowPart | { kind: "text"; text: LiveText } | { kind: "tool"; tool: LiveTool };
+
 /** A selectable native buffer projection. It never writes, resizes or replays PTY input. */
 export function TerminalNativeFlow({
   term,
+  shownTexts,
   renderedAnswers,
   blocks = emptyBlocks,
   active = true,
@@ -166,9 +271,14 @@ export function TerminalNativeFlow({
   onFrame,
   onInput,
   renderAnswer,
+  renderText,
+  renderTools,
   onLink,
 }: {
   term: Terminal;
+  /** Texts of the turn on display. Rows of an older frame, which stay while
+   * the CLI repaints, can hold one that has been saved since. */
+  shownTexts?: readonly string[];
   renderedAnswers?: {
     sessionId: string;
     messages: ReadonlyMap<string, string>;
@@ -186,9 +296,16 @@ export function TerminalNativeFlow({
   startRow?: number | ((frame: NativeFlowFrame) => number | NativeFlowRange);
   /** Optional element (inside a running turn's work group) for rows before split. */
   workTarget?: HTMLElement | null;
-  onFrame?(frame: NativeFlowFrame): void;
+  /** `held`: rows of an earlier frame stay on display for now.
+   * `writing`: a text the transcript does not have is on display. */
+  onFrame?(frame: NativeFlowFrame, held: boolean, writing: boolean): void;
   onInput?(): void;
   renderAnswer?(text: string): ReactNode;
+  /** Typesets a text the CLI is still writing, block by block. */
+  renderText?(blocks: readonly string[]): ReactNode;
+  /** Draws tools the transcript does not show yet the way it will.
+   * `reported`: a newer text follows them. */
+  renderTools?(tools: readonly LiveTool[], reported: boolean): ReactNode;
   onLink?(text: string): void;
 }) {
   const { theme } = useTheme();
@@ -202,6 +319,7 @@ export function TerminalNativeFlow({
   const composer = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View | null>(null);
   const latest = useRef({
+    shownTexts,
     historyIdentity,
     agyComposer,
     observeFrame,
@@ -214,8 +332,11 @@ export function TerminalNativeFlow({
     onFrame,
     onInput,
     workTarget,
+    typeset: !!renderText,
+    typesetTools: !!renderTools,
   });
   latest.current = {
+    shownTexts,
     historyIdentity,
     agyComposer,
     observeFrame,
@@ -228,12 +349,15 @@ export function TerminalNativeFlow({
     onFrame,
     onInput,
     workTarget,
+    typeset: !!renderText,
+    typesetTools: !!renderTools,
   };
   const previous = useRef<View | null>(null);
   const refresh = useRef(() => {});
   useLayoutEffect(() => {
     previous.current = null;
     const reader = new NativeFlowReader(term);
+    const liveTexts = new LiveTexts();
     let scheduled = false,
       timer: ReturnType<typeof setTimeout> | undefined,
       lastInput = 0,
@@ -242,9 +366,12 @@ export function TerminalNativeFlow({
     let partialEditorSince: number | undefined;
     let syncSince: number | undefined;
     let incompleteSince: number | undefined;
+    let lostSince: number | undefined;
     let pasteStarted = -Infinity,
       lastPasteOutput = -Infinity;
     let incompleteScreen: string | undefined;
+    let runningTool: { tool: LiveTool; place: LiveTail["place"]; seen: number } | undefined;
+    let status: { rows: number; seen: number } | undefined;
     let disposed = false;
     const screen = term.element?.querySelector<HTMLElement>(".xterm-screen");
     // Read geometry once, then consume ResizeObserver's already-computed size.
@@ -274,6 +401,7 @@ export function TerminalNativeFlow({
       // A parsed write can observe a selection before selectionchange is
       // delivered. Remember it so clearing that range releases deferred output.
       if (hasSelection) hadSelection = true;
+      if (!latest.current.active || latest.current.frozen) lostSince = undefined;
       if (disposed || !latest.current.active) return;
       // Codex can replace the placeholder, paste badge and cursor in separate
       // writes. Commit the settled rows together, even if the last write is quiet.
@@ -326,16 +454,24 @@ export function TerminalNativeFlow({
           incompleteScreen = undefined;
           return;
         }
-        const candidate = frame.lines
-          .slice(Math.max(frame.baseY, frame.end - 60), frame.end)
-          .join("\n");
-        if (candidate !== incompleteScreen) {
-          incompleteScreen = candidate;
-          incompleteSince = performance.now();
+        let remaining: number;
+        if (range.defer === "lost") {
+          // Whatever was about to be shown has gone: it starts anew.
+          incompleteSince = undefined;
+          incompleteScreen = undefined;
+          lostSince ??= now;
+          remaining = lostSince + lostInputMs - now;
+        } else {
+          const candidate = frame.lines
+            .slice(Math.max(frame.baseY, frame.end - 60), frame.end)
+            .join("\n");
+          if (candidate !== incompleteScreen) {
+            incompleteScreen = candidate;
+            incompleteSince = performance.now();
+          }
+          incompleteSince ??= performance.now();
+          remaining = incompleteFrameGraceMs - (performance.now() - incompleteSince);
         }
-        incompleteSince ??= performance.now();
-        const remaining =
-          incompleteFrameGraceMs - (performance.now() - incompleteSince);
         if (remaining > 0) {
           // Do not publish either half: replacing native rows before their
           // history boundary would still flash the raw diff beneath saved work.
@@ -345,6 +481,7 @@ export function TerminalNativeFlow({
           return;
         }
       }
+      if (range.defer !== "lost") lostSince = undefined;
       incompleteSince = undefined;
       incompleteScreen = undefined;
       const end = Math.min(
@@ -376,6 +513,65 @@ export function TerminalNativeFlow({
             ).runs
           : runs;
       });
+      let hidden = range.hidden,
+        texts: View["texts"],
+        tools = latest.current.typesetTools ? range.tools : undefined,
+        heldTool: LiveTool | undefined,
+        again = Infinity;
+      if (latest.current.typeset && range.texts) {
+        const ranges = range.texts;
+        texts = liveTexts
+          .update(
+            ranges.map((text) => ({ rows: rows.slice(text.start - start, text.end - start), whole: text.whole })),
+            {
+              codex: latest.current.codexComposer,
+              columns: frame.columns,
+              foreground: term.options.theme?.foreground || "#182235",
+            },
+            now,
+          )
+          .map((text, index) => ({ ...text, ...ranges[index] }));
+        again = texts.find((text) => text.retry)?.retry ?? again;
+        const young = latest.current.codexComposer ? -1 : texts.findIndex(({ since }) => now - since < typesetGraceMs);
+        if (young >= 0) {
+          const held = new Set(hidden);
+          for (let row = texts[young].start; row < split; row++) held.add(row);
+          hidden = held;
+          again = Math.min(again, texts[young].since + typesetGraceMs - now);
+          tools = tools?.filter((tool) => tool.start < texts![young].start);
+          texts = texts.slice(0, young);
+        }
+      }
+      if (latest.current.typesetTools && range.place) {
+        const tool = tools?.at(-1);
+        if (tool?.running) runningTool = { tool, place: range.place, seen: now };
+        else if (runningTool) {
+          const left = runningTool.seen + missingToolMs - now;
+          if (left > 0 && range.place.tools < runningTool.place.tools && samePlace(runningTool.place, range.place)) {
+            heldTool = runningTool.tool;
+            again = Math.min(again, left);
+          } else runningTool = undefined;
+        }
+      } else runningTool = undefined;
+      // The composer would jump up at the start of every text and down again
+      // at its end. It stays where it is while the room of the status does.
+      let room: number | undefined;
+      if (latest.current.codexComposer && !range.promptHistory) {
+        const floor = Math.max(0, frame.baseY),
+          top = codexComposerTop(frame.lines, split, floor),
+          height = codexStatusRows(frame.lines, split, end, floor),
+          text = texts?.at(-1);
+        if (height) {
+          if (height <= 8) status = { rows: height, seen: now };
+        } else if (text && text.end <= top) {
+          split = top;
+          if (status && now - status.seen < missingStatusMs) {
+            room = status.rows;
+            status.seen = now;
+          }
+        }
+      }
+      if (again < Infinity) timer = setTimeout(capture, Math.max(1, again));
       const cursorOffset = nativeFlowCursorOffset(term.buffer.active.getLine(frame.cursorRow), frame.cursorColumn);
       let agyCaret: View["agyCaret"];
       if (agyPromptRow !== undefined) {
@@ -392,8 +588,12 @@ export function TerminalNativeFlow({
       const next: View = {
         outputSize:0,
         historyIdentity:latest.current.historyIdentity,
+        shownTexts: latest.current.shownTexts,
         agyPromptRow,
         agyCaret,
+        panel: latest.current.codexComposer
+          ? codexPanelStart(frame.lines, frame.end - 1, Math.max(0, frame.baseY), frame.marks)
+          : undefined,
         promptHistory: range.promptHistory,
         historyBase: range.promptHistory
           ? previous.current?.promptHistory
@@ -408,6 +608,11 @@ export function TerminalNativeFlow({
         frame: displayFrame,
         start,
         split,
+        hidden,
+        texts,
+        tools,
+        heldTool,
+        room,
         rows,
         cursorOffset,
         fontSize: term.options.fontSize || 14,
@@ -426,14 +631,22 @@ export function TerminalNativeFlow({
       // deliver the replacement over subsequent PTY writes. Keep just that
       // activity mounted while the real composer continues to echo input.
       const outputEnd=composerStart(next);
-      for(let i=Math.max(start,outputEnd-100);i<outputEnd;i++)next.outputSize+=frame.lines[i].trim().length;
+      for(let i=Math.max(start,outputEnd-100);i<outputEnd;i++)
+        if(!hidden?.has(i))next.outputSize+=frame.lines[i].trim().length;
       const committed=old?.outputBase ?? old;
       // An active Antigravity turn can leave an empty body for multiple
       // animation ticks. A timeout cannot distinguish this from completion.
       // Keep a single committed body across erasures; release it when history
       // advances, the CLI exits the composer, or replacement text arrives.
       const streamingErase = range.streamingOutput && next.outputSize === 0;
-      if(committed && !next.promptHistory && !committed.promptHistory &&
+      // Nor is it one when a text begins: its CLI then takes the status away.
+      const begins = (texts?.length ?? 0) > (committed?.texts?.length ?? 0);
+      // A dialog takes the place of the activity: nothing of that follows. It
+      // is one when its input does not begin with a prompt.
+      const input = nativeSeparator(frame.lines[outputEnd] || "") ? outputEnd + 1 : outputEnd;
+      const asks = next.panel !== undefined ||
+        !/^\s{0,2}[❯›»>](?:\s|$)/u.test(frame.lines[input] || "");
+      if(committed && !begins && !asks && !next.promptHistory && !committed.promptHistory &&
           committed.historyIdentity===next.historyIdentity && committed.frame.bufferType===frame.bufferType &&
           outputEnd<next.frame.end && committed.outputSize>0 && next.outputSize<committed.outputSize*0.7) {
         if (streamingErase) {
@@ -452,7 +665,11 @@ export function TerminalNativeFlow({
       setView(next);
       // History can change the range even when no native bytes changed. Commit
       // both halves in the same React batch, including these quiet updates.
-      latest.current.onFrame?.(frame);
+      latest.current.onFrame?.(
+        frame,
+        (!!next.outputBase && !streamingErase) || !!heldTool,
+        !!(next.historyBase ?? next.outputBase ?? next).texts?.some((text) => text.blocks.length),
+      );
     };
     function schedule() {
       if (disposed) return;
@@ -590,28 +807,80 @@ export function TerminalNativeFlow({
   );
   if (!view || !active) return null;
   const partsFor = (view: View, from: number, to: number) => {
-    const lines = view.frame.lines.slice(from, to);
-    return (
+    const hidden = (row: number) => !!view.hidden?.has(row + from);
+    const textAt = (row: number) =>
+      view.texts?.find((text) => row + from >= text.start && row + from < text.end);
+    const toolAt = (row: number) =>
+      view.tools?.find((tool) => row + from >= tool.start && row + from < tool.end);
+    const lines = view.frame.lines
+      .slice(from, to)
+      .map((line, row) => (hidden(row) || textAt(row) || toolAt(row) ? "" : line));
+    const parts = (
       mobileFlowParts(lines, view.blocks) ||
       lines.map((_, row) => ({ kind: "row" as const, row, start: 0 }))
-    ).map((part) =>
-      part.kind === "row"
-        ? { ...part, row: part.row + from - view.start }
-        : part,
-    );
+    ).flatMap((part): ViewPart[] => {
+      if (part.kind !== "row") return [part];
+      const tool = toolAt(part.row);
+      if (tool) return part.row + from === tool.start ? [{ kind: "tool", tool }] : [];
+      if (hidden(part.row)) return [];
+      const text = textAt(part.row);
+      if (text) return part.row + from === text.start ? [{ kind: "text", text }] : [];
+      return [{ ...part, row: part.row + from - view.start }];
+    });
+    // Texts and tools bring their own space; an empty row next to one would
+    // be gone as soon as the transcript has it.
+    if (!parts.some((part) => part.kind === "text" || part.kind === "tool")) return parts;
+    const result: ViewPart[] = [];
+    let empty: ViewPart[] = [];
+    for (const part of parts) {
+      if (part.kind === "row" && !view.frame.lines[part.row + view.start]?.trim()) {
+        empty.push(part);
+        continue;
+      }
+      if (part.kind === "row" && result.at(-1)?.kind === "row") result.push(...empty);
+      empty = [];
+      result.push(part);
+    }
+    return result;
   };
   const emitted = new Set<string>();
-  const renderParts = (view: View, parts: FlowPart[], showCursor = true, origin?:number, output=false) => {
+  const renderParts = (view: View, parts: ViewPart[], showCursor = true, origin?:number, output=false) => {
     const first = Math.max(view.frame.baseY, view.frame.end - 64);
     const footer = mirroredCrew && nativeCrewFooter(agyComposer ? "antigravity" : "claude", view.frame.lines.slice(first, view.frame.end));
     const nodes: ReactNode[] = [];
-    let rows: RowView[] = [];
-    const flush = () => {
+    let rows: RowView[] = [],
+      tools: LiveTool[] = [];
+    const flush = (reported = false) => {
+      if (tools.length)
+        nodes.push(<NativeTools key={`tools:${nodes.length}`} tools={tools} reported={reported} renderTools={renderTools!} />);
+      tools = [];
       if (!rows.length) return;
       nodes.push(<NativeRows key={origin===undefined ? `rows:${rows[0].row}` : `editor:${nodes.length}`} rows={rows} origin={origin} />);
       rows = [];
     };
     for (const part of parts) {
+      if (part.kind === "tool") {
+        if (rows.length) flush();
+        tools.push(part.tool);
+        continue;
+      }
+      if (part.kind === "text") {
+        const begins = letters(part.text.blocks.join("\n")).slice(0, 24),
+          known =
+            !!begins &&
+            shownTexts?.some((text) => !view.shownTexts?.includes(text) && letters(text).startsWith(begins));
+        flush(part.text.blocks.length > 0);
+        if (part.text.blocks.length && !known)
+          nodes.push(
+            <NativeText
+              key={`text:${part.text.id}`}
+              id={part.text.id}
+              blocks={part.text.blocks}
+              renderText={renderText!}
+            />,
+          );
+        continue;
+      }
       if (part.kind === "answer") {
         const block = part.block;
         if (
@@ -625,7 +894,7 @@ export function TerminalNativeFlow({
         // straddling two of those ranges still denotes a single answer.
         if (emitted.has(part.id)) continue;
         emitted.add(part.id);
-        flush();
+        flush(true);
         nodes.push(
           <NativeAnswer
             key={`rich:${part.id}`}
@@ -636,6 +905,7 @@ export function TerminalNativeFlow({
         );
         continue;
       }
+      if (tools.length) flush();
       const row = view.start + part.row;
       let rowRuns = view.rows[part.row] || [];
       if (footer && footer.key === mirroredCrew && row >= first + footer.start && row < first + footer.end) {
@@ -719,11 +989,16 @@ export function TerminalNativeFlow({
     term.focus();
   };
   const transcript = view.historyBase ?? view.outputBase ?? view;
-  const work =
+  const workParts =
     transcript.split > transcript.start
+      ? partsFor(transcript, transcript.start, transcript.split)
+      : [];
+  if (transcript.heldTool) workParts.push({ kind: "tool", tool: transcript.heldTool });
+  const work =
+    workParts.length
       ? renderParts(
           transcript,
-          partsFor(transcript, transcript.start, transcript.split),
+          workParts,
           !view.historyBase,
           transcript.start, true,
         )
@@ -766,7 +1041,7 @@ export function TerminalNativeFlow({
   );
   return (
     <>
-      {work && workTarget
+      {work?.length && workTarget
         ? createPortal(
             <div
               ref={setWorkNode}
@@ -793,6 +1068,7 @@ export function TerminalNativeFlow({
         }
       >
         {!workTarget && work}
+        {!!transcript.room && <div aria-hidden="true" style={{ height: transcript.room * transcript.lineHeight }} />}
         {activity}
         <div
           ref={composer}

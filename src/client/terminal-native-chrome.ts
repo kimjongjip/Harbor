@@ -23,6 +23,8 @@ export interface NativeChromeFrame {
   baseY: number;
   wrapped?: readonly boolean[];
   bracketedPasteMode?: boolean;
+  /** How each row is drawn, where the emulator is at hand. */
+  marks?: readonly ({ filled?: boolean } | undefined)[];
 }
 
 const solidRule = /^\s*[─━]{12,}\s*$/;
@@ -39,6 +41,8 @@ export function promptHistoryStart(
   const floor = Math.max(0, frame.baseY);
   let last = end - 1;
   while (last >= floor && !lines[last].trim()) last--;
+  // In a panel of Codex the arrows choose an answer and recall nothing.
+  if (codexPanelStart(lines, last, floor, frame.marks) !== undefined) return;
   // A recalled slash command is still a draft until the user submits it.
   const slashDraft =
     navigating &&
@@ -213,12 +217,27 @@ const spinnerRow =
 export function claudeWorkTimer(line: string) {
   return /^\s*[·✢✳✶✻✽✦✧*∗]\s+.+?(?:…|\.\.\.)\s*\(\s*\d+(?:\.\d+)?(?:ms|s|m|h)\b/u.test(line);
 }
+/** The CLI's own area says that a turn runs. */
+export function showsWork(lines: readonly string[], provider?: string) {
+  return lines.some(
+    (line) =>
+      line.includes("esc to interrupt") ||
+      (provider === "claude" && claudeWorkTimer(line)),
+  );
+}
 export function claudeElapsedFooter(line: string) {
   return claudeWorkTimer(line) || /^\s*[·✢✳✶✻✽✦✧*∗]\s+.+? for \d+(?:\.\d+)?(?:ms|s|m|h)\b.*\bdone\b/i.test(line);
 }
 const codexStatusRow =
   /^\s{0,2}•\s+(?:Working|Waiting|Running|Thinking|Exploring|Planning)\b|esc to interrupt|^\s{0,2}(?:•\s+)?(?:Worked|Waited) for\b/;
 const codexPromptRow = /^ {0,2}[›»](?: |$)/;
+/** What Codex lists above its input, each under a heading with indented rows:
+ * messages that wait to be sent and questions it asked while it goes on. */
+const codexQueueRow = /^\s{0,2}•\s+(?:Queued follow-up|Messages to be submitted)\b/;
+/** The keys a panel ends with: `enter submit   ctrl+] skip`, or
+ * `tab to add notes | enter to submit answer | esc to interrupt`. */
+const panelKeyRow =
+  /^\s*(?:press\s+)?(?:enter|return|esc(?:ape)?|tab|space|(?:ctrl|shift|alt|option|cmd)\s?\+\s?\S+|[↑↓←→])(?=[\s/|↑↓←→])/i;
 // Codex may append its goal state and warning counter after the shortcuts,
 // separated by spaces or a middle dot. Accept those known UI suffixes, not
 // arbitrary output. Goal states: "Pursuing goal (…)", "Goal achieved (…)",
@@ -240,6 +259,13 @@ function dialogControlRow(line: string) {
     );
 }
 
+/** The choice of a Claude dialog that the arrows have reached. */
+export const selectedChoiceRow = /^\s{0,2}❯\s+\d+[.)]\s/;
+
+/** What Codex's panel for a question ends with, whether it has choices or a
+ * field to type in. */
+const codexAnswerKeys = /^\s*enter submit\s{2,}ctrl\+\S+ skip\b/;
+
 /** Waiting hooks also describe an ordinary idle composer. Only visible choices
  * identify a dialog; activity state alone must never switch the transcript. */
 export function nativeChoiceDialog(
@@ -251,6 +277,7 @@ export function nativeChoiceDialog(
   let last = Math.min(end, lines.length) - 1;
   while (last >= 0 && !lines[last].trim()) last--;
   if (frame && cursorComposer(lines, last, frame) !== undefined) return false;
+  if (last >= start && codexAnswerKeys.test(lines[last])) return true;
   const firstRow = Math.max(start, end - 30);
   const tail = lines.slice(firstRow, end);
   const options = tail.flatMap((line, index) => {
@@ -357,11 +384,11 @@ export function nativeInteractiveReplacement(
 
 /** Claude's foreground task view has no composer/rules. Its background-key
  * hint anchors a live task surface, not a replacement for the saved transcript. */
-function foregroundTask(
+export function foregroundTask(
   lines: readonly string[],
   last: number,
   floor = Math.max(0, last - 3),
-): number | undefined {
+): { start: number; end: number } | undefined {
   let footer = -1;
   for (let row = last; row >= floor; row--)
     if (
@@ -384,7 +411,7 @@ function foregroundTask(
     if (/^\s{0,4}\S.*[·•]\s*\d+(?:\.\d+)?\s*(?:ms|s|m|h)(?:\s.*)?$/.test(line))
       break;
   }
-  return start;
+  return { start, end: footer + 1 };
 }
 
 /** Claude can put a task, a pending input and its send shortcut above the
@@ -395,8 +422,7 @@ export function claudeActivityStart(
   end: number,
   floor: number,
 ) {
-  const task = foregroundTask(lines, end - 1, floor);
-  let start = task;
+  let start = foregroundTask(lines, end - 1, floor)?.start;
   // An SSH repaint may contain the elapsed status before the composer rules.
   // Accept the native footer only at the viewport tail, never from old output.
   for (let row=end-1; row>=Math.max(floor,end-12); row--) {
@@ -425,22 +451,6 @@ export function claudeActivityStart(
         first--;
       }
       start = Math.min(start ?? first, first);
-    }
-    if (
-      /[·•]\s*summary\s*$/i.test(line) &&
-      (task === undefined || row < task)
-    ) {
-      let first = row;
-      while (
-        first > floor &&
-        !/^[●⏺•]\s/.test(lines[first]) &&
-        lines[first - 1].trim()
-      )
-        first--;
-      if (/^[●⏺•]\s/.test(lines[first])) {
-        start = Math.min(start ?? first, first);
-        break;
-      }
     }
   }
   return start === undefined ? undefined : Math.max(floor, start);
@@ -514,19 +524,89 @@ export function cursorComposer(
   return first;
 }
 
+/**
+ * While Codex asks something, a panel takes the place of its composer: a
+ * question with its choices or with a field to type in, or a command to
+ * approve. Its rows read like prompts, lists and texts, and which of them
+ * begins with `›` changes with every key. So it is found as the one filled
+ * block that ends the screen, and by the keys it ends with.
+ */
+export function codexPanelStart(
+  lines: readonly string[],
+  last: number,
+  floor: number,
+  marks: NativeChromeFrame["marks"],
+): number | undefined {
+  let keys = false;
+  for (let row = last, seen = 0; row >= floor && seen < 3 && !keys; row--)
+    if (lines[row].trim()) {
+      seen++;
+      keys = panelKeyRow.test(lines[row]) && !codexFooterRow.test(lines[row]);
+    }
+  if (!keys) return;
+  // The keys can also stand below the block.
+  let foot = last;
+  while (foot > floor && last - foot < 4 && !marks?.[foot]?.filled && !/^\S/.test(lines[foot])) foot--;
+  if (marks?.[foot]?.filled) {
+    let top = foot;
+    while (top > floor && marks[top - 1]?.filled) top--;
+    const rows = lines.slice(top, foot + 1).filter((line) => line.trim());
+    // The composer, or a submitted question.
+    return !rows.length || codexPromptRow.test(rows[0]) ||
+      rows.some((line) => /^[›»](?: (?!\d+[.)]\s)|$)/.test(line))
+      ? undefined
+      : top;
+  }
+  // Without a colour of its own it is what follows the heading.
+  let row = last;
+  while (row > floor && last - row < 40 && !/^\S/.test(lines[row])) row--;
+  return codexQueueRow.test(lines[row]) ? row + 1 : undefined;
+}
+
+/** Codex's live area begins above its composer or panel, with its status and
+ * with what waits to be sent or answered. */
 function codexStart(lines: readonly string[], row: number, floor: number) {
-  let start = row,
-    blanks = 0;
-  for (let up = row - 1; up >= Math.max(floor, row - 6); up--) {
+  let start = row;
+  for (let up = row - 1; up >= floor && start - up <= 40; up--) {
+    if (codexQueueRow.test(lines[up])) start = up;
+    else if (/^\S/.test(lines[up])) break;
+  }
+  const below = start;
+  let blanks = 0;
+  for (let up = below - 1; up >= Math.max(floor, below - 6); up--) {
     const line = lines[up];
     if (!line.trim()) {
       if (++blanks > 2) break;
       continue;
     }
     if (codexStatusRow.test(line)) start = up;
+    else {
+      // A tip hangs below the status row, on a narrow screen over several.
+      let tip = up;
+      while (tip > floor && up - tip < 4 && /^ {4}\S/.test(lines[tip])) tip--;
+      if (/^\s+└\s/.test(lines[tip])) {
+        up = tip;
+        continue;
+      }
+    }
     break;
   }
   return start;
+}
+
+/** How many rows Codex's status takes above the rest of its live area. */
+export function codexStatusRows(
+  lines: readonly string[],
+  start: number,
+  end: number,
+  floor: number,
+) {
+  if (!codexStatusRow.test(lines[start] || "")) return 0;
+  let prompt = end - 1;
+  for (let row = start + 1; row < end; row++)
+    if (codexQueueRow.test(lines[row])) return row - start;
+  while (prompt > start && !codexPromptRow.test(lines[prompt])) prompt--;
+  return codexComposerTop(lines, prompt, floor) - start;
 }
 
 /** Codex draws its composer as a block: a padding row (filled, no text) or a
@@ -585,8 +665,12 @@ export function nativeChrome(
   let last = Math.min(end, lines.length) - 1;
   while (last >= 0 && !lines[last]?.trim()) last--;
   if (last < 0) return;
-  const task = foregroundTask(lines, last);
+  const task = foregroundTask(lines, last)?.start;
   if (task !== undefined) return { start: task, framed: false };
+  const viewport = Math.max(0, frame?.baseY ?? last - 45);
+  const panel = codexPanelStart(lines, last, viewport, frame?.marks);
+  if (panel !== undefined)
+    return { start: codexStart(lines, panel, viewport), framed: true };
   const composer = cursorComposer(lines, last, frame);
   if (composer !== undefined)
     return {
@@ -595,7 +679,9 @@ export function nativeChrome(
     };
   const floor = Math.max(0, last - 45);
   let rule = -1;
-  for (let row = last; row >= Math.max(floor, last - 30); row--)
+  // A dialog can be as tall as the screen, a composer cannot.
+  const choice = lines.slice(viewport, last + 1).some((line) => selectedChoiceRow.test(line));
+  for (let row = last; row >= (choice ? viewport : Math.max(floor, last - 30)); row--)
     if (solidRule.test(lines[row])) {
       rule = row;
       break;
@@ -650,11 +736,4 @@ export function nativeChrome(
     }
     return { start: codexStart(lines, row, floor), framed: false };
   }
-}
-
-/** The newest top-level transcript block above the live area (●/⏺/• bullets). */
-export function lastNativeBlock(lines: readonly string[], before: number) {
-  for (let row = before - 1; row >= Math.max(0, before - 60); row--)
-    if (/^[●⏺•]\s/.test(lines[row] || "")) return row;
-  return 0;
 }

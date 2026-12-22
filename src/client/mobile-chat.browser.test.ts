@@ -13,6 +13,24 @@ test(
   async () => {
     const f = await mobileFixture();
     f.state.requests = [];
+    const answerId = "0123456789abcdef0123";
+    const saved = f.operations.answers;
+    f.operations.answers = (id) => [
+      {
+        id: answerId,
+        marker: `~HBR:${answerId}~`,
+        requestId: "synthetic-chat-answer",
+        sessionId: "native-fixture",
+        text: "**합성 답변**의 첫 줄입니다.\n\n둘째 문단입니다.",
+        columns: 100,
+        viewportRows: 30,
+        rows: 3,
+        renderer: "rows-v2",
+        createdAt: 1,
+        state: "ready",
+      },
+      ...(saved(id) as unknown[]),
+    ];
     const proxy = createServer((req, res) => {
       const upstream = request(
         f.url + req.url,
@@ -120,6 +138,54 @@ test(
       await live.getByText("• Working (3s • esc to interrupt)").waitFor();
       await live.getByText("└ 214 passed").waitFor();
       await page.screenshot({ path: resolve(".cache/mobile-chat-review/working.png") });
+      // On Claude's screen an answer that Harbor typesets is rows without words.
+      const rule = "─".repeat(60);
+      const typeset = `\x1b[2J\x1b[H  ~HBR:${answerId}:0~\r\n  ~HBR:${answerId}:1~\r\n  ~HBR:${answerId}:2~\r\n\r\n  Running 1 shell command…\r\n  ⎿  $ npm test\r\n\r\n· Thinking… (3s · ↓ 40 tokens)\r\n\r\n${rule}\r\n❯ \r\n${rule}\r\n`;
+      f.screen.append(typeset);
+      f.gateway.output(f.id, typeset);
+      await live.getByText("● 합성 답변의 첫 줄입니다.", { exact: true }).waitFor();
+      assert.deepEqual(await live.locator(".chat-live-line").allInnerTexts(), [
+        "● 합성 답변의 첫 줄입니다.",
+        "● Running 1 shell command…",
+        "⎿ $ npm test",
+        "✻ Thinking… (3s · ↓ 40 tokens)",
+      ]);
+      // The turn ends, and its answer is saved a moment later. The card stays
+      // until the answer is here, and the phone does not wait for its slow poll.
+      // A report that is read first is not that answer.
+      const conversation = f.operations.conversation!;
+      const ended = Date.now();
+      f.operations.conversation = async (...args) => {
+        const saved = await conversation(...args);
+        if (args[2]) return saved;
+        const done = Date.now() - ended >= 400,
+          turnStatus = done ? ("completed" as const) : ("unknown" as const),
+          texts = ["질문 11의 중간 보고", ...(done ? ["질문 11의 마지막 답변"] : [])];
+        return {
+          ...saved,
+          items: [
+            ...saved.items,
+            ...texts.map((text, index) => ({ id: `reply-11-${index}`, turnId: "11", kind: "assistant" as const, text, turnStatus })),
+          ],
+        };
+      };
+      await page.evaluate(`
+        window.gaps = [];
+        (function look() {
+          const card = document.querySelector(".chat-live"),
+            answer = document.querySelector(".chat-content")?.textContent.includes("질문 11의 마지막 답변");
+          if (!card === !answer) window.gaps.push(card ? "both" : "neither");
+          if (!answer) requestAnimationFrame(look);
+        })();
+      `);
+      f.state.terminals[0].agentState = "idle";
+      f.gateway.changed();
+      await chat.locator(".message-assistant").getByText("질문 11의 마지막 답변").waitFor({ timeout: 5000 });
+      await live.waitFor({ state: "detached" });
+      assert.deepEqual(await page.evaluate(() => (window as any).gaps), []);
+      f.state.terminals[0].agentState = "working";
+      f.gateway.changed();
+      await live.getByText("작업 중").waitFor();
       // A choice the CLI asks for is handed to the terminal view.
       const choice = "\x1b[2J\x1b[HAllow command?\r\n› 1. Yes, proceed\r\n  2. No\r\n\r\n  Press enter to confirm · esc to cancel\r\n";
       f.screen.append(choice);

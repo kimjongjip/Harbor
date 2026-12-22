@@ -43,7 +43,7 @@ window.unknownAgent=()=>setInfo(previous=>({...previous,agentState:undefined}));
 window.useLegacy=()=>{window.stage=3;window.seedNative(3);setMode('conversation');setBlocks([]);setInfo(previous=>({...previous,agentSessionId:'legacy',agentKind:'claude',agentState:'idle'}));};
 window.useNext=()=>{window.stage=7;window.seedNative(7);setMode('conversation');setBlocks([]);setInfo(previous=>({...previous,agentSessionId:'next',agentKind:'claude',agentState:'idle'}));};
 window.completeLegacy=async(sessionId='legacy',text='LEGACY FINAL ANSWER')=>{const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));const textHash=Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');setInfo(previous=>({...previous,agentCompletion:{sessionId,textHash}}));};
-useEffect(()=>{window.nativeMounts++;const native=new Terminal({cols:100,rows:35,fontSize:14,convertEol:true});native.open(document.getElementById('native-terminal'));const write=native.write.bind(native);window.echoNative=text=>new Promise(resolve=>write(text,resolve));window.seedNative=stage=>write('\\x1b[2J\\x1b[H'+(stage<3?'› QUESTION TWO\\r\\nLIVE NATIVE WORK OUTPUT\\r\\n'+(stage===0?'PARTIAL ANSWER TWO':stage===2?'UPDATED FINAL ANSWER TWO':'FINAL ANSWER TWO')+'\\r\\n':stage<7?'❯ LEGACY QUESTION\\r\\n• Bash LEGACY WORK STILL SELECTED\\r\\nLEGACY FINAL ANSWER\\r\\n':'❯ NEXT SESSION ONLY\\r\\n')+'❯ UNSENT DRAFT');window.seedNative(0);window.fixtureTerm=native;native.write=data=>window.nativeWrites.push(data);setTerm(native);const copy=event=>{if(event.ctrlKey&&event.key.toLowerCase()==='c'){const text=richSelectedText(document.getElementById('native-mount'));if(text){event.preventDefault();window.copies.push(text);}}};document.addEventListener('keydown',copy);return()=>{document.removeEventListener('keydown',copy);native.dispose();};},[]);
+useEffect(()=>{window.nativeMounts++;const native=new Terminal({cols:100,rows:35,fontSize:14,convertEol:true});native.open(document.getElementById('native-terminal'));const write=native.write.bind(native);window.echoNative=text=>new Promise(resolve=>write(text,resolve));window.seedNative=stage=>write('\\x1b[2J\\x1b[H'+(stage<3?'› QUESTION TWO\\r\\nLIVE NATIVE WORK OUTPUT\\r\\n'+(stage===0?'PARTIAL ANSWER TWO':stage===2?'UPDATED FINAL ANSWER TWO':'FINAL ANSWER TWO')+'\\r\\n':stage<7?'❯ LEGACY QUESTION\\r\\n\\r\\n● Bash(LEGACY WORK STILL SELECTED)\\r\\n  ⎿  done\\r\\n\\r\\n● LEGACY FINAL ANSWER\\r\\n\\r\\n':'❯ NEXT SESSION ONLY\\r\\n')+'❯ UNSENT DRAFT');window.seedNative(0);window.fixtureTerm=native;native.write=data=>window.nativeWrites.push(data);setTerm(native);const copy=event=>{if(event.ctrlKey&&event.key.toLowerCase()==='c'){const text=richSelectedText(document.getElementById('native-mount'));if(text){event.preventDefault();window.copies.push(text);}}};document.addEventListener('keydown',copy);return()=>{document.removeEventListener('keydown',copy);native.dispose();};},[]);
 return <><div id="native-mount" style={{position:'relative',width:980,height:720,border:'1px solid gray'}}><div id="native-terminal" style={{height:'100%'}}/></div>{term&&<TerminalConversation term={term} info={info} mode={mode} blocks={blocks} onClose={()=>setMode('terminal')}/>}</>;}
 createRoot(document.getElementById('root')).render(<Fixture/>);`,
         resolveDir: process.cwd(),
@@ -105,16 +105,23 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         true,
       );
       // A running turn renders from saved history: its question, then a live
-      // work group (not a completed one) with the saved steps. The CLI keeps
-      // only rows newer than history plus its own input line.
+      // work group (not a completed one), folded once an answer follows it.
+      // The CLI keeps only rows newer than history plus its own input line.
       await page.locator('[data-rich-block="conversation-user-q2"]').waitFor();
       const liveGroup = page.locator(
         '[data-turn-id="two"] > .conversation-work[data-work-state="live"]',
       );
       await liveGroup.waitFor();
-      assert.equal(await liveGroup.evaluate((node) => (node as HTMLDetailsElement).open), true);
-      assert.match(await liveGroup.locator(":scope > summary").innerText(), /^작업 중 · 2개/);
-      assert.equal(await liveGroup.locator('[data-work-item="tool2"]').count(), 1);
+      assert.equal(await liveGroup.evaluate((node) => (node as HTMLDetailsElement).open), false);
+      assert.match(await liveGroup.locator(":scope > summary").innerText(), /^작업 과정 · 1개/);
+      assert.equal(await liveGroup.locator('[data-work-item="tool2"]').count(), 0);
+      assert.equal(
+        await page
+          .locator('[data-rich-block="conversation-assistant-a2"]')
+          .getByText("PARTIAL ANSWER TWO", { exact: true })
+          .count(),
+        1,
+      );
       assert.ok(
         (await page.locator(".terminal-native-flow").innerText()).includes("UNSENT DRAFT"),
       );
@@ -148,10 +155,13 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         "an idle process and final_answer phase alone must not mark an in-progress turn complete",
       );
       const secondWork = page.locator('[data-work-item="tool2"]');
-      // Stale idle keeps the unfinished work visible as a record, never as done.
-      assert.match(await liveGroup.locator(":scope > summary").innerText(), /^작업 기록 · 2개/);
+      // Stale idle keeps the unfinished work as it was, never as done.
+      assert.match(await liveGroup.locator(":scope > summary").innerText(), /^작업 과정 · 1개/);
       assert.equal(await liveGroup.locator(".conversation-work-spinner").count(), 0);
+      await liveGroup.locator(":scope > summary").click();
       assert.equal(await secondWork.count(), 1);
+      await liveGroup.locator(":scope > summary").click();
+      assert.equal(await secondWork.count(), 0);
       // Only state/API events change here: no scrolling or mouse movement to trigger rendering.
       await page.evaluate(() => (window as any).advanceHistory(1));
       await page
@@ -178,7 +188,9 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       assert.equal(await page.locator(".conversation-work[open]").count(), 0);
       const firstGroup = page.locator('[data-turn-id="one"] > .conversation-work');
       const firstSummary = firstGroup.locator(":scope > summary");
-      assert.match(await firstSummary.innerText(), /185개/);
+      // The report before the steps stays outside the folded group.
+      assert.match(await firstSummary.innerText(), /184개/);
+      assert.equal(await page.getByText("INTERMEDIATE THOUGHT ONE", { exact: true }).isVisible(), true);
       await firstSummary.click();
       assert.equal(await firstSummary.getAttribute("aria-expanded"), "true");
       const collapse = firstGroup.getByRole("button", { name: "작업 과정 접기" });
@@ -189,7 +201,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       assert.equal(await firstSummary.evaluate(node => {
         const body = node.closest(".terminal-conversation-body")!;
         return node.getBoundingClientRect().top >= body.getBoundingClientRect().top - 1;
-      }), true, "collapsing 185 steps returns to the top control");
+      }), true, "collapsing 184 steps returns to the top control");
       // A folded completed group keeps no hidden step DOM.
       assert.equal(await secondWork.count(), 0);
       await page
@@ -263,10 +275,9 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
           copied.includes("QUESTION TWO") &&
           copied.includes("FINAL ANSWER TWO"),
       );
-      assert.ok(
-        !copied.includes("SECRET TOOL") &&
-          !copied.includes("INTERMEDIATE THOUGHT"),
-      );
+      // Folded steps are not copied; the report that is on display is.
+      assert.ok(!copied.includes("SECRET TOOL"));
+      assert.ok(copied.includes("INTERMEDIATE THOUGHT ONE"));
       const before = await page.evaluate(() =>
         (window as any).readRichSelection(),
       );
@@ -312,12 +323,13 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       const doneGroups = page.locator('.conversation-work[data-work-state="done"]');
       await page.locator('[data-rich-block="conversation-assistant-legacy-a"]').waitFor();
       await page.waitForTimeout(200);
-      // An unverified latest Claude turn is a visible work record, never folded as done.
+      // The work of an unverified latest Claude turn is folded, but never as done.
       assert.equal(await page.locator('[data-rich-block="conversation-user-legacy-q"]').count(), 1);
-      assert.match(await legacyGroup.locator(":scope > summary").innerText(), /^작업 기록 · 2개/);
-      assert.equal(await legacyWork.count(), 1);
+      assert.match(await legacyGroup.locator(":scope > summary").innerText(), /^작업 과정 · 1개/);
+      assert.equal(await legacyWork.count(), 0);
       assert.equal(await doneGroups.count(), 0);
-      assert.ok(!(await page.locator(".terminal-native-flow").innerText()).includes("LEGACY FINAL ANSWER"));
+      const nativeRows = () => page.locator(".terminal-native-flow").allInnerTexts();
+      assert.ok(!(await nativeRows()).join().includes("LEGACY FINAL ANSWER"));
       const selectLegacy = () =>
         page.evaluate(() => {
           const start = document.querySelector(
@@ -390,7 +402,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       assert.equal(await page.locator('[data-rich-block="conversation-assistant-legacy-a"]').count(), 1);
       assert.match(await doneGroups.locator(":scope > summary").innerText(), /^작업 과정 · 1개/);
       assert.equal(await legacyWork.count(), 0, "a folded group keeps no hidden step DOM");
-      assert.ok(!(await page.locator(".terminal-native-flow").innerText()).includes("LEGACY FINAL ANSWER"));
+      assert.ok(!(await nativeRows()).join().includes("LEGACY FINAL ANSWER"));
       assert.equal(
         await page.locator(".terminal-conversation").isVisible(),
         true,

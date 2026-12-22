@@ -1,7 +1,7 @@
-import { memo, useMemo } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import type { MessageItem } from "../shared/types";
 import { Markdown } from "./RichMarkdown";
-import { transcriptEntries } from "./transcript-steps";
+import { transcriptEntries, type TranscriptEntry } from "./transcript-steps";
 import { CommentaryLine, SystemLine, WorkStep } from "./TranscriptWork";
 import "./transcript-items.css";
 
@@ -14,10 +14,18 @@ export interface TranscriptItemsProps {
   completed?: boolean;
   historical?: boolean;
   selectionActive?: boolean;
-  /** Show each work step expanded (inside an already folded work group),
-   * or only the newest one while the group's work still runs. */
-  stepsOpen?: boolean | "latest";
+  /** Show each work step expanded (inside an already folded work group). */
+  stepsOpen?: boolean;
+  /** Show only this many of the newest steps, while the work still runs, so
+   * the page keeps its height. A step the reader opened stays. */
+  newest?: number;
+  onAll?(): void;
+  /** The reader opened a step. */
+  onOpened?(): void;
 }
+
+const recordId = (entry: TranscriptEntry) =>
+  entry.kind === "step" ? (entry.call || entry.result)!.id : entry.item.id;
 
 const TranscriptMessage = memo(function TranscriptMessage({
   item,
@@ -67,24 +75,45 @@ export const TranscriptItems = memo(
     sessionId,
     selectionActive = false,
     stepsOpen = false,
+    newest,
+    onAll,
+    onOpened,
   }: TranscriptItemsProps) {
     const entries = useMemo(() => transcriptEntries(items), [items]);
-    let newest = -1;
-    if (stepsOpen === "latest")
-      for (let index = entries.length - 1; index >= 0; index--)
-        if (entries[index].kind === "step" || entries[index].kind === "item") {
-          newest = index;
-          break;
-        }
-    const opens = (index: number) =>
-      stepsOpen === "latest" ? index === newest : stepsOpen;
+    const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+    const notify = useRef(onOpened);
+    notify.current = onOpened;
+    const choose = useCallback((id: string, open: boolean) => {
+      setOpened((ids) => {
+        const next = new Set(ids);
+        if (open) next.add(id);
+        else next.delete(id);
+        return next;
+      });
+      if (open) notify.current?.();
+    }, []);
+    let first = 0;
+    if (newest !== undefined) {
+      const kept = entries.findIndex((entry) => opened.has(recordId(entry)));
+      first = Math.max(0, entries.length - newest);
+      if (kept >= 0) first = Math.min(first, kept);
+    }
     const context = useMemo(
       () => ({ provider, hostId, cwd, sessionId, selectionActive }),
       [provider, hostId, cwd, sessionId, selectionActive],
     );
     return (
       <div className="transcript-items">
-        {entries.map((entry, index) => {
+        {first > 0 && (
+          <button
+            type="button"
+            className="transcript-output-more transcript-earlier"
+            onClick={onAll}
+          >
+            … 앞의 작업 {first}개 더 보기
+          </button>
+        )}
+        {entries.slice(first).map((entry) => {
           switch (entry.kind) {
             case "message":
               return (
@@ -119,7 +148,9 @@ export const TranscriptItems = memo(
                   call={entry.call}
                   result={entry.result}
                   context={context}
-                  defaultOpen={opens(index)}
+                  defaultOpen={stepsOpen}
+                  compact={newest !== undefined}
+                  onChoose={choose}
                 />
               );
             case "item":
@@ -128,7 +159,9 @@ export const TranscriptItems = memo(
                   key={`${entry.item.kind}:${entry.item.id}`}
                   item={entry.item}
                   context={context}
-                  defaultOpen={opens(index)}
+                  defaultOpen={stepsOpen}
+                  compact={newest !== undefined}
+                  onChoose={choose}
                 />
               );
           }
@@ -145,6 +178,7 @@ export const TranscriptItems = memo(
     previous.historical === next.historical &&
     previous.selectionActive === next.selectionActive &&
     previous.stepsOpen === next.stepsOpen &&
+    previous.newest === next.newest &&
     previous.items.length === next.items.length &&
     previous.items.every((item, index) => item === next.items[index]),
 );

@@ -1260,14 +1260,6 @@ export default function TerminalWorkspace({
                     {renderActions(info)}
                   </header>
                 )}
-                {pending(info.id) && (
-                  <div className="terminal-attention" role="status">
-                    <span title={pending(info.id)!.body}>
-                      {pending(info.id)!.body}
-                    </span>
-                    <button onClick={() => read(info.id)}>읽음</button>
-                  </div>
-                )}
                 <div className="terminal-card-body">
                   <TerminalPane
                     info={info}
@@ -1276,6 +1268,8 @@ export default function TerminalWorkspace({
                     focused={visible && focusId === info.id}
                     terminalColorsSupported={terminalColorsSupported}
                     showHarborPanel={showHarborPanel}
+                    notice={pending(info.id)?.body}
+                    onNoticeRead={() => read(info.id)}
                   />
                 </div>
               </article>

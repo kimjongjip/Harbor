@@ -129,12 +129,12 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         0,
         "the footer cannot turn in-progress history into a completed answer",
       );
-      // Unverified saved work stays visible as a record of the running turn.
+      // Work before an unverified answer is folded, but as part of the running turn.
       assert.match(
         await page
           .locator('.conversation-work[data-work-state="live"] > summary')
           .innerText(),
-        /^작업 기록/,
+        /^작업 과정 · 1개$/,
       );
       assert.ok(
         (await page.locator(".terminal-native-flow").last().innerText()).includes(

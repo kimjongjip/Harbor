@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyUserMessage } from "../shared/user-message-origin";
+import { classifyUserMessage, codexQuestionReply } from "../shared/user-message-origin";
+import { historyItem } from "./history-items";
+import { normalizeItem } from "./session";
 import { parseClaudeHistory } from "./claude-history";
 
 const jsonl = (rows: unknown[]) => rows.map((row) => JSON.stringify(row)).join("\n");
@@ -167,4 +169,48 @@ test("Claude turns split at every typed prompt and ignore API request copies", (
   assert.equal(turns.length, 2);
   assert.equal(detail.timeline!.filter((item) => item.toolUseId === "t1").length, 2);
   assert.ok(!detail.timeline!.some((item) => item.detail?.includes("request copy")));
+});
+
+test("an answer to a question Codex asked reads as Codex shows it", () => {
+  const stored = (replies: unknown) =>
+    `<send_user_message_question_reply>\n${JSON.stringify(replies)}\n</send_user_message_question_reply>`;
+  assert.equal(
+    codexQuestionReply(stored([{ answer: "파랑", question: "어떤 색으로 할까요?", questionItemId: "[]" }])),
+    "Re: 어떤 색으로 할까요?\n\n파랑",
+  );
+  assert.equal(
+    codexQuestionReply(stored([{ answer: "파랑", question: "색?" }, { answer: "harbor", question: "이름?" }])),
+    "Re: 색?\n\n파랑\n\nRe: 이름?\n\nharbor",
+  );
+  // Another form stays as it was stored.
+  for (const text of [stored([]), stored([{ question: "색?" }]), stored({}), "<send_user_message_question_reply>x</send_user_message_question_reply>", "파랑"])
+    assert.equal(codexQuestionReply(text), undefined);
+  const message = { type: "userMessage", id: "u1", content: [{ type: "text", text: stored([{ answer: "파랑", question: "색?" }]) }] };
+  const item = historyItem(message, "t1");
+  assert.equal(item?.text, "Re: 색?\n\n파랑");
+  assert.equal(item?.origin, undefined);
+  // So it does in the IDE's chat, which reads the running conversation.
+  assert.equal(normalizeItem(message, "t1")?.text, "Re: 색?\n\n파랑");
+  assert.equal(normalizeItem({ ...message, content: [{ type: "image" }] })?.text, "");
+});
+
+test("a pasted text loses the marks Claude puts around it, and nothing else", () => {
+  const paste = (id: string, text: string, close = id) =>
+    `\n\n<pasted_content id="${id}">\n${text}\n</pasted_content id="${close}">\n`;
+  assert.equal(classifyUserMessage(paste("4a84", "첫 줄\n  둘째 줄")).text, "첫 줄\n  둘째 줄");
+  assert.equal(
+    classifyUserMessage(`이거 봐줘${paste("4a84", "로그")}고칠 수 있어?`, "human").text,
+    "이거 봐줘\n\n로그\n\n고칠 수 있어?",
+  );
+  assert.equal(
+    classifyUserMessage(paste("1", "하나") + paste("2", "둘")).text,
+    "하나\n\n둘",
+  );
+  // The person's own words about such a mark stay as they are.
+  for (const text of [
+    'Why does it print <pasted_content id="1"> here?',
+    paste("1", "a", "2").trim(),
+    "  들여쓴 줄\n\n\n빈 줄 뒤  ",
+  ])
+    assert.equal(classifyUserMessage(text).text, text);
 });

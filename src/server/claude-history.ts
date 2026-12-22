@@ -11,6 +11,7 @@ import { assembleClaudeHistory, belongsToClaudeSession, projectClaudeRecord, typ
 import { historyActivities } from './history-activity.js';
 import { readSftpRange } from './sftp-range.js';
 import { claudeUsageTail } from './terminal-usage.js';
+import { withoutPasteMarks } from '../shared/user-message-origin.js';
 
 const SAMPLE = 64 * 1024;
 const validId = (id: string) => /^[a-zA-Z0-9_-]{1,150}$/.test(id);
@@ -89,7 +90,7 @@ function titlePrompt(row: any): { text: string; command: boolean } {
     const args = text.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1]?.trim();
     return { text: [command, args].filter(Boolean).join(' '), command: true };
   }
-  return { text, command: false };
+  return { text: withoutPasteMarks(text), command: false };
 }
 export function parseClaudeHistory(hostId: string, id: string, text: string, modified: number, options: HistoryReadOptions = {}): HistoryDetail {
   const rows = records(text).filter(r => belongsToClaudeSession(r, id));
@@ -131,6 +132,17 @@ function titleValues(text: string, id: string): Titles {
   return titles;
 }
 type Entry = { file: string; size: number; thread: HistoryThread; titles: Titles };
+const missing = (error: any) => error?.code === 'ENOENT' || error?.code === 2;
+/** Only a session's own transcript below the history root may be read. */
+function permitted(reader: ClaudeHistoryReader, host: HostConfig, id: string, file: string) {
+  const windows = host.kind === 'local' && process.platform === 'win32';
+  const normalize = (value: string) => { const text = reader.join(value).replaceAll('\\', '/'); return windows ? text.toLowerCase() : text; };
+  const candidate = normalize(file);
+  return candidate.startsWith(normalize(reader.root).replace(/\/$/, '') + '/') && !candidate.split('/').includes('..') &&
+    candidate.endsWith(`/${windows ? id.toLowerCase() : id}.jsonl`);
+}
+const emptyThread = (hostId: string, id: string): HistoryThread =>
+  ({ id, hostId, provider: 'claude', title: 'Claude 대화', cwd: '', preview: '', updatedAt: Date.now(), source: 'claude', active: false });
 interface Lease { key: string; generation: number; reader: Promise<ClaudeHistoryReader>; busy: number; timer?: NodeJS.Timeout }
 export class ClaudeHistory {
   private active = new Map<ClaudeHistoryReader, string>();
@@ -258,26 +270,18 @@ export class ClaudeHistory {
     // Neither path performs an all-project scan on a status tick.
     if (!entry && !hint && !cwd) return null;
     return this.using(host, password, async r => {
-      const normalize = (value: string) => {
-        const normalized = r.join(value).replaceAll('\\', '/');
-        return host.kind === 'local' && process.platform === 'win32' ? normalized.toLowerCase() : normalized;
-      };
-      const root = normalize(r.root).replace(/\/$/, '');
-      const permitted = (file: string) => {
-        const candidate = normalize(file);
-        const filename = host.kind === 'local' && process.platform === 'win32' ? id.toLowerCase() : id;
-        return candidate.startsWith(root + '/') && !candidate.split('/').includes('..') && candidate.endsWith('/' + filename + '.jsonl');
-      };
       const project = cwd && cwd.length <= 4096 && !/[\0\r\n]/.test(cwd) ? cwd.replace(/[^a-zA-Z0-9]/g, '-') : undefined;
-      const file = (hint && permitted(hint) ? hint : undefined) || entry?.file || (project ? r.join(r.root, project, `${id}.jsonl`) : undefined);
-      if (!file || !permitted(file) || (!r.stat && !entry)) return null;
-      let stat;
-      try { stat = r.stat ? await r.stat(file) : { directory: false, size: entry!.size, modified: entry!.thread.updatedAt }; }
-      catch (error: any) {
-        if (error.code !== 'ENOENT' && error.code !== 2) throw error;
-        this.usageFiles.delete(key);
-        return null;
+      const files = [hint, entry?.file, project && r.join(r.root, project, `${id}.jsonl`)]
+        .filter((file): file is string => !!file && permitted(r, host, id, file));
+      if (!files.length || (!r.stat && !entry)) return null;
+      let stat, file = files[0];
+      if (!r.stat) stat = { directory: false, size: entry!.size, modified: entry!.thread.updatedAt };
+      else for (file of new Set(files)) {
+        try { stat = await r.stat(file); break; }
+        catch (error: any) { if (!missing(error)) throw error; }
       }
+      // A conversation has no file before its first message.
+      if (!stat) return null;
       if (stat.directory || !Number.isSafeInteger(stat.size) || stat.size < 0) return null;
       this.noteTranscript(host.id, id, file);
       const start = Math.max(0, stat.size - 256 * 1024);
@@ -301,17 +305,27 @@ export class ClaudeHistory {
     if (!validId(id)) throw new Error('잘못된 Claude 세션 ID입니다.');
     const page = decodeClaudePageCursor(cursor);
     return this.using(host, password, async r => {
-      let entry = await this.locate(r, host.id, id);
+      const key = sessionKey(host.id, id), hint = this.usageFiles.get(key);
+      const noted = hint && r.stat && permitted(r, host, id, hint) ? hint : undefined;
+      const known = this.sessions.get(key) || this.cache.get(host.id)?.entries.find(e => e.thread.id === id);
+      // The list of all sessions can be older than a conversation that has just
+      // begun. The CLI itself names that one's file, so there is no need to wait
+      // for the next scan. Its size is read below like that of any grown file.
+      let entry: Entry = known || (noted ? { file: noted, size: -1, thread: emptyThread(host.id, id), titles: {} } : await this.locate(r, host.id, id));
       // The catalog may be cached, but an attached CLI appends to its transcript
       // continuously. Stat only this file so refresh sees new messages without
       // scanning every project again. Also honor truncation/replacement.
       const stat = async () => r.stat ? await r.stat(entry.file) : { directory: false, size: entry.size, modified: entry.thread.updatedAt };
       let current;
       try { current = await stat(); } catch (error: any) {
+        if (!missing(error)) throw error;
+        // Claude creates the file with the first message. One that was resumed
+        // from another folder has its file there instead.
+        const listed = !known && noted ? (await this.catalog(r, host.id)).find(e => e.thread.id === id) : undefined;
+        if (!known && noted && !listed) return { thread: entry.thread, items: [], ...(options.includeActivity ? { timeline: [] } : {}), nextCursor: null };
         // A remembered transcript can move or disappear; look it up once more.
-        if (error?.code !== 'ENOENT' && error?.code !== 2) throw error;
-        this.sessions.delete(sessionKey(host.id, id));
-        entry = await this.locate(r, host.id, id, true);
+        this.sessions.delete(key);
+        entry = listed || await this.locate(r, host.id, id, true);
         current = await stat();
       }
       if (current.directory || !Number.isSafeInteger(current.size) || current.size < 0) throw new Error('Claude 대화 기록 파일을 읽을 수 없습니다.');

@@ -1,10 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { MessageItem } from "../shared/types";
+import type { RichTerminalBlock } from "../shared/rich-terminal";
 import {
+  askedTurn,
   conversationTurns,
   mergeTimeline,
   expandTimeline,
+  runningTurns,
+  stoppedTurn,
+  unsavedAnswers,
 } from "./conversation-turns";
 
 const item = (
@@ -266,5 +271,116 @@ test("verified earlier Stop proof stays tied to the same message text when a new
       verified,
     )[0].complete,
     false,
+  );
+});
+
+const received = (requestId: string, text = requestId, sessionId = "s") =>
+  ({ id: `block-${requestId}`, sessionId, requestId, text }) as RichTerminalBlock;
+
+test("a text that is received before it is saved already reads like the saved one", () => {
+  const saved = conversationTurns([
+    item("q", "user", { turnId: "t" }),
+    item("a1", "assistant", { turnId: "t" }),
+  ]);
+  const [turn] = runningTurns(saved, [received("a2", "Next text")]);
+  assert.equal(turn.complete, false);
+  assert.deepEqual(
+    turn.items.map(({ id, text, phase }) => ({ id, text, phase })),
+    [
+      { id: "q", text: "q", phase: undefined },
+      // Until the turn ends none of its texts is known to be the answer.
+      { id: "a1", text: "a1", phase: "commentary" },
+      { id: "a2", text: "Next text", phase: "commentary" },
+    ],
+  );
+  // The same objects on every render: nothing is drawn again.
+  const again = runningTurns(saved, [])[0].items;
+  assert.equal(again[1], turn.items[1]);
+  // The record has the same place, id and text.
+  const [later] = runningTurns(
+    conversationTurns([
+      ...saved[0].items,
+      item("a2", "assistant", { turnId: "t", text: "Next text" }),
+    ]),
+  );
+  assert.deepEqual(
+    later.items.map(({ id, text, phase }) => ({ id, text, phase })),
+    turn.items.map(({ id, text, phase }) => ({ id, text, phase })),
+  );
+});
+
+test("a finished turn takes no received text and stays the same object", () => {
+  const turns = conversationTurns([
+    item("q", "user", { turnId: "t" }),
+    item("a", "assistant", {
+      turnId: "t",
+      phase: "final_answer",
+      turnStatus: "completed",
+    }),
+  ]);
+  assert.equal(runningTurns(turns, [received("late")]), turns);
+});
+
+test("a turn the user stopped takes no received text: it answers what came next", () => {
+  const stop = item("i", "user", { turnId: "t", origin: "interrupt" });
+  const turns = conversationTurns([
+    item("q", "user", { turnId: "t" }),
+    item("a1", "assistant", { turnId: "t" }),
+    stop,
+  ]);
+  assert.ok(stoppedTurn(turns[0]));
+  const ids = (list: typeof turns) => list.map((turn) => turn.items.map(({ id }) => id));
+  assert.deepEqual(ids(runningTurns(turns, [received("a2")])), [["q", "a1", "i"]]);
+  assert.deepEqual(ids(runningTurns([...turns, askedTurn("next")], [received("a2")])), [
+    ["q", "a1", "i"],
+    ["asked", "a2"],
+  ]);
+  const codex = conversationTurns([item("q", "user", { turnId: "t", turnStatus: "interrupted" })]);
+  assert.ok(stoppedTurn(codex[0]));
+  assert.ok(!stoppedTurn(conversationTurns([item("q", "user")])[0]));
+  assert.ok(!stoppedTurn(undefined));
+});
+
+test("only answers that arrived after everything saved are new", () => {
+  const turns = conversationTurns([
+    item("q", "user"),
+    item("a1", "assistant"),
+    item("a2", "assistant"),
+  ]);
+  const ids = (blocks: RichTerminalBlock[], arrived?: string[]) =>
+    unsavedAnswers(turns, blocks, "s", arrived).map((block) => block.requestId);
+  assert.deepEqual(ids([received("a1"), received("a2"), received("a3")]), ["a3"]);
+  // A repainted screen asks for an old answer again, after the newest one.
+  assert.deepEqual(
+    ids([received("a2"), received("a3"), received("a1")], ["a1", "a2", "a3"]),
+    ["a3"],
+  );
+  // One the transcript left out long ago stays out.
+  assert.deepEqual(ids([received("old"), received("a2")]), []);
+  // Another conversation of the same terminal, and an answer without a text.
+  assert.deepEqual(
+    ids([received("a2"), received("b", "b", "other"), received("c", " ")]),
+    [],
+  );
+  // None of the saved ones was received: where it belongs is unknown.
+  assert.deepEqual(ids([received("a9")]), []);
+});
+
+test("the first answer of a conversation is new before anything is saved", () => {
+  const turns = [askedTurn("Question")];
+  assert.equal(turns[0].complete, false);
+  assert.deepEqual(
+    unsavedAnswers(turns, [received("a1")], "s").map((block) => block.requestId),
+    ["a1"],
+  );
+  assert.deepEqual(
+    runningTurns(turns, [received("a1", "Answer")])[0].items.map(({ kind, text }) => [
+      kind,
+      text,
+    ]),
+    [
+      ["user", "Question"],
+      ["assistant", "Answer"],
+    ],
   );
 });

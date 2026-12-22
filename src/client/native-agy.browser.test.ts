@@ -25,7 +25,7 @@ Object.defineProperty(document,"visibilityState",{get:()=>"visible"});
 const info={id:"fixture",hostId:"test",cwd:"/fixture",title:"Orion",agentKind:"antigravity",agentSessionId:"agy-native",nativeAgySessionId:"agy-native",exited:false};
 const table="| Method | Score |\\n|---|---|\\n| Native model | 42 |";
 window.nativeWrites=[];window.fetch=async(url)=>{if(!String(url).includes("/history/agy-native?")||!String(url).includes("provider=antigravity"))throw Error("wrong history binding");
-return new Response(JSON.stringify({thread:{id:"agy-native",hostId:"test",title:"Fixture",cwd:"/fixture"},items:[{id:"q",kind:"user",text:"Compare values"},{id:"a",kind:"assistant",text:table,phase:"final_answer",turnStatus:"completed"},...(window.work?[{id:"q2",kind:"user",text:"run the fixture"},...(window.finished?[{id:"a2",kind:"assistant",text:"Finished fixture",phase:"final_answer",turnStatus:"completed"}]:[])]:[]),...(window.third?[{id:"q3",kind:"user",text:"third turn"},...(window.done3?[{id:"a3",kind:"assistant",text:"Stable final",phase:"final_answer",turnStatus:"completed"}]:[])]:[])],nextCursor:null}));};
+return new Response(JSON.stringify({thread:{id:"agy-native",hostId:"test",title:"Fixture",cwd:"/fixture"},items:[{id:"q",kind:"user",text:"Compare values"},{id:"a",kind:"assistant",text:table,phase:"final_answer",turnStatus:"completed"},...(window.work?[{id:"q2",kind:"user",text:"run the fixture"},...(window.finished?[{id:"a2",kind:"assistant",text:"Finished fixture",phase:"final_answer",turnStatus:"completed"}]:[])]:[]),...(window.third?[{id:"q3",kind:"user",text:"third turn"},...(window.steps?Array.from({length:5},(_,i)=>({id:"s"+i,kind:"command",text:"npm run part-"+i,status:"completed"})):[]),...(window.done3?[{id:"a3",kind:"assistant",text:"Stable final",phase:"final_answer",turnStatus:"completed"}]:[])]:[])],nextCursor:null}));};
 function Fixture(){const [nativeWork,setNativeWork]=useState(false),[agentState,setAgentState]=useState("idle");window.nativeWork=setNativeWork;window.agentState=setAgentState;const [term,setTerm]=useState(null),[roster,setRoster]=useState();useEffect(()=>{const t=new Terminal({cols:80,rows:18});t.open(document.getElementById("pty"));window.repaint=(s)=>new Promise(done=>t.write(s,done));t.write("Method   Score\\r\\nNative model  42\\r\\n────────────────────────\\r\\n> \\r\\n────────────────────────\\r\\n? for shortcuts   auto · Gemini 4",()=>setTerm(t));t.onData(data=>{window.nativeWrites.push(data);t.write(data);});return()=>t.dispose();},[]);
 return <><div style={{height:560,width:850,position:"relative"}}><div id="pty"/></div>{term&&<><TerminalUsageBar terminal={term} terminalId="fixture" provider="antigravity" active working onRosterShown={setRoster}/><TerminalConversation term={term} info={{...info,agentState}} nativeWhileWorking={nativeWork} active mirroredCrew={roster}/></>}</>;}
 createRoot(document.getElementById("root")).render(<Fixture/>);`,
@@ -187,6 +187,10 @@ createRoot(document.getElementById("root")).render(<Fixture/>);`,
       await page.evaluate(()=>(window as any).repaint("\x1b[2J\x1b[H"));
       await page.waitForTimeout(500);
       assert.equal(await page.locator(".agy-work-summary-row").filter({hasText:"Explored 5 files"}).count(),1);
+      // While it works, agy's saved steps are all listed.
+      await page.evaluate(()=>{(window as any).steps=true;document.dispatchEvent(new Event("visibilitychange"));});
+      await page.locator(".conversation-work.live .transcript-step-title").nth(4).waitFor();
+      assert.equal(await page.getByRole("button",{name:/앞의 작업/}).count(),0);
       assert.equal(await table.isVisible(), true);
       assert.ok(await originalPty?.evaluate(el=>el.isConnected));
       await page.evaluate(()=>(window as any).repaint("\x1b[2J\x1b[H────────────────────────\r\n> \r\n────────────────────────\r\nesc to cancel                            auto · Gemini 4 Carbon ·\r\nhigh"));
