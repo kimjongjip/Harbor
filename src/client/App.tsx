@@ -23,6 +23,7 @@ import {
   Inbox,
   FlaskConical,
   MessagesSquare,
+  NotebookText,
   Type,
   Smartphone,
   Code2,
@@ -60,6 +61,8 @@ import {
   createDebate,
   useDebateSummaries,
 } from "./DebateRoom";
+import { NotesPage, NotesSidebar } from "./Notes";
+import { NotesContext } from "./notes-context";
 import { useServerOrder } from "./server-order";
 import {
   focusTerminalWindow,
@@ -147,7 +150,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
     useState<HTMLDivElement | null>(null);
   const { notices, push, read, sync } = useNotifications();
   const [page, setPage] = useState<
-    "hosts" | "terminals" | "files" | "debates"
+    "hosts" | "terminals" | "files" | "debates" | "notes"
   >("terminals");
   const [activeId, setActiveId] = useState(() => {
     if (popoutId || initialFocusId) return popoutId || initialFocusId || "";
@@ -171,8 +174,34 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
   const pendingSelection = useRef<string | null>(null);
   const [hostId, setHostId] = useState("");
   const [sidebar, setSidebar] = useState<
-    "servers" | "files" | "activity" | "research" | "debates"
+    "servers" | "files" | "activity" | "research" | "debates" | "notes"
   >("servers");
+  const [notesId, setNotesId] = useState(() => {
+    try {
+      return localStorage.getItem("harbor.notesSelected") || "";
+    } catch {
+      return "";
+    }
+  });
+  const openNotes = useCallback((id: string) => {
+    setNotesId(id);
+    try {
+      localStorage.setItem("harbor.notesSelected", id);
+    } catch {
+      /* the first project opens next time */
+    }
+    setSidebar("notes");
+    setSidebarVisible(true);
+    setPage("notes");
+  }, []);
+  const notesContext = useMemo(
+    () => ({ state: state.notes, open: popoutId ? undefined : openNotes }),
+    [state.notes, openNotes],
+  );
+  const notesShown =
+    state.notes?.notebooks.find((n) => n.id === notesId)?.id ||
+    state.notes?.notebooks.find((n) => n.kind === "project")?.id ||
+    "";
   const [debateId, setDebateId] = useState(() => {
     try {
       return localStorage.getItem("harbor.debateSelected") || "";
@@ -815,6 +844,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
   const ideTerminal = active?.hostId === host?.id ? active : undefined;
   const ideNativeTerminal = !!ideTerminal && !ideNewChat;
   return (
+    <NotesContext.Provider value={notesContext}>
     <PreviewProvider
       hosts={orderedHosts}
       onFolder={(id, cwd) => files(id, cwd, true)}
@@ -849,7 +879,8 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 className={sidebar === "servers" ? "active" : ""}
                 onClick={() => {
                   setSidebar("servers");
-                  if (page === "debates") setPage("terminals");
+                  if (page === "debates" || page === "notes")
+                    setPage("terminals");
                 }}
               >
                 <Server size={15} />
@@ -859,7 +890,8 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 className={sidebar === "files" ? "active" : ""}
                 onClick={() => {
                   setSidebar("files");
-                  if (page === "debates") setPage("terminals");
+                  if (page === "debates" || page === "notes")
+                    setPage("terminals");
                 }}
               >
                 <Folder size={15} />
@@ -896,6 +928,14 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               >
                 <MessagesSquare size={15} />
                 토론
+              </button>
+              <button
+                className={sidebar === "notes" ? "active" : ""}
+                title="AI들이 함께 쓰는 프로젝트 노트"
+                onClick={() => openNotes(notesShown)}
+              >
+                <NotebookText size={15} />
+                노트
               </button>
             </div>
             {sidebar === "servers" && (
@@ -1094,6 +1134,13 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 onNew={() => void newDebate()}
                 onSelect={openDebate}
               />
+            ) : sidebar === "notes" ? (
+              <NotesSidebar
+                state={state.notes}
+                selectedId={page === "notes" ? notesShown : ""}
+                onSelect={openNotes}
+                onError={onError}
+              />
             ) : (
               <WorkspaceInbox
                 state={state}
@@ -1204,6 +1251,8 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                     <span>
                       {page === "hosts"
                         ? "내 서버"
+                        : page === "notes"
+                        ? "프로젝트 노트"
                         : (page === "terminals"
                             ? state.hosts.find((h) => h.id === active?.hostId)
                                 ?.name
@@ -1211,7 +1260,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                           host?.name ||
                           "워크스페이스"}
                     </span>
-                    {page !== "hosts" && (
+                    {page !== "hosts" && page !== "notes" && (
                       <>
                         <span>/</span>
                         <b>
@@ -1694,6 +1743,15 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                   onDeleted={() => selectDebate("")}
                 />
               )}
+              {page === "notes" && (
+                <NotesPage
+                  id={notesShown}
+                  state={state.notes}
+                  hosts={orderedHosts}
+                  onSelect={openNotes}
+                  onError={onError}
+                />
+              )}
             </div>
             {!ideMode && researchDetails && selectedResearch && (
               <ResearchDetails
@@ -1748,5 +1806,6 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
         <DownloadTray />
       </div>
     </PreviewProvider>
+    </NotesContext.Provider>
   );
 }

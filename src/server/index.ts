@@ -113,6 +113,11 @@ import { passwordConnection } from "./ssh-connect.js";
 import { Files, UPLOAD_CHUNK_BYTES } from "./files.js";
 import { SkillLibrary, createSkillRouter } from "./skill-library.js";
 import { HostInsights, createInsightsRouter } from "./host-insights.js";
+import { noteFileExists, probeNoteFolder } from "./note-probe.js";
+import { Notes, type NotesDependencies } from "./notes.js";
+import { createNotesRouter } from "./notes-router.js";
+import { NotesSync } from "./notes-sync.js";
+import { NotesTidy } from "./notes-tidy.js";
 import { TerminalWorkMonitor } from "./terminal-work.js";
 import { sendDownloadFile, sendMediaFile } from "./file-media.js";
 import { HtmlPreviews } from "./html-preview.js";
@@ -344,7 +349,74 @@ async function flushPeerMessages(id: string) {
       queueMicrotask(() => void flushPeerMessages(id));
   }
 }
+// The shared notes. This PC keeps the only original; see notes-sync.ts for
+// the servers' copies and notes-tidy.ts for the nightly tidy-up.
+const noteDependencies: NotesDependencies = {
+  terminals: () => terminals.list(),
+  host: (id) => store.data.hosts.find((item) => item.id === id),
+  probe: async (hostId, cwd) => {
+    const host = hub.host(hostId);
+    await passwordFor(hostId);
+    return probeNoteFolder(host, cwd, (...input) => files.remoteExchange(...input));
+  },
+  exists: async (hostId, path, cwd) => {
+    const host = hub.host(hostId);
+    await passwordFor(hostId);
+    return noteFileExists(host, path, cwd, (...input) =>
+      files.remoteExchange(...input),
+    );
+  },
+  inLab: (id) =>
+    research
+      .list()
+      .some(
+        (lab) =>
+          lab.status !== "completed" &&
+          lab.participants.some((participant) => participant.terminalId === id),
+      ),
+  changed: () => broadcastState(),
+};
+/** False when this run has nowhere to keep them: then no server hands over its
+ * lines, and no AI tidies up. */
+let notesKept = true;
+const openNotes = () => {
+  try {
+    return new Notes(join(store.directory, "notes"), noteDependencies);
+  } catch (error) {
+    console.warn("Project notes could not be opened; Harbor runs without them:", error);
+    notesKept = false;
+    return new Notes(
+      undefined,
+      noteDependencies,
+      "노트 폴더를 열지 못했습니다. 이번 실행에서 적은 노트는 저장되지 않습니다. Harbor를 다시 시작해 보세요.",
+    );
+  }
+};
+const notes = openNotes();
+let notesFailedAt = 0;
+/** The notes never break the app's state, a debate or a lab. */
+const withNotes = <T>(call: () => T): T | undefined => {
+  try {
+    return call();
+  } catch (error) {
+    if (Date.now() - notesFailedAt >= 60_000) {
+      notesFailedAt = Date.now();
+      console.warn("Project notes failed:", error);
+    }
+    return undefined;
+  }
+};
+// A notebook that cannot be read right now may be a project.
+terminals.configureNotes(
+  () =>
+    withNotes(
+      () =>
+        notes.held().length > 0 ||
+        notes.store.list().some((notebook) => notebook.kind === "project"),
+    ) ?? false,
+);
 const bridge = new AgentBridge(mailbox, {
+  notes: () => notes,
   manager: () => researchManager,
   annotations: terminalAnnotations,
   onRichRequest: (id, input) => richTerminals.request(id, input),
@@ -490,6 +562,59 @@ research = new ResearchLabs(store.directory, mailbox, {
   },
 });
 research.on("change", () => broadcastState());
+/** A finished lab leaves its result on the board of its project. */
+const shareLabResults = () =>
+  withNotes(() =>
+    notes.shareLabs(
+      research
+        .list()
+        .filter((lab) => lab.status === "completed")
+        .map(({ id, hostId, cwd, title, bestResult }) => ({
+          id,
+          hostId,
+          cwd,
+          title,
+          text: bestResult,
+        })),
+    ),
+  );
+research.on("change", shareLabResults);
+const notesSync = new NotesSync({
+  notes,
+  terminals: () => terminals.list(),
+  scope: (id) => bridge.processScope(id),
+  exchange: async (hostId, command, input) => {
+    const host = hub.host(hostId);
+    await passwordFor(hostId);
+    return files.remoteExchange(host, command, input);
+  },
+});
+const notesTidy = new NotesTidy({
+  notes,
+  hostName: (id) => store.data.hosts.find((item) => item.id === id)?.name || "서버",
+  read: async ({ hostId, provider, sessionId }) =>
+    (
+      await historyReader(provider).read(
+        hub.host(hostId),
+        await passwordFor(hostId),
+        sessionId,
+      )
+    ).items,
+  ask: async (provider, prompt, signal) => {
+    // An empty folder: no project's own instructions join the prompt.
+    const cwd = join(store.directory, "notes", "tidy");
+    mkdirSync(cwd, { recursive: true });
+    const reply = await cliTextReply(
+      hub.host("local"),
+      undefined,
+      { provider, cwd },
+      {},
+      prompt,
+      AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)]),
+    );
+    return reply.text;
+  },
+});
 researchManager = new ResearchLabManager({
   labs: research,
   terminals: () => terminals.list(),
@@ -685,6 +810,7 @@ const state = () => {
     connections: bridge.connections(),
     notices: notices.list(),
     researchLabs: research.list(),
+    notes: withNotes(() => notes.summary()),
   };
 };
 const mobileRuntimeId = randomUUID();
@@ -934,7 +1060,11 @@ const debates = new Debates(store.directory, {
       await passwordFor(hostId),
       { provider: agent.provider, cwd },
       { model: agent.model, effort: agent.effort, instructions: system },
-      prompt,
+      // Debaters and the moderator know what the project already knows. The
+      // scribe (no role card) only writes the record.
+      [system && withNotes(() => notes.discussion(hostId, cwd)), prompt]
+        .filter(Boolean)
+        .join("\n\n---\n\n"),
       signal,
       access,
       progress,
@@ -947,6 +1077,16 @@ const debates = new Debates(store.directory, {
         debateDecision(text).decision !== undefined,
     );
     return { text: reply.text, model: reply.model };
+  },
+  concluded: (d, text) => {
+    withNotes(() =>
+      notes.conclude(d.hostId, d.cwd, {
+        title: `토론 결론: ${d.title}`,
+        text,
+        record: d.scribe?.file,
+        source: "토론",
+      }),
+    );
   },
 });
 app.get("/api/debates", (_req, res) => {
@@ -1644,7 +1784,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.103" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.1.0" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -1681,9 +1821,16 @@ app.put("/api/desktop/workspace", (req, res) => {
   desktopWorkspace = z
     .object({
       activeId: z.string().max(128),
-      page: z.enum(["hosts", "terminals", "files", "debates"]),
+      page: z.enum(["hosts", "terminals", "files", "debates", "notes"]),
       workspaceView: z.enum(["terminal", "ide"]),
-      sidebar: z.enum(["servers", "files", "activity", "research", "debates"]),
+      sidebar: z.enum([
+        "servers",
+        "files",
+        "activity",
+        "research",
+        "debates",
+        "notes",
+      ]),
       sidebarVisible: z.boolean(),
       preferences: z.partialRecord(
         z.enum(desktopPreferenceKeys),
@@ -1807,6 +1954,14 @@ app.use(
     }
     next();
   },
+);
+app.use(
+  "/api/notes",
+  createNotesRouter(
+    notes,
+    notesTidy,
+    (id) => store.data.hosts.find((item) => item.id === id)?.name,
+  ),
 );
 app.get("/api/cli-updates", async (_req, res) => {
   res.json(await cliUpdates.refresh());
@@ -3221,7 +3376,14 @@ richTerminals.on("block", (id, block) => {
     if (subscription.terminals.has(id))
       send(socket, { type: "terminal-rich", id, block });
 });
-if (process.env.HARBOR_CLI_UPDATES === "1") cliUpdates.start();
+// After the terminals are back: work of a tab that is not there has ended.
+shareLabResults();
+if (notesKept) notesSync.start();
+// The same switch: only the desktop app on its own data runs an AI at night.
+if (process.env.HARBOR_CLI_UPDATES === "1") {
+  cliUpdates.start();
+  if (notesKept) notesTidy.start();
+}
 server.listen(port, "127.0.0.1", () => {
   writeFileSync(
     join(store.directory, "server.json"),
@@ -3244,6 +3406,8 @@ function shutdown(reason: "signal-int" | "signal-term" | "desktop-request") {
   // Terminals ending with the backend are not user closes; keep the list.
   localSessions.stop();
   cliUpdates.stop();
+  notesSync.stop();
+  notesTidy.stop();
   runtimeDiagnostics.shutdown(reason);
   void mobile.stop();
   tailscaleSetup.close();
@@ -3268,6 +3432,7 @@ function shutdown(reason: "signal-int" | "signal-term" | "desktop-request") {
   server.close();
   bridgeServer.close();
   bridgeServer.closeAllConnections();
+  notes.close();
   setTimeout(() => process.exit(0), 1000).unref();
 }
 process.on("SIGINT", () => shutdown("signal-int"));

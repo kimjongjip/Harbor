@@ -33,8 +33,10 @@ function rig(
   gpu?: ConstructorParameters<typeof Debates>[1]["gpu"],
 ) {
   const calls: Call[] = [];
+  const concluded: string[] = [];
   const debates = new Debates(directory, {
     gpu,
+    concluded: (_debate, text) => void concluded.push(text),
     resolve: async (_host, cwd) => (cwd === "~" ? "/home/fixture" : cwd),
     run: async (input, signal, progress) => {
       const call = { ...input, signal, progress };
@@ -42,7 +44,7 @@ function rig(
       return { text: await answer(call, calls), model: "fixture-model" };
     },
   });
-  return { debates, calls };
+  return { debates, calls, concluded };
 }
 async function settle(debates: Debates, id: string, statuses = ["done", "paused", "stopped"]) {
   for (let i = 0; i < 400; i++) {
@@ -75,7 +77,7 @@ test("answers and positions parse addressed questions and the closing line", () 
 });
 
 test("a three-way debate answers independently, takes turns, follows questions and summarizes", async () => {
-  const { debates, calls } = rig((call) => {
+  const { debates, calls, concluded } = rig((call) => {
     const r = round(call.prompt);
     const who = call.agent.name;
     if (call.prompt.includes("you are the summarizer")) return "## 결론\nA안";
@@ -111,6 +113,8 @@ test("a three-way debate answers independently, takes turns, follows questions a
   const summary = d.messages.at(-1)!;
   assert.equal(summary.kind, "summary");
   assert.equal(summary.speaker, "Claude");
+  // The project's shared notes get the conclusion once, not each answer.
+  assert.deepEqual(concluded, ["## 결론\nA안"]);
   const asked = d.messages.find((m) => m.speaker === "Claude" && m.round === 2)!;
   assert.deepEqual(asked.to, [d.participants[2].id]);
   assert.equal(asked.position, "question");

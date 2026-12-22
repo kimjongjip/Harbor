@@ -7,6 +7,8 @@ import { cliApprovalArgs } from "./cli-approval.js";
 import {
   annotationHookConfig,
   annotationHookTrustConfig,
+  powershellHookVariable,
+  powershellStopHook,
 } from "./annotation-hook.js";
 import { claudeArguments, claudeHookSettings } from "./claude-hooks.js";
 import { claudePeerMcpConfig } from "./claude-peer-channel.js";
@@ -162,6 +164,7 @@ export function powershellInitialization(
   resumeCwd?: string,
   researchLaunch?: TerminalOptions["researchLaunch"],
   claudePeerChannel = false,
+  notesInUse = false,
 ) {
   const quote = (s: string) => `'${s.replaceAll("'", "''")}'`;
   // Windows PowerShell's legacy native argument parser needs escaped inner quotes.
@@ -175,15 +178,20 @@ export function powershellInitialization(
           "-c",
           permissionHookConfig("windows"),
           "-c",
-          annotationHookConfig("windows", "SessionStart"),
+          annotationHookConfig("windows", "SessionStart", notesInUse),
           "-c",
           annotationHookConfig("windows", "UserPromptSubmit"),
+          ...(notesInUse ? ["-c", annotationHookConfig("windows", "Stop")] : []),
           "-c",
-          annotationHookTrustConfig("windows"),
+          annotationHookTrustConfig("windows", notesInUse),
         ]
       : []),
   ].map((value) => quote(value.replaceAll('"', '\\"')));
   const args = quotedArgs.join(" ");
+  const hookScript =
+    enablePermissionHook && notesInUse
+      ? `$env:${powershellHookVariable}=${quote(powershellStopHook)}; `
+      : "";
   const codexLauncher =
     enablePermissionHook && url ? codexPeerPowerShellLauncher() : "";
   const codexInvoke = codexLauncher
@@ -224,7 +232,7 @@ export function powershellInitialization(
     : program === "shell"
       ? ""
       : `codex${program === "resume" ? ` resume ${resumeThreadId ? quote(resumeThreadId) : "--all"}` : ""}${researchLaunch ? ` -C ${quote(researchLaunch.cwd)} ${researchArguments("codex", researchLaunch).map(quote).join(" ")}` : ""}`;
-  return `${report} ${codexLauncher} function global:codex { try { ${normalize} ${reportCodex} $harborExecutable=(Get-Command ${quote(host.codexPath || "codex")} -CommandType Application -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Source); ${codexInvoke} } finally { $harborExit=$LASTEXITCODE; ${notify}; $global:LASTEXITCODE=$harborExit } }; ${claudeWrapper} ${launch}`;
+  return `${hookScript}${report} ${codexLauncher} function global:codex { try { ${normalize} ${reportCodex} $harborExecutable=(Get-Command ${quote(host.codexPath || "codex")} -CommandType Application -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Source); ${codexInvoke} } finally { $harborExit=$LASTEXITCODE; ${notify}; $global:LASTEXITCODE=$harborExit } }; ${claudeWrapper} ${launch}`;
 }
 
 /** Contains a per-session token; send only on authenticated SSH stdin after echo is disabled. */
@@ -237,6 +245,7 @@ export function bashInitialization(
   resumeCwd?: string,
   researchLaunch?: TerminalOptions["researchLaunch"],
   claudePeerChannel = false,
+  notesInUse = false,
 ) {
   const configArgs = [
     ...cliApprovalArgs(host, "codex"),
@@ -251,8 +260,9 @@ export function bashInitialization(
           annotationHookConfig("posix", "SessionStart"),
           "-c",
           annotationHookConfig("posix", "UserPromptSubmit"),
+          ...(notesInUse ? ["-c", annotationHookConfig("posix", "Stop")] : []),
           "-c",
-          annotationHookTrustConfig("posix"),
+          annotationHookTrustConfig("posix", notesInUse),
         ]
       : []),
   ];
@@ -306,5 +316,5 @@ export function bashInitialization(
     : "";
   const cwdHook = `function __harbor_cwd() { printf '\\033]1337;CurrentDir=%s\\007' "$PWD"; }; export -f __harbor_cwd;`;
   const reportCodex = `local harbor_dir="$PWD" harbor_i harbor_v; for ((harbor_i=0; harbor_i<\${#harbor_args[@]}; harbor_i++)); do harbor_v=\${harbor_args[harbor_i]}; case "$harbor_v" in --) break;; -C|--cd) ((harbor_i++)); harbor_dir=\${harbor_args[harbor_i]};; --cd=*) harbor_dir=\${harbor_v#--cd=};; -C?*) harbor_dir=\${harbor_v#-C};; esac; done; (cd -- "$harbor_dir" 2>/dev/null && __harbor_cwd);`;
-  return `${cwdHook} export HARBOR_SESSION_TOKEN=${shellQuote(bridge.token)}; ${hookEnvironment}function codex() { ${nestedCodex} ${normalize} ${reportCodex} ${codexInvoke}; local harbor_exit=$?; local harbor_trace=; case $- in *x*) harbor_trace=1; set +x;; esac; ${notify}; if [[ -n "$harbor_trace" ]]; then set -x; fi; return "$harbor_exit"; }; export -f codex; function claude() { ${nestedClaude} __harbor_cwd; ${claudePeerSetup} ${notify}; return "$harbor_exit"; }; export -f claude; ${bridge.hook ? agyBashFunction() + " " : ""}${cwd ? `cd ${shellDirectory(cwd)} || exit; ` : ""}stty echo icanon; ${launch}\n`;
+  return `${cwdHook} export HARBOR_SESSION_TOKEN=${shellQuote(bridge.token)}; ${hookEnvironment}function codex() { ${nestedCodex} ${normalize} ${reportCodex} ${codexInvoke}; local harbor_exit=$?; local harbor_trace=; case $- in *x*) harbor_trace=1; set +x;; esac; ${notify}; if [[ -n "$harbor_trace" ]]; then set -x; fi; return "$harbor_exit"; }; export -f codex; function claude() { ${nestedClaude} __harbor_cwd; ${claudePeerSetup} ${notify}; return "$harbor_exit"; }; export -f claude; ${bridge.hook ? agyBashFunction(notesInUse) + " " : ""}${cwd ? `cd ${shellDirectory(cwd)} || exit; ` : ""}stty echo icanon; ${launch}\n`;
 }

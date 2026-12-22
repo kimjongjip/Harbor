@@ -383,6 +383,7 @@ async function run(
       turn.partial = rows.pop().slice(-512000);
       for (const row of rows) line(row);
     } else if (u.sessionUpdate === "tool_call" && turn.tools.length < 128) {
+      if (/^(?:edit|delete|move|execute)$/.test(u.kind)) turn.work++;
       const text = clean(u.title || u.kind || "도구").slice(0, 1000);
       turn.tools.push({
         id: randomUUID(),
@@ -420,11 +421,32 @@ async function run(
   agent.on("error", end);
   agent.on("exit", () => end(Error("Antigravity 연결이 종료됐습니다.")));
   agent.stdin.on("error", end);
+  /** Harbor's shared notes. A turn never waits long for them or fails without
+   * them. */
+  async function notes(event, fields) {
+    try {
+      const reply = await request(
+        "/bridge/peers/antigravity-notes",
+        { sessionId, event, ...fields },
+        AbortSignal.timeout(3000),
+      );
+      return typeof reply?.text === "string" ? reply.text : "";
+    } catch {
+      return "";
+    }
+  }
   async function drain() {
     if (turn || closed || !queue.length) return;
     const job = queue.shift(),
       id = randomUUID(),
-      tx = { id, receipt: job.receipt, answer: "", partial: "", tools: [] };
+      tx = {
+        id,
+        receipt: job.receipt,
+        answer: "",
+        partial: "",
+        tools: [],
+        work: 0,
+      };
     turn = tx;
     const name = "turn-" + Date.now() + "-" + id + ".json";
     const first = {
@@ -442,15 +464,46 @@ async function run(
       await meta();
       status("working");
       line("Antigravity · 작업 중");
+      const shared = await notes("prompt", { cwd: process.cwd() });
       const response = call(
         "session/prompt",
-        { sessionId, prompt: [{ type: "text", text: job.text }] },
+        {
+          sessionId,
+          prompt: [
+            { type: "text", text: job.text },
+            ...(shared
+              ? [
+                  {
+                    type: "text",
+                    text:
+                      "\n\n<harbor-notes>\nAdded by Harbor, not typed by the user. The request is the text above.\n" +
+                      shared +
+                      "\n</harbor-notes>",
+                  },
+                ]
+              : []),
+          ],
+        },
         0,
       );
       const result = await response;
       finished =
         result.stopReason === "cancelled" ? "interrupted" : "completed";
       if (job.receipt && !tx.confirmed) void ack(job.receipt);
+      const check =
+        finished === "completed" && (await notes("stop", { tools: tx.work }));
+      if (check && !closed) {
+        if (tx.partial) line(tx.partial);
+        tx.partial = "";
+        if (tx.answer) tx.answer += "\n\n";
+        line("· 노트에 남길 것이 있는지 확인");
+        // The answer above is already complete whatever happens here.
+        await call(
+          "session/prompt",
+          { sessionId, prompt: [{ type: "text", text: check }] },
+          0,
+        ).catch(() => {});
+      }
     } catch (e) {
       line("Antigravity · " + e.message);
     } finally {

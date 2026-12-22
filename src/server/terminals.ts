@@ -144,6 +144,7 @@ export class Terminals extends EventEmitter {
   /** Extra environment for CLIs started on this PC (the nightly update
    * turns off Claude Code's own updater while it manages Claude). */
   private localEnvironment?: () => NodeJS.ProcessEnv;
+  private notesInUse = () => false;
   constructor(
     options: {
       directory?: string;
@@ -161,6 +162,12 @@ export class Terminals extends EventEmitter {
   }
   configureLocalEnvironment(environment: () => NodeJS.ProcessEnv) {
     this.localEnvironment = environment;
+  }
+  /** For the notes Codex runs a process at the end of every turn, and AgY on a
+   * server one at every model call too, so only a terminal made while a
+   * project exists gets those hooks. */
+  configureNotes(inUse: () => boolean) {
+    this.notesInUse = inUse;
   }
   configureRecovery(recovery: {
     hosts(): HostConfig[];
@@ -911,6 +918,7 @@ export class Terminals extends EventEmitter {
           options.resumeCwd,
           options.researchLaunch,
           options.claudePeerChannel,
+          this.notesInUse(),
         );
         const startup = powershellStartup(script);
         args = startup.args;
@@ -1154,6 +1162,7 @@ export class Terminals extends EventEmitter {
       resumeCwd,
       researchLaunch,
       info.claudePeerChannel,
+      this.notesInUse(),
     );
   }
 
@@ -2047,6 +2056,7 @@ export class Terminals extends EventEmitter {
             resumeCwd,
             researchLaunch,
             info.claudePeerChannel,
+            this.notesInUse(),
           ),
         );
         this.emit("change");

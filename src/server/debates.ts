@@ -102,6 +102,8 @@ export type DebateRun = (
 ) => Promise<{ text: string; model?: string }>;
 type Dependencies = {
   run: DebateRun;
+  /** A topic ended: its summary, or the last answer when only one spoke. */
+  concluded?: (debate: Debate, text: string) => void;
   /** Resolves and checks a folder on the host; throws when it is unusable. */
   resolve: (hostId: string, cwd: string) => Promise<string>;
   /** Shows which server and GPU a turn's jobs use (see gpu-usage). */
@@ -1848,6 +1850,12 @@ export class Debates {
         d.status = "done";
         this.touch(d);
         this.scribe(d);
+        const last = (kind: DebateMessage["kind"]) =>
+          d.messages.filter((m) => m.topic === d.topic && m.kind === kind).at(-1);
+        const conclusion =
+          last("summary") ||
+          (d.participants.length === 1 ? last("answer") : undefined);
+        if (conclusion) this.deps.concluded?.(d, conclusion.text);
         return;
       }
       if (d.phase === "opening") {

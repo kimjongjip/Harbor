@@ -210,6 +210,7 @@ export interface AppState {
   connections?: import("./requests.js").HarborConnection[];
   notices?: import("./notices.js").TerminalNotice[];
   mailbox?: import("./mailbox.js").MailboxMessage[];
+  notes?: import("./notes.js").NotesState;
   hosts: HostView[];
   sessions: SessionSummary[];
   activities: Activity[];

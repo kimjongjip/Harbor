@@ -11,6 +11,7 @@ import { AgentBridge } from "./agent-bridge.js";
 import { Mailbox } from "./mailbox.js";
 import {
   annotationHookConfig,
+  annotationHookTrustConfig,
   powershellAnnotationHook,
 } from "./annotation-hook.js";
 import type { TerminalInfo } from "../shared/types.js";
@@ -155,7 +156,7 @@ test(
     bridge.revoke("origin");
     assert.equal((await run(submitted)).decision, "block");
     for (const platform of ["windows", "posix"] as const)
-      for (const event of ["SessionStart", "UserPromptSubmit"] as const) {
+      for (const event of ["SessionStart", "UserPromptSubmit", "Stop"] as const) {
         const config = annotationHookConfig(platform, event);
         assert.ok(config.startsWith(`hooks.${event}=`));
         assert.equal(config.includes(origin.hookToken), false);
@@ -164,3 +165,23 @@ test(
       }
   },
 );
+
+test("the end-of-turn hook is trusted only where it is added", () => {
+  const hash = (config: string, event: string) =>
+    new RegExp(`config\\.toml:${event}:0:0"=\\{trusted_hash="sha256:([a-f0-9]{64})"\\}`).exec(config)?.[1];
+  for (const platform of ["windows", "posix"] as const) {
+    const plain = annotationHookTrustConfig(platform),
+      withStop = annotationHookTrustConfig(platform, true);
+    assert.equal(plain.match(/trusted_hash=/g)?.length, 2);
+    assert.equal(hash(plain, "stop"), undefined);
+    assert.equal(withStop.match(/trusted_hash=/g)?.length, 3);
+    assert.ok(hash(withStop, "stop"));
+    assert.ok(hash(plain, "user_prompt_submit"));
+    assert.equal(hash(withStop, "user_prompt_submit"), hash(plain, "user_prompt_submit"));
+    // On Windows the start of a session is shortened together with it.
+    assert.equal(
+      hash(withStop, "session_start") === hash(plain, "session_start"),
+      platform === "posix",
+    );
+  }
+});

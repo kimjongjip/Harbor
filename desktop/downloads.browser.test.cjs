@@ -104,7 +104,7 @@ test(
       // A folder: an archive made by this computer's tar, saved as .zip.
       await row("lab").click({ button: "right" });
       await page.getByRole("menuitem", { name: "폴더 압축 다운로드" }).click();
-      const tray = page.getByRole("region", { name: "다운로드" });
+      const tray = page.getByRole("region", { name: "파일 전송" });
       const folderCard = tray.locator(".download-card").first();
       await tray.locator('.download-card[data-state="completed"]').first().waitFor();
       assert.match(await folderCard.innerText(), /lab\.zip[\s\S]*다운로드 완료/);

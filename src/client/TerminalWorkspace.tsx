@@ -28,6 +28,7 @@ import { api } from "./api";
 import { Modal } from "./Dialogs";
 import TerminalPane from "./TerminalPane";
 import TerminalAutoApproval from "./TerminalAutoApproval";
+import TerminalProject from "./TerminalProject";
 import { useNotifications } from "./Notifications";
 import { useTheme, terminalColors } from "./Theme";
 import {
@@ -855,6 +856,10 @@ export default function TerminalWorkspace({
   }
   const renderActions = (info: TerminalInfo) => (
     <>
+      <TerminalProject
+        terminal={info}
+        hostName={hosts.find((h) => h.id === info.hostId)?.name}
+      />
       <TerminalAutoApproval terminal={info} />
       {info.exited && (
         <span className="terminal-ended" title={info.disconnectReason}>

@@ -24,6 +24,8 @@ export const claudeHookSchema = z.object({
   source: z.preprocess(value => typeof value === "string" && value.length <= 40 ? value : undefined, z.string().optional()),
   message: z.string().max(8000).optional(),
   tool_name: z.string().max(200).optional(),
+  // Set for a subagent's own tools; its context is not the conversation's.
+  agent_id: z.preprocess(value => typeof value === "string" && value.length <= 200 ? value : undefined, z.string().optional()),
   prompt: z.string().max(128000).optional(),
   // Older CLIs omit this. Oversized text must not prevent the Stop status event.
   last_assistant_message: z.preprocess(

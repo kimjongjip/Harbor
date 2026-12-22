@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.0.103)
+## 현재 기준 (2.1.0)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,43 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 프로젝트 노트 (2.1.0)
+
+**전체 구조와 순서.** 노트는 여러 AI가 오래 일하는 구조의 첫 단계다. 뒤의 단계는 모두 이 노트를 읽고 쓴다.
+
+1. 기억·게시판·작업 현황(이번 버전).
+2. 할 일 목록과 반복 실행: 한도, 멈춤과 이어 하기, 결과 자동 채점. 채점은 시도 기록의 `metrics`와 근거 파일을 쓴다. 아직 없다.
+3. 역할 나누기(아이디어·검토·실험)와 아침 보고. 아직 없다.
+
+**구성**
+
+- `src/shared/notes.ts`: 타입과 길이 제한. 글자는 코드 포인트로 센다. 이모지도 한 글자다.
+- `src/server/note-store.ts`: 노트 원본. 프로젝트마다 `<데이터 폴더>/notes/` 아래 JSON 파일 하나. 모든 변경은 `change`를 지나 변경 이력(300개)과 되돌리기를 남긴다. 쓰기는 `replace-file.ts`로 통째로 바꾼다. Windows에서 파일이 잠깐 잠기면 다시 시도한다. 바로 앞 내용은 한 시간에 한 번까지 `backup/`에 둔다. 손상된 파일은 백업으로 되돌리고 `<파일>.unreadable-<시각>`으로 남긴다. 읽을 수 없거나 더 새로운 Harbor가 쓴 파일은 옮기거나 덮어쓰지 않고 노트 화면에 알린다. 그 파일이 공통 노트나 서버 노트일 수 있는 동안에는 같은 노트를 새로 만들지 않는다.
+- `src/server/notes.ts`: 대화와 프로젝트 연결, 읽기 시점, 끝내기 전 확인, MCP 도구, 화면 상태. 훅이 바꾼 것은 `sweep()`이 3초마다 `state.json`에 쓴다. `state.json`은 프로젝트마다 연결된 폴더도 기억한다. 안쪽 프로젝트의 파일을 읽지 못할 때 그 대화가 바깥 프로젝트에 적지 않게 하려는 것이다.
+- `src/server/note-render.ts`: AI와 사본에 주는 글. 시작 글 7,000자, 바뀐 것 2,500자.
+- `src/server/notes-sync.ts`·`note-script.ts`: 서버 사본. `src/server/notes-tidy.ts`: 밤 정리. `src/server/notes-router.ts`: `/api/notes`.
+- 화면: `src/client/Notes.tsx`, `TerminalProject.tsx`, `notes-context.ts`, `notes.css`.
+
+**CLI마다 다른 전달 방법**
+
+- Claude: HTTP 훅. `UserPromptSubmit`에서 노트를 주고, `PostToolUse`에서 바뀐 것을 5분 이상 간격으로 준다. 하위 에이전트에는 주지 않는다. `Stop`은 `{decision:"block"}`으로 한 번만 잇는다. Claude Code는 10,000자가 넘는 훅 글을 파일로 돌리므로 주석과 다른 대화의 메시지를 먼저 싣고 남은 자리만 노트에 준다. 자리가 모자라면 노트는 다음 입력에서 준다. 시작 글은 4,500자보다 짧게 자르지 않고, 못 준 시작 글은 다음 도구 뒤에라도 준다. 짧게 잘린 글도 읽은 것으로 치면 실패한 시도와 고정 조건을 모른 채 일하기 때문이다.
+- Codex: `annotation-hook.ts`의 `SessionStart`·`UserPromptSubmit`·`Stop` 훅. 훅 글자가 하나라도 바뀌면 신뢰 해시가 달라지므로 `annotationHookTrustConfig`를 함께 확인한다. `Stop` 훅은 차례가 끝날 때마다 프로세스를 하나 더 띄우므로(이 PC에서 약 0.5초), 프로젝트가 하나라도 있을 때 만든 터미널에만 넣는다(`Terminals.configureNotes`). 대화 번호는 첫 메시지를 보낸 뒤에 생긴다. Windows에서는 프로젝트가 있을 때 `SessionStart`·`Stop` 명령이 짧아진다. 실제 스크립트는 터미널 환경 변수 `HARBOR_HOOK_SCRIPT`에 두고 명령은 그것을 실행만 한다. npm의 `codex.cmd`는 `cmd.exe`를 거치므로 전체 명령이 8,191자를 넘으면 시작하지 못하기 때문이다. `UserPromptSubmit`과 `PermissionRequest` 명령, 프로젝트가 없을 때의 명령은 그대로다.
+- 서버의 agy: 임시 폴더 훅(`antigravity-approval.ts`의 `agyNotesScript`). `PreInvocation`의 `injectSteps`와 `Stop`의 `{"decision":"continue"}`를 쓴다. 대화 내용은 보내지 않는다. Codex의 `Stop` 훅처럼 프로젝트가 하나라도 있을 때 만든 터미널에만 넣는다. 한 번의 요청은 모두 합쳐 3초까지만 기다린다.
+- 이 PC의 agy: `desktop/antigravity.cjs`가 요청 뒤에 `<harbor-notes>` 블록을 붙인다. 기록에는 남기지 않는다.
+- 어느 경로든 Harbor가 답하지 않으면 몇 초 안에 노트 없이 진행한다. 서버의 agy 훅은 한 번 실패하면 2분 동안 다시 묻지 않는다(`harbor-notes.quiet`). 그다음 요청은 `missed`를 함께 보내고, Harbor는 그 대화에 노트를 처음부터 다시 준다. `harbor_notes_*` 도구가 없는 SSH 대화는 `python3 ~/.harbor/notes.py`로 읽고 쓴다.
+
+**지킬 것**
+
+- 프로젝트가 없는 폴더의 대화에는 아무것도 전하지 않는다. 서버 노트와 공통 노트도 프로젝트가 있는 대화만 읽는다. 노트가 실패해도 훅·토론·연구실·앱 상태는 그대로 동작해야 한다.
+- 원본은 이 PC만 고친다. 서버 사본은 읽기 전용(0400)이고, 서버의 AI는 `inbox/*.json`에만 쓴다. 여러 Harbor가 같은 홈 폴더를 쓸 수 있으므로 목록 파일은 호스트마다 따로 둔다(`index-<키>.json`). 마지막 교환 번호는 `index-<키>.last`에 두며, 서버가 늦게 처리한 예전 교환은 이 번호로 걸러 아무것도 되살리지 않는다. 같은 홈의 다른 목록 파일이 아직 가리키는 프로젝트 사본은 지우지 않는다. `notes.py`에는 Harbor 버전이 들어 있어, 두 PC의 버전이 다르면 새 버전이 쓴 것을 남긴다. 계정이 읽을 수 없는 `inbox` 파일은 그대로 두며, 아직 화면에 알리지 않는다.
+- Harbor에서 지운 서버의 사본과 남은 줄은 주소·포트·계정이 같은 서버, 또는 그 목록 파일이 자기 홈 폴더에 있다고 답한 서버만 이어받는다. 다른 서버에는 그 프로젝트의 번호도 보내지 않는다.
+- 서버에서 온 줄은 한 줄씩 합치고 사이마다 화면에 차례를 준다. 근거 파일은 모두 합친 뒤 하나씩 찾아본다. 서버가 한꺼번에 받는 명령 수가 적기 때문이다.
+- 목표와 고정 조건은 AI 도구로 바꿀 수 없다. 사용자가 적은 줄도 밤 정리가 건드리지 않는다.
+- 밤 정리는 한 번에 6줄까지 더하고, 현재 줄의 25%까지만 옮긴다. 합친 글에서 숫자가 사라지면 받지 않는다. 데스크톱 앱이 기본 데이터 폴더로 실행될 때(`HARBOR_CLI_UPDATES=1`)만 일정이 돈다.
+- `notes.sweep()`은 터미널을 다시 연 뒤에 시작한다. 먼저 돌면 이어질 대화의 작업 표시를 끝난 것으로 지운다.
+
+**확인:** 서버 쪽 Python 테스트는 Windows에서 `HARBOR_TEST_PYTHON`에 Python 경로를 줘야 실행된다. 실제 SSH 서버의 왕복 시간은 아직 재지 않았다.
 
 ### 실행 중 차례의 화면 (2.0.103)
 

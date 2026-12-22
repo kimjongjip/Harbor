@@ -771,6 +771,62 @@ export class Files {
       );
     });
   }
+  /** Runs one command on a server with `input` on its stdin, over the shared
+   * connection. The failure carries the exit code. */
+  async remoteExchange(
+    host: HostConfig,
+    command: string,
+    input: string,
+    { timeoutMs = 20000, limit = 4 * 1024 * 1024 } = {},
+  ): Promise<string> {
+    if (host.kind !== "ssh") throw new Error("SSH 서버를 선택하세요.");
+    await this.sftp(host);
+    const connection = this.connections.get(host.id)?.connection;
+    if (!connection) throw new Error("SSH 연결이 종료되었습니다.");
+    return new Promise((resolve, reject) => {
+      connection.exec(command, (error, channel) => {
+        if (error) return reject(error);
+        let stdout = "",
+          stderr = "",
+          code: number | undefined;
+        const timer = setTimeout(() => {
+          channel.destroy();
+          reject(new Error("서버가 제때 답하지 않았습니다."));
+        }, timeoutMs);
+        channel.setEncoding("utf8");
+        channel.stderr.setEncoding("utf8");
+        channel.on("data", (value: string) => {
+          stdout += value;
+          if (stdout.length > limit) {
+            clearTimeout(timer);
+            channel.destroy();
+            reject(new Error("서버의 응답이 너무 큽니다."));
+          }
+        });
+        channel.stderr.on("data", (value: string) => {
+          stderr = (stderr + value).slice(-2000);
+        });
+        channel.on("exit", (value: number) => {
+          code = value;
+        });
+        channel.on("error", (failure: Error) => {
+          clearTimeout(timer);
+          reject(failure);
+        });
+        channel.on("close", () => {
+          clearTimeout(timer);
+          if (code === 0) resolve(stdout);
+          else
+            reject(
+              Object.assign(new Error(stderr.trim() || "서버 명령이 실패했습니다."), {
+                exitCode: code,
+              }),
+            );
+        });
+        channel.end(input);
+      });
+    });
+  }
   async researchCommand(host: HostConfig, command: string): Promise<string> {
     if (host.kind !== "ssh") throw new Error("SSH 서버를 선택하세요.");
     await this.sftp(host);

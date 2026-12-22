@@ -33,13 +33,14 @@ const update=u=>send({method:'session/update',params:{sessionId:sid,update:u}});
 function finish(req){update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'## fixture answer'}});update({sessionUpdate:'usage_update',used:250,size:1000,cost:{amount:1.5,currency:'USD'}});send({id:req,result:{stopReason:'end_turn'}})}
 rl.on('line',s=>{const m=JSON.parse(s);if(m.method==='initialize')send({id:m.id,result:{protocolVersion:1}});
 else if(m.method==='session/new'||m.method==='session/load'){if(m.params.mcpServers[0].name!=='harbor')process.exit(2);fs.appendFileSync('trace',JSON.stringify([m.method,m.params.sessionId])+'\\n');send({id:m.id,result:{sessionId:sid,configOptions:[{id:'model',category:'model',currentValue:'fixture-model'}]}})}
-else if(m.method==='session/prompt'){const text=m.params.prompt[0].text;fs.appendFileSync('trace',JSON.stringify(['prompt',m.params.sessionId,text])+'\\n');if(text.includes('approve-fixture')){prompting=m.id;send({id:901,method:'session/request_permission',params:{sessionId:sid,toolCall:{title:'test tool'},options:[{optionId:'one',name:'one'}]}})}else finish(m.id)}
+else if(m.method==='session/prompt'){const text=m.params.prompt[0].text;fs.appendFileSync('trace',JSON.stringify(['prompt',m.params.sessionId,text,m.params.prompt.slice(1).map(p=>p.text).join('')])+'\\n');if(text.includes('approve-fixture'))update({sessionUpdate:'tool_call',toolCallId:'w1',title:'edit file',kind:'edit'});if(text.includes('approve-fixture')){prompting=m.id;send({id:901,method:'session/request_permission',params:{sessionId:sid,toolCall:{title:'test tool'},options:[{optionId:'one',name:'one'}]}})}else finish(m.id)}
 else if(m.id===901){fs.appendFileSync('trace',JSON.stringify(['permission',m.result.outcome])+'\\n');finish(prompting)}});
 `,
     );
     let queued = false,
       acked = false;
-    const states: string[] = [];
+    const states: string[] = [],
+      noted: { event: string; tools?: number; sessionId: string }[] = [];
     const server = createServer(async (req, res) => {
       assert.equal(req.headers.authorization, "Bearer fixture");
       res.setHeader("Content-Type", "application/json");
@@ -66,6 +67,18 @@ else if(m.id===901){fs.appendFileSync('trace',JSON.stringify(['permission',m.res
       } else {
         if (req.url?.endsWith("/runtime")) states.push(JSON.parse(body).state);
         if (req.url?.endsWith("/ack")) acked = true;
+        if (req.url?.endsWith("/antigravity-notes")) {
+          const note = JSON.parse(body);
+          noted.push(note);
+          // The end check comes only for a turn that changed something.
+          const text =
+            note.event === "prompt"
+              ? "shared-notes-fixture"
+              : note.tools
+                ? "end-check-fixture"
+                : "";
+          return void res.end(JSON.stringify({ text }));
+        }
         res.end("{}");
       }
     }).listen(0, "127.0.0.1");
@@ -120,6 +133,11 @@ else if(m.id===901){fs.appendFileSync('trace',JSON.stringify(['permission',m.res
         detail.items.filter((i) => i.kind === "assistant").length,
         2,
       );
+      // Harbor's notes reach the model but never the recorded conversation.
+      assert.doesNotMatch(
+        JSON.stringify(detail.items),
+        /shared-notes-fixture|end-check-fixture/,
+      );
       assert.ok(
         detail.items.some((i) => i.text === "approve-fixture\nsecond line"),
       );
@@ -141,6 +159,20 @@ else if(m.id===901){fs.appendFileSync('trace',JSON.stringify(['permission',m.res
         trace.filter((x) => x[0] === "prompt" && x[2].includes("peer-fixture"))
           .length,
         1,
+      );
+      const prompts = trace.filter((x) => x[0] === "prompt");
+      assert.equal(prompts.length, 3, "two turns and one end check");
+      assert.match(prompts[0][3], /<harbor-notes>[^]*shared-notes-fixture/);
+      assert.match(prompts[1][3], /shared-notes-fixture/);
+      assert.equal(prompts[2][2], "end-check-fixture");
+      assert.deepEqual(
+        noted.map((n) => [n.event, n.tools, n.sessionId]),
+        [
+          ["prompt", undefined, id],
+          ["stop", 0, id],
+          ["prompt", undefined, id],
+          ["stop", 1, id],
+        ],
       );
       assert.ok(trace.some((x) => x[0] === "session/load" && x[1] === id));
       assert.ok(
