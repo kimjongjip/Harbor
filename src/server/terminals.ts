@@ -2318,6 +2318,13 @@ export class Terminals extends EventEmitter {
       ? entry.buffer.promptInput()
       : Promise.resolve("unknown" as const);
   }
+  /** The input box and paste mode, for sending a message (submit-message.ts). */
+  messageScreen(id: string) {
+    const entry = this.entries.get(id);
+    return entry && !entry.info.exited
+      ? entry.buffer.messageScreen()
+      : Promise.resolve(undefined);
+  }
   /**
    * Stops a local AI terminal's process for a CLI update and keeps the tab:
    * its id, screen and viewers stay. Returns how resumeLocal reopens the

@@ -1,6 +1,9 @@
 interface Cell {
   getChars(): string;
   isDim(): number | boolean;
+  isInverse(): number | boolean;
+  isFgDefault(): boolean;
+  getFgColor(): number;
 }
 interface Line {
   translateToString(trimRight: boolean): string;
@@ -16,18 +19,22 @@ interface Rows {
 const prompt = /^(\s*[│┃]?\s*)[›❯>](?=\s|$)/u;
 const rule = /^\s*[╭╰]?─{8,}/;
 
+export interface PromptView {
+  state: "empty" | "draft" | "unknown";
+  /** The rows of a draft as shown, "" otherwise. A CLI can show a long paste
+   * as a short label. */
+  text: string;
+}
+
 /**
  * Reads a CLI's input box at the bottom of the screen.
  * - "empty": the box shows no typed text, a dim placeholder at most.
  * - "draft": text the user typed and has not sent.
  * - "unknown": no input box (a dialog, an approval, another program).
- * The nightly CLI update reopens a conversation only when it is "empty".
+ * The nightly CLI update reopens a conversation only when it is "empty", and
+ * a message from a phone counts as sent only when it has left the box.
  */
-export function promptInput(
-  b: Rows,
-  rows: number,
-  cols: number,
-): "empty" | "draft" | "unknown" {
+export function promptView(b: Rows, rows: number, cols: number): PromptView {
   const text = (row: number) =>
     b.getLine(b.baseY + row)?.translateToString(true) ?? "";
   for (let row = rows - 1; row >= Math.max(1, rows - 24); row--) {
@@ -35,12 +42,35 @@ export function promptInput(
     if (!match || !rule.test(text(row - 1))) continue;
     const line = b.getLine(b.baseY + row)!;
     // What precedes the glyph, and the glyph itself, are one cell each.
+    const glyph = line.getCell(match[1].length)!;
+    // Claude Code writes its own hints ("Press up to edit queued messages")
+    // in the glyph's grey instead of dim, with the cursor drawn on the first
+    // letter. Typed text has the default colour.
+    const hint = (cell: Cell) =>
+      !!cell.isDim() ||
+      (glyph.getChars() === "❯" &&
+        !glyph.isFgDefault() &&
+        !cell.isFgDefault() &&
+        cell.getFgColor() === glyph.getFgColor());
+    const cells: Cell[] = [];
     for (let x = match[1].length + 1; x < cols; x++) {
       const cell = line.getCell(x);
-      const chars = cell?.getChars() ?? "";
-      if (chars && /\S/u.test(chars) && !cell!.isDim()) return "draft";
+      if (cell && /\S/u.test(cell.getChars())) cells.push(cell);
     }
-    return "empty";
+    if (cells.length > 1 && cells[0].isInverse() && hint(cells[1]))
+      cells.shift();
+    return cells.every(hint)
+      ? { state: "empty", text: "" }
+      : { state: "draft", text: draftText(row, match[0].length) };
   }
-  return "unknown";
+  return { state: "unknown", text: "" };
+
+  function draftText(first: number, glyph: number) {
+    const lines = [text(first).slice(glyph)];
+    for (let row = first + 1; row < rows && !rule.test(text(row)); row++)
+      lines.push(text(row));
+    return lines.join("\n").trim();
+  }
 }
+export const promptInput = (b: Rows, rows: number, cols: number) =>
+  promptView(b, rows, cols).state;

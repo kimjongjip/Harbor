@@ -386,6 +386,17 @@ summary {
   background: transparent;
   border: 0;
 }
+.notice .notice-action {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: #79511e;
+  color: #fff;
+  white-space: nowrap;
+}
+.notice .notice-action:disabled {
+  opacity: 0.5;
+}
 nav {
   display: flex;
   padding: 4px 8px max(5px, env(safe-area-inset-bottom));

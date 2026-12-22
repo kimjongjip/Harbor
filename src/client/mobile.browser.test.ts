@@ -509,6 +509,41 @@ test(
         const el = document.querySelector(".terminal-scroll");
         return el && el.scrollHeight - el.clientHeight - el.scrollTop < 2;
       });
+      // The CLI keeps the text in its input box: the phone says so and offers
+      // the Enter alone. The text is not written again.
+      let kept = "";
+      f.operations.messageScreen = async () => ({
+        state: kept ? "draft" : "empty",
+        text: kept,
+        bracketedPaste: true,
+      });
+      const writeInput = f.operations.write;
+      f.operations.write = (id, data) => {
+        writeInput(id, data);
+        if (data !== "\r") kept = "남은 글";
+      };
+      await page.getByLabel("터미널에 보낼 입력").fill("남은 글");
+      await page.getByRole("button", { name: "보내기 ↵", exact: true }).click();
+      const stayed = page
+        .getByRole("alert")
+        .filter({ hasText: "아직 전송되지 않았습니다" });
+      await stayed.waitFor();
+      assert.equal(
+        await page.getByLabel("터미널에 보낼 입력").inputValue(),
+        "",
+      );
+      assert.deepEqual(f.writes.splice(2), [
+        "\x1b[200~남은 글\x1b[201~",
+        "\r",
+        "\r",
+        "\r",
+      ]);
+      await page.screenshot({ path: ".cache/submit/left.png" });
+      await stayed.getByRole("button", { name: "Enter 누르기" }).click();
+      await stayed.waitFor({ state: "detached" });
+      assert.deepEqual(f.writes.splice(2), ["\r"]);
+      f.operations.write = writeInput;
+      f.operations.messageScreen = undefined;
       await page.getByLabel("터미널에 보낼 입력").fill("전송 확인용");
       loseAck = true;
       await page.getByRole("button", { name: "보내기 ↵", exact: true }).click();

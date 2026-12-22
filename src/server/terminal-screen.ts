@@ -4,7 +4,8 @@ import serialize from "@xterm/addon-serialize";
 import { TerminalReplay } from "./terminal-replay.js";
 import { codexWorkingFooter } from "../shared/codex-working-footer.js";
 import { claudeWorkingFooter } from "../shared/claude-working-footer.js";
-import { promptInput } from "../shared/cli-prompt-input.js";
+import { promptInput, promptView } from "../shared/cli-prompt-input.js";
+import type { MessageScreen } from "./submit-message.js";
 import {
   CODEX_STATUS_ROWS,
   codexStatusTitle,
@@ -203,6 +204,21 @@ export class TerminalScreen {
             this.terminal.rows,
             this.terminal.cols,
           ),
+    );
+  }
+  /** What sending a message needs to know: the input box and paste mode. */
+  messageScreen(): Promise<MessageScreen | undefined> {
+    return this.schedule(() =>
+      this.disposed
+        ? undefined
+        : {
+            ...promptView(
+              this.terminal.buffer.active,
+              this.terminal.rows,
+              this.terminal.cols,
+            ),
+            bracketedPaste: this.terminal.modes.bracketedPasteMode,
+          },
     );
   }
   /** Codex's full-screen view: whether it is open, shows Codex's status

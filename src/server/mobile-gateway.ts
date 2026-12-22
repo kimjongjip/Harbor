@@ -18,6 +18,7 @@ import {
   type EditorFiles,
 } from "./editor-files.js";
 import { answerSchema } from "./requests.js";
+import { submitMessage, type MessageScreen } from "./submit-message.js";
 import {
   createIdeChatRouter,
   IdeChatError,
@@ -53,6 +54,8 @@ export interface MobileOperations {
     id: string,
   ): Promise<{ data: string; replay: TerminalReplayMetadata }>;
   write(id: string, data: string): void;
+  /** The CLI's input box and paste mode as the backend sees them. */
+  messageScreen?(id: string): Promise<MessageScreen | undefined>;
   answer(id: string, answer: z.infer<typeof answerSchema>): unknown;
   upload(id: string, name: string, input: Readable): Promise<unknown>;
   /** Chunked attachments of any size (files.ts startUpload…). `owner`
@@ -122,7 +125,14 @@ export class MobileGateway {
   private broadcastTimer?: ReturnType<typeof setTimeout>;
   private receipts = new Map<
     string,
-    { body: string; at: number; written: boolean; settled?: Promise<void> }
+    {
+      body: string;
+      at: number;
+      written: boolean;
+      /** The text is still in the CLI's input box. */
+      left?: boolean;
+      settled?: Promise<void>;
+    }
   >();
   private pendingInputs = new Set<string>();
   private previous?: MobileState;
@@ -749,7 +759,11 @@ export class MobileGateway {
           throw new Error(
             "이 입력의 전송 결과가 불확실합니다. 터미널에서 확인하세요.",
           );
-        res.json({ ok: true, duplicate: true });
+        res.json({
+          ok: true,
+          duplicate: true,
+          ...(receipt.left ? { left: true } : {}),
+        });
         return;
       }
       if (this.receipts.size >= 10000)
@@ -791,85 +805,79 @@ export class MobileGateway {
       const text = (input.text || "")
         .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
         .replace(/\r\n?/g, "\n");
-      if (!input.key && !input.bracketed && text.includes("\n"))
-        throw new Error(
-          "현재 프로그램이 여러 줄 붙여넣기를 지원하지 않습니다. 한 줄씩 보내세요.",
-        );
-      // A sent message is a paste followed by its own Enter, on every host.
-      // An Enter that reaches the CLI in the same read as the paste can become
-      // part of it: the text is entered but never submitted. An SSH terminal
-      // runs the CLI inside tmux on the server, which hands the paste and the
-      // Enter on together. Claude Code itself writes a paste and its Enter
-      // separately when it drives a terminal.
-      const separatedSubmit =
-        input.text !== undefined && input.submit && !!text;
-      const data =
-        input.raw !== undefined
-          ? input.raw
-          : input.key
-            ? keyValues[input.key]
-            : `${input.bracketed ? `\x1b[200~${text}\x1b[201~` : text}${input.submit && !separatedSubmit ? "\r" : ""}`;
+      // A sent message is a paste followed by its own Enter, on every host,
+      // and the Enter is confirmed on the screen: see submit-message.ts.
+      const message = input.text !== undefined && input.submit && !!text;
       const binding = this.readerBinding(input.terminalId);
       const server = this.server;
-      // Pin the lease even for legacy mobile senders. Releasing and claiming
-      // the same terminal again must not authorize this pending submit.
-      const legacyLease =
-        separatedSubmit && !input.clientId && !input.controlToken
-          ? this.controls.change(
-              input.terminalId,
-              res.locals.deviceId,
-              "휴대폰",
-              {
-                clientId: "legacy",
-                action: "renew",
-              },
-            ).token
-          : undefined;
       // Reserve before writing: an uncertain acknowledgement is never replayed automatically.
       let settle!: () => void;
       const reserved = {
         body,
         at: Date.now(),
         written: false,
+        left: false,
         settled: new Promise<void>((resolve) => {
           settle = resolve;
         }),
       };
       this.receipts.set(receiptKey, reserved);
       this.pendingInputs.add(input.terminalId);
+      const pin = message ? this.controls.pin(input.terminalId) : undefined;
+      const screen = () =>
+        this.operations.messageScreen?.(input.terminalId) ??
+        Promise.resolve(undefined);
       try {
-        this.operations.write(input.terminalId, data);
-        if (separatedSubmit) {
-          // Let the paste reach the CLI and end there, then revalidate every
-          // authority before sending the one submit key.
-          await new Promise<void>((resolve) => setTimeout(resolve, 200));
-          if (
-            this.server !== server ||
-            !server?.listening ||
-            !this.deviceActive(res.locals.deviceId)
-          )
-            throw new Error(
-              "기기 연결이 변경되어 제출을 중단했습니다. 터미널의 입력 내용을 확인하세요.",
-            );
-          this.checkIdentity(input.terminalId, input);
-          if (this.readerBinding(input.terminalId) !== binding)
-            throw new Error(
-              "세션이 변경되어 제출을 중단했습니다. 터미널의 입력 내용을 확인하세요.",
-            );
-          this.controls.assert(
+        if (message)
+          reserved.left =
+            (await submitMessage({
+              text,
+              cli: !!terminal.agentKind,
+              bracketed: input.bracketed,
+              screen,
+              write: (data) => this.operations.write(input.terminalId, data),
+              // Revalidated before the paste and before every Enter.
+              check: () => {
+                if (
+                  this.server !== server ||
+                  !server?.listening ||
+                  !this.deviceActive(res.locals.deviceId)
+                )
+                  throw new Error(
+                    "기기 연결이 변경되어 제출을 중단했습니다. 터미널의 입력 내용을 확인하세요.",
+                  );
+                this.checkIdentity(input.terminalId, input);
+                if (this.readerBinding(input.terminalId) !== binding)
+                  throw new Error(
+                    "세션이 변경되어 제출을 중단했습니다. 터미널의 입력 내용을 확인하세요.",
+                  );
+                pin!.assert();
+              },
+            })) === "left";
+        else if (input.raw !== undefined || input.key)
+          this.operations.write(
             input.terminalId,
-            res.locals.deviceId,
-            legacyLease ? "legacy" : input.clientId,
-            legacyLease || input.controlToken,
+            input.raw ?? keyValues[input.key!],
           );
-          this.operations.write(input.terminalId, "\r");
+        else {
+          const bracketed =
+            input.bracketed || !!(await screen())?.bracketedPaste;
+          if (!bracketed && text.includes("\n"))
+            throw new Error(
+              "현재 프로그램이 여러 줄 붙여넣기를 지원하지 않습니다. 한 줄씩 보내세요.",
+            );
+          this.operations.write(
+            input.terminalId,
+            `${bracketed ? `\x1b[200~${text}\x1b[201~` : text}${input.submit ? "\r" : ""}`,
+          );
         }
         reserved.written = true;
       } finally {
         this.pendingInputs.delete(input.terminalId);
+        pin?.done();
         settle();
       }
-      res.json({ ok: true });
+      res.json({ ok: true, ...(reserved.left ? { left: true } : {}) });
     });
     app.post("/mobile-api/requests/:id/answer", (req, res) => {
       const request = this.stateFor(res.locals.deviceId).requests.find(

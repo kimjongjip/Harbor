@@ -105,6 +105,14 @@ test("the input box is empty with a dim placeholder, a draft with typed text, un
   // Claude Code: "❯" and a no-break space, empty or a Korean draft.
   assert.equal(await screen(["", "", "", "", rule, "❯\u00a0", rule, "  ? for shortcuts"]), "empty");
   assert.equal(await screen(["", "", "", "", rule, "❯\u00a0보내지 않은 글", rule, "  ? for shortcuts"]), "draft");
+  // Claude Code's own hint while messages wait: the glyph's grey, not dim,
+  // with the cursor drawn on its first letter, or without it.
+  const grey = "\x1b[38;2;95;95;95m";
+  for (const first of ["\x1b[39m\x1b[7mP\x1b[27m" + grey, "P"])
+    assert.equal(await screen(["", "", "", "", rule, `${grey}❯\u00a0${first}ress up to edit queued messages\x1b[39m`, rule, ""]), "empty");
+  // Typed text next to the same grey glyph, with the cursor back at its start.
+  for (const typed of ["보내지 않은 글", "\x1b[7m보\x1b[27m내지 않은 글", "\x1b[7mx\x1b[27m", "\x1b[38;2;80;90;200m/status\x1b[39m"])
+    assert.equal(await screen(["", "", "", "", rule, `${grey}❯\u00a0\x1b[39m${typed}`, rule, ""]), "draft");
   // agy's box.
   assert.equal(await screen(["", "", "", "", rule, "> ", rule, "? for shortcuts"]), "empty");
   // A transcript line or a dialog without the box is not an input box.

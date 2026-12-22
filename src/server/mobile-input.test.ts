@@ -80,11 +80,10 @@ const changes: Array<[string, (f: Fixture, s: Awaited<ReturnType<typeof sender>>
   ["native conversation changed", (f) => { f.state.terminals[0].agentSessionId = "replacement"; }],
   ["host changed", (f) => { f.state.terminals[0].hostId = "replacement"; }],
   ["terminal exited", (f) => { f.state.terminals[0].exited = true; }],
-  ["lease released", (f, s) => { f.gateway.controls.change(f.id, s.deviceId, "test", { clientId: s.clientId, action: "release" }); }],
   ["lease taken by PC", (f) => { f.gateway.controls.change(f.id, "local", "PC", { clientId: "local", action: "claim", takeover: true }); }],
-  ["same client reclaims lease with a new token", (f, s) => {
+  ["phone screen off, then lease taken by PC", (f, s) => {
     f.gateway.controls.change(f.id, s.deviceId, "phone", { clientId: s.clientId, action: "release" });
-    f.gateway.controls.change(f.id, s.deviceId, "phone", { clientId: s.clientId, action: "claim" });
+    f.gateway.controls.change(f.id, "local", "PC", { clientId: "local", action: "claim", takeover: true });
   }],
 ];
 for (const [name, mutate] of changes) {
@@ -100,31 +99,37 @@ for (const [name, mutate] of changes) {
   });
 }
 
-test("legacy mobile delayed submit cannot reclaim a released lease", async () => {
-  const f = await mobileFixture();
-  try {
-    const s = await sender(f, true);
-    firstWrite(f, () => {
-      f.gateway.controls.change(f.id, s.deviceId, "phone", { clientId: "legacy", action: "release" });
-    });
-    const response = await f.http("/mobile-api/input", s.input, { cookie: s.cookie });
-    assert.equal(response.status, 409);
-    assert.deepEqual(f.writes, [pasted]);
-    assert.equal(f.gateway.controls.view(f.id), null);
-  } finally { await f.close(); }
-});
+for (const legacy of [false, true])
+  test(`a message still goes out when the phone's screen turns off right after sending${legacy ? " (older app)" : ""}`, async () => {
+    const f = await mobileFixture();
+    try {
+      const s = await sender(f, legacy);
+      const clientId = legacy ? "legacy" : s.clientId;
+      firstWrite(f, () => {
+        f.gateway.controls.change(f.id, s.deviceId, "phone", { clientId, action: "release" });
+        assert.ok(f.gateway.controls.view(f.id), "control is kept until the Enter");
+      });
+      const response = await f.http("/mobile-api/input", s.input, { cookie: s.cookie });
+      assert.equal(response.status, 200, await response.text());
+      assert.deepEqual(f.writes, [pasted, "\r"]);
+      assert.equal(f.gateway.controls.view(f.id), null, "then the release takes effect");
+    } finally { await f.close(); }
+  });
 
-test("legacy mobile lease reclaimed by the same device does not authorize pending Enter", async () => {
+test("returning to the app while a message is going out keeps the new control", async () => {
   const f = await mobileFixture();
   try {
-    const s = await sender(f, true);
+    const s = await sender(f);
+    let token: string | undefined;
     firstWrite(f, () => {
-      f.gateway.controls.change(f.id, s.deviceId, "phone", { clientId: "legacy", action: "release" });
-      f.gateway.controls.change(f.id, s.deviceId, "phone", { clientId: "legacy", action: "claim" });
+      f.gateway.controls.change(f.id, s.deviceId, "phone", { clientId: s.clientId, action: "release" });
+      token = f.gateway.controls.change(f.id, s.deviceId, "phone", { clientId: s.clientId, action: "claim", fresh: true }).token;
     });
     const response = await f.http("/mobile-api/input", s.input, { cookie: s.cookie });
-    assert.equal(response.status, 409);
-    assert.deepEqual(f.writes, [pasted]);
+    assert.equal(response.status, 200);
+    assert.deepEqual(f.writes, [pasted, "\r"]);
+    assert.ok(token && token !== s.input.controlToken);
+    f.gateway.controls.assert(f.id, s.deviceId, s.clientId, token);
   } finally { await f.close(); }
 });
 

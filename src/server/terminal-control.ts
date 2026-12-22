@@ -8,6 +8,8 @@ type Lease = TerminalControlView & {
 };
 export class TerminalControl {
   private leases = new Map<string, Lease>();
+  /** Messages being sent, by terminal: see pin(). */
+  private pins = new Map<string, { released: boolean }>();
   constructor(
     private binding: (id: string) => string | undefined,
     private changed = () => {},
@@ -66,7 +68,9 @@ export class TerminalControl {
     // tab has returned and claimed again. It may only release/renew that lease.
     const sameLease = mine && (!input.token || input.token === lease?.token);
     if (input.action === "release") {
-      if (sameLease) {
+      const pin = this.pins.get(id);
+      if (sameLease && pin) pin.released = true;
+      else if (sameLease) {
         this.leases.delete(id);
         this.changed();
       }
@@ -96,8 +100,45 @@ export class TerminalControl {
       };
     lease!.expiresAt = this.now() + 30_000;
     this.leases.set(id, lease!);
+    const pin = this.pins.get(id);
+    if (pin) pin.released = false;
     this.changed();
     return { control: this.view(id), token: lease!.token };
+  }
+  /**
+   * Keeps the current owner's control until its message has been sent. A phone
+   * gives control back when its screen turns off or the app is left, which can
+   * happen between the pasted text and its Enter: the text then stayed unsent
+   * in the CLI's input box. Such a release waits for done(). Another device
+   * taking over still ends the owner's control at once.
+   */
+  pin(id: string) {
+    const owner = this.current(id);
+    const pin = { released: false };
+    this.pins.set(id, pin);
+    const mine = () => {
+      const lease = this.current(id);
+      return lease &&
+        lease.deviceId === owner?.deviceId &&
+        lease.clientId === owner.clientId
+        ? lease
+        : undefined;
+    };
+    return {
+      assert: () => {
+        if (!mine())
+          throw Object.assign(
+            new Error("다른 기기가 제어를 가져가 보내기를 멈췄습니다."),
+            { status: 409 },
+          );
+      },
+      done: () => {
+        if (this.pins.get(id) === pin) this.pins.delete(id);
+        if (!pin.released || !mine()) return;
+        this.leases.delete(id);
+        this.changed();
+      },
+    };
   }
   assert(
     id: string,

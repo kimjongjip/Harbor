@@ -240,6 +240,8 @@ function App() {
   );
   const [status, setStatus] = useState("연결 확인 중"),
     [error, setError] = useState(""),
+    // The session whose last message stayed in the CLI's input box.
+    [unsent, setUnsent] = useState(""),
     [ready, setReady] = useState(false),
     [sharedControl, setSharedControl] = useState(false),
     [preview, setPreview] = useState(false),
@@ -1076,12 +1078,13 @@ function App() {
     if (!inputEnabled || !state || !terminal) return;
     setBusy(true);
     setError("");
+    setUnsent("");
     const text = draft,
       target = selected,
       draftSession = draftSessions.current.get(selected);
     try {
       const credentials = await control.authorize();
-      await api("/input", {
+      const result = await api<{ left?: boolean }>("/input", {
         ...credentials,
         requestId: crypto.randomUUID(),
         runtimeId: state.runtimeId,
@@ -1106,6 +1109,12 @@ function App() {
           setChatLatest((value) => value + 1);
           setChatRevision((value) => value + 1);
         }
+      }
+      if (result.left) {
+        setUnsent(target);
+        setError(
+          "글은 입력창에 들어갔지만 아직 전송되지 않았습니다. 다시 쓰지 말고 Enter만 눌러 보내세요.",
+        );
       }
     } catch (e) {
       setError(
@@ -1269,7 +1278,22 @@ function App() {
       {error && (
         <div role="alert" className="notice">
           <span>{error}</span>
-          <button aria-label="안내 닫기" onClick={() => setError("")}>
+          {unsent && unsent === selected && (
+            <button
+              className="notice-action"
+              disabled={!inputEnabled}
+              onClick={() => void send("Enter")}
+            >
+              Enter 누르기
+            </button>
+          )}
+          <button
+            aria-label="안내 닫기"
+            onClick={() => {
+              setError("");
+              setUnsent("");
+            }}
+          >
             ×
           </button>
         </div>
