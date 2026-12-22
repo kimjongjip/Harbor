@@ -4,7 +4,6 @@ import type { MessageItem } from "../shared/types.js";
 import {
   NOTE_EVIDENCE_LIMIT,
   NOTE_TEXT_LIMIT,
-  NOTE_TIDY_HOURS,
   NOTE_TOPIC_LIMIT,
   trialOutcomes,
   type NoteAuthor,
@@ -324,7 +323,6 @@ export interface NotesTidyDependencies {
 /** Once a night, for each project with something new. */
 export class NotesTidy {
   private readonly clock: () => number;
-  private timer?: ReturnType<typeof setInterval>;
   private running?: Promise<unknown>;
   private readonly abort = new AbortController();
   private readonly tries = new Map<string, { night: number; count: number }>();
@@ -335,28 +333,19 @@ export class NotesTidy {
   constructor(private readonly deps: NotesTidyDependencies) {
     this.clock = deps.clock || Date.now;
   }
-  start(intervalMs = 10 * MINUTE) {
-    this.timer ??= setInterval(() => void this.tick(), intervalMs);
-    this.timer.unref?.();
-  }
   stop() {
-    clearInterval(this.timer);
-    this.timer = undefined;
     this.abort.abort();
   }
 
-  /** When tonight's window opened, or undefined outside it. */
-  private night(): number | undefined {
-    const now = new Date(this.clock());
-    const { tidyHour } = this.deps.notes.settings;
-    for (const back of [0, 1]) {
-      const start = new Date(now);
-      start.setDate(start.getDate() - back);
-      start.setHours(tidyHour, 0, 0, 0);
-      const age = now.getTime() - start.getTime();
-      if (age >= 0 && age < NOTE_TIDY_HOURS * 60 * MINUTE) return start.getTime();
-    }
-    return undefined;
+  /** When the last night's work was to start. A PC that was off then does it
+   * once it is on again. */
+  private night(): number {
+    const now = this.clock();
+    const { nightAt } = this.deps.notes.settings;
+    const start = new Date(now);
+    start.setHours(Math.floor(nightAt / 60), nightAt % 60, 0, 0);
+    if (start.getTime() > now) start.setDate(start.getDate() - 1);
+    return start.getTime();
   }
 
   private due(notebook: Notebook) {
@@ -373,7 +362,6 @@ export class NotesTidy {
     const { notes } = this.deps;
     try {
       const night = this.night();
-      if (night === undefined) return;
       for (const { id, kind } of notes.store.list()) {
         if (
           this.running ||

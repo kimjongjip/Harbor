@@ -28,6 +28,8 @@ export interface HistoryDetail {
 }
 export interface HistoryReadOptions {
   includeActivity?: boolean;
+  /** Gives each item its time, where the CLI's record has one. */
+  times?: boolean;
 }
 export interface HistoryActivityPage {
   text: string;

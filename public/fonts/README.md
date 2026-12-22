@@ -20,3 +20,11 @@ The regular and bold standard builds avoid programming ligature substitutions in
 - [PretendardVariable.woff2](https://github.com/orioncactus/pretendard/blob/5c41199ea0024a9e0b2cb31735265056e5472d76/packages/pretendard/dist/web/variable/woff2/PretendardVariable.woff2), SHA-256 `9599f12fd42fc0bce1cd50b47a0c022e108d7aa64dd0d1bb0ed44f3282d900b4`.
 
 This is the full Korean variable webfont (weights 100–900), not a CDN subset requiring additional network downloads. KaTeX retains its own bundled math fonts for mathematical glyphs and layout.
+
+## MaruBuri, bold webfont
+
+- Author: NAVER Corporation. License: SIL Open Font License 1.1; reserved name MaruBuri. See [OFL.txt](maruburi/OFL.txt).
+- Official project: <https://hangeul.naver.com/font>. License notice: <https://help.naver.com/service/30016/contents/18088>.
+- Official webfont file: <https://hangeul.pstatic.net/hangeul_static/webfont/MaruBuri/MaruBuri-Bold.woff2>, SHA-256 `2fddd698f58d6e105ae5b4273a72036ec646c7e5ff0b257288ee8ba62650bfac`.
+
+It sets the titles of the pages 오늘 and 일지. Text in it stays short; everything to read is set in Pretendard.

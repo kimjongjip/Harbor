@@ -300,7 +300,7 @@ test("a restart keeps the day and says which turn it cut", async (t) => {
   second.close();
 });
 
-test("a day's file that cannot be read is kept beside a new one", async (t) => {
+test("a day's file that cannot be read is kept beside a new one, and an old day stays", async (t) => {
   const f = fixture(t);
   writeFileSync(join(f.directory, "2026-01-15.json"), "{ broken");
   writeFileSync(join(f.directory, "2025-01-01.json"), '{"version":1,"tasks":[]}');
@@ -309,8 +309,8 @@ test("a day's file that cannot be read is kept beside a new one", async (t) => {
   day.prompt("a", { sessionId: "s-a", provider: "claude", text: "새 일" });
   day.close();
   const names = readdirSync(f.directory).sort();
-  assert.deepEqual(names, ["2026-01-15.json", "2026-01-15.json.broken"]);
-  assert.equal(readFileSync(join(f.directory, names[1]), "utf8"), "{ broken");
+  assert.deepEqual(names, ["2025-01-01.json", "2026-01-15.json", "2026-01-15.json.broken"]);
+  assert.equal(readFileSync(join(f.directory, names[2]), "utf8"), "{ broken");
 });
 
 test("the open questions can be answered from the page, and short talk is marked", async (t) => {

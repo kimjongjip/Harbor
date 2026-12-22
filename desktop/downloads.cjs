@@ -1,8 +1,9 @@
 const path = require("node:path");
 
-/** The app's own downloads: a server file, a folder archive, a PDF. */
+/** The app's own downloads: a server file, a folder archive, a PDF, a page
+ * of the journal as a Word document. */
 const DOWNLOAD_PATH =
-  /^\/api\/hosts\/[^/]+\/files\/(?:download|download-folder|pdf)$/;
+  /^\/api\/(?:hosts\/[^/]+\/files\/(?:download|download-folder|pdf)|journal-files\/documents\/[^/]+)$/;
 /** Chromium saves an error response like any file, so the server names the
  * reason in this header and the refusal is caught before it is saved. */
 const ERROR_HEADER = "x-harbor-error";

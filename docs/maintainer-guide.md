@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.1.0)
+## 현재 기준 (2.3.0)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -19,10 +19,13 @@
 **구성**
 
 - `src/shared/day.ts`: 타입, 길이 제한, 날짜·시간 계산. PC와 휴대폰이 함께 쓴다.
-- `src/server/day-log.ts`: 기록. 하루에 파일 하나(`<데이터 폴더>/day/YYYY-MM-DD.json`), 90일 보관. 훅의 신호를 받고, 5초마다 그리고 터미널이 바뀔 때 `watch()`가 열린 차례를 화면 상태와 맞춘다. 듣기만 한다. 실패해도 CLI의 훅은 그대로 답한다(`AgentBridge.withDay`).
+- `src/server/day-log.ts`: 기록. 하루에 파일 하나(`<데이터 폴더>/day/YYYY-MM-DD.json`). 지우지 않는다(2.3.0부터). 훅의 신호를 받고, 5초마다 그리고 터미널이 바뀔 때 `watch()`가 열린 차례를 화면 상태와 맞춘다. 듣기만 한다. 실패해도 CLI의 훅은 그대로 답한다(`AgentBridge.withDay`).
 - `src/server/day-work.ts`: 명령에서 검사(test·build·lint 등)를 찾고, 저장된 대화에서 바뀐 파일과 검사를 읽는다.
 - `src/server/day-router.ts`: `GET /api/day?date=`. 휴대폰은 `GET /mobile-api/day`. 앱 상태에는 `day: {revision, questions, working}`만 싣고, 화면은 `revision`이 바뀔 때 다시 읽는다.
 - `src/client/DayView.tsx`·`day.css`: PC와 휴대폰이 같은 화면을 쓴다. 휴대폰에는 테마 변수가 없어 기본값을 함께 둔다.
+- `src/shared/harbor-scene.ts`·`src/client/Scene.tsx`: 항구 그림(2.3.0). 앞의 것이 SVG 요소를 계산하고 뒤의 것이 그린다. 일지, 일지의 Word 파일, 저장한 웹 페이지도 같은 계산을 쓴다. 좁은 화면은 그림을 줄이지 않고 따로 계산한다. 글자가 겹치지 않는지는 `harbor-scene.test.ts`가 본다.
+- `src/client/DayWindow.tsx`: "오늘"과 "일지"만 있는 창(`/?preview=1&page=today|journal`). `/today`와 `/journal`은 여기로 넘긴다. 새 창 단추와 브라우저가 같은 주소를 쓴다. `preview` 창에서는 `Notifications.tsx`가 창 제목을 바꾸지 않는다.
+- 제목 글꼴은 마루 부리 Bold다(`public/fonts/maruburi`, OFL). 읽을 글은 Pretendard로 둔다.
 
 **CLI마다 아는 것이 다르다**
 
@@ -34,6 +37,35 @@
 **결과 한 줄**은 노트 도구 `harbor_notes_result`나 서버의 `notes.py result`로 온다. 형식과 길이는 `resultSchema`가 검사하고, 너무 길면 잘라 넣지 않고 거절해 다시 쓰게 한다. 적지 않고 끝내려 하면 노트의 끝내기 전 확인이 한 번 묻는다. 노트에는 남지 않는다.
 
 **Claude의 질문(`AskUserQuestion`)**은 `PermissionRequest` 훅으로 온다. `claudeQuestion()`이 질문마다 Harbor 요청(`native: true`)을 만들고, 답을 `updatedInput.answers`로 돌려준다. 터미널의 질문 창도 동시에 떠 있다. 터미널에서 답하면 Claude는 훅 연결을 닫지 않고 `PostToolUse`만 보내므로 `claudeAnswered()`가 그 요청을 닫는다. 훅 시간 제한은 12시간이다(`CLAUDE_ANSWER_SECONDS`). `ExitPlanMode`는 터미널에 맡긴다.
+
+### 일지 (2.3.0)
+
+밤마다 그날 한 일을 한 장으로 쓰고 지우지 않는다. "오늘" 화면과 따로 저장한다.
+
+**구성**
+
+- `src/server/night.ts`: 밤의 일정. 1분마다 일지를 보고, 그다음 노트 정리(`notes-tidy.ts`)를 10분에 한 번 이하로 돌린다. 시각은 `NoteSettings.nightAt`(자정부터 분, 기본 1430)이다. 2.2.0까지의 `tidyHour`는 읽을 때 옮긴다: 기본값이던 3은 1430으로, 다른 시각은 그대로.
+- `src/server/journal.ts`: 저장, 쓸 차례 판단, 다시 쓰기. 하루의 경계는 자정이 아니라 `journalCut(날짜, nightAt)`이다. 시각을 바꿔도 빈틈이 없도록 한 장은 앞 장이 끝난 곳에서 시작한다. 밀린 날은 14일 전까지 쓰고, 하룻밤에 세 번까지 10분 간격으로 다시 해 본다.
+- `src/server/journal-source.ts`: 재료 모으기. "오늘"의 기록과 CLI에 저장된 대화를 합친다. Harbor가 하루를 처음부터 기록하지 못한 첫날(`recorded`가 거짓)에는 CLI의 대화 목록까지 보고, 시간·검사·파일도 대화에서 채운다.
+- `src/server/journal-write.ts`: AI에게 주는 글과 답 검사. 재료는 9만 자까지이고 넘으면 고르게 줄인다. `Review`가 글자 수, 기록에 없는 숫자, 기록에 없는 근거 파일을 찾는다. 문제가 있으면 `askTwice`가 한 번 다시 묻고, 남은 문제는 줄이거나 뺀다. AI는 도구 없이 빈 폴더에서 한 번 답한다.
+- `src/server/journal-docx.ts`·`zip.ts`: Word 파일. 의존성을 늘리지 않으려고 직접 만든다. `src/shared/journal-file.ts`: Harbor 없이 여는 웹 페이지. `src/shared/journal-figure.ts`: 막대그래프와 흐름도.
+- `src/server/journal-router.ts`: `/api/journal`(읽기, 쓰기, Word, 폴더·브라우저 열기)과 `/api/journal-files`(그림과 Word 내려받기). 폴더와 브라우저는 이 PC의 화면에서만 연다. 휴대폰은 `GET /mobile-api/journal`로 읽기만 한다.
+- 화면: `src/client/Journal.tsx`, `journal-client.ts`, `journal.css`.
+
+**파일** (`<데이터 폴더>/journal/`)
+
+- `days/YYYY-MM-DD.json`, `weeks/<월요일>.json`: 원본. 다시 쓰면 앞의 것은 `old/`로 옮긴다.
+- `images/`: 그날 만든 그래프의 사본. `state.json`: 시작한 날, 일이 없던 날, 쓰지 못한 이유.
+- `Harbor 일지/`: 사람이 여는 웹 페이지. 원본에서 다시 만들 수 있고 Harbor는 이 폴더를 읽지 않는다.
+
+**지킬 것**
+
+- 일지와 "오늘"의 기록을 지우는 코드를 넣지 않는다. 사용자가 계속 쌓이기를 원한다.
+- 기록에 없는 숫자나 파일을 싣지 않는다. 모르는 칸은 비운다.
+- 대화 내용은 AI에게 주는 글에서 명령으로 읽히지 않게 표시하고, 비밀번호나 키로 보이는 글은 가린다(`maskNoteSecrets`).
+- 일정은 데스크톱 앱이 기본 데이터 폴더로 실행될 때만 돈다(`HARBOR_CLI_UPDATES=1`). 시험용 Harbor가 사용자의 사용량을 쓰지 않게 하려는 것이다.
+
+**확인:** 화면은 `journal.browser.test.ts`가 지어낸 일지(`src/test/journal-fixture.ts`)로 본다.
 
 ### 프로젝트 노트 (2.1.0)
 
@@ -67,7 +99,7 @@
 - Harbor에서 지운 서버의 사본과 남은 줄은 주소·포트·계정이 같은 서버, 또는 그 목록 파일이 자기 홈 폴더에 있다고 답한 서버만 이어받는다. 다른 서버에는 그 프로젝트의 번호도 보내지 않는다.
 - 서버에서 온 줄은 한 줄씩 합치고 사이마다 화면에 차례를 준다. 근거 파일은 모두 합친 뒤 하나씩 찾아본다. 서버가 한꺼번에 받는 명령 수가 적기 때문이다.
 - 목표와 고정 조건은 AI 도구로 바꿀 수 없다. 사용자가 적은 줄도 밤 정리가 건드리지 않는다.
-- 밤 정리는 한 번에 6줄까지 더하고, 현재 줄의 25%까지만 옮긴다. 합친 글에서 숫자가 사라지면 받지 않는다. 데스크톱 앱이 기본 데이터 폴더로 실행될 때(`HARBOR_CLI_UPDATES=1`)만 일정이 돈다.
+- 밤 정리는 한 번에 6줄까지 더하고, 현재 줄의 25%까지만 옮긴다. 합친 글에서 숫자가 사라지면 받지 않는다. 일정은 일지와 함께 돈다(`night.ts`).
 - `notes.sweep()`은 터미널을 다시 연 뒤에 시작한다. 먼저 돌면 이어질 대화의 작업 표시를 끝난 것으로 지운다.
 
 **확인:** 서버 쪽 Python 테스트는 Windows에서 `HARBOR_TEST_PYTHON`에 Python 경로를 줘야 실행된다. 실제 SSH 서버의 왕복 시간은 아직 재지 않았다.

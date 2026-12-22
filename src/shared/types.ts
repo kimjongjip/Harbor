@@ -57,6 +57,8 @@ export interface SessionSummary extends SessionMeta {
 export interface MessageItem {
   id: string;
   turnId?: string;
+  /** When it was said, on request only (HistoryReadOptions.times). */
+  at?: number;
   kind:
     "user" | "assistant" | "command" | "change" | "plan" | "tool" | "notice";
   text: string;
@@ -212,6 +214,7 @@ export interface AppState {
   mailbox?: import("./mailbox.js").MailboxMessage[];
   notes?: import("./notes.js").NotesState;
   day?: import("./day.js").DaySummary;
+  journal?: import("./journal.js").JournalSummary;
   hosts: HostView[];
   sessions: SessionSummary[];
   activities: Activity[];

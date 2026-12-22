@@ -5,25 +5,37 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import {
+  Anchor,
   ArrowUpRight,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CircleCheck,
+  CircleHelp,
+  CircleStop,
+  CircleX,
+  Contrast,
   HelpCircle,
+  Sailboat,
   X,
 } from "lucide-react";
 import {
-  dayNumberLabel,
   daySpent,
   dayStateLabel,
   type DayQuestion,
   type DaySpan,
+  type DayState,
   type DayTaskView,
   type DayView as Day,
 } from "../shared/day";
+import type { SceneLane } from "../shared/harbor-scene";
+import { spanTime } from "../shared/journal";
 import type { HarborAnswer } from "../shared/requests";
+import { Harbor, NumberFigure } from "./Scene";
 import "./day.css";
 
 const MINUTE = 60_000,
@@ -201,98 +213,113 @@ function Question({
   );
 }
 
-/** Whole hours around what happened, and marks that never crowd. */
+/** A task's spans, the last one up to now while it goes on. */
+const spansOf = (task: DayTaskView, now: number) =>
+  task.spans.map(([from, to, kind], index): DaySpan => [
+    from,
+    task.open && index === task.spans.length - 1 ? Math.max(to, now) : to,
+    kind,
+  ]);
+/** Whole hours around what happened, and marks that do not crowd. Early in a
+ * day the evening before fills the picture: the present stands at its right. */
 function dayScale(day: Day, tasks: DayTaskView[], now: number) {
   const today = day.date === day.today;
-  const starts = tasks.map((task) => task.spans[0][0]);
-  const ends = tasks.map((task) => task.spans.at(-1)![1]);
-  const start = Math.min(...starts),
-    end = today ? now : Math.max(...ends);
   const hour = (at: number, up: boolean) => {
     const d = new Date(at);
     d.setMinutes(up && (d.getMinutes() || d.getSeconds()) ? 60 : 0, 0, 0);
     return d.getTime();
   };
-  const from = Math.max(day.from, hour(start, false)),
-    to = Math.min(day.to, Math.max(hour(end, true), from + HOUR));
-  const step = [1, 2, 3, 4, 6].find((n) => (to - from) / HOUR / n <= 7) || 6;
-  const marks: number[] = [];
-  for (let at = from; at < to; at += step * HOUR) marks.push(at);
-  if (marks.length > 1 && to - marks.at(-1)! < 0.6 * step * HOUR) marks.pop();
-  marks.push(to);
-  const place = (at: number) =>
-    (100 * (Math.min(to, Math.max(from, at)) - from)) / (to - from);
-  return { marks, place };
+  const start = tasks.length
+      ? Math.min(...tasks.map((task) => task.spans[0][0]))
+      : today
+        ? now - 5 * HOUR
+        : day.from + 9 * HOUR,
+    end = today ? now : tasks.length ? Math.max(...tasks.map((task) => task.spans.at(-1)![1])) : day.from + 21 * HOUR;
+  let from = Math.max(day.from, hour(start, false)),
+    to = Math.min(day.to, hour(end, true));
+  if (today) from = Math.min(from, to - 4 * HOUR);
+  else to = Math.max(to, from + 3 * HOUR);
+  const step = [1, 2, 3, 4, 6].find((n) => (to - from) / HOUR / n <= 8) || 6;
+  const marks: { at: number; label: string }[] = [];
+  for (let at = from; at <= to; at += step * HOUR)
+    marks.push({ at, label: `${at === day.to ? 24 : new Date(at).getHours()}시` });
+  return { from, to, marks };
 }
-function Timeline({ day, tasks, now }: { day: Day; tasks: DayTaskView[]; now: number }) {
-  const rows = useMemo(() => {
-    const found = new Map<string, { key: string; task: DayTaskView; spans: [DaySpan, boolean][] }>();
-    for (const task of tasks) {
-      const key = `${task.terminalId || task.id}\n${task.provider}`;
-      const row = found.get(key) || { key, task, spans: [] };
-      row.task = task;
-      row.spans.push(
-        ...task.spans.map((span, index): [DaySpan, boolean] => [
-          span,
-          task.open && index === task.spans.length - 1,
-        ]),
-      );
-      found.set(key, row);
-    }
-    return [...found.values()];
-  }, [tasks]);
-  const { marks, place } = dayScale(day, tasks, now);
+/** One boat for each conversation, in the order they set out. */
+function dayFleet(tasks: DayTaskView[], now: number) {
+  const found = new Map<string, DayTaskView[]>();
+  for (const task of tasks) {
+    const key = `${task.terminalId || task.id}\n${task.provider}`;
+    found.set(key, [...(found.get(key) || []), task]);
+  }
+  return [...found.values()].map((list): { task: DayTaskView; lane: SceneLane } => {
+    const task = list.at(-1)!;
+    const spans = list.flatMap((one) => spansOf(one, now)).sort((a, b) => a[0] - b[0]);
+    const state = (["waiting", "working"] as const).find((state) => list.some((one) => one.state === state));
+    return {
+      task,
+      lane: {
+        name: task.tab || agents[task.provider],
+        note: agents[task.provider],
+        sail: task.provider,
+        spans,
+        ...(state ? { state } : {}),
+        end:
+          state === "waiting" ? "답 기다림" : state === "working" ? "일하는 중" : dayLength(daySpent(spans)),
+      },
+    };
+  });
+}
+
+/** The time in which at least one of them was at work. */
+const worked = (tasks: DayTaskView[], now: number) =>
+  spanTime(
+    tasks.flatMap((task) =>
+      spansOf(task, now).flatMap(([from, to, kind]): [number, number][] => (kind === "work" ? [[from, to]] : [])),
+    ),
+  );
+const COUNTED = ["", "하나가", "둘이", "셋이", "넷이", "다섯이", "여섯이", "일곱이", "여덟이", "아홉이", "열이"];
+/** The page's title says how the day stands. */
+function dayTitle(day: Day, tasks: DayTaskView[], questions: number, now: number) {
+  const today = day.date === day.today;
+  const working = new Set(
+    tasks.filter((task) => task.state === "working").map((task) => task.terminalId),
+  ).size;
+  if (questions) return `내 답을 기다리는 질문이 ${questions}개 있습니다`;
+  if (today && working) return `지금 AI ${COUNTED[working] || `${working}개가`} 일하고 있습니다`;
+  if (!tasks.length) return today ? "아직 시킨 일이 없습니다" : "기록된 일이 없습니다";
+  return `${today ? "오늘" : "이날"} AI가 ${dayLength(worked(tasks, now)) || "잠깐"} 일했습니다`;
+}
+function dayFacts(day: Day, tasks: DayTaskView[], questions: number) {
+  const results = tasks.filter((task) => task.result).length,
+    files = new Set(tasks.flatMap((task) => task.files.map((file) => `${task.hostId}\n${task.cwd}\n${file}`))).size;
+  const said = [
+    ...(tasks.length ? [`시킨 일 ${tasks.length}개`] : []),
+    ...(results ? [`나온 결과 ${results}개`] : []),
+    ...(files ? [`바뀐 파일 ${files}개`] : []),
+  ].join(", ");
+  return [
+    ...(said ? [`${said}.`] : []),
+    ...(day.date === day.today && !questions ? ["지금 답할 것은 없습니다."] : []),
+  ].join(" ");
+}
+
+const marks: Record<DayState, typeof Check> = {
+  working: Sailboat,
+  waiting: CircleHelp,
+  done: CircleCheck,
+  partial: Contrast,
+  failed: CircleX,
+  stopped: CircleStop,
+  ended: Anchor,
+};
+/** How a piece of work stands: a sign and a word, never a colour alone. */
+export function StateMark({ state, label = dayStateLabel[state] }: { state: DayState; label?: string }) {
+  const Icon = marks[state];
   return (
-    <div className="day-timeline">
-      {rows.map(({ key, task, spans }) => (
-        <div className="day-row" key={key}>
-          <span>
-            <b title={task.tab}>{task.tab || agents[task.provider]}</b>
-            <small>{agents[task.provider]}</small>
-          </span>
-          <div
-            className="day-track"
-            role="img"
-            aria-label={spans
-              .map(([[from, to, kind]]) => `${clock(from)}~${clock(to)} ${kind === "wait" ? "답 기다림" : "일함"}`)
-              .join(", ")}
-          >
-            {spans.map(([[from, to, kind], going], index) => {
-              const end = going ? Math.max(to, now) : to;
-              return (
-                <i
-                  key={index}
-                  className={kind === "wait" ? "wait" : going ? "now" : ""}
-                  title={`${clock(from)}~${going ? "지금" : clock(end)} ${kind === "wait" ? "답 기다림" : "일함"}`}
-                  style={{
-                    left: `${place(from)}%`,
-                    width: `max(3px, ${place(end) - place(from)}%)`,
-                  }}
-                />
-              );
-            })}
-          </div>
-        </div>
-      ))}
-      <div className="day-hours" aria-hidden="true">
-        {marks.map((at) => (
-          <span key={at} style={{ left: `${place(at)}%` }}>
-            {at === day.to ? "24" : new Date(at).getHours()}시
-          </span>
-        ))}
-      </div>
-      <div className="day-key">
-        <span>
-          <i /> 일함
-        </span>
-        <span>
-          <i className="now" /> 지금 일하는 중
-        </span>
-        <span>
-          <i className="wait" /> 내 답을 기다림
-        </span>
-      </div>
-    </div>
+    <span className={`day-state ${state}`}>
+      <Icon size={17} aria-hidden="true" /> {label}
+    </span>
   );
 }
 
@@ -314,31 +341,28 @@ function Task({
   open(terminalId: string): void;
 }) {
   const last = task.spans.length - 1;
-  const spans = task.spans.map(([from, to, kind], index): DaySpan => [
-    from,
-    task.open && index === last ? Math.max(to, now) : to,
-    kind,
-  ]);
+  const spans = spansOf(task, now);
   const waited = daySpent(spans, "wait");
   const { result } = task;
-  const title = result?.title || task.ask;
   return (
     <details className="day-task">
       <summary>
-        <span className={`day-state ${task.state}`}>{dayStateLabel[task.state]}</span>
-        <b className={title ? "" : "unknown"}>{title || "무엇을 시켰는지 기록되지 않음"}</b>
+        <StateMark state={task.state} />
+        <div>
+          {result ? (
+            <>
+              <h3>{result.title}</h3>
+              <p>{result.text}</p>
+              {result.number && <NumberFigure number={result.number} />}
+            </>
+          ) : (
+            <h3 className={task.ask ? "said" : "unknown"}>
+              {task.ask || "무엇을 시켰는지 기록되지 않음"}
+            </h3>
+          )}
+        </div>
         <time>{dayLength(daySpent(spans))}</time>
-        {result && (
-          <p>
-            {result.text}
-            {result.number && (
-              <span className={result.number.missing ? "day-number missing" : "day-number"}>
-                {result.number.name} <b>{dayNumberLabel(result.number)}</b>
-                {result.number.missing && " (근거 파일 없음)"}
-              </span>
-            )}
-          </p>
-        )}
+        <ChevronDown size={18} className="day-fold" aria-hidden="true" />
       </summary>
       <div className="day-more">
         <dl>
@@ -377,7 +401,7 @@ function Task({
           </dd>
           {result?.number && (
             <>
-              <dt>숫자의 근거</dt>
+              <dt>근거 파일</dt>
               <dd>{result.number.evidence}</dd>
             </>
           )}
@@ -402,6 +426,7 @@ export function DayPage({
   onDate,
   answer,
   open,
+  tools,
 }: {
   day?: Day;
   error: string;
@@ -410,6 +435,8 @@ export function DayPage({
   /** Without it, questions are answered in their terminal. */
   answer?(question: DayQuestion, answer: HarborAnswer): Promise<unknown>;
   open(terminalId: string): void;
+  /** Buttons in the sky. */
+  tools?: ReactNode;
 }) {
   const [only, setOnly] = useState("");
   const groups = useMemo(() => {
@@ -441,14 +468,28 @@ export function DayPage({
   const newer =
     [...day.days].reverse().find((date) => date > day.date) || (today ? "" : day.today);
   const questions = day.questions.filter((q) => !chosen || q.group === chosen);
+  const fleet = dayFleet(tasks, now);
   return (
     <div className="day-page">
-      <header>
-        <div>
-          <h1>{today ? "오늘 한 일" : "한 일"}</h1>
-          <div className="day-dates">
+      <Harbor
+        sky={[184, 196]}
+        scene={{
+          ...dayScale(day, tasks, now),
+          seed: day.date,
+          ...(today ? { now } : {}),
+          lanes: fleet.map(({ lane }) => lane),
+          ...(fleet.length > 5 ? { row: 34 } : {}),
+        }}
+        lane={(n) =>
+          fleet[n]?.task.live
+            ? { label: `${fleet[n].lane.name} 대화 열기`, act: () => open(fleet[n].task.terminalId) }
+            : undefined
+        }
+      >
+        <div className="scene-top">
+          <div className="scene-dates">
             <button aria-label="앞선 날" disabled={!older} onClick={() => older && onDate(older)}>
-              <ChevronLeft size={16} />
+              <ChevronLeft size={18} />
             </button>
             <span>{dayDateLabel(day.date, day.today)}</span>
             <button
@@ -456,10 +497,29 @@ export function DayPage({
               disabled={today}
               onClick={() => onDate(newer === day.today ? "" : newer)}
             >
-              <ChevronRight size={16} />
+              <ChevronRight size={18} />
             </button>
           </div>
+          {tools && <div className="scene-tools">{tools}</div>}
         </div>
+        <h1>{dayTitle(day, tasks, today ? questions.length : 0, now)}</h1>
+        <p>{dayFacts(day, tasks, questions.length)}</p>
+      </Harbor>
+      {error && (
+        <p className="day-notice" role="alert">
+          최신 내용을 불러오지 못했습니다. {error}
+        </p>
+      )}
+      {today && !!questions.length && (
+        <section className="day-ask" aria-label="내가 답해야 하는 것">
+          <ul>
+            {questions.map((question) => (
+              <Question key={question.id} question={question} answer={answer} open={open} />
+            ))}
+          </ul>
+        </section>
+      )}
+      <div className="day-body">
         {names.length > 1 && (
           <div className="day-filter" role="group" aria-label="프로젝트 고르기">
             {["", ...names].map((name) => (
@@ -469,75 +529,55 @@ export function DayPage({
             ))}
           </div>
         )}
-      </header>
-      {error && (
-        <p className="day-empty" role="alert">
-          최신 내용을 불러오지 못했습니다. {error}
-        </p>
-      )}
-      {today && (
-        <section className={questions.length ? "day-ask" : "day-ask none"} aria-label="내가 답해야 하는 것">
-          <h2>
-            내가 답해야 하는 것{!!questions.length && ` ${questions.length}개`}
-          </h2>
-          {questions.length ? (
-            <ul>
-              {questions.map((question) => (
-                <Question key={question.id} question={question} answer={answer} open={open} />
-              ))}
-            </ul>
-          ) : (
-            <p>없습니다. 새 질문이 오면 여기에 나옵니다.</p>
-          )}
-        </section>
-      )}
-      {tasks.length ? (
-        <>
-          <section aria-label="누가 언제 일했나">
-            <h2>누가 언제 일했나</h2>
-            <Timeline day={day} tasks={tasks} now={now} />
-          </section>
-          <section aria-label="작업">
-            <h2>작업</h2>
-            {today && tasks.some((task) => !task.projectId && !task.result && !task.talk) && (
-              <small>
-                결과 한 줄은 프로젝트를 고른 폴더에만 나옵니다. PC의 터미널 위쪽 "어느
-                프로젝트?"에서 고릅니다.
-              </small>
-            )}
-            {shown.map(([name, list]) => {
-              const newest = [...list].sort(
-                (a, b) => Number(b.open) - Number(a.open) || b.spans[0][0] - a.spans[0][0],
-              );
-              const talks = newest.filter((task) => task.talk);
-              return (
-                <div className="day-group" key={name}>
-                  <h3>{name}</h3>
-                  {newest
-                    .filter((task) => !task.talk)
-                    .map((task) => (
+        {shown.map(([name, list]) => {
+          const newest = [...list].sort(
+            (a, b) => Number(b.open) - Number(a.open) || b.spans[0][0] - a.spans[0][0],
+          );
+          const talks = newest.filter((task) => task.talk);
+          const files = new Set(list.flatMap((task) => task.files)).size;
+          return (
+            <section className="day-project" key={name} aria-label={name}>
+              <header>
+                <h2>{name}</h2>
+                <p>
+                  {dayLength(worked(list, now)) || "잠깐"} 일함
+                  {!!files && `, 바뀐 파일 ${files}개`}
+                </p>
+              </header>
+              <div>
+                {newest
+                  .filter((task) => !task.talk)
+                  .map((task) => (
+                    <Task key={task.id} task={task} now={now} open={open} />
+                  ))}
+                {!!talks.length && (
+                  <details className="day-talks">
+                    <summary>
+                      짧은 대화 {talks.length}개
+                      <ChevronDown size={16} className="day-fold" aria-hidden="true" />
+                    </summary>
+                    {talks.map((task) => (
                       <Task key={task.id} task={task} now={now} open={open} />
                     ))}
-                  {!!talks.length && (
-                    <details className="day-talks">
-                      <summary>짧은 대화 {talks.length}개</summary>
-                      {talks.map((task) => (
-                        <Task key={task.id} task={task} now={now} open={open} />
-                      ))}
-                    </details>
-                  )}
-                </div>
-              );
-            })}
-          </section>
-        </>
-      ) : (
-        <p className="day-empty">
-          {today
-            ? "아직 기록된 일이 없습니다. 터미널에서 AI에게 일을 시키면 여기에 나옵니다."
-            : "이날은 기록된 일이 없습니다."}
-        </p>
-      )}
+                  </details>
+                )}
+              </div>
+            </section>
+          );
+        })}
+        {!tasks.length && (
+          <p className="day-empty">
+            {today
+              ? "터미널에서 AI에게 일을 시키면 배 한 척이 나타나고, 한 일이 여기에 쌓입니다."
+              : "이날은 AI가 일한 기록이 없습니다."}
+          </p>
+        )}
+        {today && tasks.some((task) => !task.projectId && !task.result && !task.talk) && (
+          <p className="day-hint">
+            무엇이 나왔는지 한 줄로 보려면 PC의 터미널 위쪽 "어느 프로젝트?"에서 프로젝트를 고르세요.
+          </p>
+        )}
+      </div>
     </div>
   );
 }

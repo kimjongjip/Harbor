@@ -23,7 +23,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  NOTE_TIDY_HOURS,
   noteAuthorLabel,
   noteMetricLabel,
   noteTidyProviders,
@@ -572,7 +571,9 @@ function History({
   );
 }
 
-function Settings({
+/** The notes' settings, and those of the work at night, which the journal
+ * shares. */
+export function NightSettings({
   value,
   onSaved,
   onClose,
@@ -584,7 +585,7 @@ function Settings({
   const [draft, setDraft] = useState(value);
   const [error, setError] = useState("");
   return (
-    <Modal title="노트 설정" onClose={onClose}>
+    <Modal title="노트와 일지 설정" onClose={onClose}>
       <div className="modal-body notes-settings">
         <label className="notes-check">
           <input
@@ -603,11 +604,25 @@ function Settings({
         <label className="notes-check">
           <input
             type="checkbox"
+            checked={draft.journal}
+            onChange={(e) => setDraft({ ...draft, journal: e.target.checked })}
+          />
+          <span>
+            <b>밤마다 일지 쓰기</b>
+            <small>
+              그날 한 일을 한 장으로, 일요일 밤에는 한 주를 한 장으로 씁니다. 쓴 일지는
+              지우지 않습니다. 하루 한 번 고른 AI의 사용량을 씁니다.
+            </small>
+          </span>
+        </label>
+        <label className="notes-check">
+          <input
+            type="checkbox"
             checked={draft.tidy}
             onChange={(e) => setDraft({ ...draft, tidy: e.target.checked })}
           />
           <span>
-            <b>밤 정리</b>
+            <b>밤마다 노트 정리</b>
             <small>
               그날 일한 프로젝트마다 하루 한 번, 빠진 것을 채우고 겹치는 줄을
               합칩니다. 고른 AI의 사용량을 조금 씁니다. 지우지 않고 보관함으로
@@ -618,23 +633,22 @@ function Settings({
         <div className="notes-tidy-fields">
           <label>
             <span>시작 시각</span>
-            <select
-              value={draft.tidyHour}
-              disabled={!draft.tidy}
-              onChange={(e) => setDraft({ ...draft, tidyHour: Number(e.target.value) })}
-            >
-              {Array.from({ length: 24 }, (_, h) => (
-                <option key={h} value={h}>
-                  {h}시 ~ {(h + NOTE_TIDY_HOURS) % 24}시 사이
-                </option>
-              ))}
-            </select>
+            <input
+              type="time"
+              value={`${String(Math.floor(draft.nightAt / 60)).padStart(2, "0")}:${String(draft.nightAt % 60).padStart(2, "0")}`}
+              disabled={!draft.tidy && !draft.journal}
+              onChange={(e) => {
+                const [hours, minutes] = e.target.value.split(":").map(Number);
+                if (Number.isInteger(hours) && Number.isInteger(minutes))
+                  setDraft({ ...draft, nightAt: hours * 60 + minutes });
+              }}
+            />
           </label>
           <label>
-            <span>정리할 AI (이 PC)</span>
+            <span>쓰고 정리할 AI (이 PC)</span>
             <select
               value={draft.tidyProvider}
-              disabled={!draft.tidy}
+              disabled={!draft.tidy && !draft.journal}
               onChange={(e) =>
                 setDraft({
                   ...draft,
@@ -650,6 +664,10 @@ function Settings({
             </select>
           </label>
         </div>
+        <small>
+          이 시각 뒤에 한 일은 다음 날 일지에 들어갑니다. PC나 Harbor가 꺼져 있었으면 다음에
+          켰을 때 합니다.
+        </small>
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -1138,7 +1156,7 @@ export function NotesPage({
         </footer>
       </div>
       {settings && view && (
-        <Settings
+        <NightSettings
           value={view.settings}
           onSaved={() => void load()}
           onClose={() => setSettings(false)}

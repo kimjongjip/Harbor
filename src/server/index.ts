@@ -120,6 +120,13 @@ import { DayLog, type DayDependencies } from "./day-log.js";
 import { createDayRouter } from "./day-router.js";
 import { NotesSync } from "./notes-sync.js";
 import { NotesTidy } from "./notes-tidy.js";
+import { NightWork } from "./night.js";
+import { Journal, type JournalDependencies } from "./journal.js";
+import type { JournalConversation } from "./journal-source.js";
+import { createJournalRouter } from "./journal-router.js";
+import { noteLine } from "./note-render.js";
+import { dayKey } from "../shared/day.js";
+import type { AgentProvider } from "../shared/agent-provider.js";
 import { TerminalWorkMonitor } from "./terminal-work.js";
 import { sendDownloadFile, sendMediaFile } from "./file-media.js";
 import { HtmlPreviews } from "./html-preview.js";
@@ -629,6 +636,21 @@ const notesSync = new NotesSync({
     return files.remoteExchange(host, command, input);
   },
 });
+/** One answer without tools from an AI on this PC, for the work at night. */
+const askAtNight = async (provider: AgentProvider, prompt: string, signal: AbortSignal) => {
+  // An empty folder: no project's own instructions join the prompt.
+  const cwd = join(store.directory, "notes", "tidy");
+  mkdirSync(cwd, { recursive: true });
+  const reply = await cliTextReply(
+    hub.host("local"),
+    undefined,
+    { provider, cwd },
+    {},
+    prompt,
+    AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)]),
+  );
+  return reply.text;
+};
 const notesTidy = new NotesTidy({
   notes,
   hostName: (id) => store.data.hosts.find((item) => item.id === id)?.name || "서버",
@@ -640,21 +662,92 @@ const notesTidy = new NotesTidy({
         sessionId,
       )
     ).items,
-  ask: async (provider, prompt, signal) => {
-    // An empty folder: no project's own instructions join the prompt.
-    const cwd = join(store.directory, "notes", "tidy");
-    mkdirSync(cwd, { recursive: true });
-    const reply = await cliTextReply(
-      hub.host("local"),
-      undefined,
-      { provider, cwd },
-      {},
-      prompt,
-      AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)]),
-    );
-    return reply.text;
-  },
+  ask: askAtNight,
 });
+// The journal: a page a day and one a week, kept for good (journal.ts).
+const PICTURE_BYTES = 4 * 1024 * 1024;
+const journalDependencies: JournalDependencies = {
+  settings: () => notes.settings,
+  firstDay: () => dayLog.first(),
+  recorded: (date) => (dayLog.first() ?? date) < date,
+  tasks: (from, to) => dayLog.between(dayKey(from), from, to),
+  hostName: (id) => store.data.hosts.find((item) => item.id === id)?.name || "",
+  project: dayDependencies.project,
+  projectName: (id) => notes.store.find(id)?.name,
+  notes: (id, from, to) =>
+    (notes.store.find(id)?.entries || [])
+      .filter((entry) => !entry.archived && entry.kind !== "post" && entry.at >= from && entry.at < to)
+      .slice(-12)
+      .map((entry) => noteLine(entry, 400)),
+  exists: (...input) => noteDependencies.exists(...input),
+  ask: askAtNight,
+  changed: () => {
+    broadcastState();
+    mobile.changed();
+  },
+  font: resolve("dist/client/fonts/maruburi/MaruBuri-Bold.woff2"),
+  conversations: async (from, _to, all) => {
+    const found = new Map<string, JournalConversation>();
+    for (const chat of notes.heard(from)) found.set(`${chat.hostId}\n${chat.sessionId}`, chat);
+    let missed = 0;
+    if (all) {
+      const hosts = new Set([
+        "local",
+        ...terminals.list().filter((t) => !t.exited).map((t) => t.hostId),
+      ]);
+      for (const hostId of hosts)
+        for (const provider of ["claude", "codex"] as const)
+          try {
+            const password = await passwordFor(hostId);
+            let cursor: string | undefined;
+            for (let page = 0; page < 6; page++) {
+              const list = await historyReader(provider).list(hub.host(hostId), password, { cursor });
+              const recent = list.data.filter((thread) => thread.updatedAt >= from);
+              for (const { id, title, cwd } of recent)
+                if (!found.has(`${hostId}\n${id}`))
+                  found.set(`${hostId}\n${id}`, { hostId, provider, sessionId: id, title, cwd });
+              if (!list.nextCursor || recent.length < list.data.length) break;
+              cursor = list.nextCursor;
+            }
+          } catch {
+            // A CLI that is not on this server has no conversations there.
+            if (hostId !== "local") missed++;
+          }
+    }
+    return { found: [...found.values()], missed: Math.ceil(missed / 2) };
+  },
+  read: async (chat, cursor, activity) => {
+    const host = hub.host(chat.hostId);
+    const password = await passwordFor(chat.hostId);
+    const options = { includeActivity: activity, times: true };
+    const detail =
+      chat.provider === "antigravity"
+        ? await files
+            .nativeAgyPage(host, chat.sessionId, chat.cwd, cursor)
+            .catch(() => antigravityHistory.read(host, password, chat.sessionId, cursor, options))
+        : await historyReader(chat.provider).read(host, password, chat.sessionId, cursor, options);
+    return { items: (activity && detail.timeline) || detail.items, nextCursor: detail.nextCursor };
+  },
+  picture: async (hostId, path, cwd) => {
+    const host = hub.host(hostId);
+    await passwordFor(hostId);
+    const file = await files.image(host, await files.resolvePath(host, path, cwd));
+    if (file.size > PICTURE_BYTES || !/^image\/(?:png|jpeg|gif)$/.test(file.mime)) return;
+    const chunks: Buffer[] = [];
+    for await (const chunk of file.read()) chunks.push(Buffer.from(chunk));
+    return { bytes: Buffer.concat(chunks), modifiedAt: file.modifiedAt };
+  },
+};
+const openJournal = () => {
+  try {
+    return new Journal(join(store.directory, "journal"), journalDependencies);
+  } catch (error) {
+    console.warn("The journal could not be opened; no page is written:", error);
+    return new Journal(undefined, journalDependencies);
+  }
+};
+const journal = openJournal();
+const nightWork = new NightWork(journal, notesTidy);
 researchManager = new ResearchLabManager({
   labs: research,
   terminals: () => terminals.list(),
@@ -852,6 +945,7 @@ const state = () => {
     researchLabs: research.list(),
     notes: withNotes(() => notes.summary()),
     day: dayLog.summary(),
+    journal: journal.summary(),
   };
 };
 const mobileRuntimeId = randomUUID();
@@ -1309,6 +1403,7 @@ const mobile: MobileGateway = new MobileGateway(
         .map((t) => ({ ...t, autoApproval: autoApproval.state(t.id) })),
       requests: requests.list(),
       day: dayLog.summary(),
+      journal: journal.summary(),
       labs: [],
     }),
     snapshot: (id) => terminals.bufferSnapshot(id),
@@ -1316,6 +1411,7 @@ const mobile: MobileGateway = new MobileGateway(
     messageScreen: (id) => terminals.messageScreen(id),
     answer: (id, answer) => requests.respond(id, answer),
     day: (date) => dayLog.view(date),
+    journal: () => journal,
     answers: (id) => richTerminals.list(id),
     quota: async (kind, refresh) => {
       if (!hostInsights) return [];
@@ -1832,7 +1928,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.2.0" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.3.0" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -1869,7 +1965,7 @@ app.put("/api/desktop/workspace", (req, res) => {
   desktopWorkspace = z
     .object({
       activeId: z.string().max(128),
-      page: z.enum(["hosts", "terminals", "files", "debates", "notes", "day"]),
+      page: z.enum(["hosts", "terminals", "files", "debates", "notes", "day", "journal"]),
       workspaceView: z.enum(["terminal", "ide"]),
       sidebar: z.enum([
         "servers",
@@ -1879,6 +1975,7 @@ app.put("/api/desktop/workspace", (req, res) => {
         "debates",
         "notes",
         "day",
+        "journal",
       ]),
       sidebarVisible: z.boolean(),
       preferences: z.partialRecord(
@@ -1994,6 +2091,7 @@ app.use(
     "/api/cli-updates",
     // What the user typed.
     "/api/day",
+    "/api/journal",
   ],
   (req, res, next) => {
     if (
@@ -2015,6 +2113,15 @@ app.use(
   ),
 );
 app.use("/api/day", createDayRouter(dayLog));
+const journalRoutes = createJournalRouter(journal, {
+  remote: (req) => !!desktop.device(req),
+  address: (page) => `http://127.0.0.1:${port}/${page}`,
+});
+app.use("/api/journal", journalRoutes.router);
+app.use("/api/journal-files", journalRoutes.files);
+// Addresses one can remember, for a browser.
+for (const page of ["today", "journal"])
+  app.get(`/${page}`, (_req, res) => res.redirect(`/?preview=1&page=${page}`));
 app.get("/api/cli-updates", async (_req, res) => {
   res.json(await cliUpdates.refresh());
 });
@@ -3434,7 +3541,7 @@ if (notesKept) notesSync.start();
 // The same switch: only the desktop app on its own data runs an AI at night.
 if (process.env.HARBOR_CLI_UPDATES === "1") {
   cliUpdates.start();
-  if (notesKept) notesTidy.start();
+  if (notesKept) nightWork.start();
 }
 server.listen(port, "127.0.0.1", () => {
   writeFileSync(
@@ -3459,7 +3566,7 @@ function shutdown(reason: "signal-int" | "signal-term" | "desktop-request") {
   localSessions.stop();
   cliUpdates.stop();
   notesSync.stop();
-  notesTidy.stop();
+  nightWork.stop();
   runtimeDiagnostics.shutdown(reason);
   void mobile.stop();
   tailscaleSetup.close();

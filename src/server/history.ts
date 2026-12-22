@@ -495,6 +495,13 @@ export class History {
           const item = historyItem(raw, turn.id);
           if (!item) continue;
           item.turnStatus = turnStatus;
+          if (options.times) {
+            // Codex keeps the time of the turn, not of its items.
+            const at = Number(
+              item.kind === "user" ? turn.startedAt : turn.completedAt || turn.startedAt,
+            );
+            if (at) item.at = at < 1e11 ? at * 1000 : at;
+          }
           if (["user", "assistant", "notice"].includes(item.kind)) {
             items.push(item);
             if (options.includeActivity) timeline.push(item);

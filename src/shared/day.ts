@@ -155,5 +155,7 @@ export const daySpent = (spans: DaySpan[], kind: DaySpan[2] = "work") =>
   spans.reduce((sum, [from, to, of]) => (of === kind ? sum + to - from : sum), 0);
 
 const format = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 4 });
+export const dayAmount = (value: number, unit?: string) =>
+  `${format.format(value)}${unit ? (/^[%°가-힣]/.test(unit) ? unit : ` ${unit}`) : ""}`;
 export const dayNumberLabel = ({ from, value, unit }: DayNumber) =>
-  `${from === undefined ? "" : `${format.format(from)} → `}${format.format(value)}${unit ? (/^[%°]/.test(unit) ? unit : ` ${unit}`) : ""}`;
+  `${from === undefined ? "" : `${format.format(from)} → `}${dayAmount(value, unit)}`;

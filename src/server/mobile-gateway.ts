@@ -19,6 +19,8 @@ import {
 } from "./editor-files.js";
 import type { DayView } from "../shared/day.js";
 import { dayQuery } from "./day-router.js";
+import type { Journal } from "./journal.js";
+import { journalWeek, sendJournalImage } from "./journal-router.js";
 import { answerSchema } from "./requests.js";
 import { submitMessage, type MessageScreen } from "./submit-message.js";
 import {
@@ -86,6 +88,7 @@ export interface MobileOperations {
   answers(id: string): unknown;
   /** The page of the day. */
   day?(date?: string): DayView;
+  journal?(): Journal;
   /** Subscription limits of this PC's own CLI logins. */
   quota?(
     kind: "accounts" | "antigravity",
@@ -886,6 +889,21 @@ export class MobileGateway {
     app.get("/mobile-api/day", (req, res) => {
       if (!this.operations.day) throw new Error("오늘 화면을 지원하지 않습니다.");
       res.json(this.operations.day(dayQuery.parse(req.query).date));
+    });
+    // The journal is only read on the phone.
+    const journal = () => {
+      const found = this.operations.journal?.();
+      if (!found) throw new Error("일지를 지원하지 않습니다.");
+      return found;
+    };
+    app.get("/mobile-api/journal", (_req, res) => {
+      res.json(journal().index());
+    });
+    app.get("/mobile-api/journal/weeks/:monday", (req, res) => {
+      res.json(journal().week(journalWeek.parse(req.params.monday)));
+    });
+    app.get("/mobile-api/journal/images/:name", (req, res) => {
+      sendJournalImage(journal(), req.params.name, res);
     });
     app.post("/mobile-api/requests/:id/answer", (req, res) => {
       const request = this.stateFor(res.locals.deviceId).requests.find(

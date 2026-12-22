@@ -29,6 +29,8 @@ export interface MobileState {
   requests: HarborRequest[];
   /** Missing on backends before 2.2.0. */
   day?: import("./day.js").DaySummary;
+  /** Missing on backends before 2.3.0. */
+  journal?: import("./journal.js").JournalSummary;
   labs: Pick<
     ResearchLabView,
     | "id"

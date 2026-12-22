@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   ArrowLeft,
+  BookOpenText,
   CalendarCheck2,
   Folder,
   PanelLeftClose,
@@ -64,6 +65,10 @@ import {
   useDebateSummaries,
 } from "./DebateRoom";
 import { DayPage, DaySidebar, useDay } from "./DayView";
+import { DayTools } from "./DayWindow";
+import { NightSettings } from "./Notes";
+import { JournalPage, JournalSidebar, useJournal } from "./Journal";
+import { journalActions, journalLoad } from "./journal-client";
 import { NotesPage, NotesSidebar } from "./Notes";
 import { NotesContext } from "./notes-context";
 import { useServerOrder } from "./server-order";
@@ -153,7 +158,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
     useState<HTMLDivElement | null>(null);
   const { notices, push, read, sync } = useNotifications();
   const [page, setPage] = useState<
-    "hosts" | "terminals" | "files" | "debates" | "notes" | "day"
+    "hosts" | "terminals" | "files" | "debates" | "notes" | "day" | "journal"
   >("terminals");
   const [activeId, setActiveId] = useState(() => {
     if (popoutId || initialFocusId) return popoutId || initialFocusId || "";
@@ -177,7 +182,14 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
   const pendingSelection = useRef<string | null>(null);
   const [hostId, setHostId] = useState("");
   const [sidebar, setSidebar] = useState<
-    "servers" | "files" | "activity" | "research" | "debates" | "notes" | "day"
+    | "servers"
+    | "files"
+    | "activity"
+    | "research"
+    | "debates"
+    | "notes"
+    | "day"
+    | "journal"
   >("servers");
   /** Empty is today, also after midnight. */
   const [dayDate, setDayDate] = useState("");
@@ -187,6 +199,8 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
     state.day?.revision,
     page === "day",
   );
+  const journal = useJournal(journalLoad, state.journal?.revision, page === "journal");
+  const [nightSettings, setNightSettings] = useState(false);
   const [notesId, setNotesId] = useState(() => {
     try {
       return localStorage.getItem("harbor.notesSelected") || "";
@@ -458,6 +472,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
         // Its terminal shows the question too, and the page of the day.
         !request.native &&
         page !== "day" &&
+        page !== "journal" &&
         (!popoutId || request.terminal.terminalId === popoutId)
       ) {
         setSidebar("activity");
@@ -893,7 +908,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 className={sidebar === "servers" ? "active" : ""}
                 onClick={() => {
                   setSidebar("servers");
-                  if (page === "debates" || page === "notes" || page === "day")
+                  if (["debates", "notes", "day", "journal"].includes(page))
                     setPage("terminals");
                 }}
               >
@@ -904,7 +919,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 className={sidebar === "files" ? "active" : ""}
                 onClick={() => {
                   setSidebar("files");
-                  if (page === "debates" || page === "notes" || page === "day")
+                  if (["debates", "notes", "day", "journal"].includes(page))
                     setPage("terminals");
                 }}
               >
@@ -965,6 +980,17 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 {!!state.day?.questions && (
                   <b className="harbor-count">{state.day.questions}</b>
                 )}
+              </button>
+              <button
+                className={sidebar === "journal" ? "active" : ""}
+                title="날마다 쌓이는 작업 일지"
+                onClick={() => {
+                  setSidebar("journal");
+                  setPage("journal");
+                }}
+              >
+                <BookOpenText size={15} />
+                일지
               </button>
             </div>
             {sidebar === "servers" && (
@@ -1178,6 +1204,8 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                   setPage("day");
                 }}
               />
+            ) : sidebar === "journal" ? (
+              <JournalSidebar journal={journal} />
             ) : (
               <WorkspaceInbox
                 state={state}
@@ -1292,6 +1320,8 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                         ? "프로젝트 노트"
                         : page === "day"
                         ? "오늘"
+                        : page === "journal"
+                        ? "일지"
                         : (page === "terminals"
                             ? state.hosts.find((h) => h.id === active?.hostId)
                                 ?.name
@@ -1299,7 +1329,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                           host?.name ||
                           "워크스페이스"}
                     </span>
-                    {page !== "hosts" && page !== "notes" && page !== "day" && (
+                    {!["hosts", "notes", "day", "journal"].includes(page) && (
                       <>
                         <span>/</span>
                         <b>
@@ -1796,8 +1826,31 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                       setSidebar("servers");
                       void focus(id);
                     }}
+                    {...(remoteDesktop ? {} : { tools: <DayTools onError={onError} /> })}
                   />
                 </div>
+              )}
+              {page === "journal" && (
+                <div className="day-scroll">
+                  <JournalPage
+                    journal={journal}
+                    image={journalLoad.image}
+                    actions={{
+                      ...journalActions,
+                      // The folder is on the PC Harbor runs on.
+                      openFolder: remoteDesktop ? undefined : journalActions.openFolder,
+                      openBrowser: remoteDesktop ? undefined : journalActions.openBrowser,
+                      settings: () => setNightSettings(true),
+                    }}
+                  />
+                </div>
+              )}
+              {nightSettings && journal.index && (
+                <NightSettings
+                  value={journal.index.settings}
+                  onSaved={journal.again}
+                  onClose={() => setNightSettings(false)}
+                />
               )}
               {page === "notes" && (
                 <NotesPage

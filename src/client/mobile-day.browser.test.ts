@@ -6,10 +6,12 @@ import { join } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { _electron } from "playwright";
 import { mobileFixture, origin } from "../test/mobile-fixture";
+import { sampleJournal } from "../test/journal-fixture";
 import { dayBounds, dayKey, type DayTaskView, type DayView } from "../shared/day";
+import { Journal, type JournalDependencies } from "../server/journal";
 
 test(
-  "the phone shows the day's work, answers a question from there and opens its conversation",
+  "the phone shows the day's work and the journal, answers a question from there and opens its conversation",
   { skip: process.platform !== "win32", timeout: 90000 },
   async () => {
     const f = await mobileFixture();
@@ -47,6 +49,13 @@ test(
       } satisfies DayView;
     };
     f.state.day = { revision: 1, questions: 1, working: 0 };
+    sampleJournal(join(f.directory, "journal"));
+    const pages = new Journal(join(f.directory, "journal"), {
+      settings: () => ({ remind: true, journal: true, tidy: true, nightAt: 1430, tidyProvider: "claude" }),
+      projectName: () => undefined,
+    } as unknown as JournalDependencies);
+    f.operations.journal = () => pages;
+    f.state.journal = pages.summary();
     const proxy = createServer((req, res) => {
       const upstream = request(
         f.url + req.url,
@@ -126,6 +135,24 @@ test(
         assert.ok(seen.spill <= 0, `${width}: ${seen.spill}`);
         assert.deepEqual(seen.small, [], "every button is big enough for a finger");
       }
+      // The journal is one press away, and is only read here.
+      await page.getByRole("button", { name: "일지", exact: true }).click();
+      await page.getByRole("heading", { name: "12월 넷째 주" }).waitFor();
+      const picture = page.locator(".journal-image img");
+      await picture.scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => document.querySelector<HTMLImageElement>(".journal-image img")?.naturalWidth === 640);
+      for (const name of ["다시 쓰기", "Word로 저장", "글 복사", "설정", "파일 폴더"])
+        assert.equal(await page.locator("main.day-tab").getByRole("button", { name }).count(), 0, name);
+      for (const width of [390, 320]) {
+        await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 844), width);
+        await page.waitForFunction((w) => innerWidth === w, width);
+        await page.locator("main.day-tab").evaluate((e) => e.scrollTo(0, 0));
+        await shot(`journal-${width}`);
+        const spill = await page.locator("main.day-tab").evaluate((e) => e.scrollWidth - e.clientWidth);
+        assert.ok(spill <= 0, `${width}: ${spill}`);
+      }
+      await page.getByRole("button", { name: "오늘", exact: true }).first().click();
+      await band.waitFor();
       // Answered from here: input is borrowed for a moment and given back.
       await band.getByRole("button", { name: "첫 항목" }).click();
       await page.waitForFunction(() => !document.querySelector(".day-question form"));
@@ -137,7 +164,9 @@ test(
       await closed.locator("summary").click();
       await closed.getByText("이 대화의 터미널은 닫혔습니다.").waitFor();
       await shot("closed");
-      await page.getByRole("button", { name: "이 대화 열기" }).click();
+      const running = page.locator(".day-task").filter({ hasText: "긴 문장 잘림" });
+      await running.locator("summary").click();
+      await running.getByRole("button", { name: "이 대화 열기" }).click();
       await page.locator(".terminal-page").waitFor();
       assert.equal(await page.locator("main.day-tab").isVisible(), false);
       assert.deepEqual(errors, []);

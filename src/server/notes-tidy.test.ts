@@ -10,7 +10,7 @@ const message = (id: string, kind: MessageItem["kind"], text: string, extra = {}
   ({ id, kind, text, ...extra }) as MessageItem;
 
 function fixture(answer: (prompt: string) => string | Promise<string>) {
-  // 01:00 local time, two hours before the window opens.
+  // 01:00 local time, two hours before the night's work.
   let now = new Date(2026, 0, 5, 1).getTime();
   const terminals: TerminalInfo[] = [];
   const tab = (id: string, title: string, hostId = "gpu") =>
@@ -25,6 +25,7 @@ function fixture(answer: (prompt: string) => string | Promise<string>) {
     exists: async () => "found",
     clock: () => now,
   });
+  notes.configure({ remind: true, journal: false, tidy: true, nightAt: 3 * 60, tidyProvider: "claude" });
   const chat: MessageItem[] = [
     message("m1", "user", "배치 64로 해 봐"),
     message("m2", "command", "python train.py --secret"),
@@ -76,7 +77,7 @@ function fixture(answer: (prompt: string) => string | Promise<string>) {
   };
 }
 
-test("the nightly tidy-up runs once in its hours, only for a project someone worked on", async () => {
+test("the nightly tidy-up runs once a night, only for a project someone worked on", async () => {
   const f = fixture(() =>
     JSON.stringify({
       add: [{ kind: "trial", text: "배치 64", outcome: "dropped", result: "", reason: "메모리 부족", session: "S1" }],
@@ -88,9 +89,8 @@ test("the nightly tidy-up runs once in its hours, only for a project someone wor
   assert.equal(f.prompts.length, 0, "nobody worked");
   f.at(1);
   f.talk();
-  await f.tidy.tick();
-  assert.equal(f.prompts.length, 0, "not yet time");
-  f.at(3);
+  // A PC that was off at three does it once it is on.
+  f.at(9);
   await f.tidy.tick();
   await f.tidy.tick();
   assert.equal(f.prompts.length, 1);
@@ -105,6 +105,8 @@ test("the nightly tidy-up runs once in its hours, only for a project someone wor
   f.at(20);
   f.talk();
   f.chat.push(message("m5", "user", "배치 32는 됐어"));
+  await f.tidy.tick();
+  assert.equal(f.prompts.length, 1, "not yet time");
   f.at(3, 6);
   await f.tidy.tick();
   assert.equal(f.prompts.length, 2);

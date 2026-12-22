@@ -1,0 +1,264 @@
+.journal-page .journal-day {
+  scroll-margin-top: 0;
+}
+.journal-summary {
+  padding: 34px 0 6px;
+}
+.journal-summary > header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  align-items: center;
+  justify-content: space-between;
+}
+.journal-summary > header h3 {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--day-sea);
+}
+.journal-summary > p {
+  margin-top: 6px;
+  color: var(--day-muted);
+}
+.journal-page .day-bar + .day-notice {
+  margin-top: 14px;
+}
+/* The three lines of a day, the first one loudest. */
+.journal-headline {
+  font-family: var(--day-title);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.journal-headline p {
+  font-size: 20px;
+  line-height: 1.55;
+}
+.journal-headline p + p {
+  margin-top: 8px;
+}
+.journal-headline p:first-child {
+  font-size: 27px;
+  line-height: 1.45;
+}
+.journal-page .journal-summary > .journal-headline {
+  margin-top: 8px;
+}
+.journal-lead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 340px);
+  gap: 24px 52px;
+  align-items: start;
+  padding: 34px 0 8px;
+}
+.journal-headline:only-child {
+  grid-column: 1 / -1;
+}
+.journal-decide {
+  padding: 18px 22px 20px;
+  border-radius: 14px;
+  background: var(--day-lamp-bg);
+}
+.journal-decide h4 {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--day-lamp);
+}
+.journal-decide li {
+  position: relative;
+  margin-top: 8px;
+  padding-left: 22px;
+}
+
+.journal-work {
+  padding: 13px 0;
+}
+.journal-work:first-child {
+  padding-top: 5px;
+}
+.journal-work > div {
+  grid-column: 2 / -1;
+}
+.journal-work small {
+  display: block;
+  margin-top: 3px;
+}
+.journal-lines {
+  margin-top: 18px;
+}
+.journal-lines:first-child {
+  margin-top: 4px;
+}
+.journal-lines h5,
+.journal-page figcaption b {
+  font-size: 15px;
+  font-weight: 700;
+}
+.journal-lines li {
+  position: relative;
+  margin-top: 5px;
+  padding-left: 17px;
+}
+/* A short wake. */
+.journal-lines li::before {
+  content: "";
+  position: absolute;
+  top: 0.72em;
+  left: 0;
+  width: 9px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--day-sea) 60%, var(--day-bg));
+}
+.journal-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 48px;
+  margin-top: 16px;
+}
+.journal-numbers .day-number {
+  margin-top: 0;
+}
+
+.journal-page figure {
+  margin-top: 26px;
+}
+.journal-page figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: center;
+}
+.day-page figcaption button {
+  min-height: 28px;
+  padding: 2px 8px;
+  border-color: transparent;
+  background: none;
+  color: var(--day-muted);
+  font-size: 13.5px;
+}
+.journal-drawing {
+  margin: 10px 0 6px;
+  overflow-x: auto;
+}
+.journal-drawing svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.day-page .journal-image {
+  display: block;
+  margin: 10px 0 6px;
+  padding: 8px;
+  background: #fff;
+}
+.journal-image img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 340px;
+}
+.journal-image.large img {
+  max-height: none;
+}
+.journal-page .journal-by {
+  display: block;
+  padding: 6px 0 40px;
+  font-size: 13.5px;
+}
+.journal-page .journal-without {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 18px 0 30px;
+  color: var(--day-muted);
+}
+.journal-without button:first-of-type {
+  margin-left: 8px;
+}
+.journal-more {
+  height: 1px;
+}
+.journal-none {
+  padding: 4px 17px;
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
+  color: var(--muted);
+}
+.notes-tidy-fields :is(input, select) {
+  min-height: 40px;
+  padding: 5px 10px;
+}
+
+/* The two pages alone, in a window or a browser of their own. */
+.day-window {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+}
+.day-window > nav {
+  display: flex;
+  flex: none;
+  gap: 4px 28px;
+  align-items: center;
+  padding: 0 max(28px, calc((100% - 1120px) / 2));
+  border-bottom: 1px solid var(--border);
+}
+.day-window > nav > span {
+  display: inline-flex;
+  gap: 9px;
+  align-items: center;
+  margin-right: 8px;
+  font-size: 17px;
+  font-weight: 700;
+}
+.day-window > nav button {
+  min-height: 50px;
+  padding: 2px 1px 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  font-size: 16px;
+  color: var(--muted);
+}
+.day-window > nav button:hover {
+  color: var(--text);
+}
+.day-window > nav button[aria-current="page"] {
+  border-bottom-color: #2c8492;
+  color: var(--text);
+  font-weight: 700;
+}
+.day-window > .day-scroll {
+  height: auto;
+  min-height: 0;
+}
+
+@container day (max-width: 860px) {
+  .journal-lead {
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: 26px;
+  }
+}
+@container day (max-width: 639px) {
+  .journal-day .scene p {
+    display: none;
+  }
+  .journal-work > div {
+    grid-column: 1;
+  }
+  .journal-headline p {
+    font-size: 18px;
+  }
+  .journal-headline p:first-child {
+    font-size: 23px;
+  }
+  .journal-numbers {
+    gap: 16px 32px;
+  }
+  /* The words in a drawing stay readable: it scrolls instead of shrinking. */
+  .journal-drawing svg {
+    max-width: none;
+  }
+}

@@ -223,11 +223,22 @@ type SessionState = z.infer<typeof sessionSchema>;
 const settingsSchema = z
   .object({
     remind: z.boolean(),
+    journal: z.boolean(),
     tidy: z.boolean(),
-    tidyHour: z.number().int().min(0).max(23),
+    nightAt: z.number().int().min(0).max(24 * 60 - 1),
     tidyProvider: z.enum(noteTidyProviders),
   })
   .strict();
+/** Before 2.3.0 there was only a tidy-up, at three by default. */
+const savedSettings = z.preprocess((saved) => {
+  if (!saved || typeof saved !== "object" || !("tidyHour" in saved)) return saved;
+  const { tidyHour, ...rest } = saved as { tidyHour: number };
+  return {
+    ...rest,
+    journal: true,
+    nightAt: tidyHour === 3 ? defaultNoteSettings.nightAt : tidyHour * 60,
+  };
+}, settingsSchema);
 const reportSchema = z.object({
   at: z.number(),
   notebookId: z.string(),
@@ -242,7 +253,7 @@ const reportSchema = z.object({
 const STATE_VERSION = 1;
 const stateSchema = z.object({
   version: z.literal(STATE_VERSION).catch(STATE_VERSION),
-  settings: maybe(settingsSchema),
+  settings: maybe(savedSettings),
   ignored: list(folderSchema),
   sessions: table(sessionSchema),
   /** Terminals whose CLI has listed the note tools. */
@@ -2014,6 +2025,14 @@ export class Notes {
     this.bump();
   }
 
+  /** Conversations in which something was said since then. */
+  heard(since: number) {
+    return Object.entries(this.state.sessions).flatMap(([sessionId, s]) =>
+      s.provider && s.cwd && (s.said ?? 0) >= since
+        ? [{ sessionId, hostId: s.hostId, provider: s.provider, title: s.title || "", cwd: s.cwd }]
+        : [],
+    );
+  }
   /** A project's conversations that said something the tidy-up has not read,
    * the longest waiting first. */
   unread(notebookId: string) {

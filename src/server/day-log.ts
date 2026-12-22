@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { z } from "zod";
 import type { AgentProvider } from "../shared/agent-provider.js";
@@ -46,7 +46,6 @@ const HEARTBEAT_MS = 60_000;
 /** A shorter stop, such as an approval Harbor gave by itself, is no wait. */
 const SHORT_WAIT_MS = 3_000;
 const TALK_MS = 3 * 60_000;
-const KEEP_DAYS = 90;
 /** A turn can run past midnight; its day is the one it began on. */
 const LOOK_BACK_DAYS = 3;
 const MORE_LIMIT = 20;
@@ -299,22 +298,15 @@ export class DayLog {
     const [y, m, d] = date.split("-").map(Number);
     return dayKey(new Date(y, m - 1, d - days, 12).getTime());
   }
-  /** Old days go, and only today's neighbours stay in memory. */
+  /** Every day stays in its file; only today's neighbours stay in memory. */
   private keep() {
     const today = dayKey(this.clock());
     if (this.keptOn === today) return;
     this.keptOn = today;
-    const oldest = this.before(today, KEEP_DAYS),
-      near = this.before(today, LOOK_BACK_DAYS);
-    for (const date of this.dates()) {
-      if (date < near && !this.dirty.has(date)) this.days.delete(date);
-      if (this.directory && date < oldest)
-        try {
-          rmSync(this.file(date), { force: true });
-        } catch {
-          /* The next day tries again. */
-        }
-    }
+    const near = this.before(today, LOOK_BACK_DAYS);
+    if (this.directory)
+      for (const date of this.days.keys())
+        if (date < near && !this.dirty.has(date)) this.days.delete(date);
   }
   /** After a start: a turn that was going was cut when Harbor closed. A server
    * may have finished it meanwhile, which its record tells later. */
@@ -920,19 +912,45 @@ export class DayLog {
       today = dayKey(now);
     const day = date && DATE.test(date) && date <= today ? date : today;
     const [from, to] = dayBounds(day);
+    return {
+      date: day,
+      today,
+      now,
+      from,
+      to,
+      revision: this.revision,
+      days: this.dates().filter((d) => d !== day),
+      questions: this.questions(new Map(this.deps.terminals().map((t) => [t.id, t]))),
+      tasks: this.between(day, from, to),
+    };
+  }
+  /** The first day this record has. */
+  first() {
+    return this.dates().at(-1);
+  }
+  /** What was going on between two moments that begin on `day`, each task
+   * with only that part of its time. */
+  between(day: string, from: number, to: number): DayTaskView[] {
+    const now = this.clock();
     const terminals = new Map(this.deps.terminals().map((t) => [t.id, t]));
     const open = new Map(
       [...this.live.values()].flatMap((live) => (live.open ? [[live.taskId, live]] : [])),
     );
     const tasks: DayTaskView[] = [];
-    for (let back = LOOK_BACK_DAYS; back >= 0; back--)
-      for (const task of this.tasks(this.before(day, back))) {
+    const last = dayKey(to - 1);
+    const days = Array.from({ length: LOOK_BACK_DAYS + 1 }, (_, n) =>
+      this.before(day, LOOK_BACK_DAYS - n),
+    );
+    // Hours that run over midnight have two dates.
+    if (last > day) days.push(last);
+    for (const date of days)
+      for (const task of this.tasks(date)) {
         const live = open.get(task.id);
         const spans = task.spans.flatMap(([start, end, kind], index): DayTask["spans"] => {
           const going = live && index === task.spans.length - 1;
           const a = Math.max(start, from),
             b = Math.min(going ? now : end, to);
-          return a < b || (back === 0 && a <= b) ? [[a, b, kind]] : [];
+          return a < b || (date >= day && a <= b) ? [[a, b, kind]] : [];
         });
         if (!spans.length) continue;
         const project = this.deps.project(task.hostId, task.cwd, task.sessionId);
@@ -956,17 +974,7 @@ export class DayLog {
             (!terminal.agentSessionId || terminal.agentSessionId === task.sessionId),
         });
       }
-    return {
-      date: day,
-      today,
-      now,
-      from,
-      to,
-      revision: this.revision,
-      days: this.dates().filter((d) => d !== day),
-      questions: this.questions(terminals),
-      tasks: tasks.sort((a, b) => a.spans[0][0] - b.spans[0][0]),
-    };
+    return tasks.sort((a, b) => a.spans[0][0] - b.spans[0][0]);
   }
   private state(task: DayTask, live?: Live): DayState {
     if (live) return live.kind === "wait" ? "waiting" : "working";

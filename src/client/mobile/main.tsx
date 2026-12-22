@@ -19,6 +19,7 @@ import { HARBOR_VERSION } from "../../shared/version";
 import type { DayQuestion, DayView } from "../../shared/day";
 import type { HarborAnswer, HarborRequest } from "../../shared/requests";
 import { DayPage, useDay } from "../DayView";
+import { JournalPage, useJournal, type JournalLoad } from "../Journal";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { restoreTerminalReplay, writeTerminal } from "../terminalReplay";
 import { terminalPathForPaste } from "../terminalClipboard";
@@ -58,6 +59,12 @@ import "@xterm/xterm/css/xterm.css";
 import "katex/dist/katex.min.css";
 import "./mobile.css";
 
+/** On the phone the journal is only read. */
+const journalLoad: JournalLoad = {
+  index: () => api("/journal"),
+  week: (monday) => api(`/journal/weeks/${monday}`),
+  image: (file) => `/mobile-api/journal/images/${file}`,
+};
 async function api<T = any>(
   path: string,
   body?: unknown,
@@ -593,11 +600,17 @@ function App() {
     setError("");
   }
   const [dayDate, setDayDate] = useState("");
+  const [dayView, setDayView] = useState<"day" | "journal">("day");
+  const journal = useJournal(
+    journalLoad,
+    state?.journal?.revision,
+    paired && tab === "day" && dayView === "journal",
+  );
   const day = useDay(
     (date) => api<DayView>(`/day${date ? `?date=${date}` : ""}`),
     dayDate,
     state?.day?.revision,
-    paired && tab === "day",
+    paired && tab === "day" && dayView === "day",
   );
   /** Answering needs a terminal's input for a moment, and gives it back. */
   async function answerFromDay(question: DayQuestion, answer: HarborAnswer) {
@@ -1497,14 +1510,28 @@ function App() {
             )}
           </main>
           <main className="page day-tab" hidden={tab !== "day"}>
-            <DayPage
-              day={day.day}
-              error={day.error}
-              now={day.now}
-              onDate={setDayDate}
-              answer={answerFromDay}
-              open={choose}
-            />
+            {!!state?.journal && (
+              <div className="view-switch day-switch" role="group" aria-label="볼 것">
+                <button aria-pressed={dayView === "day"} onClick={() => setDayView("day")}>
+                  오늘
+                </button>
+                <button aria-pressed={dayView === "journal"} onClick={() => setDayView("journal")}>
+                  일지
+                </button>
+              </div>
+            )}
+            {dayView === "journal" ? (
+              <JournalPage journal={journal} image={journalLoad.image} />
+            ) : (
+              <DayPage
+                day={day.day}
+                error={day.error}
+                now={day.now}
+                onDate={setDayDate}
+                answer={answerFromDay}
+                open={choose}
+              />
+            )}
           </main>
           <div
             className="terminal-page"

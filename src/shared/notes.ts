@@ -206,18 +206,20 @@ export const noteTidyProviders = ["claude", "codex", "antigravity"] as const;
 export interface NoteSettings {
   /** Ask an AI that did real work to save what it learned before it ends. */
   remind: boolean;
+  /** Write the journal's page of the day, and of the week on Sundays. */
+  journal: boolean;
   tidy: boolean;
-  /** Local hour the nightly tidy-up may start. */
-  tidyHour: number;
+  /** When the nightly work starts, in minutes after midnight. */
+  nightAt: number;
   tidyProvider: (typeof noteTidyProviders)[number];
 }
 export const defaultNoteSettings: NoteSettings = {
   remind: true,
+  journal: true,
   tidy: true,
-  tidyHour: 3,
+  nightAt: 23 * 60 + 50,
   tidyProvider: "claude",
 };
-export const NOTE_TIDY_HOURS = 4;
 
 export interface NoteTidyReport {
   at: number;

@@ -140,23 +140,26 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       // The question is first, and one press answers it.
       const band = page.getByRole("region", { name: "내가 답해야 하는 것" });
       await band.getByText("안내 문구를 어디에 보여줄까요?").waitFor();
-      assert.match((await band.textContent())!, /1개.*쇼핑몰, 주문 오류, Claude Code, \d+:\d\d부터 기다림/);
+      assert.match((await band.textContent())!, /쇼핑몰, 주문 오류, Claude Code, \d+:\d\d부터 기다림/);
+      const title = page.locator("h1");
+      assert.equal(await title.innerText(), "내 답을 기다리는 질문이 1개 있습니다");
       const work = page.locator(".day-task").filter({ hasText: "주문이 두 번" });
-      assert.match((await work.textContent())!, /^답 기다림/);
+      assert.match((await work.textContent())!, /^\s*답 기다림/);
       await shot("question");
       await band.getByRole("button", { name: "알림 줄" }).click();
       await band.getByText("안내 문구를 어디에 보여줄까요?").waitFor({ state: "detached" });
       assert.equal(requests.result("t1", ask.id).answer?.text, "알림 줄");
       set("t1", { agentState: "working", screenWorking: true });
       day.watch();
-      await band.getByText("없습니다.").waitFor();
-      await page.waitForFunction(() => /^진행 중/.test(document.querySelector(".day-task")?.textContent || ""));
+      await page.getByText("지금 답할 것은 없습니다.").waitFor();
+      assert.equal(await title.innerText(), "지금 AI 하나가 일하고 있습니다");
+      await page.waitForFunction(() => /^\s*진행 중/.test(document.querySelector(".day-task")?.textContent || ""));
 
       // One line per piece of work: state, name, result, number, time.
       const search = page.locator(".day-task").filter({ hasText: "상품 검색 속도" });
       assert.equal(
         await search.locator("summary").innerText().then((text) => text.replace(/\s+/g, " ")),
-        "끝남 상품 검색 속도 50분 색인을 새로 만들었습니다검색 시간 820 → 140 ms",
+        "끝남 상품 검색 속도 색인을 새로 만들었습니다 검색 시간 820 → 140 ms 50분",
       );
       assert.equal(await search.getByText("상품 검색이 느린데").isVisible(), false);
       await search.locator("summary").click();
@@ -176,10 +179,14 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       await page.getByText("이게 뭐야?").first().waitFor();
       await shot("work");
 
-      // The bars: one row per conversation, waiting in its own colour.
-      assert.equal(await page.locator(".day-row").count(), 3);
-      const bars = page.locator(".day-row").filter({ hasText: "주문 오류" }).locator("i");
-      assert.deepEqual(await bars.evaluateAll((all) => all.map((e) => e.className)), ["now"]);
+      // The harbour: one boat per conversation, and a press opens it.
+      const harbor = page.locator(".scene svg").first(),
+        boats = page.locator(".scene-press");
+      assert.equal(await boats.count(), 3);
+      assert.equal(await page.locator(".scene-boat:not(.still)").count(), 1, "one is at work");
+      assert.match((await harbor.getAttribute("aria-label"))!, /느린 검색 \(Codex\) 12:00~12:50\./);
+      await page.getByRole("button", { name: "느린 검색 대화 열기" }).click();
+      assert.equal(await page.evaluate(() => (window as any).opened), "t2");
       now += 2 * MIN;
       set("t1", { agentState: "waiting", screenWorking: false });
       day.asking("t1", "s1", { text: "계획대로 진행할까요?", options: [] });
@@ -189,7 +196,10 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       assert.equal(await page.evaluate(() => (window as any).opened), "t1");
       now += 10 * MIN;
       day.watch();
-      await page.waitForFunction(() => document.querySelector(".day-row i.wait"));
+      await page.waitForFunction(() =>
+        / 답 기다림/.test(document.querySelector(".scene svg")?.getAttribute("aria-label") || ""),
+      );
+      assert.equal(await page.locator(".scene-lamp").count(), 1);
 
       // Several answers, and words of one's own.
       const both = requests.createNative("t1", {
@@ -209,12 +219,12 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
 
       // One project at a time.
       await page.getByRole("button", { name: "번역 앱" }).click();
-      assert.equal(await page.locator(".day-row").count(), 1);
+      assert.equal(await boats.count(), 1);
       assert.equal(await page.getByText("상품 검색 속도").count(), 0);
       await page.getByRole("button", { name: "전체" }).click();
 
       // Nothing spills on a narrow window.
-      for (const width of [560, 1200]) {
+      for (const width of [390, 560, 1200]) {
         await desktop.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 900), width);
         await page.waitForFunction((w) => innerWidth === w, width);
         const spill = await page.locator(".day-scroll").evaluate((e) => e.scrollWidth - e.clientWidth);

@@ -223,7 +223,7 @@ test("the end of a working turn is checked once, only when nothing was saved", a
   assert.deepEqual(await f.claude("Stop"), {}, "a research lab has its own reports");
   f.labs.clear();
   await turn(work);
-  await f.api("PUT", "/settings", { remind: false, tidy: true, tidyHour: 3, tidyProvider: "claude" });
+  await f.api("PUT", "/settings", { remind: false, journal: true, tidy: true, nightAt: 1430, tidyProvider: "claude" });
   assert.deepEqual(await f.claude("Stop"), {});
 });
 
@@ -378,7 +378,7 @@ test("what a hook causes is written by the next sweep, and a failed save is trie
   t.mock.method(console, "warn", () => {});
   f.notes.sweep();
   assert.throws(
-    () => f.notes.configure({ remind: false, tidy: true, tidyHour: 3, tidyProvider: "claude" }),
+    () => f.notes.configure({ remind: false, journal: true, tidy: true, nightAt: 1430, tidyProvider: "claude" }),
     (error: { status?: unknown }) => typeof error.status !== "number",
   );
   await rm(f.stateFile, { recursive: true });
@@ -394,6 +394,18 @@ test("what a hook causes is written by the next sweep, and a failed save is trie
   f.notes.prompt("t1", "s-t1");
   f.notes.close();
   assert.equal(existsSync(f.stateFile), true);
+});
+
+test("settings saved before the journal keep their choices", async (t) => {
+  const before = { remind: false, tidy: false, tidyProvider: "codex" };
+  for (const [tidyHour, nightAt] of [[3, 23 * 60 + 50], [5, 5 * 60], [0, 0]]) {
+    const f = await core(t, { saved: JSON.stringify({ version: 1, settings: { ...before, tidyHour } }) });
+    assert.deepEqual(
+      f.notes.settings,
+      { ...before, journal: true, nightAt },
+      "three in the morning was only the default; another hour was chosen",
+    );
+  }
 });
 
 test("odd values in the saved state cost only themselves", async (t) => {
@@ -461,7 +473,7 @@ test("a state file that is newer or cannot be read is left alone", async (t) => 
   const newer = JSON.stringify({ version: 2, sessions: { a: 1 } });
   const f = await core(t, { saved: newer });
   assert.deepEqual(f.notes.summary().problems.map((p) => [p.id, p.restored]), [["state", undefined]]);
-  f.notes.configure({ remind: false, tidy: true, tidyHour: 3, tidyProvider: "claude" });
+  f.notes.configure({ remind: false, journal: true, tidy: true, nightAt: 1430, tidyProvider: "claude" });
   f.notes.close();
   assert.equal(await readFile(f.stateFile, "utf8"), newer);
   await rm(f.stateFile);

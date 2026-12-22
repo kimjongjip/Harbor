@@ -162,6 +162,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     [notices, reports, reportReads],
   );
   useEffect(() => {
+    // A window with one document or page has that one's name.
+    if (new URLSearchParams(location.search).has("preview")) return;
     const count = combined.filter((n) => !n.read).length;
     document.title = `${count ? `(${count}) ` : ""}Harbor`;
   }, [combined]);

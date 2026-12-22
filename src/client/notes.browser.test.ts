@@ -255,11 +255,11 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
       await page.getByRole("button", { name: "지금 정리" }).click();
       await page.waitForFunction(() => !(window as { lastError?: string }).lastError);
       await page.getByRole("button", { name: "노트 설정" }).click();
-      await page.getByRole("dialog").getByLabel("시작 시각").selectOption("5");
+      await page.getByRole("dialog").getByLabel("시작 시각").fill("05:30");
       await shot("6-settings");
       await page.getByRole("dialog").getByRole("button", { name: "저장" }).click();
       await page.getByRole("dialog").waitFor({ state: "detached" });
-      assert.equal(notes.settings.tidyHour, 5);
+      assert.equal(notes.settings.nightAt, 5 * 60 + 30);
       assert.equal(tidied, 1);
 
       // Lines a server sent that could not be kept stay readable until cleared.

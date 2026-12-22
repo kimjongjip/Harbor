@@ -362,6 +362,8 @@ export class ClaudeHistory {
         const input = ideUserInput(row);
         const record = projectClaudeRecord(row, typeof row.uuid === 'string' ? row.uuid : `${id}-byte-${start}`, messageText(row), input, !!options.includeActivity);
         if (!record) return false;
+        const at = options.times ? Date.parse(row.timestamp) : NaN;
+        if (at) for (const item of record.items) item.at = at;
         const visible = record.items.some(item => item.kind === 'user' || item.kind === 'assistant');
         if (remaining > 0) { if (visible) remaining--; return false; }
         projected.push(record);

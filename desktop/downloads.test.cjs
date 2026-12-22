@@ -6,6 +6,7 @@ const { DesktopDownloads } = require("./downloads.cjs");
 const origin = "http://127.0.0.1:4100";
 const page = origin + "/";
 const folderUrl = `${origin}/api/hosts/local/files/download-folder?path=C%3A%2Flab&token=t`;
+const wordUrl = `${origin}/api/journal-files/documents/6f0c?token=t`;
 
 function fixture() {
   let now = 1000;
@@ -122,6 +123,17 @@ test("a folder archive is followed from the save dialog to the saved file", () =
   assert.equal(f.downloads.saved(7, entry.id), "D:\\받은 파일\\lab (1).zip");
   assert.equal(f.downloads.saved(8, entry.id), undefined, "only the page that started it");
   assert.equal(f.downloads.cancel(7, entry.id), false, "a finished download cannot be cancelled");
+});
+
+test("a page of the journal is saved as a Word document like a file", () => {
+  const f = fixture();
+  const it = f.item(wordUrl, "2026-12-22 일지.docx", 80);
+  f.downloads.start(f.event(), it, f.contents);
+  assert.match(it.dialog?.defaultPath || it.savePath, /2026-12-22 일지\.docx$/);
+  assert.equal(it.cancelled, false);
+  const other = f.item(`${origin}/api/journal-files/images/a.png`, "a.png", 80);
+  f.downloads.start(f.event(), other, f.contents);
+  assert.equal(other.dialog, undefined, "only the documents are the app's downloads");
 });
 
 test("a refused download is not saved and reports the server's reason", () => {
