@@ -263,9 +263,16 @@ export class CliUpdates {
     return this.state.settings || defaultCliUpdateSettings;
   }
 
+  /** Turns updates on without the schedule. The backend calls this before it
+   * reopens the last run's terminals, so they start with the same
+   * environment as terminals opened later. */
+  activate() {
+    this.active = true;
+  }
+
   start(intervalMs = 10 * MINUTE) {
     this.stop();
-    this.active = true;
+    this.activate();
     this.timer = setInterval(() => void this.tick(), intervalMs);
     this.timer.unref?.();
     // Learn the installs for the view and the environment, off the startup path.

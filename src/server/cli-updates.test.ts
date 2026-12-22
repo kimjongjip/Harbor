@@ -374,6 +374,11 @@ test("Claude's own updater is turned off only while Harbor runs and installs Cla
   });
   // A development or test backend never starts the schedule.
   assert.deepEqual(h.updates.environment(), {});
+  // Terminals reopened at startup open before the schedule starts.
+  h.updates.activate();
+  assert.deepEqual(h.updates.environment(), { DISABLE_AUTOUPDATER: "1" });
+  h.updates.stop();
+  assert.deepEqual(h.updates.environment(), {});
   h.updates.start(60 * 60 * 1000);
   assert.deepEqual(h.updates.environment(), { DISABLE_AUTOUPDATER: "1" });
   h.updates.update({ ...h.updates.settings, kinds: { ...h.updates.settings.kinds, claude: false } });

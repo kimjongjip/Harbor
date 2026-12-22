@@ -22,7 +22,7 @@ Linux SSH tmux 셸에서 `agy`를 직접 실행하면 Harbor가 해당 pane의 A
   이런 대화는 10분 뒤나 다음 밤에 다시 확인합니다.
 - Harbor 밖(편집기 등)에서 Claude Code가 실행 중이면 Claude 설치를 미룹니다.
 - 설치에 실패하면 대화를 원래 버전으로 다시 엽니다. Harbor가 업데이트한 버전은 설정 창에서 이전 버전으로 되돌릴 수 있습니다.
-- Harbor가 Claude Code를 설치하는 동안에는 Harbor 터미널에서 여는 Claude의 자체 자동 업데이트를 끕니다.
+- Harbor가 Claude Code를 설치하는 동안에는 Harbor 터미널에서 여는 Claude의 자체 자동 업데이트를 끕니다. Harbor를 시작하며 다시 여는 대화도 같습니다(2.0.102).
 - 밤사이 결과는 알림함에 "밤사이 AI CLI 업데이트" 한 건으로 남습니다.
 - 다시 연 대화는 Harbor 재시작 때처럼 그 대화를 이어 엽니다. 실행할 때 직접 붙였던 추가 옵션은 다시 붙지 않습니다.
 - SSH 서버의 CLI는 아직 포함하지 않습니다. PC Harbor를 다시 시작하면 적용됩니다.

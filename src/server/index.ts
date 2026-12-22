@@ -1644,7 +1644,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.0.101" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.0.102" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -3178,6 +3178,9 @@ if (development) {
   );
 }
 await mobile.start();
+// Terminals reopened below must already get the updater's environment
+// (Claude Code's own updater off); the nightly schedule starts after them.
+if (process.env.HARBOR_CLI_UPDATES === "1") cliUpdates.activate();
 await terminals.restore();
 // Local terminals end with the backend. Reopen the ones open before this
 // start (an update, a quit, a crash) under their ids, resuming each AI
