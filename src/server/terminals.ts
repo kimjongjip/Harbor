@@ -2318,6 +2318,10 @@ export class Terminals extends EventEmitter {
       ? entry.buffer.promptInput()
       : Promise.resolve("unknown" as const);
   }
+  /** When a terminal last drew anything. */
+  lastOutput(id: string) {
+    return this.entries.get(id)?.lastOutput;
+  }
   /** The input box and paste mode, for sending a message (submit-message.ts). */
   messageScreen(id: string) {
     const entry = this.entries.get(id);

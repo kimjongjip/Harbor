@@ -95,7 +95,7 @@ export function agyTimelineStep(line: string): MessageItem[] {
       const args = call.args || {};
       const label = call.name === "run_command" ? args.CommandLine :
         call.name === "manage_task" ? [args.Action,args.TaskId].filter(v=>typeof v==="string").join(" ") :
-        args.Path ?? args.query ?? args.toolSummary;
+        args.TargetFile ?? args.Path ?? args.query ?? args.toolSummary;
       items.push({id: id+"-call-"+index, toolUseId:"agy-tool-"+(r.step_index+1+index),
         kind:call.name === "run_command" ? "command" : "tool",status:"started",
         text:(call.name === "run_command" && typeof label === "string" ? label :

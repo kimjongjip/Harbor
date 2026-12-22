@@ -116,6 +116,7 @@ function setup(
     deleted = new Set<string>(),
     /** Two entries of one server have the same. */
     address = (id: string) => id,
+    results = undefined as { source: any; line: any }[] | undefined,
   } = {},
 ) {
   let now = Date.UTC(2026, 0, 5, 3);
@@ -128,6 +129,7 @@ function setup(
     probe: async () => ({ root: "/srv/demo", home: "/home/demo" }),
     exists: async () => "found",
     clock: () => now,
+    ...(results ? { result: (source: unknown, line: unknown) => void results.push({ source, line }) } : {}),
   });
   const sync = new NotesSync({
     notes,
@@ -1263,3 +1265,50 @@ test("the timer survives notes that throw", (t) => {
   for (let i = 0; i < 3; i++) tick.call(f.sync);
   assert.equal(warn.mock.callCount(), 1, "said once a minute");
 });
+
+test(
+  "a result line written on a server reaches the day with its conversation, and a long one is refused there",
+  { skip, timeout: 60_000 },
+  async () => {
+    const { home, clean } = temporaryHome();
+    try {
+      const results: { source: any; line: any }[] = [];
+      const f = setup(onServer(home), { results });
+      const project = f.notes.store.createProject("데모");
+      f.notes.store.link(project.id, { hostId: "gpu", path: "/srv/demo" });
+      await f.sync.sync("gpu");
+      const cli = (args: string[], token = "token-one") => run(noteScript, home, { args, cwd: "/srv/demo", token });
+      const long = await cli(["result", "학습", "가".repeat(61)]);
+      assert.equal(long.status, 1);
+      assert.match(long.stderr, /60/);
+      const unproven = await cli(["result", "학습", "정확도가 올랐습니다", "--metric", "정확도=90 %"]);
+      assert.equal(unproven.status, 1);
+      const evidence = join(home, "result.json");
+      const missing = await cli(["result", "학습", "정확도가 올랐습니다", "--metric", "정확도=90 %", "--evidence", evidence]);
+      assert.match(missing.stderr, /결과 파일을 찾지 못했습니다/);
+      writeFileSync(evidence, "{}");
+      const saved = await cli(["result", "학습률 두 배", "정확도가 올랐습니다", "--metric", "정확도=71.5 % (기준 68)", "--evidence", evidence]);
+      assert.equal(saved.status, 0, saved.stderr);
+      const failed = await cli(["result", "큰 배치", "메모리가 부족해 멈췄습니다", "--outcome", "failed"], "");
+      assert.equal(failed.status, 0, failed.stderr);
+      assert.equal(readdirSync(join(home, ".harbor", "notes", "inbox")).length, 2);
+      f.tick(61_000);
+      await f.sync.sync("gpu");
+      const byTitle = Object.fromEntries(results.map((item) => [item.line.title, item]));
+      assert.equal(results.length, 2);
+      const { source, line } = byTitle["학습률 두 배"];
+      assert.deepEqual([source.terminalId, source.sessionId, source.hostId, source.cwd], ["t1", "s1", "gpu", "/srv/demo"]);
+      const { at, ...rest } = line;
+      assert.ok(at > 0);
+      assert.deepEqual(rest, {
+        title: "학습률 두 배", text: "정확도가 올랐습니다", outcome: "done",
+        number: { name: "정확도", value: 71.5, from: 68, unit: "%", evidence },
+      });
+      assert.deepEqual([byTitle["큰 배치"].source.terminalId, byTitle["큰 배치"].line.outcome], [undefined, "failed"]);
+      assert.deepEqual(f.notes.store.get(project.id).entries, [], "the day's line is no note");
+      assert.deepEqual(readdirSync(join(home, ".harbor", "notes", "inbox")), []);
+    } finally {
+      clean();
+    }
+  },
+);

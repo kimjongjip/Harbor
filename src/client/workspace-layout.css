@@ -132,10 +132,11 @@
     gap: 4px;
   }
 }
-/* Five tabs fit when each shows its icon above the label. */
+/* Seven tabs fit when each shows its icon above the label, and the longer
+ * names get more room. */
 .harbor-app .harbor-side-switch button {
   position: relative;
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-width: 0;
   flex-direction: column;
   flex-wrap: nowrap;

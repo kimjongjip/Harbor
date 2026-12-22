@@ -14,7 +14,12 @@ export interface HarborRequest {
   terminal: MailboxParticipant;
   title: string;
   question: string;
-  options: { id: string; label: string }[];
+  options: HarborOption[];
+  /** The CLI's own question: its terminal shows it too, and the first answer
+   * counts. */
+  native?: boolean;
+  /** More than one option may be chosen, as a text of their labels. */
+  multi?: boolean;
   status: "pending" | "answered" | "consumed" | "cancelled";
   createdAt: number;
   answer?: HarborAnswer;
@@ -26,6 +31,12 @@ export interface HarborRequest {
   cancellationReason?: string;
 }
 
+export interface HarborOption {
+  id: string;
+  label: string;
+  description?: string;
+}
+
 export interface HarborAnswer {
   text: string;
   optionId?: string;
@@ -34,7 +45,7 @@ export interface HarborAnswer {
 export interface HarborQuestionInput {
   title: string;
   question: string;
-  options?: { id: string; label: string }[];
+  options?: HarborOption[];
 }
 
 export interface HarborConnection {

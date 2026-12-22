@@ -28,6 +28,7 @@ function RequestCard({
 }) {
   const [text, setText] = useState("");
   const [optionId, setOptionId] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = request.status === "pending";
@@ -65,7 +66,7 @@ function RequestCard({
             setError("");
             try {
               await api(`/requests/${request.id}/respond`, {
-                text,
+                text: [...picked, text.trim()].filter(Boolean).join(", "),
                 ...(optionId ? { optionId } : {}),
               });
             } catch (err) {
@@ -80,16 +81,37 @@ function RequestCard({
               {request.options.map((option) => (
                 <label
                   key={option.id}
-                  className={optionId === option.id ? "selected" : ""}
+                  className={
+                    optionId === option.id || picked.includes(option.label)
+                      ? "selected"
+                      : ""
+                  }
                 >
-                  <input
-                    type="radio"
-                    name={request.id}
-                    value={option.id}
-                    checked={optionId === option.id}
-                    onChange={() => setOptionId(option.id)}
-                  />
-                  <span>{option.label}</span>
+                  {request.multi ? (
+                    <input
+                      type="checkbox"
+                      checked={picked.includes(option.label)}
+                      onChange={() =>
+                        setPicked((all) =>
+                          all.includes(option.label)
+                            ? all.filter((label) => label !== option.label)
+                            : [...all, option.label],
+                        )
+                      }
+                    />
+                  ) : (
+                    <input
+                      type="radio"
+                      name={request.id}
+                      value={option.id}
+                      checked={optionId === option.id}
+                      onChange={() => setOptionId(option.id)}
+                    />
+                  )}
+                  <span>
+                    {option.label}
+                    {option.description && <small>{option.description}</small>}
+                  </span>
                 </label>
               ))}
             </fieldset>
@@ -127,7 +149,9 @@ function RequestCard({
                 }
               }}
             >
-              {request.kind === "permission" ? "터미널에서 처리" : "요청 취소"}
+              {request.kind === "permission" || request.native
+                ? "터미널에서 처리"
+                : "요청 취소"}
             </button>
             <button
               className="button primary"
@@ -135,7 +159,7 @@ function RequestCard({
                 busy ||
                 (request.kind === "permission"
                   ? !optionId
-                  : !text.trim() && !optionId)
+                  : !text.trim() && !optionId && !picked.length)
               }
             >
               {busy ? (

@@ -4,6 +4,12 @@ import { join, posix, win32 } from "node:path";
 import { setImmediate as pause } from "node:timers/promises";
 import { z } from "zod";
 import type { AgentProvider } from "../shared/agent-provider.js";
+import {
+  DAY_RESULT_LIMIT,
+  DAY_TITLE_LIMIT,
+  dayOutcomes,
+  type DayResult,
+} from "../shared/day.js";
 import type { TerminalInfo } from "../shared/types.js";
 import {
   defaultNoteSettings,
@@ -51,6 +57,7 @@ import {
   noteError,
   noteMetricSchema,
   notePathSchema,
+  noteSecret,
   wellFormed,
 } from "./note-store.js";
 import { readIfAny, replaceFile } from "./replace-file.js";
@@ -88,6 +95,9 @@ const absolute = (path?: string) =>
 /** A home folder, or one that holds them, when the computer did not say. */
 const homeLike =
   /^(?:\/|\/root|\/(?:home|Users)(?:\/[^/]+)?|[a-z]:(?:\/users(?:\/[^/]+)?)?)$/;
+
+const RESULT_COMMAND =
+  '`python3 ~/.harbor/notes.py result "title" "result" --outcome done`';
 
 /** A line's file where it will still be found from another folder. */
 function evidencePath(path: string, cwd: string) {
@@ -127,6 +137,15 @@ export interface NoteFolderProbe {
   remote?: string;
   home?: string;
 }
+export interface DayResultSource {
+  /** Unknown when a server's line came from a tab that is gone. */
+  terminalId?: string;
+  sessionId?: string;
+  provider?: AgentProvider;
+  tab?: string;
+  hostId: string;
+  cwd: string;
+}
 export interface NotesDependencies {
   terminals(): TerminalInfo[];
   host(id: string): NotesHost | undefined;
@@ -137,6 +156,8 @@ export interface NotesDependencies {
     path: string,
     cwd: string,
   ): Promise<"found" | "missing" | undefined>;
+  /** The line about finished work, for the page of the day (day-log.ts). */
+  result?(from: DayResultSource, result: Omit<DayResult, "at"> & { at?: number }): void;
   /** A research lab has its own reports, so its turns are not reminded. */
   inLab?(terminalId: string): boolean;
   /** The small state every window gets. */
@@ -304,6 +325,57 @@ const workSchema = z
   .object({ action: z.enum(["start", "done"]), text: textField(600).optional() })
   .strict();
 
+/** Too long is refused with the count, so the AI writes it again, shorter. */
+const shortText = (name: string, limit: number) =>
+  z
+    .string()
+    .transform((text) => wellFormed(text).replace(/\s+/g, " ").trim())
+    .superRefine((text, context) => {
+      const length = [...text].length;
+      if (length && length <= limit) return;
+      context.addIssue({
+        code: "custom",
+        message: length
+          ? `${name}이(가) ${length}자입니다. ${limit}자 안으로 줄여 다시 적으세요.`
+          : `${name}을(를) 적으세요.`,
+      });
+    });
+export const resultSchema = z
+  .object({
+    title: shortText("title", DAY_TITLE_LIMIT).describe(
+      `The work, as a short name: up to ${DAY_TITLE_LIMIT} characters`,
+    ),
+    result: shortText("result", DAY_RESULT_LIMIT).describe(
+      `What came out of it: up to ${DAY_RESULT_LIMIT} characters`,
+    ),
+    outcome: z.enum(dayOutcomes),
+    number: noteMetricSchema
+      .extend({ evidence: notePathSchema })
+      .strict()
+      .optional()
+      .describe("One measured number, with the path of the result file that holds it"),
+  })
+  .strict();
+const dayResult = ({ title, result, outcome, number }: z.output<typeof resultSchema>, cwd: string) => {
+  const { baseline, evidence, name, value, unit } = number || {};
+  return {
+    title,
+    text: result,
+    outcome,
+    ...(number
+      ? {
+          number: {
+            name: name!,
+            value: value!,
+            ...(baseline === undefined ? {} : { from: baseline }),
+            ...(unit ? { unit } : {}),
+            evidence: evidencePath(evidence!, cwd),
+          },
+        }
+      : {}),
+  };
+};
+
 const note = {
   readOnlyHint: false,
   destructiveHint: false,
@@ -347,6 +419,14 @@ export const noteTools = [
     inputSchema: z.toJSONSchema(workSchema, { io: "input" }),
     annotations: note,
   },
+  {
+    name: "harbor_notes_result",
+    description:
+      FOR +
+      `Record the one line the user reads about work you finished, on Harbor's page of the day. Call it once per request of the user, just before your final answer, also when the work failed or is only partly done; a second call for the same request replaces the first. title names the work (up to ${DAY_TITLE_LIMIT} characters), result says what came out (up to ${DAY_RESULT_LIMIT}): the outcome only, no process, no file list, no praise. Write both in the user's language, in plain words the user would use. A measured number goes only in number, with the path of the result file that holds it; name, value, unit, and baseline for what it was before. Do not call it for plain questions and answers.`,
+    inputSchema: z.toJSONSchema(resultSchema, { io: "input" }),
+    annotations: note,
+  },
 ];
 
 interface Turn {
@@ -354,6 +434,10 @@ interface Turn {
   startedAt: number;
   tools: number;
   noted: boolean;
+  /** Its result line is written. */
+  result?: boolean;
+  /** It was asked once before it ended. */
+  asked?: boolean;
   ended?: boolean;
 }
 
@@ -378,7 +462,7 @@ export const noteInboxSchema = z.object({
   /** sha256 of the terminal's own token, to know which tab wrote it. */
   terminal: maybe(z.string().max(64)),
   cwd: maybe(z.string().max(4096)),
-  action: z.enum(["add", "work", "done"]),
+  action: z.enum(["add", "work", "done", "result"]),
   note: z.unknown().optional(),
 });
 
@@ -389,6 +473,8 @@ const leftOut = (given: object, line: object) =>
     .map(([key]) => key);
 
 const fieldLabels: Record<string, string> = {
+  title: "한 일",
+  number: "숫자",
   text: "내용",
   kind: "종류",
   scope: "범위",
@@ -762,6 +848,16 @@ export class Notes {
    * is not replaced by another. */
   project(terminal: TerminalInfo, sessionId?: string): Notebook | undefined {
     return this.store.find(this.belongs(terminal, sessionId) || "");
+  }
+
+  /** The same for a conversation whose terminal can be gone. */
+  projectOf(hostId: string, cwd: string, sessionId?: string) {
+    const session = this.session(sessionId);
+    const chosen = this.choice(session);
+    const id =
+      chosen === undefined ? this.linked(hostId, session?.cwd || cwd) : chosen;
+    const found = this.store.find(id || "");
+    return found && { id: found.id, name: found.name };
   }
 
   private ignored(hostId: string, path: string) {
@@ -1149,7 +1245,8 @@ export class Notes {
     if (
       !this.settings.remind ||
       options.continued ||
-      turn.noted ||
+      turn.asked ||
+      (turn.noted && turn.result) ||
       this.deps.inLab?.(terminalId)
     )
       return;
@@ -1163,13 +1260,29 @@ export class Notes {
       !(session?.provider === "codex" && now - turn.startedAt >= WORK_MS)
     )
       return;
-    if (now - (this.reminded.get(sessionId) ?? 0) < REMIND_EVERY_MS) return;
-    this.reminded.set(sessionId, now);
-    while (this.reminded.size > 500)
-      this.reminded.delete(this.reminded.keys().next().value!);
-    turn.noted = true;
+    // Each piece of work has its own result; what to note is asked less often.
+    const save =
+      !turn.noted && now - (this.reminded.get(sessionId) ?? 0) >= REMIND_EVERY_MS;
+    const result = !turn.result && !!this.deps.result;
+    if (!save && !result) return;
+    if (save) {
+      this.reminded.set(sessionId, now);
+      while (this.reminded.size > 500)
+        this.reminded.delete(this.reminded.keys().next().value!);
+    }
+    turn.asked = true;
     turn.ended = false;
-    return `[Harbor 노트 · ${project.name}] Automatic check, not from the user. If this turn produced something later conversations need (a lasting fact, a decision of the user, a finished or failed trial and why) that is not in the notes, save it now with ${access === "tools" ? "harbor_notes_add" : "`python3 ~/.harbor/notes.py add ...`"}, one line each. If a line you relied on turned out wrong, correct it. If there is nothing to save, do nothing. Then end with one short sentence in the user's language; do not repeat your answer.`;
+    const script = !!this.state.copies[terminal.hostId]?.syncedAt;
+    return [
+      `[Harbor 노트 · ${project.name}] Automatic check, not from the user.`,
+      result &&
+        `If this turn did or tried work the user asked for, record its result line now with ${access === "tools" ? `harbor_notes_result${script ? " (if you do not have that tool: " + RESULT_COMMAND + ")" : ""}` : RESULT_COMMAND}: title up to ${DAY_TITLE_LIMIT} characters, result up to ${DAY_RESULT_LIMIT}, in the user's language, outcome done, partial or failed. For plain questions and answers, skip it.`,
+      save &&
+        `If this turn produced something later conversations need (a lasting fact, a decision of the user, a finished or failed trial and why) that is not in the notes, save it now with ${access === "tools" ? "harbor_notes_add" : "`python3 ~/.harbor/notes.py add ...`"}, one line each. If a line you relied on turned out wrong, correct it. If there is nothing to save, do nothing.`,
+      "Then end with one short sentence in the user's language; do not repeat your answer.",
+    ]
+      .filter(Boolean)
+      .join(" ");
   }
 
   /** For one debate turn in a folder: the project's notes, to read. */
@@ -1449,7 +1562,30 @@ export class Notes {
           : {}),
       };
     }
+    if (name === "harbor_notes_result") {
+      const input = resultSchema.parse(args);
+      if (noteSecret(input))
+        throw noteError(
+          "비밀번호나 토큰으로 보이는 내용이 있어 적지 않았습니다. 그 부분을 빼고 적으세요.",
+        );
+      const project = this.own(terminal);
+      this.deps.result?.(this.source(terminal, cwd), dayResult(input, cwd));
+      if (turn) turn.result = true;
+      return { saved: true, project: project.name };
+    }
     throw noteError("알 수 없는 노트 도구입니다.", 404);
+  }
+
+  private source(terminal: TerminalInfo, cwd: string): DayResultSource {
+    const sessionId = this.current(terminal);
+    return {
+      terminalId: terminal.id,
+      ...(sessionId ? { sessionId } : {}),
+      ...(terminal.agentKind ? { provider: terminal.agentKind } : {}),
+      tab: terminal.title,
+      hostId: terminal.hostId,
+      cwd,
+    };
   }
 
   /** Drops the fields that do not belong to a kind, so a stray one from the
@@ -1652,6 +1788,18 @@ export class Notes {
             (!!known && w.author.terminalId === known.id)
           : !w.key && !w.author.terminalId && w.author.hostId === hostId,
       );
+      return true;
+    }
+    if (item.action === "result") {
+      const line = dayResult(resultSchema.parse(item.note), item.cwd || "");
+      this.deps.result?.(
+        known
+          ? this.source(known, item.cwd || known.cwd)
+          : { hostId, cwd: item.cwd || "" },
+        { ...line, at: item.at },
+      );
+      const turn = known && this.turns.get(known.id);
+      if (turn && item.at >= turn.startedAt) turn.result = true;
       return true;
     }
     const { scope: where, ...input } = addSchema.parse(item.note);

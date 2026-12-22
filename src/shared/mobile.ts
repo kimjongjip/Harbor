@@ -27,6 +27,8 @@ export interface MobileState {
   hosts: { id: string; name: string; kind: "local" | "ssh" }[];
   terminals: TerminalInfo[];
   requests: HarborRequest[];
+  /** Missing on backends before 2.2.0. */
+  day?: import("./day.js").DaySummary;
   labs: Pick<
     ResearchLabView,
     | "id"

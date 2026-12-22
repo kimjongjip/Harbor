@@ -211,6 +211,7 @@ export interface AppState {
   notices?: import("./notices.js").TerminalNotice[];
   mailbox?: import("./mailbox.js").MailboxMessage[];
   notes?: import("./notes.js").NotesState;
+  day?: import("./day.js").DaySummary;
   hosts: HostView[];
   sessions: SessionSummary[];
   activities: Activity[];

@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   ArrowLeft,
+  CalendarCheck2,
   Folder,
   PanelLeftClose,
   PanelLeftOpen,
@@ -40,6 +41,7 @@ import { version } from "../../package.json";
 import { api } from "./api";
 import { remoteDesktop } from "./desktop-session";
 import { useDesktopWorkspace } from "./desktop-workspace";
+import type { DayView } from "../shared/day";
 import type { HostView, TerminalInfo } from "../shared/types";
 import TerminalWorkspace, { NewTerminalDialog } from "./TerminalWorkspace";
 import { TerminalControlToolbar } from "./TerminalControlBanner";
@@ -61,6 +63,7 @@ import {
   createDebate,
   useDebateSummaries,
 } from "./DebateRoom";
+import { DayPage, DaySidebar, useDay } from "./DayView";
 import { NotesPage, NotesSidebar } from "./Notes";
 import { NotesContext } from "./notes-context";
 import { useServerOrder } from "./server-order";
@@ -150,7 +153,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
     useState<HTMLDivElement | null>(null);
   const { notices, push, read, sync } = useNotifications();
   const [page, setPage] = useState<
-    "hosts" | "terminals" | "files" | "debates" | "notes"
+    "hosts" | "terminals" | "files" | "debates" | "notes" | "day"
   >("terminals");
   const [activeId, setActiveId] = useState(() => {
     if (popoutId || initialFocusId) return popoutId || initialFocusId || "";
@@ -174,8 +177,16 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
   const pendingSelection = useRef<string | null>(null);
   const [hostId, setHostId] = useState("");
   const [sidebar, setSidebar] = useState<
-    "servers" | "files" | "activity" | "research" | "debates" | "notes"
+    "servers" | "files" | "activity" | "research" | "debates" | "notes" | "day"
   >("servers");
+  /** Empty is today, also after midnight. */
+  const [dayDate, setDayDate] = useState("");
+  const day = useDay(
+    (date) => api<DayView>(`/day${date ? `?date=${date}` : ""}`, undefined, "GET"),
+    dayDate,
+    state.day?.revision,
+    page === "day",
+  );
   const [notesId, setNotesId] = useState(() => {
     try {
       return localStorage.getItem("harbor.notesSelected") || "";
@@ -444,6 +455,9 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
       if (
         !seenRequests.current.has(request.id) &&
         request.status === "pending" &&
+        // Its terminal shows the question too, and the page of the day.
+        !request.native &&
+        page !== "day" &&
         (!popoutId || request.terminal.terminalId === popoutId)
       ) {
         setSidebar("activity");
@@ -879,7 +893,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 className={sidebar === "servers" ? "active" : ""}
                 onClick={() => {
                   setSidebar("servers");
-                  if (page === "debates" || page === "notes")
+                  if (page === "debates" || page === "notes" || page === "day")
                     setPage("terminals");
                 }}
               >
@@ -890,7 +904,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 className={sidebar === "files" ? "active" : ""}
                 onClick={() => {
                   setSidebar("files");
-                  if (page === "debates" || page === "notes")
+                  if (page === "debates" || page === "notes" || page === "day")
                     setPage("terminals");
                 }}
               >
@@ -936,6 +950,21 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               >
                 <NotebookText size={15} />
                 노트
+              </button>
+              <button
+                className={sidebar === "day" ? "active" : ""}
+                title="오늘 AI들이 한 일"
+                onClick={() => {
+                  setDayDate("");
+                  setSidebar("day");
+                  setPage("day");
+                }}
+              >
+                <CalendarCheck2 size={15} />
+                오늘
+                {!!state.day?.questions && (
+                  <b className="harbor-count">{state.day.questions}</b>
+                )}
               </button>
             </div>
             {sidebar === "servers" && (
@@ -1141,6 +1170,14 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 onSelect={openNotes}
                 onError={onError}
               />
+            ) : sidebar === "day" ? (
+              <DaySidebar
+                day={day.day}
+                onDate={(date) => {
+                  setDayDate(date);
+                  setPage("day");
+                }}
+              />
             ) : (
               <WorkspaceInbox
                 state={state}
@@ -1253,6 +1290,8 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                         ? "내 서버"
                         : page === "notes"
                         ? "프로젝트 노트"
+                        : page === "day"
+                        ? "오늘"
                         : (page === "terminals"
                             ? state.hosts.find((h) => h.id === active?.hostId)
                                 ?.name
@@ -1260,7 +1299,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                           host?.name ||
                           "워크스페이스"}
                     </span>
-                    {page !== "hosts" && page !== "notes" && (
+                    {page !== "hosts" && page !== "notes" && page !== "day" && (
                       <>
                         <span>/</span>
                         <b>
@@ -1742,6 +1781,23 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                   onNew={() => void newDebate()}
                   onDeleted={() => selectDebate("")}
                 />
+              )}
+              {page === "day" && (
+                <div className="day-scroll">
+                  <DayPage
+                    day={day.day}
+                    error={day.error}
+                    now={day.now}
+                    onDate={setDayDate}
+                    answer={(question, answer) =>
+                      api(`/requests/${question.requestId}/respond`, answer)
+                    }
+                    open={(id) => {
+                      setSidebar("servers");
+                      void focus(id);
+                    }}
+                  />
+                </div>
               )}
               {page === "notes" && (
                 <NotesPage

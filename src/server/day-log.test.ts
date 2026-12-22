@@ -1,0 +1,354 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { daySpent } from "../shared/day.js";
+import type { HarborRequest } from "../shared/requests.js";
+import type { MessageItem, TerminalInfo } from "../shared/types.js";
+import { DayLog, goesOn, type DayDependencies } from "./day-log.js";
+
+const S = 1000,
+  MIN = 60 * S;
+const noon = new Date(2026, 0, 15, 12).getTime();
+
+function fixture(t: TestContext, start = noon) {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const directory = mkdtempSync(join(tmpdir(), "harbor-day-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  let now = start;
+  const terminal = (id: string, kind: TerminalInfo["agentKind"] = "claude", more: Partial<TerminalInfo> = {}) => ({
+    id, hostId: "local", cwd: "/work/shop", title: `탭 ${id}`, exited: false, agentKind: kind,
+    agentSessionId: `s-${id}`, connectionState: "connected" as const, ...more,
+  }) satisfies TerminalInfo;
+  const f = {
+    directory,
+    terminals: [] as TerminalInfo[],
+    requests: [] as HarborRequest[],
+    records: {} as Record<string, MessageItem[]>,
+    drawn: {} as Record<string, number>,
+    reads: 0,
+    terminal,
+    now: () => now,
+    open: () => {
+      const deps: DayDependencies = {
+        terminals: () => f.terminals,
+        requests: () => f.requests,
+        lastOutput: (id) => f.drawn[id],
+        hostName: (id) => (id === "local" ? "이 컴퓨터" : "서버"),
+        project: (_host, cwd) => (cwd.startsWith("/work/shop") ? { id: "p1", name: "가게" } : undefined),
+        read: async (_host, _provider, sessionId) => {
+          f.reads++;
+          if (!f.records[sessionId]) throw new Error("no record");
+          return f.records[sessionId];
+        },
+        exists: async (_host, path) => (path.includes("없는") ? "missing" : "found"),
+        clock: () => now,
+      };
+      return new DayLog(directory, deps);
+    },
+    /** Time passes with the terminals looked at every five seconds. */
+    async pass(day: DayLog, ms: number) {
+      for (const end = now + ms; now < end; ) {
+        now = Math.min(end, now + 5 * S);
+        day.watch();
+        t.mock.timers.tick(5 * S);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      }
+    },
+    skip: (ms: number) => (now += ms),
+    set: (id: string, more: Partial<TerminalInfo>) => {
+      f.terminals = f.terminals.map((item) => (item.id === id ? { ...item, ...more } : item));
+    },
+  };
+  return f;
+}
+const said = (text: string, more: Partial<MessageItem> = {}): MessageItem => ({ id: text, kind: "user", text, ...more });
+
+test("Claude Code: a turn with a wait, a file and a check becomes one line", async (t) => {
+  const f = fixture(t);
+  f.terminals = [f.terminal("a", "claude", { agentState: "working", screenWorking: true })];
+  const day = f.open();
+  day.prompt("a", { sessionId: "s-a", provider: "claude", text: "결제 버튼을  고쳐줘\n파란색으로", cwd: "/work/shop" });
+  assert.equal(day.view().tasks[0].state, "working");
+  await f.pass(day, 60 * S);
+  f.set("a", { agentState: "waiting", screenWorking: false });
+  day.watch();
+  assert.equal(day.view().tasks[0].state, "waiting");
+  assert.equal(day.view().questions[0].terminalId, "a");
+  assert.equal(day.view().questions[0].requestId, undefined);
+  assert.equal(day.summary().questions, 1);
+  await f.pass(day, 120 * S);
+  f.set("a", { agentState: "working", screenWorking: true });
+  day.watch();
+  await f.pass(day, 30 * S);
+  day.tool("a", "s-a", { file: "/work/shop/src/pay.css" });
+  day.tool("a", "s-a", { checks: [{ text: "npm test", ok: true }] });
+  day.result("a", { title: "결제 버튼 색", text: "파란색으로 바뀌었습니다", outcome: "done" }, { hostId: "local", cwd: "/work/shop" });
+  day.end("a", "s-a");
+  f.set("a", { agentState: "idle", screenWorking: false });
+  day.watch();
+  const [task] = day.view().tasks;
+  assert.equal(task.ask, "결제 버튼을 고쳐줘 파란색으로");
+  assert.equal(task.group, "가게");
+  assert.equal(task.state, "done");
+  assert.equal(task.talk, false);
+  assert.equal(task.live, true);
+  assert.deepEqual(task.files, ["src/pay.css"]);
+  assert.deepEqual(task.checks, [{ text: "npm test", ok: true }]);
+  assert.deepEqual(task.spans.map(([from, to, kind]) => [(to - from) / S, kind]), [
+    [60, "work"], [120, "wait"], [30, "work"],
+  ]);
+  assert.equal(day.view().questions.length, 0);
+  assert.equal(f.reads, 0, "the hooks said it all");
+});
+
+test("an approval that Harbor gave at once is no wait", async (t) => {
+  const f = fixture(t);
+  f.terminals = [f.terminal("a", "claude", { agentState: "working", screenWorking: true })];
+  const day = f.open();
+  day.prompt("a", { sessionId: "s-a", provider: "claude", text: "배포해줘" });
+  await f.pass(day, 10 * S);
+  f.set("a", { agentState: "waiting", screenWorking: false });
+  day.watch();
+  f.skip(S);
+  f.set("a", { agentState: "working", screenWorking: true });
+  day.watch();
+  await f.pass(day, 9 * S);
+  day.end("a", "s-a");
+  assert.deepEqual(day.view().tasks[0].spans.map(([from, to, kind]) => [(to - from) / S, kind]), [[20, "work"]]);
+});
+
+test("a go-ahead belongs to the work before it, a new request does not", async (t) => {
+  for (const ask of ["응", "네, 진행해줘", "계속해줘", "ㅇㅇ", "ok go", "2번으로 해줘", "1"]) assert.equal(goesOn(ask), true, ask);
+  for (const ask of ["네트워크를 확인해줘", "어디까지 했어?", "그래프를 그려줘", "계속 실패하는 이유가 뭐야?", "예시를 만들어줘", ""])
+    assert.equal(goesOn(ask), false, ask);
+  const f = fixture(t);
+  f.terminals = [f.terminal("a", "claude", { agentState: "working", screenWorking: true })];
+  const day = f.open();
+  const turn = async (text: string) => {
+    day.prompt("a", { sessionId: "s-a", provider: "claude", text });
+    await f.pass(day, 10 * S);
+    day.end("a", "s-a");
+    f.skip(20 * S);
+  };
+  await turn("계획을 세워줘");
+  await turn("응 진행해줘");
+  await turn("이제 문서를 써줘");
+  const tasks = day.view().tasks;
+  assert.deepEqual(tasks.map((task) => [task.ask, task.more]), [
+    ["계획을 세워줘", ["응 진행해줘"]],
+    ["이제 문서를 써줘", []],
+  ]);
+  assert.equal(tasks[0].spans.length, 2);
+  // A message sent while it works joins that work, whatever it says.
+  day.prompt("a", { sessionId: "s-a", provider: "claude", text: "그림도 넣어줘" });
+  day.prompt("a", { sessionId: "s-a", provider: "claude", text: "표도 넣어줘" });
+  assert.deepEqual(day.view().tasks[2].more, ["표도 넣어줘"]);
+  // What a notice starts is no request of the user.
+  day.end("a", "s-a");
+  f.skip(20 * S);
+  day.prompt("a", { sessionId: "s-a", provider: "claude", text: "<task-notification>\n<status>completed</status>\n<summary>끝남</summary>\n</task-notification>" });
+  assert.equal(day.view().tasks.length, 3);
+});
+
+test("a turn that was interrupted ends when nothing shows it going", async (t) => {
+  const f = fixture(t);
+  f.terminals = [f.terminal("a", "claude", { agentState: "working", screenWorking: true })];
+  f.records["s-a"] = [said("빌드해줘"), { id: "1", kind: "assistant", text: "하는 중", turnStatus: "interrupted" }];
+  const day = f.open();
+  day.prompt("a", { sessionId: "s-a", provider: "claude", text: "빌드해줘" });
+  await f.pass(day, 20 * S);
+  // After Esc Claude's hooks still say that it works.
+  f.set("a", { screenWorking: false });
+  await f.pass(day, 60 * S);
+  let [task] = day.view().tasks;
+  assert.equal(task.state, "stopped");
+  assert.equal(daySpent(task.spans), 20 * S);
+  // A tool that runs later says it was only not to be seen.
+  day.tool("a", "s-a", {});
+  [task] = day.view().tasks;
+  assert.equal(task.state, "working");
+  assert.equal(daySpent(task.spans), 80 * S);
+});
+
+test("Codex: the files, checks and end come from its own record", async (t) => {
+  const f = fixture(t);
+  f.terminals = [f.terminal("c", "codex", { agentState: "working" })];
+  const day = f.open();
+  day.prompt("c", { sessionId: "s-c", provider: "codex", text: "느린 곳을 찾아줘" });
+  await f.pass(day, 30 * S);
+  f.records["s-c"] = [
+    said("느린 곳을 찾아줘"),
+    { id: "1", kind: "change", text: "/work/shop/a.py", status: "completed", turnStatus: "completed" },
+    { id: "2", kind: "command", text: "pytest -q", status: "failed", turnStatus: "completed" },
+  ];
+  day.end("c", "s-c");
+  f.set("c", { agentState: "idle" });
+  await f.pass(day, 10 * S);
+  const [task] = day.view().tasks;
+  assert.deepEqual([task.files, task.checks, task.tools, task.state], [["a.py"], [{ text: "pytest -q", ok: false }], 2, "ended"]);
+});
+
+test("AgY: a turn begins with its first model call and its record says what was asked", async (t) => {
+  const f = fixture(t);
+  f.terminals = [f.terminal("g", "antigravity")];
+  const day = f.open();
+  const turn = async (text: string) => {
+    f.records["s-g"] = [...(f.records["s-g"] || []), said(text)];
+    day.call("g", { sessionId: "s-g", provider: "antigravity" });
+    for (let i = 0; i < 4; i++) {
+      f.drawn.g = f.now();
+      await f.pass(day, 5 * S);
+      day.call("g", { sessionId: "s-g", provider: "antigravity" });
+    }
+    day.end("g", "s-g");
+    f.skip(30 * S);
+  };
+  await turn("소개 글을 써줘");
+  assert.equal(day.view().tasks[0].ask, "소개 글을 써줘");
+  await turn("응 계속해줘");
+  assert.deepEqual(day.view().tasks.map((task) => [task.ask, task.more, task.spans.length]), [["소개 글을 써줘", ["응 계속해줘"], 2]]);
+  await turn("제목을 바꿔줘");
+  assert.equal(day.view().tasks.length, 2);
+  // It draws nothing for a minute and reported no end.
+  day.call("g", { sessionId: "s-g", provider: "antigravity" });
+  f.drawn.g = f.now();
+  await f.pass(day, 90 * S);
+  assert.notEqual(day.view().tasks.at(-1)!.state, "working");
+});
+
+test("work without any hook is found on screen", async (t) => {
+  const f = fixture(t);
+  f.terminals = [f.terminal("c", "codex", { agentKind: undefined, screenAgent: "codex", screenWorking: true })];
+  f.records["s-c"] = [said("도와줘")];
+  const day = f.open();
+  await f.pass(day, 20 * S);
+  assert.equal(day.view().tasks[0].ask, "도와줘");
+  assert.equal(day.view().tasks[0].provider, "codex");
+  f.terminals = [];
+  day.watch();
+  assert.equal(day.view().tasks[0].state, "stopped");
+  assert.equal(day.view().tasks[0].live, false);
+});
+
+test("a result line finds its work, also later, and marks a file that is not there", async (t) => {
+  const f = fixture(t);
+  f.terminals = [f.terminal("a", "claude", { agentState: "working", screenWorking: true })];
+  const day = f.open();
+  const from = { hostId: "local", cwd: "/work/shop" };
+  day.prompt("a", { sessionId: "s-a", provider: "claude", text: "첫 일" });
+  await f.pass(day, 10 * S);
+  day.end("a", "s-a");
+  const at = f.now();
+  f.skip(MIN);
+  day.prompt("a", { sessionId: "s-a", provider: "claude", text: "둘째 일" });
+  // A server's line arrives after the next request began.
+  day.result("a", { title: "첫 일", text: "끝났습니다", outcome: "partial", at }, from);
+  day.result("a", { title: "둘째 일", text: "빨라졌습니다", outcome: "done", number: { name: "시간", value: 3, from: 9, unit: "초", evidence: "/work/없는.json" } }, from);
+  await f.pass(day, 5 * S);
+  const [first, second] = day.view().tasks;
+  assert.deepEqual([first.result?.title, first.state], ["첫 일", "partial"]);
+  assert.equal(second.result?.number?.missing, true);
+  assert.equal(second.state, "working");
+  // From a tab Harbor does not know.
+  day.result(undefined, { title: "서버 일", text: "실패했습니다", outcome: "failed", at: f.now() }, { hostId: "s1", cwd: "/data/other" });
+  const other = day.view().tasks.at(-1)!;
+  assert.deepEqual([other.state, other.group, other.host, other.live], ["failed", "other", "서버", false]);
+});
+
+test("a turn over midnight is on both days, each with its own part", async (t) => {
+  const midnight = new Date(2026, 0, 16).getTime();
+  const f = fixture(t, midnight - MIN);
+  f.terminals = [f.terminal("a", "claude", { agentState: "working", screenWorking: true })];
+  const day = f.open();
+  day.prompt("a", { sessionId: "s-a", provider: "claude", text: "밤새 돌려줘" });
+  await f.pass(day, 3 * MIN);
+  const today = day.view();
+  assert.deepEqual([today.date, today.days], ["2026-01-16", ["2026-01-15"]]);
+  assert.equal(daySpent(today.tasks[0].spans), 2 * MIN);
+  assert.equal(daySpent(day.view("2026-01-15").tasks[0].spans), MIN);
+  day.end("a", "s-a");
+  // The next day's request is its own work, even a go-ahead.
+  day.prompt("a", { sessionId: "s-a", provider: "claude", text: "계속해줘" });
+  assert.equal(day.view().tasks.length, 2);
+});
+
+test("a restart keeps the day and says which turn it cut", async (t) => {
+  const f = fixture(t);
+  f.terminals = [
+    f.terminal("a", "claude", { agentState: "working", screenWorking: true }),
+    f.terminal("r", "codex", { agentState: "working", hostId: "s1" }),
+  ];
+  const first = f.open();
+  first.prompt("a", { sessionId: "s-a", provider: "claude", text: "고쳐줘 password=abcd1234" });
+  first.prompt("r", { sessionId: "s-r", provider: "codex", text: "실험해줘" });
+  await f.pass(first, 30 * S);
+  first.close();
+  const file = readFileSync(join(f.directory, "2026-01-15.json"), "utf8");
+  assert.ok(!file.includes("abcd1234"));
+  f.skip(MIN);
+  f.set("a", { agentState: undefined, screenWorking: false });
+  const second = f.open();
+  assert.deepEqual(second.view().tasks.map((task) => task.state), ["stopped", "stopped"]);
+  // The server's own turn went on.
+  await f.pass(second, 20 * S);
+  const [local, remote] = second.view().tasks;
+  assert.equal(local.state, "stopped");
+  assert.equal(remote.state, "working");
+  assert.equal(remote.spans.length, 2);
+  second.close();
+});
+
+test("a day's file that cannot be read is kept beside a new one", async (t) => {
+  const f = fixture(t);
+  writeFileSync(join(f.directory, "2026-01-15.json"), "{ broken");
+  writeFileSync(join(f.directory, "2025-01-01.json"), '{"version":1,"tasks":[]}');
+  f.terminals = [f.terminal("a")];
+  const day = f.open();
+  day.prompt("a", { sessionId: "s-a", provider: "claude", text: "새 일" });
+  day.close();
+  const names = readdirSync(f.directory).sort();
+  assert.deepEqual(names, ["2026-01-15.json", "2026-01-15.json.broken"]);
+  assert.equal(readFileSync(join(f.directory, names[1]), "utf8"), "{ broken");
+});
+
+test("the open questions can be answered from the page, and short talk is marked", async (t) => {
+  const f = fixture(t);
+  f.terminals = [f.terminal("a", "claude", { agentState: "working", screenWorking: true }), f.terminal("b")];
+  const day = f.open();
+  day.prompt("a", { sessionId: "s-a", provider: "claude", text: "정리해줘" });
+  await f.pass(day, 10 * S);
+  f.requests = [{
+    id: "r1", kind: "permission", title: "Bash 실행 승인", question: "정리", options: [{ id: "allow", label: "이번만 허용" }, { id: "deny", label: "거절" }],
+    permission: { toolName: "Bash", command: "rm -r build" }, status: "pending", createdAt: f.now(),
+    terminal: { kind: "terminal", terminalId: "a", title: "탭 a", hostId: "local", hostName: "이 컴퓨터", cwd: "/work/shop" },
+  } as HarborRequest];
+  f.set("a", { agentState: "waiting" });
+  day.watch();
+  const { questions, tasks } = day.view();
+  assert.equal(tasks[0].state, "waiting");
+  assert.deepEqual([questions.length, questions[0].requestId, questions[0].detail, questions[0].free, questions[0].group], [1, "r1", "rm -r build", false, "가게"]);
+  f.requests = [];
+  f.set("a", { agentState: "waiting", screenWorking: false });
+  day.asking("a", "s-a", { text: "어느 쪽으로 할까요?", options: ["왼쪽", "오른쪽"] });
+  assert.deepEqual(day.view().questions.map((q) => [q.title, q.options.length, q.requestId]), [["어느 쪽으로 할까요?", 2, undefined]]);
+  day.prompt("b", { sessionId: "s-b", provider: "claude", text: "이게 뭐야?" });
+  await f.pass(day, 10 * S);
+  day.end("b", "s-b");
+  assert.equal(day.view().tasks.find((task) => task.terminalId === "b")!.talk, true);
+});
+
+test("the hours this PC slept are no work, but a server goes on meanwhile", async (t) => {
+  const f = fixture(t);
+  const busy = { agentState: "working" as const, screenWorking: true };
+  f.terminals = [f.terminal("a", "claude", busy), f.terminal("b", "claude", { ...busy, hostId: "gpu" })];
+  const day = f.open();
+  for (const id of ["a", "b"]) day.prompt(id, { sessionId: `s-${id}`, provider: "claude", text: "실험을 돌려줘" });
+  await f.pass(day, 10 * MIN);
+  f.skip(3 * 60 * MIN);
+  await f.pass(day, 5 * MIN);
+  const spent = Object.fromEntries(day.view().tasks.map((task) => [task.terminalId, Math.round(daySpent(task.spans) / MIN)]));
+  assert.deepEqual(spent, { a: 15, b: 195 });
+  day.close();
+});

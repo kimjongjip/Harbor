@@ -564,7 +564,7 @@ test(
       // One terminal view owns native output, rich answers and older history.
       assert.equal(
         await page.getByRole("navigation").getByRole("button").count(),
-        3,
+        4,
       );
       // No separate conversation tab; the chat is a view of this terminal.
       assert.equal(

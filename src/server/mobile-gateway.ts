@@ -17,6 +17,8 @@ import {
   EditorError,
   type EditorFiles,
 } from "./editor-files.js";
+import type { DayView } from "../shared/day.js";
+import { dayQuery } from "./day-router.js";
 import { answerSchema } from "./requests.js";
 import { submitMessage, type MessageScreen } from "./submit-message.js";
 import {
@@ -82,6 +84,8 @@ export interface MobileOperations {
   ): Promise<{ path: string; size: number }>;
   cancelUpload?(upload: string, owner: string): Promise<void>;
   answers(id: string): unknown;
+  /** The page of the day. */
+  day?(date?: string): DayView;
   /** Subscription limits of this PC's own CLI logins. */
   quota?(
     kind: "accounts" | "antigravity",
@@ -878,6 +882,10 @@ export class MobileGateway {
         settle();
       }
       res.json({ ok: true, ...(reserved.left ? { left: true } : {}) });
+    });
+    app.get("/mobile-api/day", (req, res) => {
+      if (!this.operations.day) throw new Error("오늘 화면을 지원하지 않습니다.");
+      res.json(this.operations.day(dayQuery.parse(req.query).date));
     });
     app.post("/mobile-api/requests/:id/answer", (req, res) => {
       const request = this.stateFor(res.locals.deviceId).requests.find(

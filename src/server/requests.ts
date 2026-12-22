@@ -25,7 +25,11 @@ const id = z.string().trim().min(1).max(256);
 const optionsSchema = z
   .array(
     z
-      .object({ id: id.max(80), label: z.string().trim().min(1).max(300) })
+      .object({
+        id: id.max(80),
+        label: z.string().trim().min(1).max(300),
+        description: z.string().max(600).optional(),
+      })
       .strict(),
   )
   .max(6);
@@ -71,6 +75,8 @@ const recordSchema = questionSchema.extend({
     cwd: z.string().max(4096),
   }),
   options: optionsSchema,
+  native: z.boolean().optional(),
+  multi: z.boolean().optional(),
   status: z.enum(["pending", "answered", "consumed", "cancelled"]),
   createdAt: z.number().finite().nonnegative(),
   answer: answerSchema.optional(),
@@ -166,10 +172,23 @@ export class Requests extends EventEmitter {
       },
     );
   }
+  /** A question the CLI itself shows in its terminal (Claude's
+   * AskUserQuestion), answerable here as well. */
+  createNative(
+    terminalId: string,
+    input: HarborQuestionInput & { multi?: boolean },
+  ): HarborRequest {
+    const { multi, ...question } = input;
+    return this.createRecord(terminalId, questionSchema.parse(question), undefined, {
+      native: true,
+      ...(multi ? { multi } : {}),
+    });
+  }
   private createRecord(
     terminalId: string,
     parsed: HarborQuestionInput,
     permission?: HarborRequest["permission"],
+    marks: Pick<HarborRequest, "native" | "multi"> = {},
   ): HarborRequest {
     const options = parsed.options || [];
     if (new Set(options.map((option) => option.id)).size !== options.length)
@@ -193,6 +212,7 @@ export class Requests extends EventEmitter {
       title: parsed.title,
       question: parsed.question,
       options,
+      ...marks,
       terminal: {
         kind: "terminal",
         terminalId,

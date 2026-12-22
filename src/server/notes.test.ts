@@ -16,7 +16,7 @@ import { createNotesRouter } from "./notes-router.js";
 const uuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const MINUTE = 60_000;
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, results?: { source: any; line: any }[]) {
   const parent = resolve(".cache/notes-tests");
   await mkdir(parent, { recursive: true });
   const dir = await mkdtemp(join(parent, "run-"));
@@ -34,6 +34,7 @@ async function fixture(t: TestContext) {
       exists: async (_host, path) => (files.has(path) ? "found" : "missing"),
       inLab: (id) => labs.has(id),
       clock: () => now,
+      ...(results ? { result: (source: unknown, line: unknown) => void results.push({ source, line }) } : {}),
     });
   const labs = new Set<string>();
   let notes = make();
@@ -1103,4 +1104,55 @@ test("a server hears nothing of another deleted one, and cannot write into its p
   f.hosts.again = "two.example";
   assert.deepEqual(f.notes.leftovers("again").map((l) => l.hostId), ["two"]);
   assert.deepEqual(await write("2", "again"), ["again의 줄"]);
+});
+
+test("a result line is short, belongs to the conversation that wrote it, and is asked for once a turn", async (t) => {
+  const results: { source: any; line: any }[] = [];
+  const f = await fixture(t, results);
+  const line = { title: "긴 문장 잘림", result: "끝까지 번역됩니다", outcome: "done" };
+  await f.claude("SessionStart", { source: "startup" });
+  // Without a project there is no line to give.
+  assert.match((await f.tool("claude", "harbor_notes_result", line)).error, /연결되지 않아/);
+  await f.api("POST", "/terminals/claude", { action: "create", name: "데모" });
+  await f.rpc("claude", "tools/list");
+  await f.claude("UserPromptSubmit", { prompt: "고쳐줘" });
+
+  for (const wrong of [
+    { ...line, result: "가".repeat(61) },
+    { ...line, title: "가".repeat(41) },
+    { ...line, outcome: "good" },
+    { ...line, number: { name: "정확도", value: 90 } },
+    { ...line, number: { name: "정확도", value: "높음", evidence: "out.json" } },
+  ])
+    assert.ok((await f.tool("claude", "harbor_notes_result", wrong)).error, JSON.stringify(wrong));
+  assert.match((await f.tool("claude", "harbor_notes_result", { ...line, result: "password=hunter2hunter2" })).error, /비밀번호/);
+  assert.deepEqual(results, []);
+
+  for (let i = 0; i < 8; i++) await f.claude("PostToolUse", { tool_name: "Bash" });
+  const reminder = await f.claude("Stop");
+  assert.equal(reminder.decision, "block");
+  assert.match(reminder.reason, /harbor_notes_result.*up to 40 characters.*up to 60.*harbor_notes_add/);
+  const saved = await f.tool("claude", "harbor_notes_result", {
+    ...line, number: { name: "잘린 문장", value: 0, baseline: 37, unit: "개", evidence: "out/check.json" },
+  });
+  assert.deepEqual(saved, { saved: true, project: "데모" });
+  assert.deepEqual((results as any[]).map(({ source, line }) => [source.terminalId, source.sessionId, source.provider, line]), [
+    ["claude", "s1", "claude", {
+      title: line.title, text: line.result, outcome: "done",
+      number: { name: "잘린 문장", value: 0, from: 37, unit: "개", evidence: "/srv/demo/out/check.json" },
+    }],
+  ]);
+  assert.deepEqual(await f.claude("Stop"), {});
+
+  // The next piece of work has its own line; what to note is not asked again.
+  await f.claude("UserPromptSubmit", { prompt: "다른 것도" });
+  for (let i = 0; i < 8; i++) await f.claude("PostToolUse", { tool_name: "Bash" });
+  const again = await f.claude("Stop");
+  assert.match(again.reason, /harbor_notes_result/);
+  assert.doesNotMatch(again.reason, /harbor_notes_add/);
+  // One written before the end is not asked for.
+  await f.claude("UserPromptSubmit", { prompt: "또 다른 것도" });
+  for (let i = 0; i < 8; i++) await f.claude("PostToolUse", { tool_name: "Bash" });
+  await f.tool("claude", "harbor_notes_result", { ...line, outcome: "failed" });
+  assert.deepEqual(await f.claude("Stop"), {});
 });

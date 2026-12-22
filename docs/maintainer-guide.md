@@ -14,6 +14,27 @@
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
 
+### 오늘 화면 (2.2.0)
+
+**구성**
+
+- `src/shared/day.ts`: 타입, 길이 제한, 날짜·시간 계산. PC와 휴대폰이 함께 쓴다.
+- `src/server/day-log.ts`: 기록. 하루에 파일 하나(`<데이터 폴더>/day/YYYY-MM-DD.json`), 90일 보관. 훅의 신호를 받고, 5초마다 그리고 터미널이 바뀔 때 `watch()`가 열린 차례를 화면 상태와 맞춘다. 듣기만 한다. 실패해도 CLI의 훅은 그대로 답한다(`AgentBridge.withDay`).
+- `src/server/day-work.ts`: 명령에서 검사(test·build·lint 등)를 찾고, 저장된 대화에서 바뀐 파일과 검사를 읽는다.
+- `src/server/day-router.ts`: `GET /api/day?date=`. 휴대폰은 `GET /mobile-api/day`. 앱 상태에는 `day: {revision, questions, working}`만 싣고, 화면은 `revision`이 바뀔 때 다시 읽는다.
+- `src/client/DayView.tsx`·`day.css`: PC와 휴대폰이 같은 화면을 쓴다. 휴대폰에는 테마 변수가 없어 기본값을 함께 둔다.
+
+**CLI마다 아는 것이 다르다**
+
+- Claude Code: HTTP 훅이 시킨 말, 도구, 파일, 명령의 성공 여부, 끝을 알린다. Esc로 멈추면 `Stop`이 오지 않으므로 화면이 20초 조용하면 끝난 것으로 본다.
+- Codex: 훅은 시킨 말과 끝만 알린다. 파일과 검사는 저장된 대화에서 읽는다.
+- agy: 차례의 시작과 끝만 안다. 시킨 말은 저장된 대화에서 읽고, 60초 동안 출력이 없으면 끝난 것으로 본다. 이 PC의 agy는 기록에 도구 이름만 남아 바뀐 파일을 알 수 없다. 읽지 못한 칸은 비워 둔다.
+- 이 PC가 잠든 동안은 이 PC의 대화가 일한 시간으로 세지 않는다. 서버의 대화는 센다.
+
+**결과 한 줄**은 노트 도구 `harbor_notes_result`나 서버의 `notes.py result`로 온다. 형식과 길이는 `resultSchema`가 검사하고, 너무 길면 잘라 넣지 않고 거절해 다시 쓰게 한다. 적지 않고 끝내려 하면 노트의 끝내기 전 확인이 한 번 묻는다. 노트에는 남지 않는다.
+
+**Claude의 질문(`AskUserQuestion`)**은 `PermissionRequest` 훅으로 온다. `claudeQuestion()`이 질문마다 Harbor 요청(`native: true`)을 만들고, 답을 `updatedInput.answers`로 돌려준다. 터미널의 질문 창도 동시에 떠 있다. 터미널에서 답하면 Claude는 훅 연결을 닫지 않고 `PostToolUse`만 보내므로 `claudeAnswered()`가 그 요청을 닫는다. 훅 시간 제한은 12시간이다(`CLAUDE_ANSWER_SECONDS`). `ExitPlanMode`는 터미널에 맡긴다.
+
 ### 프로젝트 노트 (2.1.0)
 
 **전체 구조와 순서.** 노트는 여러 AI가 오래 일하는 구조의 첫 단계다. 뒤의 단계는 모두 이 노트를 읽고 쓴다.

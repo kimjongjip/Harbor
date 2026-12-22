@@ -419,6 +419,23 @@ nav button {
   min-height: 49px;
   color: #8693a6;
 }
+.page.day-tab {
+  padding: 0;
+  background: #fff;
+}
+.nav-count {
+  position: absolute;
+  top: 3px;
+  left: calc(50% + 8px);
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #b25e00;
+  color: #fff;
+  font-size: 11px;
+  line-height: 17px;
+  text-align: center;
+}
 nav button[aria-current] {
   color: #3158b6;
   background: #edf2fe;

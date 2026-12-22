@@ -1,0 +1,462 @@
+.day-page {
+  --day-work: var(--accent, #2f55c8);
+  --day-now: color-mix(in srgb, var(--day-work) 62%, var(--day-bg));
+  --day-wait: #b25e00;
+  --day-ask: #fff1da;
+  --day-ask-line: #eed9b4;
+  --day-ok: #1b7f52;
+  --day-bad: #b3323a;
+  --day-bg: var(--bg, #fff);
+  --day-soft: var(--panel, #f3f6fc);
+  --day-text: var(--text, #182033);
+  --day-muted: var(--muted, #59657c);
+  --day-line: var(--border, #dde3ee);
+  --day-on: #fff;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 24px clamp(16px, 4vw, 40px) 48px;
+  color: var(--day-text);
+  font-size: 15px;
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+/* Not light-dark(): an older phone would lose the colours. */
+:root[data-appearance="dark"] .day-page {
+  --day-wait: #ffb454;
+  --day-ask: #33260f;
+  --day-ask-line: #54401d;
+  --day-ok: #62cf9c;
+  --day-bad: #ff8d92;
+  --day-on: #10141d;
+}
+.day-scroll {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  background: var(--bg);
+}
+.day-page * {
+  min-width: 0;
+}
+.day-page :is(h1, h2, h3, p, dl, dd, ul) {
+  margin: 0;
+  padding: 0;
+}
+.day-page > header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: end;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.day-page h1 {
+  font-size: 28px;
+  line-height: 1.2;
+  font-weight: 700;
+}
+.day-page h2 {
+  font-size: 18px;
+  font-weight: 700;
+  margin: 32px 0 12px;
+}
+.day-page h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--day-muted);
+  margin-top: 20px;
+}
+.day-page small {
+  font-size: 13px;
+  color: var(--day-muted);
+}
+.day-page button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 1px solid var(--day-line);
+  border-radius: 8px;
+  background: var(--day-bg);
+  color: var(--day-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.day-page button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.day-page :is(button, summary, input):focus-visible {
+  outline: 2px solid var(--day-work);
+  outline-offset: 2px;
+}
+.day-page button[aria-pressed="true"] {
+  background: var(--day-work);
+  border-color: var(--day-work);
+  color: var(--on-accent, #fff);
+}
+.day-dates,
+.day-filter,
+.day-options,
+.day-free {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.day-dates {
+  margin-top: 6px;
+  color: var(--day-muted);
+}
+.day-dates button {
+  min-height: 30px;
+  padding: 4px 7px;
+}
+.day-empty {
+  margin: 20px 0;
+  color: var(--day-muted);
+}
+
+.day-page .day-ask {
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: var(--day-ask);
+}
+.day-page .day-ask h2 {
+  margin: 0;
+  color: var(--day-wait);
+}
+.day-page .day-ask.none {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  padding: 12px 20px;
+  background: var(--day-soft);
+}
+.day-page .day-ask.none h2 {
+  font-size: 15px;
+  color: var(--day-text);
+}
+.day-page .day-ask.none p {
+  color: var(--day-muted);
+}
+.day-ask ul {
+  list-style: none;
+}
+.day-question {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  gap: 10px 24px;
+  align-items: center;
+  padding: 14px 0;
+}
+.day-question + .day-question {
+  border-top: 1px solid var(--day-ask-line);
+}
+.day-question:last-child {
+  padding-bottom: 2px;
+}
+.day-question > div:first-child b {
+  display: block;
+  font-size: 17px;
+  white-space: pre-line;
+}
+.day-question pre {
+  max-height: 120px;
+  margin: 6px 0;
+  overflow: auto;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.day-question form {
+  display: grid;
+  gap: 8px;
+  max-width: 440px;
+}
+.day-page .day-question button.first {
+  background: var(--day-wait);
+  border-color: var(--day-wait);
+  color: var(--day-on);
+}
+.day-free input {
+  flex: 1 1 160px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--day-line);
+  border-radius: 8px;
+  background: var(--day-bg);
+  color: var(--day-text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.day-row {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+  min-height: 44px;
+}
+.day-row > span {
+  line-height: 1.3;
+}
+.day-row b {
+  display: block;
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.day-track {
+  position: relative;
+  height: 22px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--day-soft);
+}
+.day-track i {
+  position: absolute;
+  inset-block: 0;
+  background: var(--day-work);
+}
+.day-page i.wait {
+  background: var(--day-wait);
+}
+.day-page i.now {
+  background: repeating-linear-gradient(
+    115deg,
+    var(--day-work) 0 8px,
+    var(--day-now) 8px 16px
+  );
+}
+.day-hours {
+  position: relative;
+  height: 20px;
+  margin: 4px 0 0 194px;
+  font-size: 12px;
+  color: var(--day-muted);
+}
+.day-hours span {
+  position: absolute;
+  translate: -50% 0;
+  white-space: nowrap;
+}
+.day-hours span:first-child {
+  translate: 0 0;
+}
+.day-hours span:last-child {
+  translate: -100% 0;
+}
+.day-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 6px 0 0 194px;
+  font-size: 13px;
+  color: var(--day-muted);
+}
+.day-key i {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  margin-right: 4px;
+  border-radius: 4px;
+  background: var(--day-work);
+  vertical-align: -2px;
+}
+
+.day-task {
+  border-bottom: 1px solid var(--day-line);
+}
+.day-task > summary {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  gap: 3px 14px;
+  align-items: baseline;
+  padding: 12px 0;
+  list-style: none;
+  cursor: pointer;
+}
+.day-page summary::-webkit-details-marker {
+  display: none;
+}
+.day-task > summary > b {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 600;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.day-task > summary > b.unknown {
+  font-weight: 400;
+  color: var(--day-muted);
+}
+.day-task > summary > p {
+  grid-column: 2 / -1;
+  color: var(--day-muted);
+}
+.day-task time {
+  font-size: 13px;
+  color: var(--day-muted);
+  white-space: nowrap;
+}
+.day-number {
+  margin-left: 8px;
+}
+.day-number b {
+  font-variant-numeric: tabular-nums;
+  color: var(--day-text);
+}
+.day-number.missing {
+  color: var(--day-bad);
+}
+.day-state {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--day-muted);
+}
+.day-state.working {
+  color: var(--day-work);
+}
+.day-state:is(.waiting, .partial) {
+  color: var(--day-wait);
+}
+.day-state.done {
+  color: var(--day-ok);
+}
+.day-state.failed {
+  color: var(--day-bad);
+}
+.day-more {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  margin: 0 0 16px 90px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--day-soft);
+}
+.day-more dl {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 6px 12px;
+  font-size: 14px;
+}
+.day-more dt {
+  color: var(--day-muted);
+}
+.day-more dd > span {
+  display: block;
+}
+.day-more dd svg {
+  vertical-align: -2px;
+}
+.day-more svg.ok {
+  color: var(--day-ok);
+}
+.day-more svg.bad {
+  color: var(--day-bad);
+}
+.day-talks > summary {
+  padding: 12px 0;
+  font-size: 14px;
+  color: var(--day-muted);
+  list-style: none;
+  cursor: pointer;
+}
+.day-talks > summary::after {
+  content: " 보기";
+  color: var(--day-work);
+}
+.day-talks[open] > summary::after {
+  content: " 접기";
+}
+
+.day-sidebar {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.day-sidebar ul {
+  margin: 0;
+  padding: 0 10px 12px;
+  list-style: none;
+}
+.day-sidebar li button {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
+  color: var(--text);
+}
+.day-sidebar li button:hover {
+  background: var(--surface);
+}
+.day-sidebar li button.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+@media (max-width: 640px) {
+  .day-page {
+    padding: 20px 16px 32px;
+  }
+  .day-page button {
+    min-height: 44px;
+    font-size: 15px;
+  }
+  .day-dates button {
+    min-width: 44px;
+  }
+  .day-page .day-ask {
+    padding: 14px 16px;
+  }
+  .day-question {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .day-question form {
+    max-width: none;
+  }
+  .day-free input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .day-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 6px 0;
+  }
+  .day-row b,
+  .day-row small {
+    display: inline;
+    margin-right: 6px;
+    white-space: normal;
+  }
+  .day-hours,
+  .day-key {
+    margin-left: 0;
+  }
+  .day-task > summary {
+    grid-template-columns: 62px minmax(0, 1fr);
+    gap: 3px 10px;
+  }
+  .day-task time {
+    grid-column: 2;
+    grid-row: 3;
+  }
+  .day-more {
+    margin-left: 0;
+  }
+}

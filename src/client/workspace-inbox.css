@@ -295,6 +295,10 @@
   background: var(--accent-soft);
   border-color: var(--accent);
 }
+.inbox-request fieldset label small {
+  display: block;
+  color: var(--muted);
+}
 .inbox-request fieldset input {
   accent-color: var(--accent);
   margin-top: 3px;

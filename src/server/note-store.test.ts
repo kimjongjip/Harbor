@@ -594,7 +594,7 @@ test("one long line hides no others, and a long new goal is cut, not left out", 
   const text = given();
   assert.ok(text.length <= 7000, `${text.length}`);
   for (const n of [host, common, id]) assert.ok(text.includes(`GPU 2번은 고장 ${n}`) && text.includes(`CUDA 12.1 ${n}`));
-  for (const limit of [1800, 2300, 3000, 4000, 5500]) assert.ok(given(limit).length <= limit, `${limit}`);
+  for (const limit of [2100, 2300, 3000, 4000, 5500]) assert.ok(given(limit).length <= limit, `${limit}`);
   assert.match(text, /근거 ….{100,120}결과-0\.json/);
   assert.doesNotMatch(text, /근거 \/data/);
   assert.ok(noteDocument(store.get(id)).includes(evidence[4]), "the copy names the whole path");

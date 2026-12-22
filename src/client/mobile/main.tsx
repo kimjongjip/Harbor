@@ -16,7 +16,9 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import type { MobileState } from "../../shared/mobile";
 import { HARBOR_VERSION } from "../../shared/version";
-import type { HarborRequest } from "../../shared/requests";
+import type { DayQuestion, DayView } from "../../shared/day";
+import type { HarborAnswer, HarborRequest } from "../../shared/requests";
+import { DayPage, useDay } from "../DayView";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { restoreTerminalReplay, writeTerminal } from "../terminalReplay";
 import { terminalPathForPaste } from "../terminalClipboard";
@@ -48,6 +50,7 @@ import {
   Search,
   Settings,
   Terminal as TerminalIcon,
+  CalendarCheck2,
   Layers,
   X,
 } from "lucide-react";
@@ -214,7 +217,13 @@ function RequestCard({
           <button
             key={o.id}
             disabled={busy || !enabled}
-            onClick={() => void answer(o.id)}
+            title={o.description}
+            // Several may be chosen: they are collected in the text.
+            onClick={() =>
+              item.multi
+                ? setText((said) => (said.trim() ? `${said.trim()}, ${o.label}` : o.label))
+                : void answer(o.id)
+            }
           >
             {o.label}
           </button>
@@ -235,7 +244,7 @@ function RequestCard({
 function App() {
   const [state, setState] = useState<MobileState>(),
     [selected, setSelected] = useState(initialTerminal);
-  const [tab, setTab] = useState<"sessions" | "terminal" | "settings">(
+  const [tab, setTab] = useState<"sessions" | "day" | "terminal" | "settings">(
     selected ? "terminal" : "sessions",
   );
   const [status, setStatus] = useState("연결 확인 중"),
@@ -582,6 +591,36 @@ function App() {
     setKeysOpen(false);
     viewportRef.current?.latest();
     setError("");
+  }
+  const [dayDate, setDayDate] = useState("");
+  const day = useDay(
+    (date) => api<DayView>(`/day${date ? `?date=${date}` : ""}`),
+    dayDate,
+    state?.day?.revision,
+    paired && tab === "day",
+  );
+  /** Answering needs a terminal's input for a moment, and gives it back. */
+  async function answerFromDay(question: DayQuestion, answer: HarborAnswer) {
+    const target = state?.terminals.find((t) => t.id === question.terminalId);
+    if (!state || !target) throw new Error("이 대화의 터미널이 닫혔습니다.");
+    const clientId = crypto.randomUUID();
+    const path = `/terminals/${encodeURIComponent(target.id)}/control`;
+    const identity = { runtimeId: state.runtimeId, sessionId: target.agentSessionId, clientId };
+    const control = await api(path, {
+      ...identity,
+      action: "claim",
+      fresh: true,
+      takeover: true,
+    });
+    try {
+      await api(`/requests/${question.requestId}/answer`, {
+        ...answer,
+        clientId,
+        controlToken: control.token,
+      });
+    } finally {
+      void api(path, { ...identity, action: "release", token: control.token }).catch(() => {});
+    }
   }
   function prepare(id: string) {
     if (
@@ -1457,6 +1496,16 @@ function App() {
               </div>
             )}
           </main>
+          <main className="page day-tab" hidden={tab !== "day"}>
+            <DayPage
+              day={day.day}
+              error={day.error}
+              now={day.now}
+              onDate={setDayDate}
+              answer={answerFromDay}
+              open={choose}
+            />
+          </main>
           <div
             className="terminal-page"
             hidden={tab !== "terminal"}
@@ -1801,12 +1850,14 @@ function App() {
             {(
               [
                 ["sessions", "세션"],
+                ["day", "오늘"],
                 ["terminal", "터미널"],
                 ["settings", "설정"],
               ] as const
             ).map(([id, label]) => {
               const Icon = {
                 sessions: Layers,
+                day: CalendarCheck2,
                 terminal: TerminalIcon,
                 settings: Settings,
               }[id];
@@ -1823,6 +1874,11 @@ function App() {
                 >
                   <Icon size={20} />
                   <span>{label}</span>
+                  {id === "day" && !!state?.day?.questions && (
+                    <b className="nav-count" aria-label={`답할 것 ${state.day.questions}개`}>
+                      {state.day.questions}
+                    </b>
+                  )}
                 </button>
               );
             })}

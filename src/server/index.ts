@@ -116,6 +116,8 @@ import { HostInsights, createInsightsRouter } from "./host-insights.js";
 import { noteFileExists, probeNoteFolder } from "./note-probe.js";
 import { Notes, type NotesDependencies } from "./notes.js";
 import { createNotesRouter } from "./notes-router.js";
+import { DayLog, type DayDependencies } from "./day-log.js";
+import { createDayRouter } from "./day-router.js";
 import { NotesSync } from "./notes-sync.js";
 import { NotesTidy } from "./notes-tidy.js";
 import { TerminalWorkMonitor } from "./terminal-work.js";
@@ -375,6 +377,9 @@ const noteDependencies: NotesDependencies = {
           lab.participants.some((participant) => participant.terminalId === id),
       ),
   changed: () => broadcastState(),
+  result: ({ terminalId, ...from }, result) => {
+    dayLog.result(terminalId, result, from);
+  },
 };
 /** False when this run has nowhere to keep them: then no server hands over its
  * lines, and no AI tidies up. */
@@ -406,6 +411,39 @@ const withNotes = <T>(call: () => T): T | undefined => {
     return undefined;
   }
 };
+// The page of the day: what each conversation did and when (day-log.ts).
+const dayDependencies: DayDependencies = {
+  terminals: () => terminals.activityList(),
+  lastOutput: (id) => terminals.lastOutput(id),
+  requests: () => requests.list(),
+  hostName: (id) => store.data.hosts.find((item) => item.id === id)?.name,
+  project: (hostId, cwd, sessionId) =>
+    withNotes(() => notes.projectOf(hostId, cwd, sessionId)),
+  read: async (hostId, provider, sessionId) => {
+    const detail = await historyReader(provider).read(
+      hub.host(hostId),
+      await passwordFor(hostId),
+      sessionId,
+      undefined,
+      { includeActivity: true },
+    );
+    return detail.timeline || detail.items;
+  },
+  exists: (...input) => noteDependencies.exists(...input),
+  changed: () => {
+    broadcastState();
+    mobile.changed();
+  },
+};
+const openDay = () => {
+  try {
+    return new DayLog(join(store.directory, "day"), dayDependencies);
+  } catch (error) {
+    console.warn("The day's record could not be opened; this run is not kept:", error);
+    return new DayLog(undefined, dayDependencies);
+  }
+};
+const dayLog = openDay();
 // A notebook that cannot be read right now may be a project.
 terminals.configureNotes(
   () =>
@@ -417,6 +455,8 @@ terminals.configureNotes(
 );
 const bridge = new AgentBridge(mailbox, {
   notes: () => notes,
+  day: () => dayLog,
+  dialogOpen: async (id) => (await terminals.promptInput(id)) === "unknown",
   manager: () => researchManager,
   annotations: terminalAnnotations,
   onRichRequest: (id, input) => richTerminals.request(id, input),
@@ -811,6 +851,7 @@ const state = () => {
     notices: notices.list(),
     researchLabs: research.list(),
     notes: withNotes(() => notes.summary()),
+    day: dayLog.summary(),
   };
 };
 const mobileRuntimeId = randomUUID();
@@ -1267,12 +1308,14 @@ const mobile: MobileGateway = new MobileGateway(
         .mobileList()
         .map((t) => ({ ...t, autoApproval: autoApproval.state(t.id) })),
       requests: requests.list(),
+      day: dayLog.summary(),
       labs: [],
     }),
     snapshot: (id) => terminals.bufferSnapshot(id),
     write: (id, data) => terminals.write(id, data),
     messageScreen: (id) => terminals.messageScreen(id),
     answer: (id, answer) => requests.respond(id, answer),
+    day: (date) => dayLog.view(date),
     answers: (id) => richTerminals.list(id),
     quota: async (kind, refresh) => {
       if (!hostInsights) return [];
@@ -1526,6 +1569,10 @@ terminals.on("change", broadcastState);
 // Codex started or stopped working on screen: the tabs show it.
 terminals.on("mobileActivity", broadcastState);
 terminals.on("change", autoApproval.refresh);
+for (const event of ["change", "mobileActivity"])
+  terminals.on(event, () => dayLog.watch());
+requests.on("change", () => dayLog.watch());
+dayLog.start();
 mailbox.on("change", broadcastState);
 requests.on("change", broadcastState);
 notices.on("change", broadcastState);
@@ -1785,7 +1832,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.1.1" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.2.0" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -1822,7 +1869,7 @@ app.put("/api/desktop/workspace", (req, res) => {
   desktopWorkspace = z
     .object({
       activeId: z.string().max(128),
-      page: z.enum(["hosts", "terminals", "files", "debates", "notes"]),
+      page: z.enum(["hosts", "terminals", "files", "debates", "notes", "day"]),
       workspaceView: z.enum(["terminal", "ide"]),
       sidebar: z.enum([
         "servers",
@@ -1831,6 +1878,7 @@ app.put("/api/desktop/workspace", (req, res) => {
         "research",
         "debates",
         "notes",
+        "day",
       ]),
       sidebarVisible: z.boolean(),
       preferences: z.partialRecord(
@@ -1944,6 +1992,8 @@ app.use(
     "/api/terminals/:id/work",
     // Tab titles in the report; reading it runs each CLI's --version.
     "/api/cli-updates",
+    // What the user typed.
+    "/api/day",
   ],
   (req, res, next) => {
     if (
@@ -1964,6 +2014,7 @@ app.use(
     (id) => store.data.hosts.find((item) => item.id === id)?.name,
   ),
 );
+app.use("/api/day", createDayRouter(dayLog));
 app.get("/api/cli-updates", async (_req, res) => {
   res.json(await cliUpdates.refresh());
 });
@@ -3434,6 +3485,7 @@ function shutdown(reason: "signal-int" | "signal-term" | "desktop-request") {
   bridgeServer.close();
   bridgeServer.closeAllConnections();
   notes.close();
+  dayLog.close();
   setTimeout(() => process.exit(0), 1000).unref();
 }
 process.on("SIGINT", () => shutdown("signal-int"));

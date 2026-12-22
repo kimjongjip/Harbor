@@ -2,6 +2,8 @@ import { z } from "zod";
 import { shellQuote } from "./ssh.js";
 import { claudeStatuslineCommand } from "./claude-statusline.js";
 
+/** How long an approval or question can wait for an answer from Harbor. */
+export const CLAUDE_ANSWER_SECONDS = 12 * 3600;
 export const claudeHookSchema = z.object({
   hook_event_name: z.enum([
     "SessionStart",
@@ -24,8 +26,35 @@ export const claudeHookSchema = z.object({
   source: z.preprocess(value => typeof value === "string" && value.length <= 40 ? value : undefined, z.string().optional()),
   message: z.string().max(8000).optional(),
   tool_name: z.string().max(200).optional(),
+  // The user stopped the tool; it did not fail by itself.
+  is_interrupt: z.boolean().optional().catch(undefined),
   // Set for a subagent's own tools; its context is not the conversation's.
   agent_id: z.preprocess(value => typeof value === "string" && value.length <= 200 ? value : undefined, z.string().optional()),
+  // Which file a tool wrote, which command it ran or what it asks. The rest of
+  // the input, such as a file's text, is not kept.
+  tool_input: z.preprocess(value => {
+    const input = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    const short = (key: string, limit: number) => {
+      const text = input[key];
+      return typeof text === "string" && text && text.length <= limit ? { [key]: text } : {};
+    };
+    return {
+      ...short("file_path", 4096), ...short("notebook_path", 4096), ...short("command", 20000),
+      ...(input.run_in_background === true ? { run_in_background: true } : {}),
+      ...(Array.isArray(input.questions) ? { questions: input.questions } : {}),
+    };
+  }, z.object({
+    file_path: z.string().optional(),
+    notebook_path: z.string().optional(),
+    command: z.string().optional(),
+    run_in_background: z.boolean().optional(),
+    questions: z.array(z.object({
+      question: z.string(),
+      header: z.string().optional().catch(undefined),
+      multiSelect: z.boolean().optional().catch(undefined),
+      options: z.array(z.object({ label: z.string(), description: z.string().optional().catch(undefined) })).catch([]),
+    })).min(1).max(8).optional().catch(undefined),
+  })).optional(),
   prompt: z.string().max(128000).optional(),
   // Older CLIs omit this. Oversized text must not prevent the Stop status event.
   last_assistant_message: z.preprocess(
@@ -82,7 +111,7 @@ export function claudeHookSettings(
                 : {
                     type: "http",
                     url,
-                    timeout: event === "PermissionRequest" ? 310 : 3,
+                    timeout: event === "PermissionRequest" ? CLAUDE_ANSWER_SECONDS : 3,
                     headers: { Authorization: "Bearer $HARBOR_HOOK_TOKEN" },
                     allowedEnvVars: ["HARBOR_HOOK_TOKEN"],
                   },

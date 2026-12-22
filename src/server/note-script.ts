@@ -11,6 +11,7 @@ import {
   NOTE_UNIT_LIMIT,
   NOTE_WORK_LIMIT,
 } from "../shared/notes.js";
+import { DAY_RESULT_LIMIT, DAY_TITLE_LIMIT, dayOutcomes } from "../shared/day.js";
 import { HARBOR_VERSION } from "../shared/version.js";
 import { noteSecrets } from "./note-store.js";
 
@@ -219,7 +220,7 @@ def waiting(found):
                 item = json.load(f)
         except (OSError, ValueError, RecursionError):
             continue
-        if not isinstance(item, dict) or item.get('project') != found or item.get('action') == 'done':
+        if not isinstance(item, dict) or item.get('project') != found or item.get('action') in ('done', 'result'):
             continue
         note = item.get('note')
         if not isinstance(note, dict):
@@ -405,6 +406,21 @@ def work(args):
     print(others or u'## 지금 하는 일\n\n(없음)')
 
 
+def result(args):
+    note = {'title': required('title', line('title', args.title, ${DAY_TITLE_LIMIT})),
+            'result': required('result', line('result', args.text, ${DAY_RESULT_LIMIT})),
+            'outcome': args.outcome}
+    if args.metric:
+        if not args.evidence:
+            fail(u'숫자에는 그 숫자가 있는 파일이 필요합니다: --evidence 결과파일')
+        note['number'] = dict(metric(args.metric), evidence=evidence([args.evidence])[0])
+    elif args.evidence:
+        fail(u'--evidence는 --metric과 함께 씁니다.')
+    index, found = open_project()
+    hand_over(index, found, 'result', note)
+    print(u'결과를 적었습니다. Harbor의 오늘 화면에 보입니다.')
+
+
 def main():
     parser = argparse.ArgumentParser(prog='notes.py', description=u'Harbor 공용 노트')
     commands = parser.add_subparsers(dest='command')
@@ -436,6 +452,13 @@ def main():
     p.add_argument('action', choices=['start', 'done'])
     p.add_argument('text', nargs='?')
     p.set_defaults(run=work)
+    p = commands.add_parser('result', help=u'끝난 일의 결과 한 줄')
+    p.add_argument('title')
+    p.add_argument('text')
+    p.add_argument('--outcome', choices=[${dayOutcomes.map((o) => `'${o}'`).join(", ")}], default='done')
+    p.add_argument('--metric')
+    p.add_argument('--evidence')
+    p.set_defaults(run=result)
     args = parser.parse_args([text(a) for a in sys.argv[1:]])
     args.run(args)
 

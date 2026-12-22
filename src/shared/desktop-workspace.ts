@@ -11,9 +11,16 @@ export const desktopPreferenceKeys = [
 ] as const;
 export interface DesktopWorkspace {
   activeId: string;
-  page: "hosts" | "terminals" | "files" | "debates" | "notes";
+  page: "hosts" | "terminals" | "files" | "debates" | "notes" | "day";
   workspaceView: "terminal" | "ide";
-  sidebar: "servers" | "files" | "activity" | "research" | "debates" | "notes";
+  sidebar:
+    | "servers"
+    | "files"
+    | "activity"
+    | "research"
+    | "debates"
+    | "notes"
+    | "day";
   sidebarVisible: boolean;
   preferences: Partial<Record<(typeof desktopPreferenceKeys)[number], string>>;
 }
