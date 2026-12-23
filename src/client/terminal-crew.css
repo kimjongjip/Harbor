@@ -191,6 +191,13 @@
 .crew-agent[data-state="failed"] > .crew-state {
   color: var(--red, #c96969);
 }
+.crew-agent[data-state="completed"] > .crew-state {
+  color: var(--success, #498b72);
+}
+.crew-agent[data-recent-completion="true"] {
+  border-color: color-mix(in srgb, var(--success) 60%, var(--border));
+  background: color-mix(in srgb, var(--success) 7%, var(--bg));
+}
 .crew-finished {
   margin-top: 10px;
   color: var(--muted);
@@ -478,11 +485,36 @@
 .crew-demo-card .crew-agent-task {
   min-height: 3em;
 }
+.crew-demo-breaks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.crew-demo-breaks > figure {
+  margin: 0;
+  padding: 12px 10px 9px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.crew-demo-breaks .crew-scene {
+  display: block;
+  width: 100%;
+  height: 118px;
+}
+.crew-demo-breaks figcaption {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 10px;
+  text-align: center;
+}
 .crew-demo-footnote {
   font-size: 10px;
   color: var(--muted);
   line-height: 1.6;
   margin: 14px 0 0;
+  word-break: keep-all;
 }
 .crew-demo[data-motion="off"] * {
   animation-play-state: paused !important;
@@ -491,156 +523,21 @@
   .crew-demo-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
-.crew-art {
-  --fur: #e7ad65;
-  --fur-shadow: #c3884e;
-  --shirt: #6a9e90;
-  --shirt-light: #83b5a6;
-  --face: #f9e5c6;
-  --ear: #d8988a;
-  --ink: #473d3d;
-}
-.crew-fox {
-  --fur: #d88b56;
-  --fur-shadow: #b66a43;
-  --shirt: #818bb6;
-  --shirt-light: #a0a7c6;
-  --face: #f4e3c9;
-}
-.crew-robot {
-  --fur: #8aaebe;
-  --shirt: #728da5;
-  --shirt-light: #a5bfce;
-  --ink: #a9dfda;
-}
-.crew-human {
-  --fur: #e8b69c;
-  --fur-shadow: #bd8c77;
-  --shirt: #718caf;
-  --shirt-light: #a1b6cd;
-  --ear: #d99987;
-}
-.crew-penguin {
-  --fur: #526574;
-  --fur-shadow: #384b5a;
-  --shirt: #87a8b5;
-  --shirt-light: #a9c6ca;
-  --face: #f2e8d4;
-}
-.crew-dog {
-  --fur: #ddbc8c;
-  --fur-shadow: #ae855b;
-  --shirt: #bd8e83;
-  --shirt-light: #d6aaa0;
-  --face: #fae8cb;
-}
-.crew-frog {
-  --fur: #8caf74;
-  --fur-shadow: #668f55;
-  --shirt: #b49869;
-  --shirt-light: #d4bb8a;
-  --face: #d6e4ac;
-  --ink: #3e5542;
-}
-.crew-hair {
-  fill: #6b524c;
-}
-.crew-hair-shine {
-  fill: none;
-  stroke: #927166;
-  stroke-width: 3;
-  stroke-linecap: round;
-}
-.crew-human-brows {
-  fill: none;
-  stroke: #584740;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-}
-.crew-human-nose {
-  fill: none;
-  stroke: #9f7867;
-  stroke-width: 1.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0.5;
-}
-.crew-penguin-belly {
-  fill: var(--face);
-}
-.crew-dog-ear {
-  fill: #ae855b;
-}
-.crew-frog-eye {
-  fill: #e6edd4;
-}
-.crew-beak {
-  fill: #e0ad59;
-}
-.crew-nose {
-  fill: #bd7279;
-}
-.crew-dog .crew-nose {
-  fill: #5e4b43;
-}
-.crew-crown {
-  fill: #dfb55c;
-  stroke: #ac803c;
-  stroke-width: 0.7;
-  stroke-linejoin: round;
-}
-.crew-crown-rim {
-  fill: #f2ce78;
-}
-.crew-crown-jewel {
-  fill: #8daeb1;
-  stroke: none;
-}
-.crew-coffee {
-  display: none;
-  transform-origin: 89px 84px;
-}
-.crew-coffee-arm {
-  fill: var(--shirt);
-}
-.crew-coffee-hand {
-  fill: var(--fur);
-}
-.crew-coffee-cup {
-  fill: #c5a9cf;
-}
-.crew-coffee-top {
-  fill: #79604f;
-  stroke: #dfc4e4;
-  stroke-width: 1.5;
-}
-.crew-art[data-state="idle"] .crew-coffee,
-.crew-art[data-state="waiting"] .crew-coffee {
-  display: block;
-  animation: crew-sip 6.4s ease-in-out infinite;
-}
-.crew-art[data-state="idle"] .crew-desk-cup,
-.crew-art[data-state="waiting"] .crew-desk-cup,
-.crew-art[data-state="idle"] .crew-paw,
-.crew-art[data-state="waiting"] .crew-paw {
-  visibility: hidden;
-}
-@keyframes crew-sip {
-  0%,
-  20%,
-  85%,
-  100% {
-    transform: translate(0, 0) rotate(0);
+  .crew-demo-breaks {
+    grid-template-columns: minmax(0, 1fr);
   }
-  38%,
-  62% {
-    transform: translate(-18px, -17px) rotate(-12deg);
-  }
-  48%,
-  55% {
-    transform: translate(-18px, -18px) rotate(-17deg);
-  }
+}
+/* ---- the characters ------------------------------------------------------
+   The drawing itself is the key moment of every pose, so that it reads as a
+   still picture too; the keyframes lead away from it and back. Only transform
+   and opacity move. --crew-phase shifts one figure against the others. */
+svg.crew-art,
+.crew-scene {
+  --crew-phase: 0s;
+}
+.crew-art.miniature,
+.crew-scene {
+  overflow: visible;
 }
 .crew-wall {
   fill: color-mix(in srgb, var(--crew-accent) 6%, var(--panel));
@@ -668,106 +565,53 @@
 .crew-shadow {
   fill: color-mix(in srgb, var(--text) 6%, transparent);
 }
-.crew-fur,
-.crew-tail {
-  fill: var(--fur);
+.crew-ground {
+  fill: color-mix(in srgb, var(--text) 12%, transparent);
+  transform-box: fill-box;
+  transform-origin: center;
 }
-.crew-stripes {
-  fill: var(--fur-shadow);
-}
-.crew-ear {
-  fill: var(--ear);
-}
-.crew-muzzle {
-  fill: var(--face);
+.crew-rug {
+  fill: color-mix(in srgb, var(--shirt) 16%, var(--panel));
 }
 .crew-chair {
   fill: color-mix(in srgb, var(--shirt) 35%, var(--panel));
 }
-.crew-shirt {
-  fill: var(--shirt);
-}
-.crew-shirt-light {
-  fill: var(--shirt-light);
-}
-.crew-collar {
-  fill: #ead5a6;
-}
-.crew-eyes {
-  fill: var(--ink);
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: crew-blink 7.4s infinite;
-}
-.crew-eye-glint {
-  fill: #fff8e8;
-}
-.crew-smile {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 1.2;
-  stroke-linecap: round;
-}
-.crew-cheeks {
-  fill: #d88d84;
-  opacity: 0.45;
-}
-.crew-metal {
-  fill: #a7c3cd;
-}
-.crew-metal-dark {
-  fill: #799aa9;
-}
-.crew-metal-light {
-  fill: #d5e8e9;
-}
-.crew-antenna {
-  fill: #dfb86f;
-}
-.crew-robot-smile {
-  fill: none;
-  stroke: #91c4b4;
-  stroke-width: 2;
-  stroke-linecap: round;
-}
-.crew-desk {
-  fill: #b59c82;
-}
-.crew-desk-leg {
-  fill: #947d69;
+.crew-cushion {
+  fill: color-mix(in srgb, var(--shirt-light) 45%, var(--panel));
 }
 .crew-paw {
-  fill: var(--fur);
+  fill: var(--hand);
 }
 .crew-paw path {
   fill: none;
   stroke: var(--fur-shadow);
   stroke-width: 0.7;
 }
-.crew-mug {
-  fill: #baa5cc;
+.crew-rope {
+  fill: none;
+  stroke: #a9786a;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  transform-origin: 68px 98px;
 }
 .crew-steam {
   fill: none;
   stroke: var(--muted);
   stroke-width: 1.3;
   stroke-linecap: round;
-  opacity: 0.3;
-  animation: crew-steam 4s ease-in-out infinite;
+  opacity: 0.4;
+  animation: crew-steam 4s ease-in-out var(--crew-phase) infinite;
 }
-.crew-screen {
-  fill: #273d4b;
-}
-.crew-body {
-  animation: crew-breathe 4.6s ease-in-out infinite;
-}
-.crew-tail {
-  transform-origin: 44px 88px;
-  animation: crew-tail 4s ease-in-out infinite;
+.crew-sleep {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text) 52%, var(--panel));
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .crew-status-bubble {
-  display: none;
   fill: #eed49d;
+  transform-origin: 95px 46px;
 }
 .crew-bubble-mark {
   fill: none;
@@ -776,179 +620,420 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.crew-question-dot {
-  fill: #785b38;
-}
-.crew-art[data-state="working"] .crew-paw-left {
-  animation: crew-type 0.42s steps(2, end) infinite;
-}
-.crew-art[data-state="working"] .crew-paw-right {
-  animation: crew-type 0.42s steps(2, end) -0.21s infinite;
-}
-.crew-art[data-state="working"] .crew-body {
-  animation: crew-breathe 1.6s ease-in-out infinite;
-}
-.crew-art[data-state="working"] .crew-code-lines {
-  animation: crew-code 1.8s steps(3, end) infinite;
-}
-.crew-mini-workstation {
-  display: none;
-}
-.crew-art[data-state="working"] .crew-mini-workstation {
-  display: block;
-}
-.crew-art.miniature[data-state="working"] .crew-body {
-  animation: crew-focused-work 1.25s ease-in-out infinite;
-}
-.crew-art.miniature[data-state="working"] .crew-paw-left {
-  animation: crew-type 0.32s steps(2, end) infinite;
-}
-.crew-art.miniature[data-state="working"] .crew-paw-right {
-  animation: crew-type 0.32s steps(2, end) -0.16s infinite;
-}
-.crew-celebration,
-.crew-happy-eyes {
-  display: none;
-}
-.crew-art[data-state="completed"] .crew-celebration,
-.crew-art[data-state="completed"] .crew-happy-eyes {
-  display: block;
-}
-.crew-art[data-state="completed"] .crew-eyes {
-  display: none;
-}
-.crew-art[data-state="completed"] .crew-body {
-  animation: crew-celebrate 0.75s ease-in-out 4;
-}
-.crew-art[data-state="completed"] .crew-paw {
-  opacity: 0;
-}
-.crew-happy-eyes {
-  fill: none;
-  stroke: var(--eyes, #28343d);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-}
-.crew-cheer-arm {
-  fill: var(--fur);
-  stroke: var(--fur);
-  stroke-width: 9;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transform-box: view-box;
-}
-.crew-cheer-arm path {
-  fill: none;
-}
-.crew-cheer-arm circle {
-  stroke-width: 1;
-}
-.crew-cheer-left {
-  transform-origin: 48px 84px;
-  animation: crew-wave-left 0.6s ease-in-out 5;
-}
-.crew-cheer-right {
-  transform-origin: 87px 84px;
-  animation: crew-wave-right 0.6s ease-in-out 5;
-}
-.crew-confetti {
-  fill: #dfaf55;
-  opacity: 0;
-  animation: crew-confetti 1.5s ease-out 2;
-}
-.crew-confetti-blue {
-  fill: #88b8d2;
-}
-.crew-agent[data-recent-completion="true"] {
-  border-color: color-mix(in srgb, var(--success) 60%, var(--border));
-  background: color-mix(in srgb, var(--success) 7%, var(--bg));
-}
-.crew-agent[data-state="completed"] > .crew-state {
-  color: var(--success);
-}
-.crew-finished:not([open]) * {
-  animation-play-state: paused !important;
-}
-@keyframes crew-focused-work {
-  0%,
-  100% {
-    transform: translateY(0) rotate(0deg);
-  }
-  50% {
-    transform: translateY(-2px) rotate(1deg);
-  }
-}
-@keyframes crew-celebrate {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  40% {
-    transform: translateY(-6px);
-  }
-  65% {
-    transform: translateY(-2px);
-  }
-}
-@keyframes crew-wave-left {
-  0%,
-  100% {
-    transform: rotate(0deg);
-  }
-  50% {
-    transform: rotate(-12deg);
-  }
-}
-@keyframes crew-wave-right {
-  0%,
-  100% {
-    transform: rotate(0deg);
-  }
-  50% {
-    transform: rotate(12deg);
-  }
-}
-@keyframes crew-confetti {
-  0% {
-    opacity: 0;
-    transform: translateY(9px) scale(0.9);
-  }
-  20%,
-  70% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(-8px) scale(1.05);
-  }
-}
-.crew-art[data-state="waiting"] .crew-status-bubble,
-.crew-art[data-state="completed"] .crew-status-bubble,
-.crew-art[data-state="failed"] .crew-status-bubble {
-  display: block;
-}
-.crew-art[data-state="waiting"] .crew-status-bubble {
-  animation: crew-bubble 2.2s ease-in-out infinite;
-}
-.crew-art[data-state="completed"] .crew-status-bubble {
+.crew-status-bubble[data-mark="done"] {
   fill: #c0ddc8;
 }
-.crew-art[data-state="completed"] .crew-bubble-mark {
+.crew-status-bubble[data-mark="done"] .crew-bubble-mark {
   stroke: #487b5c;
 }
-.crew-art[data-state="failed"] .crew-status-bubble {
+.crew-status-bubble[data-mark="failed"] {
   fill: #eec9c6;
 }
-.crew-art[data-state="failed"] .crew-bubble-mark {
+.crew-status-bubble[data-mark="failed"] .crew-bubble-mark {
   stroke: #a15d5b;
+}
+.crew-status-bubble:is([data-mark="dots"], [data-mark="wait"]) {
+  fill: color-mix(in srgb, var(--text) 13%, var(--panel));
+}
+.crew-status-bubble[data-mark="wait"] .crew-bubble-mark {
+  stroke: color-mix(in srgb, var(--text) 68%, var(--panel));
+  stroke-width: 1.7;
+}
+.crew-bubble-dots {
+  fill: color-mix(in srgb, var(--text) 68%, var(--panel));
 }
 .crew-art[data-state="stopped"],
 .crew-art[data-state="unknown"] {
   opacity: 0.62;
 }
-.terminal-crew[data-motion="off"] *,
-.crew-agent[data-motion="off"] * {
-  animation-play-state: paused !important;
+.crew-coffee,
+.crew-celebration,
+.crew-happy-eyes,
+.crew-mini-workstation {
+  display: block;
+}
+.crew-art:not([data-pose="coffee"], [data-pose="chat"]) .crew-coffee,
+.crew-art:not([data-pose="work"], [data-pose="think"], [data-pose="call"])
+  .crew-mini-workstation {
+  display: none;
+}
+/* Chromium leaves transform and opacity to the compositor, and the page itself
+   has nothing to do. One animation that it cannot run there, such as one in a
+   part that is not displayed, wakes the page for every single frame. */
+.crew-art:not([data-pose="coffee"], [data-pose="chat"]) .crew-coffee *,
+.crew-art:not([data-pose="work"], [data-pose="think"], [data-pose="call"])
+  .crew-mini-workstation
+  * {
+  animation: none;
+}
+
+/* Everybody breathes and blinks. */
+.crew-body {
+  transform-origin: 68px 111px;
+  animation: crew-breathe 4.6s ease-in-out var(--crew-phase) infinite;
+}
+.crew-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: crew-blink 7.4s var(--crew-phase) infinite;
+}
+.crew-tail {
+  transform-origin: 46px 88px;
+  animation: crew-tail 4s ease-in-out var(--crew-phase) infinite;
+}
+.crew-head {
+  transform-origin: 68px 76px;
+}
+
+/* At work. */
+.crew-art[data-pose="work"] .crew-body {
+  animation: crew-breathe 1.6s ease-in-out var(--crew-phase) infinite;
+}
+.crew-art.miniature[data-pose="work"] .crew-body {
+  animation: crew-focused-work 1.25s ease-in-out var(--crew-phase) infinite;
+}
+.crew-paw-left {
+  animation: crew-type 2.5s steps(1, end) var(--crew-phase) infinite;
+}
+.crew-paw-right {
+  animation: crew-type 2.5s steps(1, end) calc(var(--crew-phase) - 0.21s)
+    infinite;
+}
+.crew-code-lines {
+  animation: crew-code 1.8s steps(3, end) var(--crew-phase) infinite;
+}
+.crew-lens {
+  animation: crew-look-closer 3.6s ease-in-out var(--crew-phase) infinite;
+}
+.crew-pencil {
+  animation: crew-pencil-stroke 1.25s ease-in-out var(--crew-phase) infinite;
+}
+/* The trace is uncovered from left to right. */
+.crew-trace {
+  transform: scaleX(0);
+  transform-origin: 134.5px 76px;
+  animation: crew-scope-scan 2.6s linear var(--crew-phase) infinite;
+}
+.crew-plane {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: crew-mail-flight 9s ease-in-out var(--crew-phase) infinite
+    alternate;
+}
+.crew-main-desk-cycle > g {
+  animation: crew-desk-visit 24s steps(1, end) infinite;
+}
+.crew-main-desk-cycle > g + g {
+  opacity: 0;
+}
+.crew-main-desk-cycle .crew-desk-writing {
+  animation-delay: -16s;
+}
+.crew-main-desk-cycle .crew-desk-testing {
+  animation-delay: -8s;
+}
+.crew-art[data-pose="think"] .crew-gaze {
+  transform: translate(1.5px, -1.8px);
+}
+.crew-art[data-pose="think"] .crew-head {
+  animation: crew-ponder 6.4s ease-in-out var(--crew-phase) infinite;
+}
+.crew-bubble-dots circle {
+  animation: crew-dot 1.8s ease-in-out var(--crew-phase) infinite;
+}
+.crew-bubble-dots circle:nth-child(2) {
+  animation-delay: calc(var(--crew-phase) - 1.55s);
+}
+.crew-bubble-dots circle:nth-child(3) {
+  animation-delay: calc(var(--crew-phase) - 1.3s);
+}
+
+/* It needs the user: a hand up that waves, a pause, and again. */
+.crew-wave {
+  animation: crew-wave 4s ease-in-out var(--crew-phase) infinite;
+}
+.crew-wave-fore {
+  animation: crew-wave-fore 4s ease-in-out var(--crew-phase) infinite;
+}
+.crew-art[data-pose="call"] .crew-body {
+  animation: crew-call 4s ease-in-out var(--crew-phase) infinite;
+}
+.crew-art[data-pose="call"] .crew-status-bubble {
+  animation: crew-bubble 4s ease-in-out var(--crew-phase) infinite;
+}
+.crew-hand {
+  transform-origin: 101.5px 34.5px;
+  animation: crew-clock 12s steps(12, end) var(--crew-phase) infinite;
+}
+
+/* Finished: three seconds of joy, then it stands there with its arms up. */
+.crew-art[data-pose="cheer"] .crew-body,
+.crew-art[data-pose="cheer"] .crew-celebration {
+  animation: crew-celebrate 0.75s ease-in-out 4;
+}
+.crew-cheer-left,
+.crew-cheer-right {
+  transform-origin: 51px 83px;
+  animation: crew-cheer 0.6s ease-in-out 5;
+}
+.crew-cheer-right {
+  animation-delay: 0.1s;
+}
+.crew-confetti {
+  opacity: 0;
+  animation: crew-confetti 1.5s ease-out 2;
+}
+.crew-art[data-pose="failed"] .crew-head {
+  transform: translateY(3px) rotate(5deg);
+}
+
+/* Breaks. */
+.crew-coffee {
+  transform-origin: 85px 83px;
+  animation: crew-sip 6.4s ease-in-out var(--crew-phase) infinite;
+}
+.crew-cup {
+  transform-origin: 99px 84px;
+  animation: crew-tip 6.4s ease-in-out var(--crew-phase) infinite;
+}
+.crew-art[data-pose="read"] .crew-gaze {
+  transform: translateY(2.2px);
+  animation: crew-lines 3.4s ease-in-out var(--crew-phase) infinite;
+}
+.crew-page {
+  transform-origin: 68px 84px;
+  animation: crew-page 6.8s ease-in-out var(--crew-phase) infinite;
+}
+.crew-art[data-pose="rope"] {
+  --crew-turn: 0.8s;
+}
+.crew-art[data-pose="rope"] .crew-body {
+  animation: crew-skip var(--crew-turn) linear var(--crew-phase) infinite;
+}
+.crew-art[data-pose="rope"] .crew-ground {
+  opacity: 0.6;
+  transform: scale(0.8);
+  animation: crew-skip-shadow var(--crew-turn) linear var(--crew-phase) infinite;
+}
+.crew-rope-low {
+  animation: crew-rope-low var(--crew-turn) var(--crew-phase) infinite;
+}
+.crew-rope-high {
+  transform: scaleY(0);
+  animation: crew-rope-high var(--crew-turn) var(--crew-phase) infinite;
+}
+.crew-art[data-pose="dumbbell"] {
+  --crew-lift: 3.6s;
+}
+.crew-press {
+  animation: crew-press var(--crew-lift) var(--crew-phase) infinite;
+}
+.crew-press-fore {
+  animation: crew-press-fore var(--crew-lift) var(--crew-phase) infinite;
+}
+.crew-bar {
+  animation: crew-bar var(--crew-lift) var(--crew-phase) infinite;
+}
+.crew-art[data-pose="dumbbell"] .crew-body {
+  animation: crew-heave var(--crew-lift) var(--crew-phase) infinite;
+}
+.crew-upper {
+  transform: rotate(-13deg);
+  transform-origin: 68px 97px;
+  animation: crew-lean 5.6s ease-in-out var(--crew-phase) infinite;
+}
+.crew-upper .crew-head {
+  animation: crew-lean-head 5.6s ease-in-out var(--crew-phase) infinite;
+}
+.crew-wing {
+  animation: crew-wing 2.8s ease-in-out var(--crew-phase) infinite;
+}
+.crew-pour {
+  transform-origin: 85px 83px;
+  animation: crew-pour 5s ease-in-out var(--crew-phase) infinite;
+}
+.crew-can {
+  transform-origin: 102px 76px;
+  animation: crew-can 5s ease-in-out var(--crew-phase) infinite;
+}
+.crew-drops {
+  animation: crew-drops 5s linear var(--crew-phase) infinite;
+}
+.crew-drops path {
+  animation: crew-drop 0.8s ease-in var(--crew-phase) infinite;
+}
+.crew-drops path:nth-child(2) {
+  animation-delay: calc(var(--crew-phase) - 0.27s);
+}
+.crew-drops path:nth-child(3) {
+  animation-delay: calc(var(--crew-phase) - 0.54s);
+}
+.crew-leaves {
+  transform-origin: 131px 96px;
+  animation: crew-grow 5s ease-in-out var(--crew-phase) infinite;
+}
+.crew-art[data-pose="nap"] .crew-body {
+  transform-origin: 85px 104px;
+  animation: crew-slumber 4.4s ease-in-out var(--crew-phase) infinite;
+}
+.crew-sleep-head {
+  animation: crew-slumber-head 4.4s ease-in-out var(--crew-phase) infinite;
+}
+.crew-sleep path {
+  animation: crew-z 4.4s ease-in-out var(--crew-phase) infinite;
+}
+.crew-sleep path + path {
+  animation-delay: calc(var(--crew-phase) - 3.7s);
+}
+
+/* One habit for each animal. */
+.crew-lick {
+  animation: crew-lick 4.8s ease-in-out var(--crew-phase) infinite;
+}
+.crew-tongue {
+  transform-origin: 63px 67px;
+  animation: crew-tongue 4.8s ease-in-out var(--crew-phase) infinite;
+}
+.crew-art.crew-cat[data-pose="habit"] .crew-head {
+  animation: crew-lick-head 4.8s ease-in-out var(--crew-phase) infinite;
+}
+.crew-wag {
+  transform-origin: 54px 92px;
+  animation: crew-wag 0.72s ease-in-out var(--crew-phase) infinite;
+}
+.crew-tilt {
+  transform: rotate(-7deg);
+  transform-origin: 68px 76px;
+  animation: crew-tilt 5.2s ease-in-out var(--crew-phase) infinite;
+}
+.crew-art.crew-dog[data-pose="habit"] .crew-body {
+  animation: crew-eager 0.72s ease-in-out var(--crew-phase) infinite;
+}
+.crew-brush-tail {
+  transform-origin: 84px 104px;
+  animation: crew-fluff 2.8s ease-in-out var(--crew-phase) infinite;
+}
+.crew-stroke {
+  animation: crew-stroke 2.8s ease-in-out var(--crew-phase) infinite;
+}
+.crew-waddle {
+  animation: crew-stroll 6.4s ease-in-out var(--crew-phase) infinite;
+}
+.crew-waddle .crew-body {
+  animation: crew-waddle 0.8s ease-in-out var(--crew-phase) infinite;
+}
+.crew-art[data-pose="walk"] :is(.crew-body, .crew-leg) {
+  animation: crew-waddle 0.5s ease-in-out infinite;
+}
+.crew-art[data-pose="walk"] .crew-leg {
+  animation-name: crew-step;
+}
+.crew-art[data-pose="walk"] [transform] > .crew-leg {
+  animation-delay: -0.25s;
+}
+.crew-catch-tongue {
+  transform-origin: 72px 66px;
+  animation: crew-snatch 5s linear var(--crew-phase) infinite;
+}
+.crew-fly {
+  animation: crew-fly 5s linear var(--crew-phase) infinite;
+}
+.crew-art.crew-frog[data-pose="habit"] .crew-body {
+  animation: crew-hop 5s linear var(--crew-phase) infinite;
+}
+.crew-battery {
+  transform-origin: 59px 87px;
+  animation: crew-charge 6s steps(4, end) var(--crew-phase) infinite;
+}
+.crew-bolt {
+  animation: crew-glow 2s ease-in-out var(--crew-phase) infinite;
+}
+.crew-thumb {
+  animation: crew-thumb 2.4s ease-in-out var(--crew-phase) infinite;
+}
+.crew-art.crew-human[data-pose="habit"] .crew-gaze {
+  transform: translate(1px, 2.2px);
+}
+
+/* Together. The parts of one scene share its phase; the ball is somewhere on
+   its way when nothing moves. */
+.crew-bat,
+.crew-bat-fore,
+.crew-art[data-pose="pingpong"] :is(.crew-body, .crew-gaze) {
+  animation: crew-bat 1.6s ease-in-out var(--crew-phase) infinite;
+}
+.crew-bat-fore {
+  animation-name: crew-bat-fore;
+}
+.crew-art[data-pose="pingpong"] .crew-body {
+  animation-name: crew-ready;
+}
+.crew-art[data-pose="pingpong"] .crew-gaze {
+  transform: translateX(1.6px);
+  animation-name: crew-follow;
+}
+.crew-art[data-pose="pingpong"][data-side="right"]
+  :is(.crew-bat, .crew-bat-fore, .crew-body, .crew-gaze) {
+  animation-delay: calc(var(--crew-phase) - 0.8s);
+}
+.crew-ball-way {
+  transform: translateX(calc(var(--crew-way) * 0.36));
+  animation: crew-ball-way 1.6s linear var(--crew-phase) infinite;
+}
+.crew-ball-hop {
+  transform: translateY(-13px);
+  animation: crew-ball-hop 1.6s var(--crew-phase) infinite;
+}
+.crew-toss,
+.crew-art[data-pose="catch"] :is(.crew-body, .crew-gaze) {
+  animation: crew-toss 2.8s ease-in-out var(--crew-phase) infinite;
+}
+.crew-art[data-pose="catch"] .crew-body {
+  animation-name: crew-throw;
+}
+.crew-art[data-pose="catch"][data-side="right"] :is(.crew-toss, .crew-body) {
+  animation-delay: calc(var(--crew-phase) - 1.4s);
+}
+.crew-throw-way {
+  transform: translateX(calc(var(--crew-way) * 0.5));
+  animation: crew-throw-way 2.8s linear var(--crew-phase) infinite;
+}
+.crew-throw-arc {
+  transform: translateY(-40px);
+  animation: crew-throw-arc 2.8s var(--crew-phase) infinite;
+}
+.crew-swing,
+.crew-art[data-pose="gym"] :is(.crew-body, .crew-leg) {
+  animation: crew-swing 1.5s ease-in-out
+    calc(var(--crew-phase) + var(--crew-lag)) infinite;
+}
+.crew-art[data-pose="gym"] .crew-leg {
+  transform: translateX(-2px) rotate(11deg);
+  transform-origin: 58px 95px;
+  animation-name: crew-jump-legs;
+}
+.crew-art[data-pose="gym"] .crew-body {
+  animation-name: crew-jump;
+}
+.crew-art[data-pose="chat"] :is(.crew-coffee, .crew-cup) {
+  animation-delay: calc(var(--crew-phase) - var(--crew-lag));
+}
+.crew-gesture,
+.crew-art[data-pose="chat"] .crew-head {
+  animation: crew-gesture 3.2s ease-in-out
+    calc(var(--crew-phase) - var(--crew-lag)) infinite;
+}
+.crew-art[data-pose="chat"] .crew-head {
+  animation-name: crew-nod;
+}
+.crew-art[data-pose="chat"] .crew-gaze {
+  transform: translateX(1.6px);
+}
+
+@keyframes crew-breathe {
+  50% {
+    transform: translateY(-1px);
+  }
 }
 @keyframes crew-blink {
   0%,
@@ -964,15 +1049,6 @@
     transform: scaleY(0.1);
   }
 }
-@keyframes crew-breathe {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-1px);
-  }
-}
 @keyframes crew-tail {
   0%,
   100% {
@@ -982,12 +1058,38 @@
     transform: rotate(5deg);
   }
 }
-@keyframes crew-type {
+@keyframes crew-steam {
   0%,
   100% {
     transform: translateY(0);
+    opacity: 0.25;
   }
   50% {
+    transform: translateY(-2px);
+    opacity: 0.6;
+  }
+}
+@keyframes crew-focused-work {
+  50% {
+    transform: translateY(-1.6px) rotate(0.8deg);
+  }
+}
+/* Some strokes, then a short stop. */
+@keyframes crew-type {
+  0%,
+  16.7%,
+  33.3%,
+  50%,
+  66.7%,
+  83.3%,
+  100% {
+    transform: translateY(0);
+  }
+  8.3%,
+  25%,
+  41.7%,
+  58.3%,
+  75% {
     transform: translateY(-3px);
   }
 }
@@ -1000,56 +1102,928 @@
     opacity: 0.4;
   }
 }
-@keyframes crew-steam {
+@keyframes crew-look-closer {
+  50% {
+    transform: translate(-7px, 3px);
+  }
+}
+@keyframes crew-pencil-stroke {
+  45% {
+    transform: translate(5px, -1px);
+  }
+  65% {
+    transform: translate(-1px, 2px);
+  }
+}
+@keyframes crew-scope-scan {
+  0%,
+  8% {
+    transform: scaleX(1);
+  }
+  78%,
+  100% {
+    transform: scaleX(0);
+  }
+}
+@keyframes crew-mail-flight {
+  0%,
+  15% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  55% {
+    transform: translate(66px, -26px) rotate(-6deg);
+  }
+  78%,
+  100% {
+    transform: translate(101px, -21px) rotate(8deg);
+  }
+}
+@keyframes crew-desk-visit {
+  0%,
+  33% {
+    opacity: 1;
+  }
+  33.3%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes crew-ponder {
   0%,
   100% {
-    transform: translateY(0);
-    opacity: 0.18;
+    transform: rotate(0deg);
   }
+  30%,
+  70% {
+    transform: rotate(3.5deg);
+  }
+}
+@keyframes crew-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+  }
+  25% {
+    opacity: 1;
+  }
+}
+@keyframes crew-wave {
+  0%,
+  62%,
+  100% {
+    transform: rotate(0deg);
+  }
+  10%,
+  30%,
   50% {
-    transform: translateY(-2px);
-    opacity: 0.4;
+    transform: rotate(-5deg);
+  }
+  20%,
+  40% {
+    transform: rotate(4deg);
+  }
+}
+@keyframes crew-wave-fore {
+  0%,
+  64%,
+  100% {
+    transform: rotate(0deg);
+  }
+  10%,
+  30%,
+  50% {
+    transform: rotate(-17deg);
+  }
+  20%,
+  40% {
+    transform: rotate(15deg);
+  }
+}
+@keyframes crew-call {
+  0%,
+  8%,
+  30%,
+  100% {
+    transform: translateY(0);
+  }
+  4% {
+    transform: translateY(0) scaleY(0.97);
+  }
+  16% {
+    transform: translateY(-5px);
+  }
+  25% {
+    transform: translateY(0) scaleY(0.98);
   }
 }
 @keyframes crew-bubble {
   0%,
+  30%,
+  100% {
+    transform: scale(1);
+  }
+  12% {
+    transform: scale(1.1);
+  }
+}
+@keyframes crew-clock {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes crew-celebrate {
+  0%,
   100% {
     transform: translateY(0);
   }
-  50% {
-    transform: translateY(-2px);
+  12% {
+    transform: translateY(0) scaleY(0.96);
+  }
+  45% {
+    transform: translateY(-7px);
+  }
+  80% {
+    transform: translateY(0);
   }
 }
-@keyframes crew-look-closer {
-  0%, 100% { transform: translate(0, 0); }
-  50% { transform: translate(-7px, 3px); }
+@keyframes crew-cheer {
+  50% {
+    transform: rotate(-12deg);
+  }
 }
-@keyframes crew-pencil-stroke {
-  0%, 100% { transform: translate(0, 0); }
-  45% { transform: translate(5px, -1px); }
-  65% { transform: translate(-1px, 2px); }
+@keyframes crew-confetti {
+  0% {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+  20%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
 }
-@keyframes crew-scope-scan {
-  from { stroke-dashoffset: 40; }
-  to { stroke-dashoffset: 0; }
+@keyframes crew-sip {
+  0%,
+  22%,
+  82%,
+  100% {
+    transform: rotate(0deg);
+  }
+  40%,
+  62% {
+    transform: rotate(-84deg);
+  }
 }
-@keyframes crew-mail-flight {
-  0%, 15% { transform: translate(0, 0) rotate(0deg); }
-  55% { transform: translate(66px, -26px) rotate(-6deg); }
-  78%, 100% { transform: translate(101px, -21px) rotate(8deg); }
+@keyframes crew-tip {
+  0%,
+  22%,
+  82%,
+  100% {
+    transform: rotate(0deg);
+  }
+  40%,
+  62% {
+    transform: rotate(66deg);
+  }
+  46%,
+  56% {
+    transform: rotate(54deg);
+  }
 }
-.crew-lens { animation: crew-look-closer 3.6s ease-in-out infinite; }
-.crew-pencil { animation: crew-pencil-stroke 1.25s ease-in-out infinite; }
-.crew-trace { stroke-dasharray: 28 12; animation: crew-scope-scan 2.6s linear infinite; }
-.crew-plane { transform-box: fill-box; transform-origin: center; animation: crew-mail-flight 9s ease-in-out infinite alternate; }
-@keyframes crew-desk-visit {
-  0%, 22% { visibility: visible; }
-  23%, 100% { visibility: hidden; }
+@keyframes crew-lines {
+  0%,
+  100% {
+    transform: translate(-1.6px, 2.2px);
+  }
+  70% {
+    transform: translate(1.6px, 2.2px);
+  }
 }
-.crew-main-desk-cycle > g { visibility: hidden; animation: crew-desk-visit 24s steps(1, end) infinite; }
-.crew-main-desk-cycle .crew-desk-writing { animation-delay: -16s; }
-.crew-main-desk-cycle .crew-desk-testing { animation-delay: -8s; }
+@keyframes crew-page {
+  0%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+  12%,
+  60% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  78% {
+    transform: scaleX(-1);
+    opacity: 1;
+  }
+  90% {
+    transform: scaleX(-1);
+    opacity: 0;
+  }
+}
+/* The rope passes under the feet at 0% and over the head at 50%; the feet
+   touch the ground only while it is up. */
+@keyframes crew-skip {
+  0% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.9, 0.55);
+  }
+  28% {
+    transform: translateY(8px);
+    animation-timing-function: ease-out;
+  }
+  46% {
+    transform: translateY(8px) scaleY(0.955);
+    animation-timing-function: ease-in;
+  }
+  68% {
+    transform: translateY(8px) scaleY(1.012);
+    animation-timing-function: cubic-bezier(0.1, 0.45, 0.55, 1);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+@keyframes crew-skip-shadow {
+  0%,
+  100% {
+    transform: scale(0.8);
+    opacity: 0.6;
+  }
+  28%,
+  68% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+/* The rope under the feet and the rope over the head take turns. */
+@keyframes crew-rope-low {
+  0% {
+    transform: scaleY(1);
+    animation-timing-function: ease-in;
+  }
+  16% {
+    transform: scaleY(0);
+  }
+  84% {
+    transform: scaleY(0);
+    animation-timing-function: ease-out;
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+@keyframes crew-rope-high {
+  0%,
+  100% {
+    transform: scaleY(0);
+  }
+  16% {
+    transform: scaleY(0);
+    animation-timing-function: ease-out;
+  }
+  50% {
+    transform: scaleY(1);
+    animation-timing-function: ease-in;
+  }
+  84% {
+    transform: scaleY(0);
+  }
+}
+/* Down, a short dip, up in one go, held, slowly down again. Arms, bar and
+   body share these times, so that the hands stay on the bar. */
+@keyframes crew-press {
+  0%,
+  14%,
+  100% {
+    transform: rotate(-74deg);
+    animation-timing-function: cubic-bezier(0.3, 0, 0.3, 1);
+  }
+  34%,
+  62% {
+    transform: rotate(0deg);
+    animation-timing-function: ease-in-out;
+  }
+  92% {
+    transform: rotate(-74deg);
+  }
+}
+@keyframes crew-press-fore {
+  0%,
+  14%,
+  100% {
+    transform: rotate(74deg);
+    animation-timing-function: cubic-bezier(0.3, 0, 0.3, 1);
+  }
+  34%,
+  62% {
+    transform: rotate(0deg);
+    animation-timing-function: ease-in-out;
+  }
+  92% {
+    transform: rotate(74deg);
+  }
+}
+@keyframes crew-bar {
+  0%,
+  14%,
+  100% {
+    transform: translateY(21.6px);
+    animation-timing-function: cubic-bezier(0.3, 0, 0.3, 1);
+  }
+  34%,
+  62% {
+    transform: translateY(0);
+    animation-timing-function: ease-in-out;
+  }
+  92% {
+    transform: translateY(21.6px);
+  }
+}
+@keyframes crew-heave {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  12% {
+    transform: scaleY(0.95);
+  }
+  30% {
+    transform: scaleY(1.02);
+  }
+  40%,
+  62% {
+    transform: scaleY(1);
+  }
+  94% {
+    transform: scaleY(0.985);
+  }
+}
+@keyframes crew-lean {
+  0%,
+  22%,
+  100% {
+    transform: rotate(-13deg);
+  }
+  50%,
+  72% {
+    transform: rotate(13deg);
+  }
+}
+@keyframes crew-lean-head {
+  0%,
+  26%,
+  100% {
+    transform: rotate(-6deg);
+  }
+  54%,
+  76% {
+    transform: rotate(6deg);
+  }
+}
+@keyframes crew-wing {
+  50% {
+    transform: rotate(7deg);
+  }
+}
+@keyframes crew-pour {
+  0%,
+  16%,
+  78%,
+  100% {
+    transform: rotate(5deg);
+  }
+  32%,
+  62% {
+    transform: rotate(0deg);
+  }
+}
+@keyframes crew-can {
+  0%,
+  16%,
+  78%,
+  100% {
+    transform: rotate(-24deg);
+  }
+  32%,
+  62% {
+    transform: rotate(0deg);
+  }
+}
+@keyframes crew-drops {
+  0%,
+  28%,
+  70%,
+  100% {
+    opacity: 0;
+  }
+  32%,
+  64% {
+    opacity: 1;
+  }
+}
+@keyframes crew-drop {
+  0% {
+    transform: translateY(-3px);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(9px);
+    opacity: 0.2;
+  }
+}
+@keyframes crew-grow {
+  0%,
+  30%,
+  100% {
+    transform: scale(0.94);
+  }
+  55%,
+  70% {
+    transform: scale(1.06) rotate(2deg);
+  }
+}
+@keyframes crew-slumber {
+  50% {
+    transform: scaleY(1.045);
+  }
+}
+@keyframes crew-slumber-head {
+  50% {
+    transform: translateY(-1.4px);
+  }
+}
+@keyframes crew-z {
+  0% {
+    transform: translate(-3px, 5px);
+    opacity: 0;
+  }
+  35%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(3px, -6px);
+    opacity: 0;
+  }
+}
+@keyframes crew-lick {
+  0%,
+  16%,
+  32%,
+  48%,
+  66%,
+  100% {
+    transform: rotate(0deg);
+  }
+  8%,
+  24%,
+  40% {
+    transform: rotate(-9deg);
+  }
+  74%,
+  92% {
+    transform: rotate(-26deg);
+  }
+}
+@keyframes crew-lick-head {
+  0%,
+  16%,
+  32%,
+  48% {
+    transform: rotate(-7deg);
+  }
+  8%,
+  24%,
+  40% {
+    transform: rotate(-3deg);
+  }
+  66%,
+  100% {
+    transform: rotate(0deg);
+  }
+}
+@keyframes crew-tongue {
+  0%,
+  16%,
+  32%,
+  48% {
+    transform: scale(1);
+  }
+  8%,
+  24%,
+  40% {
+    transform: scale(0.45, 0.6);
+  }
+  58%,
+  94% {
+    transform: scale(0);
+  }
+}
+@keyframes crew-wag {
+  0%,
+  100% {
+    transform: rotate(-16deg);
+  }
+  50% {
+    transform: rotate(20deg);
+  }
+}
+@keyframes crew-tilt {
+  0%,
+  34%,
+  100% {
+    transform: rotate(-8deg);
+  }
+  46%,
+  84% {
+    transform: rotate(8deg);
+  }
+}
+@keyframes crew-eager {
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+@keyframes crew-fluff {
+  50% {
+    transform: rotate(-4deg);
+  }
+}
+@keyframes crew-stroke {
+  50% {
+    transform: rotate(16deg);
+  }
+}
+@keyframes crew-stroll {
+  0%,
+  100% {
+    transform: translateX(-10px);
+  }
+  50% {
+    transform: translateX(10px);
+  }
+}
+@keyframes crew-waddle {
+  0%,
+  100% {
+    transform: rotate(-7deg);
+  }
+  50% {
+    transform: rotate(7deg);
+  }
+}
+@keyframes crew-step {
+  0%,
+  50%,
+  100% {
+    transform: translateY(0);
+  }
+  25% {
+    transform: translateY(-4.5px);
+  }
+}
+@keyframes crew-hop {
+  0%,
+  6% {
+    transform: scaleY(1);
+  }
+  10% {
+    transform: scaleY(0.9);
+    animation-timing-function: cubic-bezier(0.15, 0.5, 0.5, 1);
+  }
+  17% {
+    transform: translateY(-11px) scaleY(1.03);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.85, 0.5);
+  }
+  24% {
+    transform: scaleY(0.92);
+  }
+  29%,
+  54% {
+    transform: scaleY(1);
+  }
+  57% {
+    transform: translateX(1.5px) scaleY(1);
+  }
+  62%,
+  100% {
+    transform: scaleY(1);
+  }
+}
+@keyframes crew-snatch {
+  0%,
+  54%,
+  63%,
+  100% {
+    transform: scale(0);
+  }
+  57% {
+    transform: scale(1);
+  }
+}
+@keyframes crew-fly {
+  0% {
+    transform: translate(12px, -12px);
+    opacity: 1;
+  }
+  12% {
+    transform: translate(-2px, -20px);
+  }
+  24% {
+    transform: translate(14px, -26px);
+  }
+  36% {
+    transform: translate(22px, -8px);
+  }
+  46% {
+    transform: translate(8px, 6px);
+  }
+  57% {
+    transform: translate(0, 0);
+    opacity: 1;
+  }
+  62.5% {
+    transform: translate(-40px, 17px);
+    opacity: 1;
+  }
+  63%,
+  84% {
+    transform: translate(30px, -30px);
+    opacity: 0;
+  }
+  92% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(12px, -12px);
+    opacity: 1;
+  }
+}
+@keyframes crew-charge {
+  from {
+    transform: scaleX(0.2);
+  }
+  to {
+    transform: scaleX(1.2);
+  }
+}
+@keyframes crew-glow {
+  50% {
+    opacity: 0.45;
+  }
+}
+@keyframes crew-thumb {
+  0%,
+  30%,
+  60%,
+  100% {
+    transform: translateY(0);
+  }
+  15%,
+  45% {
+    transform: translateY(-3.5px);
+  }
+}
+
+@keyframes crew-bat {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  9% {
+    transform: rotate(14deg);
+  }
+  34% {
+    transform: rotate(-4deg);
+  }
+  80% {
+    transform: rotate(-20deg);
+  }
+}
+@keyframes crew-bat-fore {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  9% {
+    transform: rotate(-24deg);
+  }
+  34% {
+    transform: rotate(6deg);
+  }
+  80% {
+    transform: rotate(34deg);
+  }
+}
+@keyframes crew-ready {
+  0%,
+  100% {
+    transform: translateX(2.5px) rotate(2deg);
+  }
+  34% {
+    transform: translate(0, 0.6px) rotate(0);
+  }
+  80% {
+    transform: translateX(-2px) rotate(-2deg);
+  }
+}
+@keyframes crew-follow {
+  0%,
+  100% {
+    transform: translate(1.2px, 1.4px);
+  }
+  50% {
+    transform: translate(2.2px, 0);
+  }
+}
+@keyframes crew-ball-way {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(var(--crew-way));
+  }
+}
+/* Over the net, down on the table, up to the other bat, and back. */
+@keyframes crew-ball-hop {
+  0%,
+  50%,
+  100% {
+    transform: translateY(0);
+    animation-timing-function: ease-out;
+  }
+  17%,
+  67% {
+    transform: translateY(-13px);
+    animation-timing-function: ease-in;
+  }
+  36%,
+  86% {
+    transform: translateY(13.6px);
+    animation-timing-function: ease-out;
+  }
+}
+@keyframes crew-toss {
+  0%,
+  46%,
+  100% {
+    transform: rotate(0);
+  }
+  7% {
+    transform: rotate(14deg);
+  }
+  17% {
+    transform: rotate(-16deg);
+  }
+}
+@keyframes crew-throw {
+  0%,
+  40%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+  7% {
+    transform: translateY(1px) rotate(-3deg);
+  }
+  17% {
+    transform: translateY(0) rotate(4deg);
+  }
+  92% {
+    transform: translateY(-3px) rotate(0);
+  }
+}
+@keyframes crew-throw-way {
+  0%,
+  14%,
+  100% {
+    transform: translateX(0);
+  }
+  7% {
+    transform: translateX(-5px);
+  }
+  50%,
+  64% {
+    transform: translateX(var(--crew-way));
+  }
+  57% {
+    transform: translateX(calc(var(--crew-way) + 5px));
+  }
+}
+@keyframes crew-throw-arc {
+  0%,
+  100% {
+    transform: translateY(var(--crew-from));
+  }
+  7% {
+    transform: translateY(calc(var(--crew-from) - 3px));
+  }
+  14% {
+    transform: translateY(var(--crew-from));
+    animation-timing-function: ease-out;
+  }
+  32%,
+  82% {
+    transform: translateY(-40px);
+    animation-timing-function: ease-in;
+  }
+  50% {
+    transform: translateY(var(--crew-to));
+  }
+  57% {
+    transform: translateY(calc(var(--crew-to) - 3px));
+  }
+  64% {
+    transform: translateY(var(--crew-to));
+    animation-timing-function: ease-out;
+  }
+}
+/* Arms up and legs apart, then together again. */
+@keyframes crew-swing {
+  0%,
+  8%,
+  100% {
+    transform: rotate(0);
+  }
+  50%,
+  58% {
+    transform: rotate(-78deg);
+  }
+}
+@keyframes crew-jump-legs {
+  0%,
+  8%,
+  100% {
+    transform: translateX(-2px) rotate(11deg);
+  }
+  50%,
+  58% {
+    transform: none;
+  }
+}
+@keyframes crew-jump {
+  0%,
+  8%,
+  50%,
+  58%,
+  100% {
+    transform: translateY(0);
+  }
+  29%,
+  79% {
+    transform: translateY(-5px);
+  }
+}
+@keyframes crew-gesture {
+  0%,
+  60%,
+  100% {
+    transform: rotate(0);
+  }
+  15%,
+  45% {
+    transform: rotate(16deg);
+  }
+  30% {
+    transform: rotate(4deg);
+  }
+}
+@keyframes crew-nod {
+  0%,
+  50%,
+  100% {
+    transform: rotate(0);
+  }
+  12%,
+  36% {
+    transform: translateY(1px) rotate(3deg);
+  }
+  24% {
+    transform: rotate(1deg);
+  }
+  75% {
+    transform: rotate(-3deg);
+  }
+}
+
+/* Nothing moves in a hidden, inactive or switched-off place. */
+[data-crew-motion="off"]
+  :is(.crew-art, .crew-scene, .crew-art *, .crew-scene *),
+.terminal-crew[data-motion="off"] *,
+.crew-agent[data-motion="off"] *,
+.crew-finished:not([open]) * {
+  animation-play-state: paused !important;
+}
 @media (prefers-reduced-motion: reduce) {
+  .crew-art,
+  .crew-art *,
+  .crew-scene *,
   .terminal-crew *,
   .crew-demo * {
     animation: none !important;

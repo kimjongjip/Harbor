@@ -41,7 +41,7 @@ import {
 import { MobileConversations } from "./mobile-conversation.js";
 import { IdeChats, IdeChatError, createIdeChatRouter } from "./ide-chat.js";
 import { IdeLiveChats } from "./ide-chat-live.js";
-import { ResearchLabManager } from "./research-manager.js";
+import { ResearchLabManager, labAsTeam } from "./research-manager.js";
 import {
   researchSettings,
   validateResearchSettings,
@@ -50,7 +50,7 @@ import {
 import { createServer } from "node:http";
 import { randomBytes, randomUUID } from "node:crypto";
 import { resolve, join, posix } from "node:path";
-import { existsSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { WebSocketServer, WebSocket } from "ws";
 import { z } from "zod";
 import { AutoApproval } from "./auto-approval.js";
@@ -92,7 +92,6 @@ import { CodexAgentTelemetry } from "./codex-agent-telemetry.js";
 import {
   ResearchLabs,
   researchCreateSchema,
-  researchPrepareSchema,
   researchProposalSchema,
   researchStartSchema,
 } from "./research-lab.js";
@@ -126,7 +125,18 @@ import { NotesTidy } from "./notes-tidy.js";
 import { NightWork } from "./night.js";
 import { Journal, type JournalDependencies } from "./journal.js";
 import type { JournalConversation } from "./journal-source.js";
+import { readTeamChat, teamChatId, teamOfChat } from "./journal-team.js";
 import { createJournalRouter } from "./journal-router.js";
+import { createTeamGit } from "./team-git.js";
+import { createTeamNotes, projectFile } from "./team-notes.js";
+import type { TeamsDependencies } from "./team-ports.js";
+import { createTeamProviders } from "./team-providers.js";
+import { createTeamShell } from "./team-shell.js";
+import { createTerminalTeams } from "./team-terminal-tools.js";
+import { Turns } from "./team-turn.js";
+import { createTeamUsage } from "./team-usage.js";
+import { Teams } from "./teams.js";
+import { createTeamLook, createTeamsRouter } from "./teams-router.js";
 import { noteLine } from "./note-render.js";
 import { dayKey } from "../shared/day.js";
 import type { AgentProvider } from "../shared/agent-provider.js";
@@ -193,6 +203,21 @@ const historyReader = (
     : provider === "claude"
       ? claudeHistory
       : history;
+/** A list of a server's conversations. Those of a team's members are read on
+ * the page of their team; a page that held nothing else is passed over. */
+async function withoutMembers<T extends { data: { id: string }[]; nextCursor: string | null }>(
+  hostId: string,
+  provider: AgentProvider,
+  cursor: string | undefined,
+  read: (cursor?: string) => Promise<T>,
+): Promise<T> {
+  for (let left = 20; ; left--) {
+    const page = await read(cursor);
+    const data = page.data.filter((chat) => !teams.ownsSession(hostId, provider, chat.id));
+    if (data.length || !page.data.length || !page.nextCursor || !left) return { ...page, data };
+    cursor = page.nextCursor;
+  }
+}
 const notices = new TerminalNotices();
 const requests = new Requests(store.directory, {
   terminal: (id) => terminals.list().find((item) => item.id === id),
@@ -476,6 +501,7 @@ const bridge = new AgentBridge(mailbox, {
   day: () => dayLog,
   dialogOpen: async (id) => (await terminals.promptInput(id)) === "unknown",
   manager: () => researchManager,
+  teams: () => terminalTeams,
   annotations: terminalAnnotations,
   onRichRequest: (id, input) => richTerminals.request(id, input),
   research: () => research,
@@ -707,9 +733,18 @@ const journalDependencies: JournalDependencies = {
     broadcastState();
     mobile.changed();
   },
-  conversations: async (from, _to, all) => {
+  conversations: async (from, to, all) => {
     const found = new Map<string, JournalConversation>();
     for (const chat of notes.heard(from)) found.set(`${chat.hostId}\n${chat.sessionId}`, chat);
+    for (const { id, title, hostId, cwd, createdAt, updatedAt } of teams.list().teams)
+      if (updatedAt >= from && createdAt < to)
+        found.set(teamChatId(id), {
+          hostId,
+          provider: teams.get(id).members[0]?.provider ?? "claude",
+          sessionId: teamChatId(id),
+          title: `팀 · ${title}`,
+          cwd,
+        });
     let missed = 0;
     if (all) {
       const hosts = new Set([
@@ -725,7 +760,7 @@ const journalDependencies: JournalDependencies = {
               const list = await historyReader(provider).list(hub.host(hostId), password, { cursor });
               const recent = list.data.filter((thread) => thread.updatedAt >= from);
               for (const { id, title, cwd } of recent)
-                if (!found.has(`${hostId}\n${id}`))
+                if (!found.has(`${hostId}\n${id}`) && !teams.ownsSession(hostId, provider, id))
                   found.set(`${hostId}\n${id}`, { hostId, provider, sessionId: id, title, cwd });
               if (!list.nextCursor || recent.length < list.data.length) break;
               cursor = list.nextCursor;
@@ -737,7 +772,9 @@ const journalDependencies: JournalDependencies = {
     }
     return { found: [...found.values()], missed: Math.ceil(missed / 2) };
   },
-  read: async (chat, cursor, activity) => {
+  read: async (chat, cursor, activity, to) => {
+    const team = teamOfChat(chat.sessionId);
+    if (team) return readTeamChat(teams, team, cursor, to);
     const host = hub.host(chat.hostId);
     const password = await passwordFor(chat.hostId);
     const options = { includeActivity: activity, times: true };
@@ -775,49 +812,7 @@ researchManager = new ResearchLabManager({
   runtime: (id) => bridge.peers.runtime(id),
   hosts: () => store.data.hosts,
   close: (id) => terminals.close(id),
-  prepare: async (input) => {
-    const host = hub.host(input.hostId);
-    if (input.sshSessionMode === "tmux" && host.kind !== "ssh")
-      throw new Error("tmux는 SSH 서버에서만 선택할 수 있습니다.");
-    const password = await passwordFor(host.id);
-    const settings = await Promise.all(
-      (["claude", "codex"] as const).map((kind) =>
-        validateResearchSettings(
-          kind,
-          researchSettings(kind, input[kind], input.effort),
-          () => history.models(host, password),
-        ),
-      ),
-    );
-    const cwd = await files.researchDirectory(host, input.cwd);
-    const prepared =
-      host.kind === "ssh"
-        ? await prepareRemoteResearchWorkspaces(host, cwd, input.kind, files)
-        : await prepareResearchWorkspaces(store.directory, cwd, input.kind);
-    return {
-      cwd,
-      workspace: prepared.workspace,
-      spawn: async (index) => {
-        const kind = (["claude", "codex"] as const)[index];
-        const terminal = await terminals.create(host, "", password, {
-          program: kind,
-          title: `${input.title.slice(0, 65)} · ${kind === "claude" ? "Claude" : "Codex"}`,
-          sshSessionMode: input.sshSessionMode,
-          researchLaunch: { cwd: prepared.folders[index], ...settings[index] },
-        });
-        return {
-          terminalId: terminal.id,
-          hostId: host.id,
-          sessionId: terminal.agentSessionId,
-          name: terminal.title,
-          kind,
-          cwd: prepared.folders[index],
-          owned: true,
-          settings: settings[index],
-        };
-      },
-    };
-  },
+  startTeam: (terminalId, input) => terminalTeams.start(terminalId, input),
 });
 const researchTick = setInterval(() => research.tick(), 5000);
 researchTick.unref();
@@ -887,6 +882,7 @@ const cliUpdates = new CliUpdates(
       if (terminalId)
         notices.cliUpdate(report.night, terminalId, reportSummary(report));
     },
+    teamTurns: (kind) => turnPrograms(kind),
   },
   windowsCliSystem(localCodexPath),
 );
@@ -967,6 +963,7 @@ const state = () => {
     notes: withNotes(() => notes.summary()),
     day: dayLog.summary(),
     journal: journal.summary(),
+    teams: teams.list(),
   };
 };
 const mobileRuntimeId = randomUUID();
@@ -1078,11 +1075,16 @@ const ideChats = new IdeChats({
     const path = await files.resolvePath(host, cwd || "~", "~");
     return (await files.list(host, path)).path;
   },
-  historyList: async (id, provider, options) =>
-    historyReader(provider).list(hub.host(id), await passwordFor(id), {
-      ...options,
-      includeAutomation: true,
-    }),
+  historyList: async (id, provider, options) => {
+    const password = await passwordFor(id);
+    return withoutMembers(id, provider, options.cursor, (cursor) =>
+      historyReader(provider).list(hub.host(id), password, {
+        ...options,
+        cursor,
+        includeAutomation: true,
+      }),
+    );
+  },
   historyRead: async (id, provider, nativeId, cursor) =>
     historyReader(provider).read(
       hub.host(id),
@@ -1091,6 +1093,7 @@ const ideChats = new IdeChats({
       cursor,
     ),
   nativeActive: (hostId, provider, nativeId) =>
+    teams.ownsSession(hostId, provider, nativeId) ||
     terminals
       .list()
       .some(
@@ -1245,6 +1248,107 @@ const debates = new Debates(store.directory, {
     );
   },
 });
+// Teams: several AIs that work together for minutes or days. teams.ts is
+// their conductor; their turns run apart from Harbor (team-turn.ts).
+const teamPlace = {
+  data: store.directory,
+  host: (id: string) => hub.hosts.get(id),
+  remote: async (
+    hostId: string,
+    command: string,
+    input: string,
+    options?: { timeoutMs?: number; limit?: number },
+  ) => {
+    // The connection takes the password from memory only.
+    await passwordFor(hostId);
+    return files.remoteExchange(hub.host(hostId), command, input, options);
+  },
+};
+const turnsFolder = join(store.directory, "team-turns");
+const turns = new Turns({ ...teamPlace, root: turnsFolder, password: passwordFor });
+const teamDependencies: TeamsDependencies = {
+  turns,
+  git: createTeamGit(teamPlace),
+  shell: createTeamShell(teamPlace),
+  usage: createTeamUsage({
+    quota: (hostId) => hostInsights!.quota(hub.host(hostId)),
+    agy: (hostId) => hostInsights!.antigravityQuota.read(hub.host(hostId)),
+  }),
+  notes: createTeamNotes(notes, (id) => hub.hosts.get(id)?.name),
+  resolve: async (hostId, cwd) => {
+    const host = hub.host(hostId);
+    await passwordFor(hostId);
+    try {
+      return await files.researchDirectory(host, cwd);
+    } catch (error) {
+      // 2 is what SFTP says for the same.
+      if (["ENOENT", "ENOTDIR", 2].includes((error as { code: string | number }).code))
+        throw Object.assign(new Error("이 폴더를 찾을 수 없습니다."), { status: 404 });
+      throw error;
+    }
+  },
+  host: (id) => hub.hosts.get(id),
+  providers: createTeamProviders(teamPlace),
+  updating: (hostId, provider) => cliUpdates.replacing === provider && hub.hosts.get(hostId)?.kind === "local",
+  changed: () => {
+    notices.followTeams(teams.list().teams);
+    broadcastState();
+    mobile.changed();
+    tellDesktop();
+  },
+  notify: (team, kind, id) => {
+    notices.team(team.id, team.title, kind);
+    mobile.teamNotice(team.id, kind, id);
+  },
+  record: (entry) => {
+    try {
+      const { members, code, goal, createdAt } = teams.get(entry.teamId);
+      const copies = [...members.map((member) => member.cwd), code?.shared];
+      dayLog.record(
+        { ...entry, files: entry.files.map((file) => projectFile(file, copies)) },
+        teams
+          .turns(entry.teamId)
+          .filter((turn) => turn.task === entry.taskId)
+          .map((turn) => [turn.startedAt, turn.endedAt ?? entry.endedAt]),
+        { text: goal, at: createdAt },
+      );
+    } catch (error) {
+      console.warn("The day's record misses the work of a team:", error);
+    }
+  },
+};
+const teams: Teams = new Teams(join(store.directory, "teams"), teamDependencies);
+const terminalTeams = createTerminalTeams({
+  teams,
+  terminal: (id) => terminals.list().find((t) => t.id === id && !t.exited),
+  project: (hostId, cwd) => withNotes(() => notes.projectOf(hostId, cwd)),
+});
+const teamAt = (hostId: string) =>
+  teams
+    .list()
+    .teams.some((team) => team.hostId === hostId && team.status !== "done" && team.status !== "stopped");
+/** The programs that carry the members' turns of one CLI on this computer. */
+const turnPrograms = (kind: CliKind): number[] =>
+  teams
+    .list()
+    .teams.filter((team) => team.working && hub.hosts.get(team.hostId)?.kind === "local")
+    .flatMap((team) => teams.get(team.id).members)
+    .flatMap(({ provider, turn }) => {
+      if (!turn || provider !== kind) return [];
+      try {
+        return [Number(JSON.parse(readFileSync(join(turnsFolder, turn, "state.json"), "utf8")).runner.pid)];
+      } catch {
+        return [process.pid]; // It begins or ends right now, still below Harbor itself.
+      }
+    });
+/** The app around this backend, which can be gone already. */
+function toDesktop(message: { type: string }) {
+  if (process.connected) process.send?.(message, undefined, undefined, () => {});
+}
+/** The desktop app stays in the background while a team works. */
+function tellDesktop() {
+  toDesktop({ type: "harbor:background", ...teams.background() });
+}
 app.get("/api/debates", (_req, res) => {
   res.json({ debates: debates.list() });
 });
@@ -1425,6 +1529,7 @@ const mobile: MobileGateway = new MobileGateway(
       requests: requests.list(),
       day: dayLog.summary(),
       journal: journal.summary(),
+      teams: teams.list(),
       labs: [],
     }),
     snapshot: (id) => terminals.bufferSnapshot(id),
@@ -1433,6 +1538,7 @@ const mobile: MobileGateway = new MobileGateway(
     answer: (id, answer) => requests.respond(id, answer),
     day: (date) => dayLog.view(date),
     journal: () => journal,
+    teams,
     answers: (id) => richTerminals.list(id),
     quota: async (kind, refresh) => {
       if (!hostInsights) return [];
@@ -1949,7 +2055,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.5.0" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.6.0" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -2024,10 +2130,13 @@ app.post("/api/requests/:id/cancel", (req, res) =>
   res.json(requests.cancel(z.string().uuid().parse(req.params.id))),
 );
 app.post("/api/notices/read", (req, res) => {
-  const { terminalId } = z
-    .object({ terminalId: z.string().uuid().optional() })
+  const { terminalId, teamId } = z
+    .object({
+      terminalId: z.string().uuid().optional(),
+      teamId: z.string().max(64).optional(),
+    })
     .parse(req.body);
-  notices.read(terminalId);
+  notices.read(terminalId || teamId);
   res.json({ ok: true });
 });
 app.post("/api/mailbox", (req, res) => res.json(mailbox.send(req.body)));
@@ -2053,6 +2162,8 @@ app.patch("/api/hosts/:id", (req, res) => {
     throw new Error(
       "서버 설정을 변경하려면 이 서버의 열린 터미널을 먼저 닫으세요.",
     );
+  if (teamAt(id))
+    throw new Error("서버 설정을 변경하려면 이 서버의 팀을 먼저 끝내세요.");
   const host = hub.updateHost(id, hostInput.parse(req.body));
   history.close(id);
   codexUsageHistory.clear(id);
@@ -2067,6 +2178,7 @@ app.delete("/api/hosts/:id", async (req, res) => {
   // Exited tabs count too: they still name this server.
   if (terminals.list().some((terminal) => terminal.hostId === id))
     throw new Error("이 서버의 터미널 탭을 모두 닫은 뒤 삭제하세요.");
+  if (teamAt(id)) throw new Error("이 서버의 팀을 끝낸 뒤 삭제하세요.");
   hub.removeHost(id);
   history.close(id);
   codexUsageHistory.clear(id);
@@ -2104,6 +2216,7 @@ app.use(
     // What the user typed.
     "/api/day",
     "/api/journal",
+    "/api/teams",
   ],
   (req, res, next) => {
     if (
@@ -2124,6 +2237,7 @@ app.use(
     (id) => store.data.hosts.find((item) => item.id === id)?.name,
   ),
 );
+app.use("/api/teams", createTeamsRouter(teams, createTeamLook(teamDependencies)));
 app.use("/api/day", createDayRouter(dayLog));
 const journalRoutes = createJournalRouter(journal, {
   remote: (req) => !!desktop.device(req),
@@ -2230,17 +2344,23 @@ app.post("/api/hosts/:id/disconnect", (req, res) => {
   hub.disconnect(String(req.params.id));
   res.json({ ok: true });
 });
-app.get("/api/hosts/:id/threads", async (req, res) =>
+app.get("/api/hosts/:id/threads", async (req, res) => {
+  const id = String(req.params.id);
+  const { cursor, search } = req.query;
   res.json(
-    await hub.discover(
-      String(req.params.id),
-      typeof req.query.cursor === "string" ? req.query.cursor : undefined,
-      typeof req.query.search === "string"
-        ? req.query.search.slice(0, 100)
-        : undefined,
+    await withoutMembers(
+      id,
+      "codex",
+      typeof cursor === "string" ? cursor : undefined,
+      (cursor) =>
+        hub.discover(
+          id,
+          cursor,
+          typeof search === "string" ? search.slice(0, 100) : undefined,
+        ),
     ),
-  ),
-);
+  );
+});
 app.post("/api/hosts/:id/sessions", async (req, res) => {
   const input = z
     .object({
@@ -2355,59 +2475,13 @@ app.get("/api/hosts/:id/research-models", async (req, res) => {
   const host = hub.host(String(req.params.id));
   res.json({ data: await history.models(host, await passwordFor(host.id)) });
 });
-app.post("/api/research/prepare", async (req, res) => {
-  const body = researchPrepareSchema.parse(req.body);
-  const existing = body.terminalId
-    ? terminals.list().find((t) => t.id === body.terminalId && !t.exited)
-    : undefined;
-  if (body.terminalId && !existing?.agentKind)
-    throw new Error("실행 중인 AI 대화를 선택하세요.");
-  if (existing && body.agentSettings)
-    throw new Error("기존 대화의 모델·effort는 해당 CLI에서 변경하세요.");
-  let settings = existing
-    ? existing.researchSettings
-    : researchSettings(body.leadKind, body.agentSettings, body.effort);
-  const hostId =
-    existing?.hostId ||
-    body.hostId ||
-    store.data.hosts.find((h) => h.kind === "local")?.id;
-  if (!hostId) throw new Error("연구할 서버를 선택하세요.");
-  const host = hub.host(hostId),
-    password = await passwordFor(host.id);
-  if (!existing)
-    settings = await validateResearchSettings(body.leadKind, settings!, () =>
-      history.models(host, password),
-    );
-  const cwd = await files.researchDirectory(host, existing?.cwd || body.cwd);
-  let ownedId: string | undefined;
-  try {
-    const terminal =
-      existing ||
-      (await terminals.create(host, "", password, {
-        program: body.leadKind,
-        title: `${body.title.slice(0, 65)} · 주 대화`,
-        researchLaunch: { cwd, ...settings! },
-      }));
-    if (!existing) ownedId = terminal.id;
-    res.json(
-      research.prepare(
-        { ...body, cwd, hostId },
-        {
-          terminalId: terminal.id,
-          hostId,
-          sessionId: terminal.agentSessionId,
-          name: terminal.title,
-          kind: terminal.agentKind || body.leadKind,
-          cwd,
-          owned: !existing,
-          ...(settings ? { settings } : {}),
-        },
-      ),
-    );
-  } catch (error) {
-    if (ownedId) await terminals.close(ownedId).catch(() => {});
-    throw error;
-  }
+// Work together is done by teams now. Labs that exist go on below. This one
+// began with a talk and had no goal yet, so there is nothing to start from.
+app.post("/api/research/prepare", () => {
+  throw Object.assign(
+    new Error("새 공동 작업은 팀으로 시작하세요. 화면을 새로고침하면 팀 탭이 있습니다."),
+    { status: 410 },
+  );
 });
 
 async function preparationConversation(labId: string) {
@@ -2566,82 +2640,15 @@ app.post("/api/research/:id/start", async (req, res) => {
 });
 
 app.post("/api/research", async (req, res) => {
-  const body = researchCreateSchema.parse(req.body);
-  const selectedHostId =
-    body.hostId ||
-    (body.terminalIds
-      ? terminals.list().find((t) => t.id === body.terminalIds![0])?.hostId
-      : undefined) ||
-    store.data.hosts.find((h) => h.kind === "local")?.id;
-  if (!selectedHostId) throw new Error("연구할 서버를 선택하세요.");
-  const host = hub.host(selectedHostId);
-  const password = await passwordFor(host.id);
-  const cwd = await files.researchDirectory(host, body.cwd);
-  let participants: import("../shared/research.js").ResearchParticipant[];
-  let workspace: import("../shared/research.js").ResearchLab["workspace"];
-  const owned: string[] = [];
-  try {
-    if (body.terminalIds) {
-      participants = body.terminalIds.map((id) => {
-        const terminal = terminals.list().find((t) => t.id === id && !t.exited);
-        if (!terminal || !terminal.agentKind)
-          throw new Error("실행 중인 AI 세션을 선택하세요.");
-        return {
-          terminalId: id,
-          hostId: terminal.hostId,
-          sessionId: terminal.agentSessionId,
-          name: terminal.title,
-          kind: terminal.agentKind,
-          cwd: terminal.cwd,
-          owned: false,
-        };
-      });
-      if (
-        body.kind === "code" &&
-        participants[0].hostId === participants[1].hostId &&
-        (host.kind === "ssh"
-          ? posix.normalize(participants[0].cwd) ===
-            posix.normalize(participants[1].cwd)
-          : resolve(participants[0].cwd).toLowerCase() ===
-            resolve(participants[1].cwd).toLowerCase())
-      )
-        throw new Error(
-          "코드 공동 수정에는 서로 다른 작업 폴더의 세션을 선택하거나 새 연구 세션을 만드세요.",
-        );
-    } else {
-      const prepared =
-        host.kind === "ssh"
-          ? await prepareRemoteResearchWorkspaces(host, cwd, body.kind, files)
-          : await prepareResearchWorkspaces(store.directory, cwd, body.kind);
-      workspace = prepared.workspace;
-      participants = [];
-      for (const [i, kind] of (["claude", "codex"] as const).entries()) {
-        const terminal = await terminals.create(host, "", password, {
-          program: kind,
-          title: `${body.title.slice(0, 65)} · ${kind === "claude" ? "Claude" : "Codex"}`,
-          researchLaunch: { cwd: prepared.folders[i], effort: body.effort },
-        });
-        owned.push(terminal.id);
-        participants.push({
-          terminalId: terminal.id,
-          hostId: host.id,
-          name: terminal.title,
-          kind,
-          cwd: prepared.folders[i],
-          owned: true,
-        });
-      }
-    }
-    const lab = research.create(
-      { ...body, cwd, hostId: host.id },
-      participants,
-      workspace,
-    );
-    res.json(lab);
-  } catch (error) {
-    await Promise.allSettled(owned.map((id) => terminals.close(id)));
-    throw error;
-  }
+  const { hostId, terminalIds, cwd, ...lab } = researchCreateSchema.parse(req.body);
+  const chosen = terminals.list().find((t) => t.id === terminalIds?.[0])?.hostId;
+  res.json({
+    team: await teams.create({
+      ...labAsTeam(lab),
+      hostId: hostId || chosen || "local",
+      cwd,
+    }),
+  });
 });
 app.post("/api/research/:id/control", (req, res) => {
   const body = z
@@ -2846,12 +2853,16 @@ app.get("/api/hosts/:id/history", async (req, res) => {
       provider: historyProvider,
     })
     .parse(req.query);
+  const password = await passwordFor(host.id);
   res.json(
-    await historyReader(input.provider).list(host, await passwordFor(host.id), {
-      ...input,
-      includeAutomation: input.includeAutomation === "true",
-      archived: input.archived === "true",
-    }),
+    await withoutMembers(host.id, input.provider, input.cursor, (cursor) =>
+      historyReader(input.provider).list(host, password, {
+        ...input,
+        cursor,
+        includeAutomation: input.includeAutomation === "true",
+        archived: input.archived === "true",
+      }),
+    ),
   );
 });
 app.get("/api/hosts/:id/history/:threadId/activity/:ref", (req, res) => {
@@ -2931,8 +2942,15 @@ app.get("/api/hosts/:id/history/:threadId", async (req, res) => {
 const historyResumer = new HistoryResumer(
   terminals,
   passwordFor,
-  (provider, host, password, threadId) =>
-    historyReader(provider).summary(host, password, threadId),
+  (provider, host, password, threadId) => {
+    // Two programs must not go on with one conversation.
+    if (teams.ownsSession(host.id, provider, threadId))
+      throw Object.assign(
+        new Error("팀원이 쓰는 대화입니다. 팀 화면에서 그 팀원에게 말하세요."),
+        { status: 409 },
+      );
+    return historyReader(provider).summary(host, password, threadId);
+  },
   (cwd) => cleanPath.min(1).parse(cwd),
 );
 app.post("/api/hosts/:id/history/:threadId/resume", async (req, res) => {
@@ -3560,6 +3578,9 @@ server.listen(port, "127.0.0.1", () => {
     JSON.stringify({ pid: process.pid, port, url: `http://127.0.0.1:${port}` }),
   );
   console.log(`Harbor is ready at http://127.0.0.1:${port}`);
+  // Only the backend that got the port conducts teams.
+  teams.start();
+  tellDesktop();
   if (process.env.HARBOR_AUTO_CONNECT === "1")
     void hub
       .connect("local")
@@ -3575,6 +3596,9 @@ function shutdown(reason: "signal-int" | "signal-term" | "desktop-request") {
   shuttingDown = true;
   // Terminals ending with the backend are not user closes; keep the list.
   localSessions.stop();
+  // Turns that run go on without Harbor and are followed again.
+  teams.close();
+  turns.close();
   cliUpdates.stop();
   notesSync.stop();
   nightWork.stop();
@@ -3604,7 +3628,10 @@ function shutdown(reason: "signal-int" | "signal-term" | "desktop-request") {
   bridgeServer.closeAllConnections();
   notes.close();
   dayLog.close();
-  setTimeout(() => process.exit(0), 1000).unref();
+  // What a team made is on its way into the user's folder: whole, if it takes
+  // no longer than the window waits. The next start goes on with the rest.
+  const patience = new Promise((done) => setTimeout(done, 1500));
+  void Promise.race([teams.written(), patience]).then(() => setTimeout(() => process.exit(0), 1000).unref());
 }
 process.on("SIGINT", () => shutdown("signal-int"));
 process.on("SIGTERM", () => shutdown("signal-term"));
@@ -3618,6 +3645,7 @@ process.on("message", (message: unknown) => {
     (message.event === "suspend" || message.event === "resume")
   ) {
     terminals.powerEvent(message.event);
+    teams.power(message.event);
     return;
   }
   if (
@@ -3627,4 +3655,13 @@ process.on("message", (message: unknown) => {
     message.type === "harbor:shutdown"
   )
     shutdown("desktop-request");
+  const type = (message as { type?: unknown } | null)?.type;
+  // Around a restart no turn may start that the next backend would have to pick up.
+  if (type === "harbor:teams-hold") teams.hold();
+  if (type === "harbor:teams-release") teams.release();
+  if (type === "harbor:teams-stop")
+    void teams
+      .stopAll()
+      .catch((error) => console.warn("The teams could not be stopped:", error))
+      .finally(() => toDesktop({ type: "harbor:teams-stopped" }));
 });

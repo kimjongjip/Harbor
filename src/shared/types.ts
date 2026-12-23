@@ -220,6 +220,7 @@ export interface AppState {
   notes?: import("./notes.js").NotesState;
   day?: import("./day.js").DaySummary;
   journal?: import("./journal.js").JournalSummary;
+  teams?: import("./team.js").TeamsState;
   hosts: HostView[];
   sessions: SessionSummary[];
   activities: Activity[];

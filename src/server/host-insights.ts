@@ -67,6 +67,23 @@ export function codexQuota(raw: any, now = Date.now()): AccountQuota {
 export function claudeQuota(raw: any, now = Date.now()): AccountQuota {
   const windows: QuotaWindow[] = [];
   const limits = Array.isArray(raw.usage?.limits) ? raw.usage.limits : [];
+  const measured = (label: string, used: unknown, resets: string) => {
+    if (!numeric(used)) return;
+    const reset = Date.parse(resets);
+    return {
+      label,
+      remaining: left(used),
+      ...(Number.isFinite(reset) ? { resetsAt: reset } : {}),
+    };
+  };
+  const five = limits.find((limit: any) => limit?.kind === "session");
+  const session =
+    measured("5시간 한도", five?.percent, five?.resets_at) ||
+    measured(
+      "5시간 한도",
+      raw.usage?.five_hour?.utilization,
+      raw.usage?.five_hour?.resets_at,
+    );
   for (const [key, label] of [
     ["seven_day", "7일 한도"],
     ["seven_day_fable", "7일 Fable 한도"],
@@ -84,19 +101,15 @@ export function claudeQuota(raw: any, now = Date.now()): AccountQuota {
     const value = scoped
       ? { utilization: scoped.percent, resets_at: scoped.resets_at }
       : raw.usage?.[key];
-    if (!numeric(value?.utilization)) continue;
-    const reset = Date.parse(value.resets_at);
-    windows.push({
-      label,
-      remaining: left(value.utilization),
-      ...(Number.isFinite(reset) ? { resetsAt: reset } : {}),
-    });
+    const window = measured(label, value?.utilization, value?.resets_at);
+    if (window) windows.push(window);
   }
   return {
     provider: "claude",
     account: text(raw.email),
     plan: text(raw.plan),
     windows,
+    ...(session ? { session } : {}),
     updatedAt: now,
     ...(!windows.length
       ? {
@@ -165,11 +178,13 @@ export class HostInsights {
   private native = new Map<string, AccountQuota>();
   observe(hostId: string, usage: TerminalUsage) {
     if (usage.provider === "claude" && usage.accountWindows?.length) {
+      const session = usage.accountWindows.find((w) => w.label === "5시간 한도");
       this.native.set(hostId, {
         provider: "claude",
         windows: usage.accountWindows.filter(
           (w) => w.label === "7일 한도" || w.label === "7일 Fable 한도",
         ),
+        ...(session ? { session } : {}),
         updatedAt: usage.updatedAt,
         plan: "Claude 구독 · CLI 실시간",
       });
@@ -268,13 +283,25 @@ export class HostInsights {
     };
   }
   quota(host: HostConfig, force = false): Promise<AccountQuota[]> {
-    const key = JSON.stringify(host);
+    // Only what decides whose account is read. A host's status and models
+    // change often and must not lose the last value or a pause after a 429.
+    const key = JSON.stringify([
+      host.id,
+      host.kind,
+      host.address,
+      host.port,
+      host.username,
+      host.identityFile,
+      host.codexPath,
+    ]);
     const previous = this.quotas.get(key);
     const native = this.native.get(host.id);
     const recent =
       native && Date.now() - native.updatedAt < 300000 ? native : undefined;
     const mergeNative = (q: AccountQuota): AccountQuota => {
-      if (q.provider !== "claude" || !recent?.windows.length) return q;
+      if (q.provider !== "claude" || !recent) return q;
+      if (recent.session) q = { ...q, session: recent.session };
+      if (!recent.windows.length) return q;
       const windows = [...q.windows];
       for (const w of recent.windows) {
         const index = windows.findIndex((old) => old.label === w.label);

@@ -57,17 +57,29 @@ async function prepareRemote(client: Client) {
     throw Error("잘못된 Gemini 임시 작업 경로입니다.");
   return path;
 }
-/** Where an AgY answer may work. Without one it gets no tools at all. */
-export type AcpWorkspace = { cwd: string; access: "edit" | "full" };
+/** Where an AgY answer may work. Without one it gets no tools at all. With
+ * `ask` AgY asks before it changes something, and whoever runs it answers. */
+export type AcpWorkspace = {
+  cwd: string;
+  access: "edit" | "full";
+  ask?: boolean;
+  /** For AgY and the commands it runs. */
+  env?: Record<string, string>;
+};
 /** Runs one ACP exchange in a throwaway folder that holds only Harbor's
  * tool-less agent definition, locally or over SSH, and removes it afterwards.
  * With a workspace it runs in that folder with AgY's own tools instead, and
- * its permission requests are granted. */
-async function withAcp<T>(
+ * its permission requests are granted. `client` is the connection to a server. */
+export async function withAcp<T>(
   host: HostConfig,
   password: string | undefined,
   signal: AbortSignal,
-  use: (source: Readable, sink: Writable, dir: string) => Promise<T>,
+  use: (
+    source: Readable,
+    sink: Writable,
+    dir: string,
+    client?: Client,
+  ) => Promise<T>,
   workspace?: AcpWorkspace,
 ): Promise<T> {
   let client: Client | undefined,
@@ -80,7 +92,7 @@ async function withAcp<T>(
     ? [
         "acp",
         "--stdio",
-        "--dangerously-skip-permissions",
+        ...(workspace.ask ? [] : ["--dangerously-skip-permissions"]),
         // AgY's sandbox restricts its terminal, which an editing-only run
         // does not need.
         ...(workspace.access === "edit" ? ["--sandbox"] : []),
@@ -93,6 +105,7 @@ async function withAcp<T>(
         if (!exe) throw Error("Antigravity 실행 파일을 찾지 못했습니다.");
         const proc = spawn(exe, open, {
           cwd: workspace.cwd,
+          env: { ...process.env, ...workspace.env },
           windowsHide: true,
           stdio: ["pipe", "pipe", "ignore"],
         });
@@ -100,6 +113,15 @@ async function withAcp<T>(
         source = proc.stdout;
         sink = proc.stdin;
         stop = () => {
+          // Whoever stops it also wants an end of the commands it runs. They
+          // are found only as long as AgY itself is there.
+          if (signal.aborted && process.platform === "win32") {
+            spawn("taskkill", ["/PID", String(proc.pid), "/T", "/F"], {
+              windowsHide: true,
+              stdio: "ignore",
+            }).on("error", () => proc.kill());
+            return;
+          }
           proc.stdin.end();
           proc.kill();
         };
@@ -107,9 +129,12 @@ async function withAcp<T>(
         client = await passwordConnection(host, password);
         client.on("error", () => {});
         signal.throwIfAborted();
+        const env = Object.entries(workspace.env || {})
+          .map(([name, value]) => `export ${name}=${shellQuote(value)}; `)
+          .join("");
         const channel = await sshExec(
           client,
-          remoteCodexCommand({ codexPath: "agy" }, open, workspace.cwd),
+          env + remoteCodexCommand({ codexPath: "agy" }, open, workspace.cwd),
         );
         channel.stderr.resume();
         source = channel;
@@ -122,7 +147,7 @@ async function withAcp<T>(
           }
         };
       }
-      return await use(source, sink, workspace.cwd);
+      return await use(source, sink, workspace.cwd, client);
     }
     if (host.kind === "local") {
       const exe = findAntigravity();
@@ -371,22 +396,21 @@ export function permissionGrant(options: unknown) {
   return typeof pick?.optionId === "string" ? pick.optionId : undefined;
 }
 
-export async function readAcpAnswer(
+/** Talks with an ACP agent over its input and output, one question at a time.
+ * `permit` answers a permission request with an option, or refuses it. */
+export function acpLink(
   source: Readable,
   sink: Writable,
-  cwd: string,
-  requested: string | undefined,
-  prompt: string,
   signal: AbortSignal,
-  confirmed?: (sessionId: string, model: string) => void,
-  effort?: string,
-  progress?: (event: CliProgress) => void,
-  /** Grant the agent's permission requests instead of refusing them. */
-  allow = false,
+  {
+    update,
+    permit,
+  }: {
+    update: (params: any) => void;
+    permit?: (params: any) => string | undefined;
+  },
 ) {
-  let seq = 0,
-    sessionId = "",
-    answer = "";
+  let seq = 0;
   const reader = createInterface({ input: source });
   let pending:
     | { id: number; ok: (r: any) => void; fail: (error: Error) => void }
@@ -396,7 +420,12 @@ export async function readAcpAnswer(
     failure = e;
     pending?.fail(e);
   };
-  const end = () => fail(Error("Gemini 응답 전에 연결이 종료됐습니다."));
+  const end = () =>
+    fail(
+      Object.assign(Error("Gemini 응답 전에 연결이 종료됐습니다."), {
+        code: "ACP_CLOSED",
+      }),
+    );
   const aborted = () => fail(Error("Gemini 질문이 중단됐습니다."));
   const send = (m: unknown) => sink.write(JSON.stringify(m) + "\n");
   const call = (method: string, params: unknown) =>
@@ -418,8 +447,8 @@ export async function readAcpAnswer(
       const m = JSON.parse(line);
       if (m.method && m.id !== undefined) {
         const grant =
-          allow && m.method === "session/request_permission"
-            ? permissionGrant(m.params?.options)
+          m.method === "session/request_permission"
+            ? permit?.(m.params)
             : undefined;
         send(
           m.method === "session/request_permission"
@@ -441,20 +470,8 @@ export async function readAcpAnswer(
                 },
               },
         );
-      } else if (
-        m.method === "session/update" &&
-        m.params?.sessionId === sessionId
-      ) {
-        const u = m.params.update;
-        progress?.(acpProgress(u));
-        if (
-          u?.sessionUpdate === "agent_message_chunk" &&
-          u.content?.type === "text"
-        )
-          answer += u.content.text;
-        if (answer.length > 128000)
-          fail(Error("Gemini 응답이 보관 한도를 초과했습니다."));
-      } else if (!m.method && pending && m.id === pending.id) {
+      } else if (m.method === "session/update") update(m.params);
+      else if (!m.method && pending && m.id === pending.id) {
         const target = pending;
         pending = undefined;
         if (m.error)
@@ -467,76 +484,135 @@ export async function readAcpAnswer(
       fail(Error("Gemini ACP 응답 형식을 확인하세요."));
     }
   });
-  try {
-    const init = await call("initialize", {
-      protocolVersion: 1,
-      clientCapabilities: {},
-      clientInfo: { name: "harbor-side", version: "2" },
+  return {
+    call,
+    fail,
+    notify: (method: string, params: unknown) =>
+      send({ jsonrpc: "2.0", method, params }),
+    close() {
+      signal.removeEventListener("abort", aborted);
+      reader.off("close", end);
+      reader.close();
+    },
+  };
+}
+
+/** Opens a conversation with the wanted model and thinking level. `servers`
+ * are the MCP servers it gets, if this AgY takes them. */
+export async function openAcpSession(
+  call: (method: string, params: unknown) => Promise<any>,
+  cwd: string,
+  requested: string | undefined,
+  effort: string | undefined,
+  servers: { type: "http"; name: string; url: string; headers: unknown[] }[] = [],
+): Promise<{ sessionId: string; model: string }> {
+  const init = await call("initialize", {
+    protocolVersion: 1,
+    clientCapabilities: {},
+    clientInfo: { name: "harbor-side", version: "2" },
+  });
+  if (init.protocolVersion !== 1) throw Error("지원하지 않는 ACP 버전입니다.");
+  if (servers.length && !init.agentCapabilities?.mcpCapabilities?.http)
+    throw Error("이 Antigravity CLI는 팀 도구를 쓸 수 없습니다. 업데이트해 주세요.");
+  const opened = await call("session/new", { cwd, mcpServers: servers });
+  const sessionId = opened.sessionId;
+  if (typeof sessionId !== "string" || !sessionId)
+    throw Error("Gemini 대화 ID가 없습니다.");
+  const opt = opened.configOptions?.find(
+    (o: any) => o.id === "model" || o.category === "model",
+  );
+  const current = opt?.currentValue || opened.models?.currentModelId;
+  const model = requested || (typeof current === "string" ? current : "");
+  let options: any[] = opened.configOptions || [];
+  if (model && current !== model) {
+    if (!opt) throw Error("Gemini 모델 설정을 확인할 수 없습니다.");
+    const set = await call("session/set_config_option", {
+      sessionId,
+      configId: opt.id,
+      value: model,
     });
-    if (init.protocolVersion !== 1)
-      throw Error("지원하지 않는 ACP 버전입니다.");
-    const opened = await call("session/new", { cwd, mcpServers: [] });
-    sessionId = opened.sessionId;
-    if (typeof sessionId !== "string" || !sessionId)
-      throw Error("Gemini 대화 ID가 없습니다.");
-    const opt = opened.configOptions?.find(
-      (o: any) => o.id === "model" || o.category === "model",
+    const applied = set.configOptions?.find(
+      (o: any) => o.id === opt.id,
+    )?.currentValue;
+    const effort = set.configOptions?.find(
+      (o: any) => o.id === "thought_level" || o.category === "thought_level",
+    )?.currentValue;
+    // agy models advertises combined IDs. ACP may acknowledge a successful
+    // selection as separate model and thought_level values.
+    if (
+      applied !== model &&
+      !(
+        typeof applied === "string" &&
+        typeof effort === "string" &&
+        applied + "-" + effort === model
+      )
+    )
+      throw Error("요청한 Gemini 모델이 적용되지 않았습니다.");
+    options = set.configOptions || [];
+  }
+  if (effort && effort !== "default") {
+    // The thinking level is per model; AgY rejects one the model lacks.
+    const level = options.find(
+      (o: any) => o.id === "thought_level" || o.category === "thought_level",
     );
-    const current = opt?.currentValue || opened.models?.currentModelId;
-    const model = requested || (typeof current === "string" ? current : "");
-    let options: any[] = opened.configOptions || [];
-    if (model && current !== model) {
-      if (!opt) throw Error("Gemini 모델 설정을 확인할 수 없습니다.");
+    if (!level)
+      throw Error(
+        "이 Gemini 모델은 effort를 고를 수 없습니다. CLI 기본 설정을 선택하세요.",
+      );
+    if (level.currentValue !== effort) {
       const set = await call("session/set_config_option", {
         sessionId,
-        configId: opt.id,
-        value: model,
+        configId: level.id,
+        value: effort,
+      }).catch((error: Error) => {
+        throw Error("Gemini effort를 적용하지 못했습니다: " + error.message);
       });
-      const applied = set.configOptions?.find(
-        (o: any) => o.id === opt.id,
-      )?.currentValue;
-      const effort = set.configOptions?.find(
-        (o: any) => o.id === "thought_level" || o.category === "thought_level",
-      )?.currentValue;
-      // agy models advertises combined IDs. ACP may acknowledge a successful
-      // selection as separate model and thought_level values.
       if (
-        applied !== model &&
-        !(
-          typeof applied === "string" &&
-          typeof effort === "string" &&
-          applied + "-" + effort === model
-        )
+        set.configOptions?.find((o: any) => o.id === level.id)
+          ?.currentValue !== effort
       )
-        throw Error("요청한 Gemini 모델이 적용되지 않았습니다.");
-      options = set.configOptions || [];
+        throw Error("요청한 Gemini effort가 적용되지 않았습니다.");
     }
-    if (effort && effort !== "default") {
-      // The thinking level is per model; AgY rejects one the model lacks.
-      const level = options.find(
-        (o: any) => o.id === "thought_level" || o.category === "thought_level",
-      );
-      if (!level)
-        throw Error(
-          "이 Gemini 모델은 effort를 고를 수 없습니다. CLI 기본 설정을 선택하세요.",
-        );
-      if (level.currentValue !== effort) {
-        const set = await call("session/set_config_option", {
-          sessionId,
-          configId: level.id,
-          value: effort,
-        }).catch((error: Error) => {
-          throw Error("Gemini effort를 적용하지 못했습니다: " + error.message);
-        });
-        if (
-          set.configOptions?.find((o: any) => o.id === level.id)
-            ?.currentValue !== effort
-        )
-          throw Error("요청한 Gemini effort가 적용되지 않았습니다.");
-      }
-    }
-    confirmed?.(sessionId, model);
-    const result = await call("session/prompt", {
+  }
+  return { sessionId, model };
+}
+
+export async function readAcpAnswer(
+  source: Readable,
+  sink: Writable,
+  cwd: string,
+  requested: string | undefined,
+  prompt: string,
+  signal: AbortSignal,
+  confirmed?: (sessionId: string, model: string) => void,
+  effort?: string,
+  progress?: (event: CliProgress) => void,
+  /** Grant the agent's permission requests instead of refusing them. */
+  allow = false,
+) {
+  let sessionId = "",
+    answer = "";
+  const link = acpLink(source, sink, signal, {
+    permit: (params) =>
+      allow ? permissionGrant(params?.options) : undefined,
+    update(params) {
+      if (params?.sessionId !== sessionId) return;
+      const u = params.update;
+      progress?.(acpProgress(u));
+      if (
+        u?.sessionUpdate === "agent_message_chunk" &&
+        u.content?.type === "text"
+      )
+        answer += u.content.text;
+      if (answer.length > 128000)
+        link.fail(Error("Gemini 응답이 보관 한도를 초과했습니다."));
+    },
+  });
+  try {
+    const opened = await openAcpSession(link.call, cwd, requested, effort);
+    sessionId = opened.sessionId;
+    confirmed?.(sessionId, opened.model);
+    const result = await link.call("session/prompt", {
       sessionId,
       prompt: [{ type: "text", text: prompt }],
     });
@@ -546,8 +622,6 @@ export async function readAcpAnswer(
     if (limit) throw Error("Gemini 사용 한도에 도달했습니다: " + limit);
     return answer;
   } finally {
-    signal.removeEventListener("abort", aborted);
-    reader.off("close", end);
-    reader.close();
+    link.close();
   }
 }

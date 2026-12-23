@@ -17,6 +17,7 @@ function readTarget(): Target {
     hostId: raw.hostId,
     path: raw.path,
     cwd: typeof raw.cwd === "string" ? raw.cwd : "~",
+    also: typeof raw.also === "string" ? raw.also : undefined,
     line: Number.isInteger(raw.line) && raw.line > 0 ? raw.line : undefined,
   };
 }

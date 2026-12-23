@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import {
-  Plus,
   Play,
   Pause,
   RotateCcw,
@@ -20,7 +19,7 @@ import {
   researchDecisionLabel,
 } from "../shared/research";
 import { api } from "./api";
-import { NewResearchDialog, PreparationPanel } from "./ResearchPreparation";
+import { PreparationPanel } from "./ResearchPreparation";
 import { DeleteResearchDialog } from "./ResearchRecords";
 import { ResearchSettingsSummary } from "./ResearchSettings";
 import { ResearchReceive } from "./ResearchReceive";
@@ -51,9 +50,6 @@ export function ResearchSidebar({
   onPair,
   onDetails,
   onCreated,
-  initialCwd,
-  initialHostId,
-  initialTerminalId,
   onError,
 }: {
   state: AppState;
@@ -63,12 +59,8 @@ export function ResearchSidebar({
   onPair(lab: ResearchLab): void;
   onDetails(): void;
   onCreated(lab: ResearchLab): void;
-  initialCwd: string;
-  initialHostId: string;
-  initialTerminalId?: string;
   onError(message: string): void;
 }) {
-  const [creating, setCreating] = useState(false);
   const [removing, setRemoving] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [directive, setDirective] = useState("");
@@ -111,29 +103,6 @@ export function ResearchSidebar({
   }
   return (
     <section className="research-sidebar" aria-label="공동 작업">
-      <div className="harbor-side-label">
-        <span>공동 작업</span>
-        <span className="research-heading-actions">
-          {labs.length > 1 && (
-            <button
-              className="icon-button compact"
-              aria-label="공동 작업 기록 모두 삭제"
-              title="공동 작업 기록 모두 삭제"
-              onClick={() => setRemoving(labs.map((item) => item.id))}
-            >
-              <Trash2 size={14} />
-            </button>
-          )}
-          <button
-            className="icon-button compact"
-            aria-label="새 공동 작업"
-            title="새 공동 작업"
-            onClick={() => setCreating(true)}
-          >
-            <Plus size={14} />
-          </button>
-        </span>
-      </div>
       {!labs.length && (
         <p className="debate-sidebar-hint">
           AI 둘이 각자 터미널에서 일하고 서로의 결과를 검토합니다.
@@ -490,19 +459,6 @@ export function ResearchSidebar({
           onRemoved={() => {
             if (removing.includes(selectedId)) onSelect("");
             setRemoving([]);
-          }}
-        />
-      )}
-      {creating && (
-        <NewResearchDialog
-          state={state}
-          initialCwd={initialCwd}
-          initialHostId={initialHostId}
-          initialTerminalId={initialTerminalId}
-          onClose={() => setCreating(false)}
-          onCreated={(created) => {
-            setCreating(false);
-            onCreated(created);
           }}
         />
       )}

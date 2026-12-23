@@ -8,9 +8,11 @@ $harborElectronPath = Join-Path $harborRoot 'node_modules\electron\dist\electron
 $harborNodePattern = Join-Path ([Management.Automation.WildcardPattern]::Escape($harborRoot)) '.runtime\node-v*-win-x64\node.exe'
 $harborRunning = Get-CimInstance Win32_Process | Where-Object {
   $_.ExecutablePath -and ($_.ExecutablePath -eq $harborElectronPath -or $_.ExecutablePath -like $harborNodePattern) -and
-  ($_.CommandLine -and $_.CommandLine.Contains($harborRoot))
+  ($_.CommandLine -and $_.CommandLine.Contains($harborRoot)) -and
+  # A team's turn goes on while Harbor is closed. It uses only Node, which setup leaves in place.
+  $_.CommandLine -notlike '*\team-turns\*'
 }
-if ($harborRunning) { throw 'Save your work and fully close Harbor before running Update-Harbor.cmd. No session has been stopped.' }
+if ($harborRunning) { throw 'Save your work and fully close Harbor before running Update-Harbor.cmd. If no window is open, a team may be at work: use the Harbor icon on the right of the taskbar. No session has been stopped.' }
 Push-Location $harborRoot
 try {
   $harborChanges = & git status --porcelain --untracked-files=no

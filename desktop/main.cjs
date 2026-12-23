@@ -10,6 +10,8 @@ const {
   globalShortcut,
   clipboard,
   powerMonitor,
+  powerSaveBlocker,
+  Tray,
 } = require("electron");
 const { randomUUID } = require("node:crypto");
 const { spawn, fork, execFileSync } = require("node:child_process");
@@ -17,6 +19,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { backendVersionError } = require("./backend-version.cjs");
 const { BackendSupervisor } = require("./backend-supervisor.cjs");
+const { Background } = require("./background.cjs");
 const { DesktopDownloads } = require("./downloads.cjs");
 const { configureInputScheduling } = require("./input-scheduling.cjs");
 const {
@@ -35,6 +38,8 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535)
   throw new Error("Invalid HARBOR_PORT");
 const origin = `http://127.0.0.1:${port}`;
 const windows = new Set();
+// Told to close and still there. All windows can be told in the same moment.
+const closing = new WeakSet();
 const windowDocuments = new WeakMap();
 let prepared;
 function discardPrepared(source) {
@@ -114,6 +119,36 @@ const dataDirectory = path.resolve(
   process.env.HARBOR_DATA_DIR || defaultDataDirectory,
 );
 const iconPath = path.join(root, "desktop", "icon.png");
+/** Whether a page would ask before it is left: unsaved text, running uploads. */
+function unsaved(win) {
+  if (win.isDestroyed() || !isAppPage(win.webContents.getURL())) return false;
+  const contents = win.webContents;
+  return new Promise((resolve) => {
+    const answer = (dirty) => {
+      contents.off("render-process-gone", gone);
+      contents.off("destroyed", gone);
+      resolve(dirty);
+    };
+    // A page that crashes or closes meanwhile never answers.
+    const gone = () => answer(false);
+    contents.once("render-process-gone", gone);
+    contents.once("destroyed", gone);
+    contents.mainFrame
+      .executeJavaScript(
+        "(() => { const event = new Event('beforeunload', {cancelable:true}); window.dispatchEvent(event); return event.defaultPrevented; })()",
+      )
+      .then(answer, gone);
+  });
+}
+const anyUnsaved = async () =>
+  (await Promise.all([...windows].map(unsaved))).includes(true);
+/** Whoever closes or quits does not wait for a page that hangs. It may have
+ * unsaved text as well. */
+const inTime = (answer) =>
+  Promise.race([
+    answer,
+    new Promise((resolve) => setTimeout(resolve, 3000, true)),
+  ]);
 const updater = new DesktopUpdater({
   version: expectedVersion,
   installRoot: project,
@@ -128,14 +163,8 @@ const updater = new DesktopUpdater({
       throw new Error(
         "Harbor가 직접 실행한 서버에서만 자동 재시작할 수 있습니다.",
       );
-    for (const win of windows) {
-      if (win.isDestroyed() || !isAppPage(win.webContents.getURL())) continue;
-      const dirty = await win.webContents.executeJavaScript(
-        "(() => { const event = new Event('beforeunload', {cancelable:true}); window.dispatchEvent(event); return event.defaultPrevented; })()",
-      );
-      if (dirty)
-        throw new Error("IDE 편집 내용을 저장한 뒤 다시 시작을 눌러주세요.");
-    }
+    if (await anyUnsaved())
+      throw new Error("IDE 편집 내용을 저장한 뒤 다시 시작을 눌러주세요.");
     const pending = path.join(
       project,
       ".runtime",
@@ -156,6 +185,8 @@ const updater = new DesktopUpdater({
       }),
     );
     const node = await preparedNode(directory);
+    // The next Harbor would have to pick up a turn that starts now.
+    background.send("harbor:teams-hold");
     const helper = fork(
       path.join(root, "desktop", "update-restart.cjs"),
       [pending],
@@ -184,6 +215,7 @@ const updater = new DesktopUpdater({
         });
       });
     } catch (error) {
+      background.send("harbor:teams-release");
       helper.kill();
       fs.unlinkSync(pending);
       throw error;
@@ -240,7 +272,53 @@ const backendSupervisor = new BackendSupervisor({
     for (const win of windows)
       if (!win.isDestroyed())
         win.webContents.send("harbor:backend-state", status);
+    background.backendStatus(status);
   },
+});
+const background = new Background({
+  file: path.join(dataDirectory, "last-window.json"),
+  createTray: () =>
+    new Tray(
+      process.platform === "win32"
+        ? path.join(root, "desktop", "icon.ico")
+        : iconPath,
+    ),
+  createMenu: (items) => Menu.buildFromTemplate(items),
+  blocker: powerSaveBlocker,
+  ask: (question, about) => {
+    // Together with a minimized window its question would be out of sight, and
+    // with one that closes it would be gone.
+    const win = (
+      about ? [about] : [BrowserWindow.getFocusedWindow(), ...windows]
+    ).find(
+      (w) =>
+        w &&
+        !w.isDestroyed() &&
+        !closing.has(w) &&
+        w.isVisible() &&
+        !w.isMinimized(),
+    );
+    return win
+      ? dialog.showMessageBox(win, question)
+      : dialog.showMessageBox(question);
+  },
+  hide: () => {
+    discardPrepared();
+    // There is always one behind the icon: only a window hears of a log-off.
+    if (!windows.size)
+      createWindow(origin + "/", undefined, workspaceTabs.home);
+    for (const win of windows) {
+      // Otherwise the page still takes itself for visible: it goes on drawing
+      // and keeps the terminals from the phone.
+      win.webContents.setBackgroundThrottling(true);
+      win.hide();
+    }
+  },
+  show: () => showWorkspace(),
+  quit: () => requestQuit(),
+  retry: () => backendSupervisor.retry(),
+  unsaved: () => inTime(anyUnsaved()),
+  onBattery: () => powerMonitor.onBatteryPower,
 });
 const isWebPage = (value) => {
   try {
@@ -341,6 +419,7 @@ async function ensureBackend() {
   });
   const child = backend;
   backendSupervisor.watch(child);
+  background.watch(child);
   const deadline = Date.now() + 25000;
   while (Date.now() < deadline) {
     if (quitting) throw new Error("Harbor 종료 중입니다.");
@@ -358,6 +437,10 @@ async function ensureBackend() {
 }
 function showWorkspace() {
   if (quitting || !workspaceTabs) return;
+  if (background.hidden) {
+    background.shown();
+    for (const win of windows) win.show();
+  }
   const win = [...windows].find(
     (w) => !w.isDestroyed() && workspaceKeys.get(w) === workspaceTabs.home,
   );
@@ -367,6 +450,20 @@ function showWorkspace() {
     win.focus();
   } else if (!windows.size)
     createWindow(origin + "/", undefined, workspaceTabs.home);
+}
+/** The last window is Harbor itself: it hides, or quits. Any other one closes,
+ * unless its page has text that the user wants to keep. */
+async function closeWindow(win) {
+  if (closing.has(win)) return;
+  const last = () => [...windows].every((w) => w === win || closing.has(w));
+  closing.add(win);
+  const dirty = !last() && (await inTime(unsaved(win)));
+  closing.delete(win);
+  if (quitting || win.isDestroyed()) return;
+  // The others can have been told to close while the page answered.
+  if (last()) return background.close();
+  if (dirty && !(await background.discard(win))) return;
+  if (!win.isDestroyed()) win.destroy();
 }
 function newWindowBounds({ terminal = false, source, point } = {}) {
   const from = source && !source.isDestroyed() ? source.getBounds() : undefined;
@@ -551,17 +648,47 @@ function createWindow(
   });
   win.once("ready-to-show", () => {
     doc.painted = true;
-    if (windows.has(win) && process.env.HARBOR_DESKTOP_HIDDEN !== "1")
+    if (
+      windows.has(win) &&
+      !background.hidden &&
+      process.env.HARBOR_DESKTOP_HIDDEN !== "1"
+    )
       win.show();
   });
   win.on("close", (event) => {
     if (!windows.has(win)) return;
     workspaceTabs.bounds[key] = win.getNormalBounds();
     workspaceTabs.save();
-    if (!quitting && windows.size === 1) {
-      event.preventDefault();
-      requestQuit();
+    if (quitting) return;
+    // A preview has nothing to lose, and is not what should come back.
+    if (isPreview) {
+      closing.add(win);
+      return;
     }
+    event.preventDefault();
+    void closeWindow(win);
+  });
+  win.on("show", () => {
+    if (!windows.has(win)) return;
+    win.webContents.setBackgroundThrottling(false);
+    if (win.webContents.isCrashed()) win.webContents.reload();
+    background.shown();
+  });
+  // The page is told to load again and has unsaved text.
+  win.webContents.on("will-prevent-unload", async (event) => {
+    // Whoever quits was asked before, and the backend is gone by then: a window
+    // that stays now would be of no use.
+    if (quitting || doc.discard) return event.preventDefault();
+    if (!(await background.discard(win)) || win.isDestroyed()) return;
+    doc.discard = true;
+    win.webContents.reload();
+  });
+  // Windows ends everything a moment later and does not say `before-quit`.
+  win.on("session-end", () => {
+    if (quitting) return;
+    quitting = true;
+    backendSupervisor.stop();
+    background.send("harbor:shutdown");
   });
   win.on("closed", () => {
     if (prepared?.win === win) {
@@ -583,7 +710,9 @@ function createWindow(
   win.webContents.on(
     "did-start-navigation",
     (_event, _url, _inPlace, mainFrame) => {
-      if (mainFrame) cancelTabDrag(contentsId);
+      if (!mainFrame) return;
+      doc.discard = false;
+      cancelTabDrag(contentsId);
     },
   );
   win.webContents.on("page-title-updated", (event) => {
@@ -620,7 +749,8 @@ function createWindow(
       code: details.exitCode,
     });
     cancelTabDrag(contentsId);
-    if (!quitting)
+    // A hidden one is loaded again when it is shown.
+    if (!quitting && !background.hidden)
       void dialog.showMessageBox(win, {
         type: "error",
         message: "화면이 중단됐습니다.",
@@ -1007,7 +1137,7 @@ function setupDesktop() {
           {
             label: "종료",
             accelerator: "CommandOrControl+Q",
-            click: requestQuit,
+            click: () => void background.askAndQuit(),
           },
         ],
       },
@@ -1040,6 +1170,7 @@ function setupDesktop() {
 }
 app.on("before-quit", (event) => {
   quitting = true;
+  background.dispose();
   discardPrepared();
   backendSupervisor.stop();
   for (const contentsId of [...tabDrags.keys()]) cancelTabDrag(contentsId);
@@ -1074,14 +1205,26 @@ app.on("before-quit", (event) => {
     timeout = setTimeout(finish, 1000);
   }, 3000);
 });
-app.on("window-all-closed", requestQuit);
+// Only after a preview, or after a window that was destroyed: the last workspace
+// does not close before Harbor quits.
+app.on("window-all-closed", async () => {
+  if (quitting) return;
+  await background.close();
+  if (!background.hidden) showWorkspace();
+});
 app
   .whenReady()
   .then(async () => {
     // Check before taking the single-instance lock: an older desktop would
     // otherwise absorb this launch and silently focus its outdated window.
     const error = backendVersionError(await backendHealth(), expectedVersion);
-    if (error) throw error;
+    if (error) {
+      // The running one may be hidden. Asking for its lock opens its window.
+      app.requestSingleInstanceLock();
+      error.message +=
+        " 창이 보이지 않으면 작업 표시줄 오른쪽의 Harbor 아이콘에서 종료하세요.";
+      throw error;
+    }
     if (!app.requestSingleInstanceLock()) {
       quitting = true;
       app.quit();
@@ -1107,6 +1250,8 @@ app
             () => {},
           );
       });
+    for (const event of ["on-ac", "on-battery"])
+      powerMonitor.on(event, () => background.update());
     for (const key of workspaceTabs.groups.keys())
       createWindow(origin + "/", undefined, key);
   })

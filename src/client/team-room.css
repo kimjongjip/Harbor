@@ -1,0 +1,2129 @@
+/* One team fills its tab. The look is the journal's: white sheets on a quiet
+   ground, order from columns and the weight of the letters, and colour only for
+   what waits and what failed. Widths are those of the tab and of the part the
+   views stand in, never of the window. */
+.team-room,
+.team-settings {
+  --team-small: 0.8667em;
+  --team-soft: color-mix(in srgb, var(--text) 86%, var(--bg));
+  --team-edge: color-mix(in srgb, var(--text) 24%, var(--bg));
+  color: var(--text);
+  font-size: calc(var(--ui-font-size, 14px) * 15 / 14);
+  line-height: 1.62;
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.team-room {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  container: team / inline-size;
+  background: var(--panel);
+}
+/* The bars of the window: as thin in the dark as in the light, and to be seen
+   on both grounds. */
+.team-room {
+  scrollbar-color: auto;
+}
+.team-room ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.team-room ::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 5px;
+  background: var(--team-edge) padding-box;
+}
+.team-room :where(h1, h2, h3, h4, p, dl, dt, dd, ul, ol) {
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+}
+.team-room :where(ul, ol) {
+  list-style: none;
+}
+.team-room :is(small, time) {
+  color: var(--muted);
+  font-size: var(--team-small);
+  font-weight: 400;
+}
+.team-room small small,
+.team-room small time {
+  font-size: inherit;
+}
+/* Weak on purpose: the boxes of other parts bring their own buttons. */
+:where(.team-room) button {
+  padding: 0;
+  text-align: left;
+}
+.team-room button:disabled {
+  color: var(--muted);
+  opacity: 1;
+  cursor: default;
+}
+.team-room :is(button, summary, input, .team-stream-list, .team-turns):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.team-room [data-tone="bad"] {
+  color: var(--red);
+}
+.team-room [data-tone="wait"] {
+  color: var(--warning);
+}
+.team-room .team-none {
+  color: var(--muted);
+}
+.team-room ins {
+  color: var(--success);
+  text-decoration: none;
+}
+.team-room del {
+  color: var(--red);
+  text-decoration: none;
+}
+.team-gone {
+  display: grid;
+  gap: 12px;
+  margin: auto;
+  justify-items: center;
+}
+
+/* Buttons: quiet ones with an edge, one filled where something is decided. */
+.team-room
+  :where(
+    .team-do,
+    .team-form footer,
+    .team-decide,
+    .team-task footer,
+    .team-member-do,
+    .team-sure,
+    .team-gone,
+    .team-take
+  )
+  button,
+.team-room .team-do summary {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 31px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--team-small);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.team-room
+  :where(
+    .team-do,
+    .team-form footer,
+    .team-decide,
+    .team-task footer,
+    .team-member-do,
+    .team-sure,
+    .team-gone,
+    .team-take
+  )
+  button:hover:not(:disabled),
+.team-room .team-do summary:hover,
+.team-room .team-do button[aria-expanded="true"],
+.team-room .team-decide button[aria-expanded="true"] {
+  background: var(--surface);
+}
+.team-room button.team-main-button {
+  min-height: 31px;
+  padding: 0 14px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--team-small);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.team-room button.team-main-button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 88%, var(--text));
+}
+.team-room button.team-main-button:disabled {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+/* ---- the head ----------------------------------------------------------------- */
+
+.team-head {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
+  gap: 0 16px;
+  align-items: center;
+  padding: 10px 20px 0;
+}
+.team-head h1 {
+  display: grid;
+  min-width: 3em;
+  margin-left: -7px;
+  font-size: 1.28em;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: -0.018em;
+}
+/* The field is as wide as the name in it. */
+.team-head h1::before {
+  grid-area: 1 / 1;
+  padding: 1px 8px;
+  overflow: hidden;
+  content: attr(data-text);
+  visibility: hidden;
+  white-space: pre;
+}
+.team-head h1 > input {
+  grid-area: 1 / 1;
+  width: 0;
+  min-width: 100%;
+  padding: 1px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  text-overflow: ellipsis;
+}
+.team-head h1 > input:hover {
+  background: var(--surface);
+}
+.team-head h1 > input:focus {
+  background: var(--bg);
+  box-shadow: none;
+}
+.team-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: 0.9333em;
+}
+.team-facts > b {
+  color: var(--text);
+  font-weight: 600;
+}
+.team-facts[data-status="waiting"] > b,
+.team-facts[data-status="resting"] > b {
+  color: var(--warning);
+}
+.team-do {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.team-do .act-more {
+  position: relative;
+}
+.team-do summary {
+  list-style: none;
+  cursor: pointer;
+}
+.team-do summary::-webkit-details-marker {
+  display: none;
+}
+.team-do .act-more > div {
+  position: absolute;
+  z-index: 20;
+  top: 35px;
+  right: 0;
+  min-width: 164px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 6px 18px var(--shadow-color);
+}
+.team-room .team-do .act-more > div button {
+  width: 100%;
+  border: 0;
+}
+.team-stands {
+  display: -webkit-box;
+  grid-column: 1 / -1;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--team-soft);
+}
+.team-sure {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+  padding: 9px 14px;
+  border: 1px solid var(--team-edge);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.team-sure > span {
+  flex: 1 1 18em;
+}
+
+.team-tabs {
+  display: flex;
+  flex: none;
+  gap: 4px 22px;
+  margin-top: 6px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+.team-room .team-tabs button {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin-bottom: -1px;
+  padding: 5px 1px 7px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+.team-room .team-tabs button:hover {
+  color: var(--text);
+}
+.team-room .team-tabs button[aria-current] {
+  border-bottom-color: var(--text);
+  color: var(--text);
+  font-weight: 700;
+}
+.team-tabs small {
+  font-weight: 500;
+}
+
+/* ---- what needs the user ------------------------------------------------------- */
+
+.team-attention {
+  display: grid;
+  flex: none;
+  gap: 10px;
+  max-height: 44%;
+  padding: 12px 20px;
+  overflow-y: auto;
+}
+.team-attention + .team-body {
+  border-top: 1px solid var(--border);
+}
+.team-attention > p {
+  color: var(--warning);
+}
+.team-away {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+  padding: 7px 8px 7px 14px;
+  border: 1px solid var(--team-edge);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.team-away > b {
+  margin-right: 4px;
+  font-weight: 600;
+}
+.team-room .team-away > button {
+  padding: 2px 9px;
+  border-radius: 6px;
+  text-decoration: underline;
+  text-decoration-color: var(--team-edge);
+  text-underline-offset: 4px;
+}
+.team-room .team-away > button:hover {
+  background: var(--surface);
+}
+.team-room .team-away > .team-away-close {
+  margin-left: auto;
+  border: 1px solid var(--border);
+  font-size: var(--team-small);
+  text-decoration: none;
+}
+.team-asks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.team-asks > .ask-box {
+  flex: 1 1 25em;
+  margin: 0;
+  padding: 11px 16px 13px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+  border-radius: 8px;
+  background: var(--bg);
+}
+/* Also below a long question it is in sight. */
+.team-room .team-other-asks {
+  position: sticky;
+  bottom: -12px;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin: -6px 0 -8px;
+  padding: 4px 0;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--team-small);
+  font-weight: 600;
+}
+
+/* ---- the room below ------------------------------------------------------------- */
+
+.team-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+}
+.team-main {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  container: main / inline-size;
+}
+.team-main > * {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+/* Beside the member there is only room for one of the two sides. */
+.team-room[data-member="true"] .team-main {
+  display: none;
+}
+@container team (min-width: 960px) {
+  .team-room[data-member="true"] .team-main {
+    display: flex;
+  }
+  .team-room[data-member="true"] .team-says {
+    display: none;
+  }
+  .team-body:has(> .team-member) {
+    grid-template-columns: minmax(0, 1fr) minmax(480px, 46%);
+  }
+}
+
+/* ---- 지금 ------------------------------------------------------------------------- */
+
+.team-now {
+  display: grid;
+  grid-template-rows: minmax(0, 42%) minmax(0, 1fr);
+}
+/* The office is lower when it is narrower. A bar that comes and takes width would
+   make itself needless, go, and come again without end: its place stays free. */
+.team-left {
+  min-width: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.team-says {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container: says / inline-size;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.team-room[data-member="true"] .team-now {
+  grid-template-rows: minmax(0, 1fr);
+}
+@container main (min-width: 820px) {
+  .team-now,
+  .team-room[data-member="true"] .team-now {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .team-room[data-member="true"] .team-now {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .team-says {
+    border-top: 0;
+    border-left: 1px solid var(--border);
+  }
+}
+@container main (min-width: 1640px) {
+  .team-now {
+    grid-template-columns: minmax(0, 62fr) minmax(0, 42fr);
+  }
+}
+/* The office goes across; below it the plan and the tasks have their own height. */
+.team-left[data-roomy] {
+  display: grid;
+  grid-template-rows: fit-content(50%) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+.team-left[data-roomy] > .team-scene,
+.team-left[data-roomy] > .team-aims:empty + .team-tasks {
+  grid-column: 1 / -1;
+}
+.team-left[data-roomy] > :is(.team-aims, .team-tasks) {
+  overflow-y: auto;
+}
+
+.team-aims {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-content: start;
+  padding: 14px 20px 0;
+}
+.team-aims:empty {
+  display: none;
+}
+.team-left[data-roomy] > .team-aims {
+  padding-bottom: 28px;
+}
+.team-meets {
+  padding: 11px 13px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.team-meets > header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.team-meets > header > button {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--team-small);
+}
+.team-meets > p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 9px 0 0;
+  font-size: var(--team-small);
+}
+.team-meets > p > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.team-meets > p > span[data-missing] {
+  color: var(--muted);
+}
+.team-meets > p > span[data-missing] > .team-face {
+  opacity: 0.45;
+}
+.team-meets > p > small {
+  margin-left: auto;
+}
+
+.team-plan {
+  padding: 7px 13px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.team-room .team-plan .team-opens > button {
+  width: 100%;
+  font-weight: 600;
+}
+.team-plan .team-opens > button > small {
+  margin-left: 4px;
+  font-weight: 400;
+}
+.team-aims header + .team-plan {
+  margin-top: 10px;
+  padding: 10px 16px 12px;
+}
+.team-plan .team-opens > .team-text {
+  margin: 6px 0 4px 20px;
+}
+.team-plan .team-opens > small {
+  margin-left: 20px;
+}
+.team-tasks {
+  padding: 14px 20px 28px;
+}
+.team-aims header,
+.team-tasks > header {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.team-aims h2,
+.team-tasks h2,
+.team-page h2 {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.team-room .team-tasks > header button {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  align-self: center;
+  margin: 0 -8px 0 auto;
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: var(--team-small);
+}
+.team-room .team-tasks > header button:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.team-tasks h3 {
+  margin: 12px 0 5px;
+  color: var(--muted);
+  font-size: var(--team-small);
+  font-weight: 600;
+}
+.team-tasks h3 small {
+  margin-left: 2px;
+}
+.team-room .team-tasks h3 button {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  margin-left: -3px;
+  color: inherit;
+}
+.team-room [aria-expanded="true"] > .lucide-chevron-right {
+  rotate: 90deg;
+}
+.team-task {
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.team-task + .team-task {
+  border-top: 0;
+}
+h3 + .team-task {
+  border-radius: 8px 8px 0 0;
+}
+.team-task:last-child {
+  border-bottom-right-radius: 8px;
+  border-bottom-left-radius: 8px;
+}
+.team-room .team-task > button {
+  display: grid;
+  grid-template-columns: 2.5em minmax(0, 1fr) auto;
+  gap: 0 6px;
+  align-items: baseline;
+  width: 100%;
+  padding: 6px 13px;
+  border-radius: 7px;
+}
+.team-room .team-task > button:hover {
+  background: color-mix(in srgb, var(--panel) 60%, var(--bg));
+}
+.team-task > button > b {
+  color: var(--muted);
+  font-size: var(--team-small);
+  font-weight: 500;
+}
+.team-task[data-state="doing"] > button > span,
+.team-task[data-state="merging"] > button > span {
+  font-weight: 600;
+}
+.team-task[data-state="dropped"] > button > span {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.team-task > button > small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 11px;
+  align-items: baseline;
+  justify-content: flex-end;
+}
+.team-task > button > small > span {
+  display: inline-flex;
+  gap: 5px;
+  align-items: baseline;
+  white-space: nowrap;
+}
+.team-task > .team-text {
+  margin: -3px 0 0;
+  padding: 0 14px 8px calc(13px + 2.5em + 6px);
+  color: var(--team-soft);
+  font-size: 0.9333em;
+}
+.team-task[data-state="blocked"] > .team-text {
+  color: var(--warning);
+}
+.team-task > div:not(.team-text) {
+  display: grid;
+  gap: 4px;
+  padding: 2px 14px 13px calc(13px + 2.5em + 6px);
+}
+.team-task h4 {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: var(--team-small);
+  font-weight: 600;
+}
+.team-task footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.team-task footer .flat-select {
+  flex: 0 1 14em;
+  font-size: 0.9333em;
+}
+
+.team-form {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--team-edge);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.team-room .team-form > :is(input, textarea),
+.team-room .team-form textarea {
+  width: 100%;
+  min-height: 34px;
+  max-height: 12em;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  field-sizing: content;
+  resize: none;
+}
+.team-form footer {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.team-form footer .flat-select {
+  flex: 1;
+  margin-right: auto;
+  max-width: 18em;
+}
+.team-form p[role="alert"],
+.team-decide p[role="alert"],
+.team-composer p[role="alert"] {
+  color: var(--red);
+}
+
+/* ---- what is said ------------------------------------------------------------------ */
+
+.team-stream {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  container: stream / inline-size;
+}
+.team-stream-list {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.team-stream-list > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 100%;
+  padding: 14px 20px 16px;
+}
+.team-stream .team-none {
+  margin: auto;
+  padding: 24px 0;
+  text-align: center;
+}
+.team-rows,
+.team-rows > [data-side="both"] {
+  display: flow-root;
+}
+.team-room .team-older {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  align-self: center;
+  margin-bottom: 8px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: var(--team-small);
+}
+.team-room .team-older:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.team-room .team-to-end {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  padding: 5px 13px;
+  border: 1px solid var(--team-edge);
+  border-radius: 7px;
+  background: var(--bg);
+  box-shadow: 0 3px 12px var(--shadow-color);
+  font-size: var(--team-small);
+  font-weight: 600;
+  transform: translateX(-50%);
+}
+.team-day {
+  margin: 18px 0 8px;
+  color: var(--muted);
+  font-size: var(--team-small);
+  font-weight: 600;
+  text-align: center;
+}
+.team-new {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 16px 0 6px;
+  font-size: var(--team-small);
+  font-weight: 600;
+}
+.team-new::before,
+.team-new::after {
+  flex: 1;
+  border-top: 1px solid var(--team-edge);
+  content: "";
+}
+
+.team-face {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1.55em;
+  height: 1.55em;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 1em;
+  font-style: normal;
+  vertical-align: -0.42em;
+}
+/* The text beside a face gives the line its height. */
+:is(.team-task small > span, .team-sides > span, .team-decision > p, .team-by-task small)
+  > .team-face,
+:is(.team-opinion, .team-gathering) > header > .team-face {
+  align-self: center;
+}
+.team-face > svg {
+  width: 100%;
+  height: 100%;
+}
+.team-face[data-who] {
+  background: var(--text);
+  color: var(--bg);
+}
+.team-face[data-who] > svg {
+  width: 56%;
+  height: 56%;
+}
+.team-face[data-who="user"] {
+  font-size: 1em;
+  font-weight: 600;
+  line-height: 1;
+}
+.team-room .team-name {
+  font-weight: 600;
+}
+.team-room button.team-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.team-room .team-ref {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--team-edge);
+  text-underline-offset: 3px;
+}
+.team-room .team-ref:hover {
+  text-decoration-color: currentColor;
+}
+
+.team-talk {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 0 10px;
+  align-content: start;
+  padding: 9px 0 3px;
+}
+.team-talk > .team-face {
+  grid-row: 1 / 3;
+  align-self: start;
+  width: 30px;
+  height: 30px;
+  margin-top: 1px;
+}
+.team-talk > .team-face[data-who="user"] {
+  font-size: 0.8667em;
+}
+.team-talk > header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 7px;
+  align-items: baseline;
+  line-height: 1.5;
+}
+.team-talk > header > span {
+  color: var(--muted);
+  font-size: 0.9333em;
+}
+.team-talk > header :is(em, .team-ref) {
+  color: var(--team-soft);
+  font-size: var(--team-small);
+  font-style: normal;
+  font-weight: 600;
+}
+.team-talk > header > time {
+  font-size: 0.8em;
+}
+.team-talk > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-column: 2;
+  gap: 3px;
+  justify-items: start;
+  min-width: 0;
+}
+.team-talk > div > * {
+  max-width: 100%;
+}
+.team-talk[data-goes-on] {
+  padding-top: 2px;
+}
+/* What it is about, in one line above it. */
+.team-room .team-quote {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: var(--team-small);
+}
+.team-quote > svg {
+  flex: none;
+}
+.team-quote > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-room .team-quote:hover:not(:disabled) {
+  color: var(--text);
+}
+.team-talk[data-under] {
+  margin-left: 40px;
+}
+/* The user's own words stand out: everything after them follows from them. */
+.team-talk[data-mine] > div > .team-text {
+  padding: 6px 13px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+.team-why {
+  padding-left: 11px;
+  border-left: 2px solid var(--border);
+  color: var(--team-soft);
+}
+.team-room pre {
+  max-width: 100%;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 0.8667em;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.team-room code {
+  font-size: 0.92em;
+}
+.team-room .team-command {
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.team-text {
+  min-width: 0;
+  user-select: text;
+}
+.team-room .team-plain {
+  white-space: pre-wrap;
+}
+.team-text .markdown.markdown {
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.team-text .markdown.markdown > :first-child {
+  margin-top: 0;
+}
+.team-text .markdown.markdown > :last-child {
+  margin-bottom: 0;
+}
+.team-text .markdown.markdown :is(p, ul, ol) {
+  margin: 0.35em 0;
+}
+.team-text .markdown.markdown :is(ul, ol) {
+  padding-left: 1.35em;
+}
+.team-text .markdown.markdown ul {
+  list-style: disc;
+}
+.team-text .markdown.markdown ol {
+  list-style: decimal;
+}
+.team-text .markdown.markdown li::marker {
+  color: var(--muted);
+}
+.team-text .markdown.markdown :is(h1, h2, h3, h4) {
+  margin: 0.9em 0 0.3em;
+  padding: 0;
+  border: 0;
+  font-size: 1.06em;
+  font-weight: 700;
+}
+.team-text .markdown.markdown pre {
+  font-size: 0.8667em;
+  line-height: 1.55;
+}
+.team-text .markdown.markdown code {
+  font-size: 0.92em;
+}
+.team-text[data-long="folded"] > div {
+  overflow: hidden;
+  mask-image: linear-gradient(#000 calc(100% - 1.7em), transparent);
+}
+.team-room .team-text > button {
+  color: var(--muted);
+  font-size: var(--team-small);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.team-room .team-text > button:hover {
+  color: var(--text);
+}
+
+/* Something that was done: one line that does not ask for attention. */
+.team-line {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 0 10px;
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: 0.9333em;
+}
+.team-line > time {
+  font-size: 0.8571em;
+  line-height: 1.9;
+  text-align: right;
+  white-space: nowrap;
+}
+.team-line > div {
+  min-width: 0;
+}
+.team-room .team-line .team-name {
+  margin-right: 0.55em;
+  font-weight: 500;
+}
+.team-line > div > button:not(.team-name) {
+  text-decoration: underline;
+  text-decoration-color: var(--team-edge);
+  text-underline-offset: 3px;
+}
+.team-line > div > button:hover {
+  color: var(--text);
+}
+.team-line .team-text,
+.team-line > div > code {
+  color: var(--muted);
+}
+.team-line > div > code {
+  margin-left: 0.7em;
+}
+.team-line > div > span:has(+ button) {
+  margin-right: 0.7em;
+}
+.team-line[data-tone] > div > span {
+  font-weight: 600;
+}
+.team-room .team-line[data-tone] :is(.team-text, .team-name, code, small) {
+  color: var(--team-soft);
+}
+
+/* With room for two columns; `fillSides` says who stands where. */
+@container stream (min-width: 940px) {
+  .team-rows[data-lanes] > div {
+    float: left;
+    clear: left;
+    width: calc(50% - 18px);
+  }
+  .team-rows[data-lanes] > [data-side="right"] {
+    float: right;
+    clear: right;
+  }
+  .team-rows[data-lanes] > [data-side="both"] {
+    float: none;
+    clear: both;
+    width: auto;
+  }
+}
+
+.team-opens {
+  min-width: 0;
+}
+.team-room .team-opens > button {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+}
+.team-opens > button > svg {
+  flex: none;
+  color: var(--muted);
+}
+.team-opens > button > span {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+/* The title first; what is left of the line belongs to the note. */
+.team-opens > button > small {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-line .team-opens > button {
+  color: var(--muted);
+}
+.team-output,
+.team-diff {
+  min-width: 0;
+  margin: 6px 0 4px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+.team-output > pre {
+  max-height: 26em;
+  padding: 8px 12px;
+  color: var(--team-soft);
+}
+.team-room :is(.team-output, .team-diff) > button {
+  width: 100%;
+  padding: 5px 12px;
+  color: var(--muted);
+  font-size: var(--team-small);
+}
+.team-room .team-output > button {
+  border-bottom: 1px solid var(--border);
+}
+.team-room .team-diff > button {
+  border-top: 1px solid var(--border);
+}
+.team-room :is(.team-output, .team-diff) > button:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.team-diff {
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 0.8667em;
+  line-height: 1.6;
+  user-select: text;
+}
+.team-diff > div {
+  display: grid;
+  grid-template-columns: 3.4em 1.6em minmax(0, 1fr);
+}
+.team-diff > div > span {
+  padding-right: 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.team-diff i {
+  color: var(--dim);
+  font-style: normal;
+  text-align: right;
+  user-select: none;
+}
+.team-diff i + i {
+  text-align: center;
+}
+.team-diff > [data-kind="add"] {
+  background: color-mix(in srgb, var(--success) 11%, var(--bg));
+}
+.team-diff > [data-kind="remove"] {
+  background: color-mix(in srgb, var(--red) 9%, var(--bg));
+}
+.team-diff > [data-kind="hunk"] {
+  display: block;
+  padding: 2px 12px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 0.93em;
+}
+.team-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+.team-room .team-files > button {
+  max-width: 100%;
+  color: var(--team-soft);
+  font-size: var(--team-small);
+  text-decoration: underline;
+  text-decoration-color: var(--team-edge);
+  text-underline-offset: 4px;
+}
+.team-room .team-files > button:hover {
+  color: var(--text);
+  text-decoration-color: currentColor;
+}
+
+/* ---- the place to write --------------------------------------------------------------- */
+
+.team-composer {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(6.5em, auto) minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-items: end;
+  margin: 0;
+  padding: 10px 20px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.team-composer:not(:has(> .flat-select)) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.team-composer > .flat-select {
+  width: 9.5em;
+}
+.team-room .team-composer > textarea {
+  min-height: 38px;
+  max-height: 11em;
+  padding: 7px 12px;
+  border: 1px solid var(--team-edge);
+  border-radius: 7px;
+  line-height: 1.5;
+  field-sizing: content;
+  resize: none;
+}
+.team-room .team-composer > button {
+  min-height: 38px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.team-room .team-composer > button:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.team-composer > p {
+  grid-column: 1 / -1;
+}
+/* Where little is left beside it, whom it is for stands above. */
+@container says (max-width: 560px) {
+  .team-says > .team-composer {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .team-composer > .flat-select {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ---- 흐름 ----------------------------------------------------------------------------- */
+
+.team-flow {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.team-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 30px;
+  align-items: center;
+  padding: 5px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.team-bar > [role="group"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-left: -10px;
+}
+.team-room .team-bar > [role="group"] > button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: var(--team-small);
+  white-space: nowrap;
+}
+.team-room .team-bar > [role="group"] > button:hover {
+  color: var(--text);
+}
+.team-room .team-bar > [role="group"] > button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+/* Where the names do not fit in one line, they are a list to choose from. */
+.team-bar > .flat-select {
+  display: none;
+  width: 9em;
+  font-size: 0.9333em;
+}
+@container main (max-width: 939px) {
+  .team-flow > .team-bar > div + div {
+    display: none;
+  }
+  .team-flow > .team-bar > .flat-select {
+    display: block;
+  }
+}
+.team-by-task {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 20px 24px;
+  container: stream / inline-size;
+}
+.team-by-task h3 {
+  margin: 14px 0 2px;
+  color: var(--muted);
+  font-size: var(--team-small);
+  font-weight: 600;
+}
+.team-by-task h3 > small {
+  margin-left: 2px;
+}
+.team-by-task section {
+  border-bottom: 1px solid var(--border);
+}
+.team-room .team-by-task section > button {
+  display: grid;
+  grid-template-columns: 15px 2.4em minmax(0, 1fr) auto;
+  gap: 0 6px;
+  align-items: baseline;
+  width: 100%;
+  padding: 7px 0;
+}
+.team-by-task section > button > svg {
+  align-self: center;
+  color: var(--muted);
+}
+.team-by-task section > button > b {
+  color: var(--muted);
+  font-size: var(--team-small);
+  font-weight: 500;
+}
+.team-by-task section > button[aria-expanded="true"] > span {
+  font-weight: 700;
+}
+.team-by-task section[data-state="dropped"] > button > span {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.team-by-task section[data-state="blocked"] i {
+  color: var(--warning);
+}
+.team-by-task section > button > small {
+  display: inline-flex;
+  gap: 5px;
+  align-items: baseline;
+}
+.team-by-task i {
+  min-width: 4.6em;
+  font-style: normal;
+  text-align: right;
+}
+.team-task-log {
+  display: flow-root;
+  padding: 0 0 16px 21px;
+}
+
+/* ---- 의견 ------------------------------------------------------------------------------ */
+
+.team-page {
+  overflow-y: auto;
+  padding: 16px 20px 36px;
+}
+.team-page > .team-none {
+  max-width: 44em;
+}
+.team-columns {
+  display: grid;
+  gap: 20px 18px;
+  align-items: start;
+}
+.team-columns section > h2 {
+  margin: 4px 0 8px;
+}
+.team-columns section + section > h2 {
+  margin-top: 20px;
+}
+/* With one group its cards take the width, with more each has a column. */
+.team-columns[data-count="1"] section {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 560px), 1fr));
+  gap: 0 18px;
+  align-items: start;
+}
+.team-columns[data-count="1"] h2 {
+  grid-column: 1 / -1;
+}
+.team-columns[data-count="1"] .team-opinion {
+  margin: 0 0 10px;
+}
+@container main (min-width: 900px) {
+  .team-columns:not([data-count="1"]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .team-columns[data-count="3"] {
+    grid-template-rows: auto 1fr;
+  }
+  .team-columns[data-count="3"] > div:first-child {
+    grid-row: 1 / 3;
+  }
+  .team-columns[data-count="3"] > div:last-child {
+    grid-column: 2;
+  }
+}
+@container main (min-width: 1440px) {
+  .team-columns[data-count="3"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .team-columns[data-count="3"] > div:nth-child(n) {
+    grid-row: 1;
+    grid-column: auto;
+  }
+}
+.team-opinion,
+.team-gathering {
+  padding: 13px 18px 15px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.team-opinion + .team-opinion {
+  margin-top: 10px;
+}
+.team-gathering {
+  margin-bottom: 18px;
+}
+:is(.team-opinion, .team-gathering) > header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 7px;
+  align-items: baseline;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 0.9333em;
+}
+.team-opinion > header > b {
+  font-weight: 500;
+}
+.team-gathering > header > b {
+  color: var(--text);
+  font-weight: 700;
+}
+:is(.team-opinion, .team-gathering) > header .team-name {
+  color: var(--text);
+}
+:is(.team-opinion, .team-gathering) > header > time {
+  margin-left: auto;
+}
+.team-claim {
+  font-weight: 600;
+}
+.team-claim + .team-text {
+  margin-top: 2px;
+}
+.team-opinion[data-state="dropped"] .team-claim {
+  color: var(--team-soft);
+  font-weight: 500;
+}
+.team-opinion > .team-why {
+  margin-top: 6px;
+}
+.team-decision {
+  margin-top: 8px;
+}
+.team-decision > p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: 0.9333em;
+}
+.team-decision > p > b {
+  color: var(--text);
+  font-weight: 700;
+}
+.team-decision > p > time {
+  margin-left: auto;
+}
+.team-sides {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  color: var(--muted);
+}
+.team-sides > span {
+  display: inline-flex;
+  gap: 4px;
+  align-items: baseline;
+}
+.team-opinion > p {
+  margin-top: 8px;
+  font-size: 0.9333em;
+}
+.team-opinion .team-opens {
+  margin-top: 8px;
+}
+.team-room .team-opinion .team-opens > button {
+  color: var(--muted);
+  font-size: 0.9333em;
+}
+.team-room .team-opinion .team-opens > button:hover {
+  color: var(--text);
+}
+.team-opinion .team-opens > .team-why {
+  margin-top: 6px;
+}
+.team-exchange {
+  display: grid;
+  gap: 9px;
+  margin-top: 10px;
+}
+.team-exchange > li {
+  display: grid;
+  grid-template-columns: 1.7em minmax(0, 1fr);
+  gap: 0 8px;
+}
+.team-exchange > li > .team-face {
+  margin-top: 1px;
+}
+.team-exchange > li > div > p {
+  display: flex;
+  gap: 0 7px;
+  align-items: baseline;
+  font-size: 0.9333em;
+}
+.team-exchange em {
+  color: var(--muted);
+  font-style: normal;
+}
+.team-exchange > li[data-stance="against"] em {
+  color: var(--text);
+  font-weight: 600;
+}
+.team-exchange > li > div > p > time {
+  margin-left: auto;
+}
+.team-decide {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+.team-decide > form {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.team-decide > form > p {
+  flex-basis: 100%;
+}
+.team-room .team-decide input {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.team-gathering > .team-opens {
+  margin-top: 10px;
+}
+.team-gathering h3 {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: var(--team-small);
+  font-weight: 600;
+}
+.team-views {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19em), 1fr));
+  gap: 0 26px;
+}
+.team-views .team-talk > header > :is(span, em) {
+  display: none;
+}
+
+/* ---- 결과물 ----------------------------------------------------------------------------- */
+
+.team-work {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+.team-work > div {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  min-width: 0;
+}
+.team-work section {
+  min-width: 0;
+  padding: 14px 20px 17px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.team-work h2 {
+  margin-bottom: 6px;
+}
+@container main (min-width: 1040px) {
+  .team-work[data-code="true"] {
+    grid-template-columns: minmax(0, 40fr) minmax(0, 60fr);
+  }
+}
+@container main (min-width: 1640px) {
+  .team-work[data-code="true"] {
+    grid-template-columns: minmax(0, 32fr) minmax(0, 68fr);
+  }
+}
+.team-result > p:not(.team-none) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  align-items: baseline;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 0.9333em;
+}
+.team-result h3 {
+  margin: 14px 0 4px;
+  font-weight: 600;
+}
+.team-result li + li {
+  margin-top: 8px;
+}
+.team-result > .team-files {
+  margin-top: 10px;
+}
+.team-checks > p {
+  margin-bottom: 4px;
+}
+.team-check {
+  padding: 5px 0;
+  border-top: 1px solid var(--border);
+}
+.team-check > p,
+.team-room .team-check > .team-opens > button {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+}
+.team-check > p {
+  padding-left: 20px;
+}
+.team-check small {
+  margin-left: auto;
+  text-align: right;
+}
+.team-check span > svg {
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+.team-room .team-folder > button {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.team-room .team-folder > button:hover {
+  background: var(--panel);
+}
+.team-folder > button > svg {
+  color: var(--muted);
+}
+.team-path {
+  min-width: 0;
+}
+.team-path > i {
+  color: var(--muted);
+  font-style: normal;
+}
+.team-take {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 16px;
+  align-items: start;
+  margin: 4px 0 12px;
+  padding: 11px 14px;
+  border-radius: 7px;
+  background: var(--panel);
+}
+/* As wide with each of its words, so that the text beside it stays. */
+.team-take > button {
+  justify-content: center;
+  min-width: 9.4em;
+}
+.team-take > div {
+  color: var(--muted);
+  font-size: 0.9333em;
+}
+.team-take :is(h3, [role="status"]) {
+  color: var(--text);
+}
+.team-take h3 {
+  font-weight: 600;
+}
+.team-take pre {
+  max-height: 12em;
+  margin: 4px 0;
+}
+.team-room .team-take p > button {
+  min-height: 26px;
+  margin-left: 8px;
+}
+.team-changes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.team-room .team-change {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 3px 9px;
+  border-radius: 6px;
+}
+.team-room button.team-change:hover {
+  background: var(--panel);
+}
+.team-room button.team-change[aria-expanded="true"] {
+  background: var(--surface);
+}
+.team-changes small {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+.team-file-diff {
+  min-width: 0;
+  margin-bottom: 10px;
+}
+.team-file-diff > .team-none {
+  padding: 4px 9px;
+}
+/* The changes stand right below their file, or beside the list. */
+@container main (min-width: 1640px) {
+  .team-changes[data-open] {
+    grid-template-rows: repeat(var(--files), min-content) 1fr;
+    grid-template-columns: minmax(0, 32fr) minmax(0, 68fr);
+    column-gap: 18px;
+  }
+  .team-changes[data-open] > .team-change {
+    grid-column: 1;
+  }
+  .team-file-diff {
+    position: sticky;
+    top: 0;
+    grid-row: 1 / -1;
+    grid-column: 2;
+    align-self: start;
+    max-height: 72vh;
+    margin: 0;
+    overflow-y: auto;
+  }
+  .team-file-diff > .team-diff {
+    margin-top: 0;
+  }
+}
+.team-code > .team-opens {
+  margin-top: 10px;
+}
+.team-code > .team-opens > pre {
+  margin: 6px 0 0 20px;
+  color: var(--muted);
+}
+
+/* ---- one member -------------------------------------------------------------------------- */
+
+.team-member {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  outline: 0;
+  background: var(--bg);
+}
+@container team (min-width: 960px) {
+  .team-member {
+    border-left: 1px solid var(--border);
+  }
+}
+.team-member-head {
+  position: relative;
+  display: grid;
+  flex: none;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 0 14px;
+  align-items: start;
+  max-height: 70%;
+  padding: 11px 20px 11px 12px;
+  overflow-y: auto;
+}
+.team-portrait > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.team-room .team-back {
+  display: inline-flex;
+  grid-column: 1 / -1;
+  gap: 5px;
+  align-items: center;
+  justify-self: start;
+  margin: -6px 0 4px;
+  padding: 4px 9px 4px 6px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: var(--team-small);
+}
+.team-back > svg:last-child {
+  display: none;
+}
+.team-room .team-back:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+@container team (min-width: 960px) {
+  .team-room .team-back {
+    position: absolute;
+    top: 11px;
+    right: 12px;
+    grid-column: auto;
+    margin: 0;
+    padding: 8px 7px;
+  }
+  .team-back > :is(span, svg:first-child) {
+    display: none;
+  }
+  .team-back > svg:last-child {
+    display: block;
+  }
+}
+.team-member-head h2 {
+  min-height: 32px;
+  font-size: 1.2em;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.team-member-head h2 > small {
+  margin-left: 9px;
+  font-size: 0.75em;
+  letter-spacing: 0;
+}
+.team-standing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+.team-standing > b {
+  font-weight: 600;
+}
+.team-soft {
+  color: var(--team-soft);
+}
+.team-member-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 0.9333em;
+}
+.team-room .team-member-facts > .team-ref {
+  color: var(--text);
+}
+.team-member-facts > span > .team-ref {
+  margin-left: 8px;
+}
+.team-member-do {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.team-member-head > .team-form {
+  grid-column: 1 / -1;
+  margin: 10px 0 0 8px;
+}
+/* Changing it takes the place of what it did, until that is done. */
+.team-member-head:has(> .team-form) {
+  flex: 1;
+  align-content: start;
+  max-height: none;
+}
+.team-member:has(> .team-member-head > .team-form) > :not(.team-member-head) {
+  display: none;
+}
+.team-member > .team-bar {
+  border-top: 1px solid var(--border);
+}
+.team-turns {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 20px 24px;
+}
+.team-in-hand {
+  flex: none;
+  max-height: 30%;
+  padding: 7px 20px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+.team-in-hand ul {
+  margin-left: 20px;
+}
+.team-in-hand li {
+  display: flex;
+  gap: 8px;
+}
+.team-in-hand li,
+.team-step li {
+  color: var(--team-soft);
+  font-size: 0.9333em;
+}
+.team-turn + .team-turn {
+  border-top: 1px solid var(--border);
+}
+.team-room .team-turn > button {
+  display: grid;
+  grid-template-columns: 14px auto minmax(0, 1fr) auto;
+  gap: 0 8px;
+  align-items: baseline;
+  width: 100%;
+  padding: 7px 0;
+}
+.team-turn > button > svg {
+  align-self: center;
+  color: var(--muted);
+}
+.team-turn > button > b {
+  font-weight: 500;
+}
+.team-turn[data-open] > button > b {
+  font-weight: 700;
+}
+.team-turn > p {
+  margin: -5px 0 8px 22px;
+  color: var(--muted);
+  font-size: 0.9333em;
+}
+.team-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 2px 0 16px 22px;
+}
+.team-step {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 0 9px;
+  align-items: start;
+}
+.team-step > svg {
+  margin-top: 0.36em;
+  color: var(--muted);
+}
+.team-step > time {
+  padding-top: 0.15em;
+  font-size: 0.8em;
+}
+.team-step[data-tone="bad"] > svg {
+  color: var(--red);
+}
+.team-room .team-step[data-tone="bad"] > div {
+  color: var(--text);
+}
+.team-step[data-tone="bad"] > div > .team-opens > button > small {
+  color: var(--red);
+}
+.team-step > div {
+  min-width: 0;
+}
+.team-step[data-kind="think"] .team-text {
+  color: var(--muted);
+}
+.team-step:is([data-kind="read"], [data-kind="search"], [data-kind="web"]) p {
+  color: var(--team-soft);
+  font-size: 0.9333em;
+}
+.team-step:is([data-kind="tool"], [data-kind="message"]) .team-text {
+  color: var(--team-soft);
+}
+.team-step > div > p > small {
+  margin-left: 8px;
+}
+.team-step ul {
+  margin-left: 20px;
+}
+.team-step .team-opens > button code {
+  overflow-wrap: anywhere;
+}
+.team-room .team-last {
+  margin-top: 6px;
+  padding: 8px 13px;
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+/* ---- narrow ------------------------------------------------------------------------------- */
+
+@container team (max-width: 860px) {
+  .team-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .team-head > .team-facts {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .team-head > .team-stands {
+    grid-row: 3;
+  }
+}
+/* A member takes the whole place: what is not about it steps back. */
+@container team (max-width: 959px) {
+  .team-room[data-member="true"] > .team-tabs,
+  .team-room[data-member="true"] .team-stands {
+    display: none;
+  }
+  .team-room[data-member="true"] > .team-head {
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+}
+@container team (max-width: 639px) {
+  .team-head {
+    padding: 8px 14px 0;
+  }
+  .team-tabs,
+  .team-attention,
+  .team-bar {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+  .team-stream-list > div,
+  .team-tasks,
+  .team-page,
+  .team-by-task,
+  .team-turns {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+  .team-composer {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 8px 14px 10px;
+  }
+  .team-composer > .flat-select {
+    grid-column: 1 / -1;
+  }
+  .team-member-head {
+    grid-template-columns: 84px minmax(0, 1fr);
+    padding-right: 14px;
+  }
+  .team-turn > button > time {
+    display: none;
+  }
+}
+
+/* ---- the dialogs, which stand outside the room --------------------------------------------- */
+
+.team-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13em, 1fr));
+  gap: 14px 22px;
+  align-items: start;
+}
+.team-field {
+  min-width: 0;
+}
+.team-field[data-wide] {
+  grid-column: 1 / -1;
+}
+.team-field > small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--team-small);
+}
+.team-settings > p[role="alert"] {
+  grid-column: 1 / -1;
+  color: var(--red);
+}
+.team-settings .team-plain {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.team-settings .team-text > button {
+  padding: 0;
+  color: var(--muted);
+  font-size: var(--team-small);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}

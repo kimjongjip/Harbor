@@ -991,8 +991,7 @@
   gap: 6px;
   justify-content: flex-end;
 }
-/* The debates and, below them, the work two AIs share. When that waits for the
-   user it comes first, so that a long list does not hide it. */
+/* The lists of the tab "팀", one below the other. */
 .debate-side {
   flex: 1;
   min-height: 0;
@@ -1003,10 +1002,6 @@
 .debate-side > * {
   flex: none;
 }
-.debate-side[data-waiting] > .research-sidebar {
-  order: -1;
-  margin: 0 0 16px;
-}
 .debate-sidebar {
   display: flex;
   flex-direction: column;
@@ -1016,17 +1011,6 @@
   color: var(--muted);
   font-size: calc(var(--ui-font-size, 14px) * 10.5 / 12);
   line-height: 1.5;
-}
-.debate-sidebar-empty {
-  margin: 4px 14px;
-  padding: 10px;
-  border: 1px dashed var(--border);
-  border-radius: 8px;
-  color: var(--accent);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
 }
 .debate-list {
   list-style: none;

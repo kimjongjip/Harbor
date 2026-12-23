@@ -20,6 +20,14 @@ import {
 } from "./useHarbor";
 import { setToken, setConnectionMonitoring } from "./api";
 
+// React listens to every kind of event, and Chromium wakes a page that listens
+// to this one at each round of every animation. Nothing here uses it, and a
+// resting figure would cost the page a tenth of a second of work each second.
+const listen = EventTarget.prototype.addEventListener;
+EventTarget.prototype.addEventListener = function (type, listener, options) {
+  if (type !== "animationiteration") listen.call(this, type, listener, options);
+};
+
 const query = new URLSearchParams(location.search);
 function mount(startup?: WorkspaceStartup) {
   const view =

@@ -247,6 +247,7 @@ export class MobileAccess {
     terminalId?: string,
     only?: string,
     eventId?: string,
+    teamId?: string,
   ) {
     if (!this.config.enabled || !this.config.vapid)
       return { sent: 0, failed: 0 };
@@ -269,7 +270,9 @@ export class MobileAccess {
                   : {}),
                 url: terminalId
                   ? `/mobile/?terminal=${encodeURIComponent(terminalId)}`
-                  : "/mobile/",
+                  : teamId
+                    ? `/mobile/?team=${encodeURIComponent(teamId)}`
+                    : "/mobile/",
               }),
               {
                 vapidDetails: {

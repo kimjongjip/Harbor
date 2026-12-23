@@ -6,8 +6,15 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { build } from "esbuild";
 import express from "express";
-import { _electron } from "playwright";
+import { _electron, type Locator } from "playwright";
 import type { CliUpdateView } from "../shared/cli-updates";
+
+const inSight = (locator: Locator) =>
+  locator.evaluate((element) => {
+    const { left, right, top, bottom } = element.getBoundingClientRect();
+    const shown = document.elementFromPoint((left + right) / 2, bottom - 4);
+    return top >= 0 && element.contains(shown);
+  });
 
 test(
   "this PC's card sets the nightly AI CLI updates, shows the last night and rolls back",
@@ -60,6 +67,8 @@ test(
     };
     const saved: unknown[] = [];
     const rollbacks: string[] = [];
+    const teamAtWork =
+      "팀이 일하고 있어, 팀 화면에서 멈춤을 누르고 하던 차례가 끝나야 되돌릴 수 있습니다.";
     await build({
       stdin: {
         contents: `import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import HostManager from './src/client/HostManager';import {setToken} from './src/client/api';import './src/client/styles.css';import './src/client/themes.css';import './src/client/harbor.css';
@@ -91,6 +100,10 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
     });
     app.post("/api/cli-updates/:kind/rollback", (req, res) => {
       rollbacks.push(req.params.kind);
+      if (rollbacks.length === 1) {
+        res.status(409).json({ error: teamAtWork });
+        return;
+      }
       view = {
         ...view,
         installs: view.installs.map((install) =>
@@ -162,9 +175,19 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       ]);
       // Rolling back Codex to the version before Harbor's update.
       await open.click();
-      await dialog.getByRole("button", { name: "0.178.0(으)로 되돌리기" }).click();
-      await dialog.getByText("Codex를 0.178.0(으)로 되돌렸습니다.").waitFor();
-      assert.deepEqual(rollbacks, ["codex"]);
+      const back = dialog.getByRole("button", { name: "0.178.0(으)로 되돌리기" });
+      await back.click();
+      // Refused: the reason is in sight, also in a dialog taller than the window.
+      const refused = dialog.getByRole("alert");
+      await refused.waitFor();
+      assert.equal(await refused.textContent(), teamAtWork);
+      await page.screenshot({ path: join(dir, "refused.png") });
+      assert.equal(await inSight(refused), true);
+      await back.click();
+      const done = dialog.getByText("Codex를 0.178.0(으)로 되돌렸습니다.");
+      await done.waitFor();
+      assert.equal(await inSight(done), true);
+      assert.deepEqual(rollbacks, ["codex", "codex"]);
       assert.equal(
         await dialog.getByRole("button", { name: /되돌리기/ }).count(),
         0,

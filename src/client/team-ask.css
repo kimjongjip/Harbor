@@ -1,0 +1,140 @@
+.ask-box {
+  --ask-edge: color-mix(in srgb, var(--text) 24%, var(--bg));
+  min-width: 0;
+  color: var(--text);
+  line-height: 1.6;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.ask-box:focus {
+  outline: 0;
+}
+.ask-box + .ask-box {
+  margin-top: 1.2em;
+}
+.ask-box > small {
+  display: block;
+  color: var(--warning);
+  font-size: 0.8667em;
+  font-weight: 600;
+}
+/* What it is about, above a command that is long. */
+.ask-box > small ~ small {
+  margin-top: 0.4em;
+  color: var(--muted);
+  font-weight: 400;
+}
+.ask-box > p {
+  font-size: inherit;
+  font-weight: 600;
+  white-space: pre-line;
+  user-select: text;
+}
+.ask-box > p[role="status"] {
+  margin-top: 0.5em;
+  color: var(--muted);
+  font-weight: 400;
+}
+/* A short command is shown whole; of a long one what was held back, and the
+   rest unfolds. The answers stay on the screen. */
+.ask-box pre {
+  max-height: 16em;
+  margin: 0.5em 0 0;
+  padding: 0.6em 0.8em;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 0.9em;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ask-box > small + pre {
+  max-height: 7.8em;
+  margin-top: 0.1em;
+}
+.ask-box > details {
+  margin-top: 0.4em;
+}
+.ask-box summary {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  width: fit-content;
+  color: var(--muted);
+  font-size: 0.8667em;
+  cursor: pointer;
+}
+.ask-box summary:hover {
+  color: var(--text);
+}
+.ask-box details[open] > summary > svg {
+  transform: rotate(90deg);
+}
+.ask-box form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 0.6em;
+}
+.ask-box form > div {
+  display: flex;
+  flex: 1 1 18em;
+  gap: 8px;
+  align-items: flex-end;
+  min-width: 0;
+}
+.ask-box form > p {
+  flex-basis: 100%;
+  color: var(--red);
+}
+.ask-box :is(button, textarea) {
+  min-height: 34px;
+  padding: 5px 13px;
+  border: 1px solid var(--ask-edge);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9333em;
+  line-height: 1.5;
+}
+.ask-box button {
+  font-weight: 500;
+  text-align: left;
+}
+.ask-box textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 9em;
+  field-sizing: content;
+  resize: none;
+}
+.ask-box button:hover:not(:disabled, [aria-disabled]) {
+  background: var(--panel);
+}
+.ask-box button.ask-box-send {
+  flex: none;
+}
+.ask-box button.ask-box-send:not(:disabled, [aria-disabled]) {
+  border-color: transparent;
+  background: var(--primary-bg, var(--accent));
+  color: var(--on-primary, var(--on-accent));
+}
+.ask-box button:is(:disabled, [aria-disabled]) {
+  color: var(--muted);
+  opacity: 1;
+}
+/* In the inbox, whose own rules are made for a bigger form. */
+.inbox-request .ask-box {
+  margin-top: 0.7em;
+}
+.inbox-request .ask-box form {
+  margin-top: 0.7em;
+}
+.inbox-request .ask-box textarea {
+  min-height: 34px;
+  resize: none;
+}

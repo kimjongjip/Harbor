@@ -75,7 +75,7 @@ test(
     const main = join(directory, "electron.cjs");
     await writeFile(
       main,
-      `const{app,BrowserWindow}=require('electron');app.setPath('userData',${JSON.stringify(join(directory, "profile"))});app.commandLine.appendSwitch('disable-gpu');app.whenReady().then(()=>new BrowserWindow({show:false,width:1180,height:940,webPreferences:{backgroundThrottling:false,contextIsolation:true,sandbox:true}}).loadURL('http://127.0.0.1:${(server.address() as any).port}/'));app.on('window-all-closed',()=>app.quit());`,
+      `const{app,BrowserWindow}=require('electron');app.setPath('userData',${JSON.stringify(join(directory, "profile"))});app.commandLine.appendSwitch('disable-gpu');app.whenReady().then(()=>new BrowserWindow({show:false,width:1180,height:940,webPreferences:{offscreen:true,backgroundThrottling:false,contextIsolation:true,sandbox:true}}).loadURL('http://127.0.0.1:${(server.address() as any).port}/'));app.on('window-all-closed',()=>app.quit());`,
     );
     let desktop: Awaited<ReturnType<typeof _electron.launch>> | undefined;
     try {
@@ -442,7 +442,7 @@ test(
     // Portable preview uses the production demo and needs no running Harbor/server.
     await build({
       stdin: {
-        contents: `import React,{useState}from'react';import{createRoot}from'react-dom/client';import{CrewDemo}from'./src/client/CrewDemo';import'./src/client/terminal-crew.css';import'./src/client/themes.css';function App(){const[open,setOpen]=useState(true);return <><button style={{margin:24,padding:12}} onClick={()=>setOpen(true)}>Harbor Crew 데모 열기</button>{open&&<CrewDemo motion={true} onClose={()=>setOpen(false)}/>}</>}createRoot(document.getElementById('root')).render(<App/>);`,
+        contents: `import React,{useState}from'react';import{createRoot}from'react-dom/client';import{CrewDemo}from'./src/client/CrewDemo';import'./src/client/terminal-crew.css';import'./src/client/themes.css';function App(){const[open,setOpen]=useState(true);return <><button style={{margin:24,padding:12}} onClick={()=>setOpen(true)}>Harbor Crew 데모 열기</button>{open&&<CrewDemo onClose={()=>setOpen(false)}/>}</>}createRoot(document.getElementById('root')).render(<App/>);`,
         sourcefile: "standalone-demo.tsx",
         resolveDir: process.cwd(),
         loader: "tsx",

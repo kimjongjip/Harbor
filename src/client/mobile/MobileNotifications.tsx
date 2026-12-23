@@ -176,8 +176,8 @@ export function MobileNotifications({
     <article className="card" aria-label="모바일 알림 설정">
       <h2>답변 완료 알림</h2>
       <p>
-        Codex·Claude의 답변이 끝나면 이 기기에 알려줍니다. 승인·질문 요청도 받을
-        수 있습니다. 알림을 누르면 해당 세션이 열립니다.
+        Codex·Claude의 답변이 끝나면 이 기기에 알려줍니다. 승인·질문 요청과 팀이
+        묻거나 끝난 것도 알려줍니다. 알림을 누르면 해당 세션이나 팀이 열립니다.
       </p>
       <p>
         <strong>

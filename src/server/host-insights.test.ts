@@ -221,6 +221,79 @@ test("partial native quota preserves the separately fetched Fable quota and iden
     );
   }
 });
+test("Claude's 5-hour window travels beside the weekly ones the panels show", async () => {
+  const usage = {
+    five_hour: { utilization: 12.5, resets_at: "2030-01-01T00:00:00Z" },
+    seven_day: { utilization: 68 },
+  };
+  const reset = Date.parse("2030-01-01T00:00:00Z");
+  assert.deepEqual(claudeQuota({ usage }).session, {
+    label: "5시간 한도",
+    remaining: 87.5,
+    resetsAt: reset,
+  });
+  const listed = claudeQuota({
+    usage: { ...usage, limits: [{ kind: "session", percent: 40 }] },
+  });
+  assert.deepEqual(listed.session, { label: "5시간 한도", remaining: 60 });
+  assert.deepEqual(
+    listed.windows.map((w) => w.label),
+    ["7일 한도"],
+  );
+  assert.ok(!("session" in claudeQuota({ usage: { seven_day: null } })));
+
+  const service = new HostInsights(
+    {
+      researchCommand: async () => JSON.stringify({ usage }),
+    } as unknown as Files,
+    { accountUsage: async () => ({}) } as unknown as History,
+    async () => undefined,
+  );
+  assert.equal((await service.quota(host))[1].session!.remaining, 87.5);
+  service.observe(
+    host.id,
+    claudeUsage({
+      session_id: "fixture",
+      rate_limits: { five_hour: { used_percentage: 30 } },
+    })!,
+  );
+  const merged = (await service.quota(host))[1];
+  assert.equal(merged.session!.remaining, 70, "the CLI's own value is newer");
+  assert.equal(merged.windows[0].remaining, 32);
+});
+test("a server's changing status and models lose neither the last value nor a pause", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1800000000000 });
+  let reads = 0,
+    limited = false;
+  const service = new HostInsights(
+    {
+      researchCommand: async () => {
+        reads++;
+        return JSON.stringify(
+          limited
+            ? { status: 429, retryAfter: 600 }
+            : { usage: { seven_day: { utilization: 10 } } },
+        );
+      },
+    } as unknown as Files,
+    { accountUsage: async () => ({}) } as unknown as History,
+    async () => undefined,
+  );
+  const view = (status: string) => ({ ...host, status, models: [status] });
+  await service.quota(view("disconnected"));
+  await service.quota(view("connected"));
+  assert.equal(reads, 1);
+  limited = true;
+  t.mock.timers.tick(120001);
+  const kept = (await service.quota(view("error")))[1];
+  assert.equal(kept.stale, true);
+  assert.equal(kept.windows[0].remaining, 90);
+  t.mock.timers.tick(300000);
+  await service.quota(view("connected"));
+  assert.equal(reads, 2, "the pause the server asked for holds");
+  await service.quota({ ...view("connected"), username: "other" });
+  assert.equal(reads, 3, "another login is another account");
+});
 test("refresh recovers after CLI credential rotation without caching auth errors for two minutes, while respecting 429", async (t) => {
   const root = resolve(".cache/quota-auth-tests");
   await mkdir(root, { recursive: true });

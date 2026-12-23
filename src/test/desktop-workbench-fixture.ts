@@ -101,8 +101,8 @@ export async function desktopWorkbenchFixture() {
       "harbor.usagePanelWidth": "320",
       "harbor.crewAppearance": JSON.stringify({
         character: "cat",
-        scale: 1,
-        animated: true,
+        scale: 100,
+        motion: true,
       }),
     },
   };

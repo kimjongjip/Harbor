@@ -438,3 +438,118 @@ test("the hours this PC slept are no work, but a server goes on meanwhile", asyn
   assert.deepEqual(spent, { a: 15, b: 195 });
   day.close();
 });
+
+test("a team is one piece of work: what the user asked for, what came of it, and its AIs' own tasks below", async (t) => {
+  const f = fixture(t);
+  const day = f.open();
+  const { date } = day.view();
+  const entry = {
+    teamId: "11111111-2222-4333-8444-555555555555",
+    title: "검색을 빠르게",
+    hostId: "local",
+    cwd: "/work/shop",
+    provider: "codex" as const,
+    outcome: "done" as const,
+  };
+  f.skip(3 * 60 * MIN);
+  day.record(
+    {
+      ...entry,
+      taskId: "T1",
+      ask: "색인 만들기\n상품 이름과 설명을 색인에 넣는다.",
+      result: "## 결과\n**색인**이 `src/index.ts`에 있습니다. 1,200개 상품에서 찾는 데 8 ms 걸립니다.\n\n- 자세한 측정은 bench.md에 있습니다. " + "측정값 ".repeat(100),
+      startedAt: noon,
+      endedAt: f.now(),
+      files: ["/work/shop/src/index.ts", "/harbor/teams-files/11111111/조사/색인.md"],
+    },
+    // Two turns; in between the team waited for its usage limit.
+    [
+      [noon - MIN, noon + 20 * MIN],
+      [noon + 170 * MIN, noon + 190 * MIN],
+    ],
+  );
+  f.skip(MIN);
+  day.record({ ...entry, taskId: "T2", ask: "자주 찾는 말 먼저 보기", result: "표를 만들었습니다.", startedAt: f.now(), endedAt: f.now(), files: ["/work/shop/src/index.ts"] });
+  // Nobody has said yet how it ended, and what its AIs told each other are no words of the user.
+  const [early] = day.view().tasks;
+  assert.deepEqual([day.view().tasks.length, early.state, early.ask, early.result], [1, "working", "", undefined]);
+  assert.deepEqual([early.open, early.live, early.talk], [false, false, false]);
+  assert.equal(day.brief(date)?.line, "팀 · 검색을 빠르게");
+  assert.equal(day.summary().working, 0);
+
+  f.skip(MIN);
+  const over = {
+    ...entry,
+    taskId: "team",
+    ask: "검색이 너무 느려. 빠르게 해 줘",
+    result: "검색이 40배 빨라졌습니다.",
+    outcome: "partial" as const,
+    startedAt: noon,
+    files: [],
+  };
+  day.record({ ...over, endedAt: f.now() });
+  const [team, ...others] = day.view().tasks;
+  assert.deepEqual(others, []);
+  assert.deepEqual([team.ask, team.askedAt], ["검색이 너무 느려. 빠르게 해 줘", noon]);
+  assert.deepEqual([team.result?.title, team.result?.text, team.state], ["검색을 빠르게", "검색이 40배 빨라졌습니다.", "partial"]);
+  assert.deepEqual(
+    team.parts?.map(({ title, text }) => [title, text]),
+    [
+      ["색인 만들기", "색인이 src/index.ts에 있습니다. 1,200개 상품에서 찾는 데 8 ms 걸립니다. 자세한 측정은 bench.md에 있습니다."],
+      ["자주 찾는 말 먼저 보기", "표를 만들었습니다."],
+    ],
+  );
+  assert.equal(day.brief(date)?.line, "검색을 빠르게");
+  assert.deepEqual([team.group, team.tab, team.team, team.sessionId], ["가게", "팀 · 검색을 빠르게", entry.teamId, `team:${entry.teamId}`]);
+  assert.deepEqual(team.files, ["src/index.ts", "조사/색인.md"]);
+  // The journal looks for pictures among them.
+  const [kept] = day.between(date, noon, f.now());
+  assert.deepEqual(kept.files, ["src/index.ts", "/harbor/teams-files/11111111/조사/색인.md"]);
+  // Only the time its members were at it.
+  assert.equal(daySpent(team.spans), 30 * MIN);
+  assert.equal(day.brief(date)?.worked, 30 * MIN);
+
+  // Opened again, it goes on, and a task that is finished again keeps its line.
+  f.skip(10 * MIN);
+  day.record({ ...entry, taskId: "T1", ask: "색인 만들기", result: "한글도 찾습니다.", startedAt: noon + 180 * MIN, endedAt: f.now(), files: [] });
+  const [again] = day.view().tasks;
+  assert.deepEqual([again.id, again.state], [team.id, "working"]);
+  assert.deepEqual(again.parts?.map(({ text }) => text), ["표를 만들었습니다.", "한글도 찾습니다."]);
+  day.record({ ...over, result: "한글 검색도 됩니다.", outcome: "done", endedAt: f.now() });
+  day.close();
+  day.record({ ...entry, taskId: "T9", ask: "늦은 일", result: "", startedAt: noon, endedAt: noon, files: [] });
+
+  // It is no terminal that was cut when Harbor closed.
+  const next = f.open();
+  const seen = () => next.view().tasks.map((one) => [one.team, one.ask, one.askedAt, one.state, one.result?.text, one.parts?.length]);
+  assert.deepEqual(seen(), [[entry.teamId, over.ask, noon, "done", "한글 검색도 됩니다.", 2]]);
+  await f.pass(next, 10 * S);
+  assert.equal(seen().length, 1);
+  assert.equal(f.reads, 0);
+});
+
+test("a team stands on each day its members worked on it, with its goal and when that was set", (t) => {
+  const evening = new Date(2026, 0, 15, 23, 30).getTime();
+  const f = fixture(t, evening);
+  const day = f.open();
+  const entry = {
+    teamId: "t1", title: "긴 일", hostId: "s1", cwd: "/data/run", provider: "claude" as const,
+    outcome: "failed" as const, result: "학습이 끝나지 않았습니다.", files: [],
+  };
+  const goal = { text: "모델을 끝까지 학습시켜 줘", at: evening - 30 * MIN };
+  f.skip(60 * MIN);
+  day.record({ ...entry, taskId: "T1", ask: "학습 돌리기", startedAt: evening, endedAt: f.now() }, [], goal);
+  const told = (date: string) =>
+    day.view(date).tasks.map((task) => [task.ask, task.askedAt, task.state, task.parts?.map(({ title }) => title), daySpent(task.spans) / MIN]);
+  const line = [goal.text, goal.at, "working", ["학습 돌리기"], 30];
+  assert.deepEqual(told("2026-01-15"), [line]);
+  assert.deepEqual(told("2026-01-16"), [line]);
+  assert.equal(day.view("2026-01-16").tasks[0].group, "run");
+
+  // One that ran longer than Harbor looks back stands where it ended.
+  f.skip(6 * 24 * 60 * MIN);
+  day.record({ ...entry, taskId: "T2", ask: "긴 학습", startedAt: evening, endedAt: f.now() }, [], goal);
+  day.record({ ...entry, taskId: "team", ask: goal.text, startedAt: goal.at, endedAt: f.now() });
+  assert.deepEqual(told("2026-01-22"), [[goal.text, goal.at, "failed", ["긴 학습"], 30]]);
+  assert.deepEqual(told("2026-01-16"), [line]);
+});

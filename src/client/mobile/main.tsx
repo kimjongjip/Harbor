@@ -33,6 +33,10 @@ import { activityLabel, agentWaits, agentWorks, mobileActivity } from "./session
 import { codexWorkingFooter } from "../../shared/codex-working-footer";
 import { MobileNotifications } from "./MobileNotifications";
 import { MobileQuota } from "./MobileQuota";
+import { MobileTeam } from "./MobileTeam";
+import { TeamHeading, TeamList, teamsFound } from "./MobileTeamList";
+import { forgetTeams } from "./team-feed";
+import { teamSays } from "../team-list";
 import { useSharedInputControl } from "./useSharedInputControl";
 import {
   MobileSessionPreloader,
@@ -81,7 +85,10 @@ async function api<T = any>(
     signal: AbortSignal.timeout(15000),
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `요청 실패 (${res.status})`);
+  if (!res.ok)
+    throw Object.assign(new Error(data.error || `요청 실패 (${res.status})`), {
+      status: res.status,
+    });
   return data;
 }
 /** Leave cached app code from another release and load the backend's own:
@@ -160,6 +167,9 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
     </div>
   );
 });
+const renderText = (text: string) => <Markdown text={text} />;
+/** The team of a notice, or the one that was open before a reload. */
+const initialTeam = () => new URLSearchParams(location.search).get("team") || "";
 function initialTerminal() {
   const query = new URLSearchParams(location.search).get("terminal");
   if (query !== null) return query;
@@ -253,9 +263,12 @@ function RequestCard({
 }
 function App() {
   const [state, setState] = useState<MobileState>(),
-    [selected, setSelected] = useState(initialTerminal);
-  const [tab, setTab] = useState<"sessions" | "journal" | "terminal" | "settings">(
-    selected ? "terminal" : "sessions",
+    [selected, setSelected] = useState(initialTerminal),
+    [teamId, setTeamId] = useState(initialTeam),
+    // Something typed to the team that is not sent.
+    [teamTyped, setTeamTyped] = useState(false);
+  const [tab, setTab] = useState<"sessions" | "journal" | "terminal" | "settings" | "team">(
+    teamId ? "team" : selected ? "terminal" : "sessions",
   );
   const [status, setStatus] = useState("연결 확인 중"),
     [error, setError] = useState(""),
@@ -481,11 +494,13 @@ function App() {
     const url = new URL(location.href);
     if (selected) url.searchParams.set("terminal", selected);
     else url.searchParams.delete("terminal");
+    if (tab === "team") url.searchParams.set("team", teamId);
+    else url.searchParams.delete("team");
     history.replaceState(null, "", url.pathname + url.search);
     try {
       sessionStorage.setItem("harbor.mobile.terminal", selected);
     } catch {}
-  }, [selected]);
+  }, [selected, tab, teamId]);
   useEffect(() => {
     if (
       state &&
@@ -493,7 +508,7 @@ function App() {
       !state.terminals.some((t) => t.id === selected && !t.exited)
     ) {
       setSelected("");
-      setTab("sessions");
+      setTab((now) => (now === "terminal" ? "sessions" : now));
     }
   }, [state, selected]);
   useLayoutEffect(() => {
@@ -527,12 +542,12 @@ function App() {
       setStaleApp(true);
       return;
     }
-    if (draft || busy) return;
+    if (draft || teamTyped || busy) return;
     try {
       sessionStorage.setItem("harbor.mobile.reloadedFor", backendVersion);
     } catch {}
     void reloadIntoVersion(backendVersion);
-  }, [backendVersion, draft, busy]);
+  }, [backendVersion, draft, teamTyped, busy]);
   async function refresh() {
     try {
       let next: MobileState;
@@ -616,6 +631,13 @@ function App() {
     viewportRef.current?.latest();
     setError("");
   }
+  const openTeam = useCallback((id: string) => {
+    setTeamId(id);
+    setTab("team");
+  }, []);
+  const toSessions = useCallback(() => setTab("sessions"), []);
+  const team = state?.teams?.teams.find((one) => one.id === teamId);
+  const teams = useMemo(() => teamsFound(state?.teams, query), [state?.teams, query]);
   const journal = useJournal(
     journalLoad,
     { journal: state?.journal?.revision, day: state?.day?.revision, live: state?.day },
@@ -697,6 +719,8 @@ function App() {
         const url = new URL(event.data.url);
         if (url.origin !== location.origin || url.pathname !== "/mobile/")
           return;
+        const asked = url.searchParams.get("team");
+        if (asked) return openTeam(asked);
         const id = url.searchParams.get("terminal");
         if (!id) return;
         if (
@@ -1342,6 +1366,8 @@ function App() {
               </select>
             </div>
           </>
+        ) : paired && tab === "team" ? (
+          <TeamHeading team={team} onBack={toSessions} />
         ) : (
           <div className="brand">
             <b>Harbor</b>
@@ -1465,6 +1491,7 @@ function App() {
                 </button>
               )}
             </label>
+            <TeamList teams={teams} onOpen={openTeam} />
             {state?.hosts.map((host) => (
               <section
                 className="host-group"
@@ -1531,7 +1558,7 @@ function App() {
                 <p>PC에서 터미널을 열면 여기에 표시됩니다.</p>
               </div>
             )}
-            {query && !!openTerminals.length && !matchingTerminals.length && (
+            {query && !!openTerminals.length && !matchingTerminals.length && !teams.length && (
               <div className="empty-state">
                 <Search size={28} />
                 <p>검색 결과가 없습니다.</p>
@@ -1546,6 +1573,17 @@ function App() {
               open={choose}
             />
           </main>
+          {tab === "team" && (
+            <MobileTeam
+              key={teamId}
+              id={teamId}
+              note={team && teamSays(team)}
+              api={api}
+              renderText={renderText}
+              onTyped={setTeamTyped}
+              onBack={toSessions}
+            />
+          )}
           <div
             className="terminal-page"
             hidden={tab !== "terminal"}
@@ -1881,6 +1919,8 @@ function App() {
                     setState(undefined);
                     drafts.current.clear();
                     setDraft("");
+                    toSessions();
+                    forgetTeams();
                   })
                   .catch((e) => setError(e.message));
               }}
@@ -1903,11 +1943,18 @@ function App() {
                 terminal: TerminalIcon,
                 settings: Settings,
               }[id];
+              const waiting =
+                id === "journal"
+                  ? state?.day?.questions
+                  : id === "sessions" &&
+                    state?.teams?.teams.reduce((sum, one) => sum + one.asking.length, 0);
               return (
                 <button
                   key={id}
                   aria-label={label}
-                  aria-current={tab === id ? "page" : undefined}
+                  aria-current={
+                    tab === id || (tab === "team" && id === "sessions") ? "page" : undefined
+                  }
                   disabled={busy}
                   onClick={() => {
                     inputRef.current?.blur();
@@ -1916,9 +1963,9 @@ function App() {
                 >
                   <Icon size={20} />
                   <span>{label}</span>
-                  {id === "journal" && !!state?.day?.questions && (
-                    <b className="nav-count" aria-label={`답할 것 ${state.day.questions}개`}>
-                      {state.day.questions}
+                  {!!waiting && (
+                    <b className="nav-count" aria-label={`답할 것 ${waiting}개`}>
+                      {waiting}
                     </b>
                   )}
                 </button>

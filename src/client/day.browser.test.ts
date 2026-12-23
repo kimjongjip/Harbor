@@ -263,21 +263,25 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       await band.getByText("계획대로 진행할까요?").waitFor();
       await filter.getByRole("button", { name: "전체" }).click();
 
+      const fits = async (name: string) => {
+        for (const width of [390, 560, 1200]) {
+          await desktop.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 900), width);
+          await page.waitForFunction((w) => innerWidth === w, width);
+          const [spill, ...who] = await page.locator(".journal-scroll").evaluate((e) => {
+            const edge = e.getBoundingClientRect().left + e.clientWidth + 0.5;
+            return [
+              e.scrollWidth - e.clientWidth,
+              ...[...e.querySelectorAll("*")]
+                .filter((one) => one.getBoundingClientRect().right > edge)
+                .map((one) => `${one.tagName} ${one.className} ${one.textContent?.slice(0, 20)}`),
+            ] as [number, ...string[]];
+          });
+          assert.ok(spill <= 0, `${width}: ${spill} ${who.join("; ")}`);
+          await shot(`${name}-${width}`);
+        }
+      };
       // Nothing spills on a narrow window.
-      for (const width of [390, 560, 1200]) {
-        await desktop.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 900), width);
-        await page.waitForFunction((w) => innerWidth === w, width);
-        const [spill, ...who] = await page.locator(".journal-scroll").evaluate((e) => {
-          const edge = e.getBoundingClientRect().left + e.clientWidth + 0.5;
-          return [
-            e.scrollWidth - e.clientWidth,
-            ...[...e.querySelectorAll("*")]
-              .filter((one) => one.getBoundingClientRect().right > edge)
-              .map((one) => `${one.tagName} ${one.className} ${one.textContent?.slice(0, 20)}`),
-          ] as [number, ...string[]];
-        });
-        assert.ok(spill <= 0, `${width}: ${spill} ${who.join("; ")}`);
-      }
+      await fits("work");
 
       // Yesterday is still there, and no question belongs to it.
       await list.getByRole("button", { name: "문서 정리" }).click();
@@ -317,6 +321,48 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       await title.getByText(/^오늘, /).waitFor();
       assert.equal(await typing.inputValue(), "두 줄로");
       assert.equal(await typing.evaluate((e) => e === document.activeElement), true);
+      await band.getByRole("button", { name: "보내기" }).click();
+      await typing.waitFor({ state: "detached" });
+
+      // A team is one thing I asked for. What its AIs gave each other to do is
+      // told below its result, never as words of mine.
+      const midnight = new Date(noon).setHours(24),
+        goal = { text: "검색이 너무 느려. 빠르게 해 줘", at: midnight - 20 * MIN };
+      const team = {
+        teamId: "11111111-2222-4333-8444-555555555555", title: "검색을 빠르게", hostId: "local", cwd: "/work/shop",
+        provider: "codex" as const, outcome: "done" as const, files: ["/work/shop/search/index.ts"],
+      };
+      now = midnight + 30 * MIN;
+      const count = `시킨 일 ${day.view().tasks.length + 1}개`;
+      day.record({ ...team, taskId: "T1", ask: "상품 이름 색인 만들기", result: "이름마다 색인이 있습니다.", startedAt: midnight + 10 * MIN, endedAt: now }, [], goal);
+      await title.getByText(count).waitFor();
+      const made = shop.locator(".journal-work").filter({ hasText: "검색을 빠르게" });
+      assert.match(await flat(made), /^진행 중 팀 · 검색을 빠르게 나눠 한 일 상품 이름 색인 만들기: 이름마다 색인이 있습니다\.$/);
+      assert.match(await flat(going), /진행 중 “검색이 너무 느려\. 빠르게 해 줘” 쇼핑몰, 팀 · 검색을 빠르게 50분째/);
+      const { month, day: date } = { month: new Date(goal.at).getMonth() + 1, day: new Date(goal.at).getDate() },
+        talked = shop.locator(".journal-chat").filter({ hasText: "팀 · 검색을 빠르게" });
+      assert.equal(await flat(talked), `팀 · 검색을 빠르게 진행 중 ${month}월 ${date}일 “${goal.text}”`);
+      await shot("team-working");
+      now += 5 * MIN;
+      day.record({ ...team, taskId: "T2", ask: "자주 찾는 말 먼저 보기", result: "표를 만들었습니다.", startedAt: midnight + 12 * MIN, endedAt: now }, [], goal);
+      day.record({ ...team, taskId: "team", ask: goal.text, result: "검색이 40배 빨라졌습니다.", startedAt: goal.at, endedAt: now });
+      await talked.getByText("검색이 40배 빨라졌습니다.").waitFor();
+      assert.equal(await flat(talked), `팀 · 검색을 빠르게 ${month}월 ${date}일 “${goal.text}” 0:35 검색이 40배 빨라졌습니다.`);
+      assert.equal(
+        await flat(made),
+        "끝남 검색을 빠르게 검색이 40배 빨라졌습니다. 나눠 한 일 상품 이름 색인 만들기: 이름마다 색인이 있습니다. 자주 찾는 말 먼저 보기: 표를 만들었습니다.",
+      );
+      assert.equal(await going.getByText("검색을 빠르게").count(), 0);
+      await title.getByText(count).waitFor();
+      const whole = page.locator(".journal-task").filter({ hasText: "검색을 빠르게" });
+      assert.equal(await whole.count(), 1, "one line of the record");
+      await page.locator(".journal-records > summary").click();
+      await whole.locator("summary").click();
+      assert.match(
+        await flat(whole.locator("dl")),
+        /^시킨 말 검색이 너무 느려\. 빠르게 해 줘 나눠 한 일 상품 이름 색인 만들기: .* 한 팀 팀 · 검색을 빠르게, 이 컴퓨터 시각 0:10~0:35 바뀐 파일 search\/index\.ts$/,
+      );
+      await fits("team");
       assert.deepEqual(errors, []);
     } finally {
       await desktop.close().catch(() => undefined);

@@ -15,7 +15,7 @@ import type { ReportSummary } from "../shared/report-notices";
 
 export interface WorkspaceNotice {
   id: string;
-  target: "terminal" | "session" | "report";
+  target: "terminal" | "session" | "report" | "team";
   targetId: string;
   title: string;
   body: string;
@@ -137,8 +137,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       [
         ...items.map((item) => ({
           id: `server-${item.id}`,
-          target: "terminal" as const,
-          targetId: item.terminalId,
+          target: item.teamId ? ("team" as const) : ("terminal" as const),
+          targetId: item.teamId || item.terminalId,
           title: item.title,
           body: item.body,
           at: item.at,

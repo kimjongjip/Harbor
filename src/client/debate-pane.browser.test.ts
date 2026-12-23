@@ -40,9 +40,9 @@ function Fixture(){const[active,setActive]=useState('t1');const[open,setOpen]=us
 const list=useDebateSummaries(true);
 return <TerminalWorkspace terminals={[terminal('t1','build'),terminal('t2','logs')]} hosts={hosts} activeId={active} visible popoutId={null} ready
  onFocus={id=>{setFocus('');setActive(id);}} onCloseTerminal={()=>{}} onNew={()=>{}} onFiles={()=>{}} onError={m=>{window.lastError=m;}} onMessages={()=>{}}
- debates={open.map(id=>{const s=list?.find(d=>d.id===id);return{id,title:s?.title||'토론',working:s?.working||0};})}
- debateFocus={focus} onFocusDebate={setFocus} onCloseDebate={id=>{window.closedDebates.push(id);setOpen(o=>o.filter(x=>x!==id));setFocus(f=>f===id?'':f);}}
- renderDebate={(id,shown)=><DebateRoom id={id} hosts={hosts} visible={shown} creating={false} onError={m=>{window.lastError=m;}} onNew={()=>{}} onDeleted={()=>{}}/>}/>;}
+ rooms={open.map(id=>{const s=list?.find(d=>d.id===id);return{key:'debate:'+id,title:s?.title||'토론',working:s?.working||0};})}
+ roomFocus={focus} onFocusRoom={setFocus} onCloseRoom={key=>{const id=key.slice(7);window.closedDebates.push(id);setOpen(o=>o.filter(x=>x!==id));setFocus(f=>f===key?'':f);}}
+ renderRoom={(key,shown)=><DebateRoom id={key.slice(7)} hosts={hosts} visible={shown} creating={false} onError={m=>{window.lastError=m;}} onNew={()=>{}} onDeleted={()=>{}}/>}/>;}
 createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyProvider><div className="harbor-app" style={{height:'100vh',display:'flex',flexDirection:'column'}}><Fixture/></div></TypographyProvider></ThemeProvider>);`;
     await build({
       stdin: {

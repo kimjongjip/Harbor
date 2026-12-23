@@ -8,6 +8,9 @@ export interface AccountQuota {
   account?: string;
   plan?: string;
   windows: QuotaWindow[];
+  /** Claude's 5-hour window. Kept apart from `windows`, because the panels
+   * show the weekly ones only. */
+  session?: QuotaWindow;
   updatedAt: number;
   error?: string;
   stale?: boolean;

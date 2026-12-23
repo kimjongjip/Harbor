@@ -98,9 +98,15 @@ test("desktop entry configures terminal scheduling before Electron readiness or 
             return { configureInputScheduling };
           if (name === "./backend-supervisor.cjs")
             return { BackendSupervisor: class {} };
+          if (name === "./background.cjs") return { Background: class {} };
+          if (name === "./updater.cjs")
+            return {
+              DesktopUpdater: class {},
+              installationRoot: (root: string) => root,
+            };
+          if (name === "./workspace-tabs.cjs") return {};
           if (name === "./backend-version.cjs") return {};
-          if (name === "./downloads.cjs")
-            return { DesktopDownloads: class {} };
+          if (name === "./downloads.cjs") return { DesktopDownloads: class {} };
           if (name === "node:fs")
             return {
               readFileSync: () => '{"name":"codex-harbor","version":"fixture"}',

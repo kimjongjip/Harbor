@@ -4,7 +4,7 @@ import { createServer, request } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
-import { _electron } from "playwright";
+import { _electron, type Locator } from "playwright";
 import { mobileFixture, origin } from "../test/mobile-fixture";
 import { sampleJournal } from "../test/journal-fixture";
 import { dayBounds, dayKey, type DayTaskView, type DayView } from "../shared/day";
@@ -45,6 +45,12 @@ test(
               number: { name: "잘린 문장", value: 0, from: 37, unit: "개", evidence: "/fixture/out/check.json" } },
           }),
           task("b", { ask: "용어집을 엑셀로 내보내게 해줘", state: "stopped", live: false, terminalId: "gone", provider: "antigravity" }),
+          task("team", {
+            team: "t1", terminalId: "team:t1", sessionId: "team:t1", live: false, tab: "팀 · 검색을 빠르게", group: "쇼핑몰",
+            ask: "검색이 너무 느려. 빠르게 해 줘", askedAt: start,
+            result: { title: "검색을 빠르게", text: "검색이 40배 빨라졌습니다.", outcome: "done", at: end },
+            parts: [{ title: "상품 이름 색인 만들기", text: "이름마다 색인이 있습니다.", outcome: "done", at: end }],
+          }),
         ],
       } satisfies DayView;
     };
@@ -127,7 +133,14 @@ test(
       const band = page.getByRole("region", { name: "내가 답할 것" }),
         sheet = page.locator("main.journal-tab");
       await band.getByText("어느 항목을 먼저 확인할까요?").waitFor();
-      const records = page.getByText("기록 2개");
+      // Of a team only its goal is the user's; its AIs' tasks stand below the result.
+      const shop = sheet.getByRole("region", { name: "쇼핑몰" });
+      const flat = async (part: Locator) => (await part.innerText()).replace(/\s+/g, " ").trim();
+      assert.match(await flat(shop.locator(".journal-chat")), /^팀 · 검색을 빠르게 테스트 서버 [\d:]+ “검색이 너무 느려\. 빠르게 해 줘” [\d:]+ 검색이 40배 빨라졌습니다\.$/);
+      assert.equal(await flat(shop.locator(".journal-work")), "끝남 검색을 빠르게 검색이 40배 빨라졌습니다. 나눠 한 일 상품 이름 색인 만들기: 이름마다 색인이 있습니다.");
+      await shop.scrollIntoViewIfNeeded();
+      await shot("team");
+      const records = page.getByText("기록 3개");
       await records.click();
       await page.locator(".journal-task").first().locator("summary").click();
       await shot("day");

@@ -22,10 +22,10 @@ import {
   X,
   Bell,
   Inbox,
-  MessagesSquare,
   NotebookText,
   Type,
   Smartphone,
+  Users,
   Code2,
   ChevronDown,
   ChevronUp,
@@ -40,9 +40,14 @@ import { version } from "../../package.json";
 import { api } from "./api";
 import { remoteDesktop } from "./desktop-session";
 import { useDesktopWorkspace } from "./desktop-workspace";
-import type { WorkspacePage, WorkspaceSidebar } from "../shared/desktop-workspace";
+import {
+  currentWorkspaceName,
+  type WorkspacePage,
+  type WorkspaceSidebar,
+} from "../shared/desktop-workspace";
+import type { Team } from "../shared/team";
 import type { HostView, TerminalInfo } from "../shared/types";
-import TerminalWorkspace, { NewTerminalDialog } from "./TerminalWorkspace";
+import TerminalWorkspace, { NewTerminalDialog, type RoomTab } from "./TerminalWorkspace";
 import { TerminalControlToolbar } from "./TerminalControlBanner";
 import CloseTerminalDialog from "./CloseTerminalDialog";
 import DirectoryTree from "./DirectoryTree";
@@ -55,13 +60,22 @@ import { AccountUsagePanel } from "./HostInsights";
 import CodexHistory from "./CodexHistory";
 import ServerTreeHost from "./ServerTreeHost";
 import ResizableSidebar from "./ResizableSidebar";
-import { ResearchSidebar, ResearchDetails } from "./ResearchLab";
+import { ResearchDetails } from "./ResearchLab";
+import { RoomBoundary } from "./RoomBoundary";
+import { DeleteResearchDialog } from "./ResearchRecords";
+import { DebateRoom, createDebate, useDebateSummaries } from "./DebateRoom";
+import { TeamPage, type TeamPart } from "./TeamPage";
+import { TeamRoom } from "./TeamRoom";
+import { TeamSidebar } from "./TeamSidebar";
+import { keep } from "./team-data";
 import {
-  DebateRoom,
-  DebateSidebar,
-  createDebate,
-  useDebateSummaries,
-} from "./DebateRoom";
+  addRoom,
+  knownRooms,
+  roomKey,
+  roomOf,
+  saveRooms,
+  savedRooms,
+} from "./room-tabs";
 import { JournalList, JournalPage, useJournal } from "./Journal";
 import { journalActions, journalLoad } from "./journal-client";
 import { NightSettings, NotesPage, NotesSidebar } from "./Notes";
@@ -104,12 +118,19 @@ const initialFocusId = new URLSearchParams(location.search).get("focus");
 const nativeWindowKey = window.harborDesktop?.workspaceTabs
   ? new URLSearchParams(location.search).get("workspace") || "main"
   : null;
-/** Debate tabs this window shows beside its terminals. */
-const debateTabsKey = nativeWindowKey
-  ? "harbor.debateTabs." + nativeWindowKey
-  : "harbor.debateTabs";
-const DEBATE_TABS = 8;
-const uuidLike = /^[0-9a-f-]{36}$/i;
+/** Harbor sends its whole state again with every change. What did not change
+ * stays the same object, so that only what has news is drawn again. */
+function useKept<T>(value: T) {
+  const kept = useRef(value);
+  kept.current = keep(kept.current, value);
+  return kept.current;
+}
+/** One function for good that does what the newest one would do. */
+function useLatest<A extends unknown[], R>(run: (...args: A) => R) {
+  const latest = useRef(run);
+  latest.current = run;
+  return useCallback((...args: A) => latest.current(...args), []);
+}
 type HistoryDrop = {
   provider?: import("../shared/agent-provider").AgentProvider;
   sshSessionMode?: "direct" | "tmux";
@@ -207,66 +228,66 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
     state.notes?.notebooks.find((n) => n.id === notesId)?.id ||
     state.notes?.notebooks.find((n) => n.kind === "project")?.id ||
     "";
-  const [debateId, setDebateId] = useState(() => {
-    try {
-      return localStorage.getItem("harbor.debateSelected") || "";
-    } catch {
-      return "";
-    }
-  });
   const [creatingDebate, setCreatingDebate] = useState(false);
-  function selectDebate(id: string) {
-    setDebateId(id);
-    try {
-      localStorage.setItem("harbor.debateSelected", id);
-    } catch {}
-  }
-  // Debate rooms open as tabs beside the terminals, one list per window.
-  const [openDebates, setOpenDebates] = useState<string[]>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(debateTabsKey) || "[]");
-      return Array.isArray(saved)
-        ? saved
-            .filter((id): id is string => typeof id === "string" && uuidLike.test(id))
-            .slice(-DEBATE_TABS)
-        : [];
-    } catch {
-      return [];
-    }
-  });
-  const [debatePane, setDebatePane] = useState("");
-  const debateOpenedAt = useRef(new Map<string, number>());
+  const teams = useKept(state.teams);
+  const [teamPart, setTeamPart] = useState<TeamPart>("teams");
+  const [newTeamAt, setNewTeamAt] = useState(0);
+  // Teams and debates open as tabs beside the terminals, one list per window.
+  const [rooms, setRooms] = useState(() =>
+    popoutId ? [] : savedRooms((key) => localStorage.getItem(key), nativeWindowKey),
+  );
+  /** The room that has the focus instead of a terminal. */
+  const [roomFocus, setRoomFocus] = useState("");
+  /** The IDE view and a window with one terminal have no tabs: there the page
+   * shows this one. */
+  const [pageRoom, setPageRoom] = useState("");
+  const roomOpenedAt = useRef(new Map<string, number>());
   useEffect(() => {
+    if (popoutId) return;
     try {
-      localStorage.setItem(debateTabsKey, JSON.stringify(openDebates));
-    } catch {}
-  }, [openDebates]);
-  const debateList = useDebateSummaries(
-    !popoutId && (openDebates.length > 0 || sidebar === "debates"),
+      saveRooms((key, value) => localStorage.setItem(key, value), nativeWindowKey, rooms);
+    } catch {
+      /* the tabs are not remembered */
+    }
+  }, [rooms]);
+  const debateList = useKept(
+    useDebateSummaries(
+      ready &&
+        !popoutId &&
+        (sidebar === "teams" ||
+          page === "teams" ||
+          rooms.some((key) => roomOf(key)?.kind === "debate")),
+    ),
   );
   useEffect(() => {
-    if (!debateList) return;
-    // A tab whose debate was deleted elsewhere closes; one opened a moment
-    // ago may not be in this list yet.
-    setOpenDebates((previous) => {
-      const next = previous.filter(
-        (id) =>
-          debateList.some((d) => d.id === id) ||
-          Date.now() - (debateOpenedAt.current.get(id) || 0) < 15000,
-      );
-      return next.length === previous.length ? previous : next;
-    });
-  }, [debateList]);
-  function closeDebate(id: string) {
-    setOpenDebates((previous) => previous.filter((x) => x !== id));
-    setDebatePane((previous) => (previous === id ? "" : previous));
-  }
-  function focusDebate(id: string) {
+    // A tab whose team or debate was deleted elsewhere closes.
+    setRooms((previous) =>
+      knownRooms(
+        previous,
+        {
+          team: teams?.teams.map((t) => t.id),
+          debate: debateList?.map((d) => d.id),
+        },
+        roomOpenedAt.current,
+        Date.now(),
+      ),
+    );
+  }, [teams, debateList]);
+  const closeRoom = useCallback((key: string) => {
+    setRooms((previous) => previous.filter((room) => room !== key));
+    setRoomFocus((previous) => (previous === key ? "" : previous));
+    setPageRoom((previous) => (previous === key ? "" : previous));
+  }, []);
+  function focusRoom(key: string) {
     ++focusRequest.current;
     pendingSelection.current = null;
-    selectDebate(id);
-    setDebatePane(id);
+    readRoom(key);
+    setRoomFocus(key);
     setPage("terminals");
+  }
+  function readRoom(key: string) {
+    const { id } = roomOf(key)!;
+    if (pending(id)) read(id);
   }
   const [inboxTab, setInboxTab] = useState<InboxTab>("requests");
   const [researchId, setResearchId] = useState(() => {
@@ -277,6 +298,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
     }
   });
   const [researchDetails, setResearchDetails] = useState(false);
+  const [removingResearch, setRemovingResearch] = useState<string[]>([]);
   const selectedResearch = state.researchLabs?.find((l) => l.id === researchId);
   function selectResearch(id: string) {
     setResearchId(id);
@@ -358,8 +380,9 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
       return;
     workspaceApplied.current = true;
     if (!workspace) return;
-    setPage(workspace.page);
-    setSidebar(workspace.sidebar);
+    // A Harbor that has not been restarted since the update has the old names.
+    setPage(currentWorkspaceName(workspace.page) as WorkspacePage);
+    setSidebar(currentWorkspaceName(workspace.sidebar) as WorkspaceSidebar);
     setSidebarVisible(workspace.sidebarVisible);
     setWorkspaceView(workspace.workspaceView);
     if (workspace.workspaceView === "ide") setIdeLoaded(true);
@@ -382,7 +405,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
     if (selected) {
       void focus(selected.id);
       if (remoteDesktop && workspace && !initialFocusId)
-        setPage(workspace.page);
+        setPage(currentWorkspaceName(workspace.page) as WorkspacePage);
     } else if (
       !remoteDesktop &&
       placement?.key === placement?.home &&
@@ -436,9 +459,11 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
   const researchAttention = (state.researchLabs || []).filter(
     (l) => l.status === "needs-input" || (l.status === "paused" && l.attention),
   ).length;
-  const requestCount = (state.requests || []).filter(
+  const teamQuestions = (teams?.teams || []).reduce((sum, t) => sum + t.asking.length, 0);
+  const pendingRequests = (state.requests || []).filter(
     (request) => request.status === "pending",
   ).length;
+  const requestCount = pendingRequests + teamQuestions;
   const unreadCount = notices.filter((notice) => !notice.read).length;
   useEffect(() => {
     if (state.notices) sync(state.notices);
@@ -477,7 +502,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
           title: `${lab.title} · ${lab.status === "completed" ? "검토 완료" : "확인 필요"}`,
           body:
             lab.attention ||
-            "최종 결과가 상대 AI의 검토를 통과했습니다. 토론 탭의 공동 작업에서 확인하세요.",
+            "최종 결과가 상대 AI의 검토를 통과했습니다. 팀 탭의 지난 공동 작업에서 확인하세요.",
         });
       seenResearch.current.set(lab.id, lab.status);
     }
@@ -640,7 +665,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
         return;
       }
     }
-    setDebatePane("");
+    setRoomFocus("");
     setActiveId(id);
     setIdeNewChat(false);
     setPage("terminals");
@@ -720,6 +745,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
     }
     if (!latestTerminals.current.some((t) => t.id === terminal.id))
       pendingSelection.current = terminal.id;
+    setRoomFocus("");
     setActiveId(terminal.id);
     setIdeNewChat(false);
     setHostId(terminal.hostId);
@@ -804,29 +830,38 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
     ++focusRequest.current;
     setPage(next);
   }
-  /** The IDE view keeps the debate as a page of its own. */
-  function openDebate(id: string) {
-    if (workspaceView === "ide") {
-      selectDebate(id);
-      setPage("debates");
+  function openRoom(key: string) {
+    if (popoutId || workspaceView === "ide") {
+      readRoom(key);
+      setPageRoom(key);
+      setSidebar("teams");
+      setPage("teams");
       return;
     }
-    debateOpenedAt.current.set(id, Date.now());
-    setOpenDebates((previous) =>
-      previous.includes(id) ? previous : [...previous, id].slice(-DEBATE_TABS),
-    );
-    focusDebate(id);
+    roomOpenedAt.current.set(key, Date.now());
+    setRooms((previous) => addRoom(previous, key));
+    focusRoom(key);
   }
-  function showDebates() {
-    setSidebar("debates");
-    if (workspaceView === "ide") {
-      setPage("debates");
-      return;
-    }
-    setPage("terminals");
-    if (!openDebates.length && debateId) openDebate(debateId);
+  const openTeam = useLatest((id: string) => openRoom(roomKey("team", id)));
+  const openNewTeam = useLatest((team: Team) => openRoom(roomKey("team", team.id)));
+  const openDebate = useLatest((id: string) => openRoom(roomKey("debate", id)));
+  function showTeams() {
+    pendingSelection.current = null;
+    ++focusRequest.current;
+    setSidebar("teams");
+    setTeamPart("teams");
+    setPageRoom("");
+    setPage("teams");
   }
-  async function newDebate() {
+  const newTeam = useLatest(() => {
+    showTeams();
+    setNewTeamAt(Date.now());
+  });
+  const showResearch = useLatest((id: string) => {
+    selectResearch(id);
+    setResearchDetails(true);
+  });
+  const newDebate = useLatest(async () => {
     const target =
       host || state.hosts.find((h) => h.kind === "local") || state.hosts[0];
     if (!target || creatingDebate) return;
@@ -838,17 +873,77 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
           target.defaultCwd ||
           "~",
       );
-      setSidebar("debates");
+      setSidebar("teams");
       openDebate(debate.id);
     } catch (error) {
       onError((error as Error).message || String(error));
     } finally {
       setCreatingDebate(false);
     }
-  }
+  });
   const pending = (id: string) =>
     notices.filter((n) => n.targetId === id && !n.read).length;
   const ideMode = page === "terminals" && workspaceView === "ide";
+  const roomTab = (key: string): RoomTab => {
+    const { kind, id } = roomOf(key)!;
+    if (kind === "debate") {
+      const debate = debateList?.find((d) => d.id === id);
+      return { key, title: debate?.title || "토론", working: debate?.working };
+    }
+    const team = teams?.teams.find((t) => t.id === id);
+    return {
+      key,
+      title: team?.title || "새 팀",
+      working: team?.working,
+      waiting: !!team?.asking.length,
+    };
+  };
+  const hostList = useKept(orderedHosts);
+  const showRoom = (key: string, visible: boolean) => {
+    // Its first question to Harbor needs the token.
+    if (!ready) return null;
+    const { kind, id } = roomOf(key)!;
+    return (
+      <RoomBoundary key={key}>
+        {kind === "team" ? (
+          <TeamRoom
+            id={id}
+            visible={visible}
+            hosts={hostList}
+            onError={onError}
+            onClosed={() => closeRoom(key)}
+          />
+        ) : (
+          <DebateRoom
+            id={id}
+            hosts={orderedHosts}
+            visible={visible}
+            creating={creatingDebate}
+            onError={onError}
+            onNew={() => void newDebate()}
+            onDeleted={() => closeRoom(key)}
+          />
+        )}
+      </RoomBoundary>
+    );
+  };
+  /** The team or debate in front, for the line at the top and the left list. */
+  const shownRoom =
+    page === "teams"
+      ? pageRoom
+      : page === "terminals" && !ideMode
+        ? roomFocus
+        : "";
+  const shown = roomOf(shownRoom);
+  // Folders a team may work in: where teams were, and where terminals are.
+  const teamPlaces = useKept([
+    ...(teams?.teams || []).map(({ hostId, cwd }) => ({ hostId, cwd })),
+    ...state.terminals
+      .filter((t) => !t.exited && t.agentConnected)
+      .map(({ hostId, cwd }) => ({ hostId, cwd })),
+  ]);
+  const workPlace = useKept(active && { hostId: active.hostId, cwd: active.cwd });
+  const labs = useKept(state.researchLabs || []);
   const ideTerminal = active?.hostId === host?.id ? active : undefined;
   const ideNativeTerminal = !!ideTerminal && !ideNewChat;
   return (
@@ -887,7 +982,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 className={sidebar === "servers" ? "active" : ""}
                 onClick={() => {
                   setSidebar("servers");
-                  if (["debates", "notes", "journal"].includes(page))
+                  if (["teams", "notes", "journal"].includes(page))
                     setPage("terminals");
                 }}
               >
@@ -898,7 +993,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 className={sidebar === "files" ? "active" : ""}
                 onClick={() => {
                   setSidebar("files");
-                  if (["debates", "notes", "journal"].includes(page))
+                  if (["teams", "notes", "journal"].includes(page))
                     setPage("terminals");
                 }}
               >
@@ -917,14 +1012,16 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 )}
               </button>
               <button
-                className={sidebar === "debates" ? "active" : ""}
-                title="여러 AI의 토론방과 공동 작업"
-                onClick={showDebates}
+                className={`teams-tab ${sidebar === "teams" ? "active" : ""}`}
+                title="함께 일하는 AI 팀과 토론방"
+                onClick={showTeams}
               >
-                <MessagesSquare size={15} />
-                토론
-                {researchAttention > 0 && (
-                  <b className="harbor-count">{researchAttention}</b>
+                <Users size={15} />
+                팀
+                {teamQuestions + researchAttention > 0 && (
+                  <b className="harbor-count">
+                    {teamQuestions + researchAttention}
+                  </b>
                 )}
               </button>
               <button
@@ -961,13 +1058,16 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 }
               />
             )}
-            {sidebar !== "activity" && requestCount > 0 && (
+            {sidebar !== "activity" &&
+              // The tab of the teams shows their questions itself.
+              (sidebar === "teams" ? pendingRequests : requestCount) > 0 && (
               <button
                 className="sidebar-pending"
                 onClick={() => openInbox("requests")}
               >
                 <Inbox size={14} />
-                {requestCount}개 요청이 답변을 기다립니다
+                {sidebar === "teams" ? pendingRequests : requestCount}개 요청이
+                답변을 기다립니다
                 <ArrowLeft size={13} />
               </button>
             )}
@@ -1118,36 +1218,33 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                   }}
                 />
               </>
-            ) : sidebar === "debates" ? (
-              <div className="debate-side" data-waiting={researchAttention > 0 || undefined}>
-                <DebateSidebar
-                  selectedId={debatePane || debateId}
-                  creating={creatingDebate}
-                  onNew={() => void newDebate()}
-                  onSelect={openDebate}
-                />
-                <ResearchSidebar
-                  state={state}
-                  selectedId={researchId}
-                  onSelect={(id) => selectResearch(id === researchId ? "" : id)}
-                  onOpen={focus}
-                  onPair={showResearchPair}
-                  onDetails={() => setResearchDetails(true)}
-                  initialHostId={host?.id || ""}
-                  initialTerminalId={active?.id}
-                  initialCwd={
-                    (active?.hostId === host?.id ? active?.cwd : "") ||
-                    host?.defaultCwd ||
-                    "~"
-                  }
-                  onError={onError}
-                  onCreated={(lab) => {
+            ) : sidebar === "teams" ? (
+              <TeamSidebar
+                teams={teams}
+                teamId={shown?.kind === "team" ? shown.id : ""}
+                onTeam={openTeam}
+                onNewTeam={newTeam}
+                debates={{
+                  selectedId: shown?.kind === "debate" ? shown.id : "",
+                  creating: creatingDebate,
+                  onNew: () => void newDebate(),
+                  onSelect: openDebate,
+                }}
+                labs={{
+                  state,
+                  selectedId: researchId,
+                  onSelect: (id) => selectResearch(id === researchId ? "" : id),
+                  onOpen: focus,
+                  onPair: showResearchPair,
+                  onDetails: () => setResearchDetails(true),
+                  onError,
+                  onCreated: (lab) => {
                     selectResearch(lab.id);
                     showResearchPair(lab);
                     setResearchDetails(false);
-                  }}
-                />
-              </div>
+                  },
+                }}
+              />
             ) : sidebar === "notes" ? (
               <NotesSidebar
                 state={state.notes}
@@ -1164,6 +1261,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 onTab={setInboxTab}
                 terminalId={messageId || active?.id || "__all__"}
                 onOpen={focus}
+                onOpenTeam={openTeam}
                 onError={onError}
                 onClose={() => {
                   setSidebar("servers");
@@ -1271,6 +1369,10 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                         ? "프로젝트 노트"
                         : page === "journal"
                         ? "일지"
+                        : page === "teams" || shown
+                        ? shown?.kind === "debate"
+                          ? "토론방"
+                          : "팀"
                         : (page === "terminals"
                             ? state.hosts.find((h) => h.id === active?.hostId)
                                 ?.name
@@ -1278,13 +1380,16 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                           host?.name ||
                           "워크스페이스"}
                     </span>
-                    {!["hosts", "notes", "journal"].includes(page) && (
+                    {(shown ||
+                      !["hosts", "teams", "notes", "journal"].includes(page)) && (
                       <>
                         <span>/</span>
                         <b>
-                          {page === "files"
-                            ? "파일"
-                            : active?.title || "터미널"}
+                          {shown
+                            ? roomTab(shownRoom).title
+                            : page === "files"
+                              ? "파일"
+                              : active?.title || "터미널"}
                         </b>
                       </>
                     )}
@@ -1707,31 +1812,11 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                       onFiles={(id, cwd) => files(id, cwd)}
                       onError={onError}
                       onMessages={(id) => openInbox("messages", id)}
-                      debates={openDebates.map((id) => {
-                        const summary = debateList?.find((d) => d.id === id);
-                        return {
-                          id,
-                          title: summary?.title || "토론",
-                          working: summary?.working || 0,
-                        };
-                      })}
-                      debateFocus={debatePane}
-                      onFocusDebate={focusDebate}
-                      onCloseDebate={closeDebate}
-                      renderDebate={(id, shown) => (
-                        <DebateRoom
-                          id={id}
-                          hosts={orderedHosts}
-                          visible={shown}
-                          creating={creatingDebate}
-                          onError={onError}
-                          onNew={() => void newDebate()}
-                          onDeleted={() => {
-                            closeDebate(id);
-                            if (debateId === id) selectDebate("");
-                          }}
-                        />
-                      )}
+                      rooms={rooms.map(roomTab)}
+                      roomFocus={roomFocus}
+                      onFocusRoom={focusRoom}
+                      onCloseRoom={closeRoom}
+                      renderRoom={showRoom}
                     />
                   </TerminalControlToolbar.Provider>
                 </div>
@@ -1750,17 +1835,37 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                   }}
                 />
               )}
-              {page === "debates" && (
-                <DebateRoom
-                  id={debateId}
-                  hosts={orderedHosts}
-                  visible={page === "debates"}
-                  creating={creatingDebate}
-                  onError={onError}
-                  onNew={() => void newDebate()}
-                  onDeleted={() => selectDebate("")}
-                />
-              )}
+              {page === "teams" &&
+                (shown ? (
+                  <div className="teams-alone">
+                    <button className="teams-back" onClick={() => setPageRoom("")}>
+                      <ArrowLeft size={14} aria-hidden /> 목록으로
+                    </button>
+                    {showRoom(shownRoom, true)}
+                  </div>
+                ) : (
+                  <RoomBoundary>
+                    <TeamPage
+                      teams={teams}
+                      debates={debateList}
+                      labs={labs}
+                      labsWaiting={researchAttention}
+                      hosts={hostList}
+                      known={teamPlaces}
+                      here={workPlace}
+                      part={teamPart}
+                      onStarted={openNewTeam}
+                      onPart={setTeamPart}
+                      askedAt={newTeamAt}
+                      creating={creatingDebate}
+                      onTeam={openTeam}
+                      onDebate={openDebate}
+                      onNewDebate={newDebate}
+                      onLab={showResearch}
+                      onRemoveLabs={setRemovingResearch}
+                    />
+                  </RoomBoundary>
+                ))}
               {page === "journal" && (
                 <div className="journal-scroll">
                   <JournalPage
@@ -1833,6 +1938,17 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
             terminal={endingTerminal}
             onClose={() => setEndingTerminal(null)}
             onError={onError}
+          />
+        )}
+        {!!removingResearch.length && (
+          <DeleteResearchDialog
+            state={state}
+            ids={removingResearch}
+            onClose={() => setRemovingResearch([])}
+            onRemoved={() => {
+              if (removingResearch.includes(researchId)) selectResearch("");
+              setRemovingResearch([]);
+            }}
           />
         )}
         {mobileOpen && <MobileSettings onClose={() => setMobileOpen(false)} />}

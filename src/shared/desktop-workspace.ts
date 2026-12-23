@@ -13,7 +13,7 @@ export const workspacePages = [
   "hosts",
   "terminals",
   "files",
-  "debates",
+  "teams",
   "notes",
   "journal",
 ] as const;
@@ -22,14 +22,18 @@ export const workspaceSidebars = [
   "servers",
   "files",
   "activity",
-  "debates",
+  "teams",
   "notes",
   "journal",
 ] as const;
 export type WorkspaceSidebar = (typeof workspaceSidebars)[number];
-/** What a window that is still open from before 2.4.0 calls them. */
+/** What a window that is still open from an older version calls them. */
 export const currentWorkspaceName = (name: unknown) =>
-  name === "day" ? "journal" : name === "research" ? "debates" : name;
+  name === "day"
+    ? "journal"
+    : name === "research" || name === "debates"
+      ? "teams"
+      : name;
 export interface DesktopWorkspace {
   activeId: string;
   page: WorkspacePage;

@@ -21,6 +21,8 @@ import type { DayView } from "../shared/day.js";
 import { dayQuery } from "./day-router.js";
 import type { Journal } from "./journal.js";
 import { journalPlace, journalWeek, sendJournalImage } from "./journal-router.js";
+import { createMobileTeamsRouter, listForPhone } from "./mobile-teams.js";
+import type { Teams } from "./teams.js";
 import { answerSchema } from "./requests.js";
 import { submitMessage, type MessageScreen } from "./submit-message.js";
 import {
@@ -89,6 +91,7 @@ export interface MobileOperations {
   /** The page of the day. */
   day?(date?: string): DayView;
   journal?(): Journal;
+  teams?: Pick<Teams, "changes" | "log" | "say" | "answer" | "control" | "seen">;
   /** Subscription limits of this PC's own CLI logins. */
   quota?(
     kind: "accounts" | "antigravity",
@@ -109,8 +112,15 @@ type View = {
   pending?: string[];
   bytes: number;
   lastPong: number;
+  /** The last state that was sent after a change. */
+  told?: string;
 };
 const uuid = z.string().uuid();
+const teamNotices = {
+  question: ["Harbor · 확인 필요", "팀이 답을 기다립니다. 눌러서 확인하세요."],
+  done: ["Harbor · 팀이 끝났습니다", "눌러서 결과를 확인하세요."],
+  stopped: ["Harbor · 팀이 멈췄습니다", "눌러서 까닭을 확인하세요."],
+} as const;
 /** The largest chunk of a phone attachment; a whole chunk is held in
  * memory to check access while it is written. */
 const MOBILE_CHUNK = 16 * 1024 * 1024;
@@ -142,7 +152,8 @@ export class MobileGateway {
     }
   >();
   private pendingInputs = new Set<string>();
-  private previous?: MobileState;
+  /** The requests there were at the last change. */
+  private knownRequests = new Set<string>();
   private changing = false;
   private uploads = 0;
   private previews = new Set<string>();
@@ -237,6 +248,9 @@ export class MobileGateway {
           ? state.hosts
           : state.hosts.filter((h) => terminals.some((t) => t.hostId === h.id)),
       labs: [],
+      ...(state.teams && device?.kind !== "desktop"
+        ? { teams: listForPhone(state.teams) }
+        : {}),
       requests: state.requests.filter(
         (r) => !!r.terminal.terminalId && ids.has(r.terminal.terminalId),
       ),
@@ -361,29 +375,48 @@ export class MobileGateway {
     this.broadcastTimer = setTimeout(() => {
       this.broadcastTimer = undefined;
       const state = this.operations.state();
-      for (const [socket, view] of this.views)
-        this.send(socket, {
+      for (const [socket, view] of this.views) {
+        const told = JSON.stringify({
           type: "state",
           state: this.stateFor(view.deviceId),
           protocol: 5,
         });
-      if (this.previous) {
-        const oldRequests = new Set(this.previous.requests.map((r) => r.id));
-        for (const r of state.requests)
-          if (r.status === "pending" && !oldRequests.has(r.id))
-            void this.access.notify(
-              "Harbor · 확인 필요",
-              "세션에서 승인 또는 답변을 기다립니다.",
-              r.terminal.terminalId,
-            );
+        // A team at work changes all the time, mostly in ways no phone shows.
+        if (told === view.told) continue;
+        view.told = told;
+        this.send(socket, told);
       }
-      this.previous = structuredClone(state);
+      for (const r of state.requests)
+        if (r.status === "pending" && !this.knownRequests.has(r.id))
+          void this.access.notify(
+            "Harbor · 확인 필요",
+            "세션에서 승인 또는 답변을 기다립니다.",
+            r.terminal.terminalId,
+          );
+      this.knownRequests = new Set(state.requests.map((r) => r.id));
     }, 100);
+  }
+  /** Tells the phones that a team needs the user or is over. The lock screen
+   * shows it, so it says neither which team nor what about. `id` is the
+   * question's, or anything that is the same for the same news. */
+  teamNotice(teamId: string, kind: keyof typeof teamNotices, id: string) {
+    if (!this.server?.listening) return;
+    const [title, body] = teamNotices[kind];
+    void this.access.notify(
+      title,
+      body,
+      undefined,
+      undefined,
+      `team:${teamId}:${kind}:${id}`,
+      teamId,
+    );
   }
   async start() {
     if (!this.access.config.enabled || this.server) return;
     this.error = "";
-    this.previous = structuredClone(this.operations.state());
+    this.knownRequests = new Set(
+      this.operations.state().requests.map((r) => r.id),
+    );
     const app = express();
     app.disable("x-powered-by");
     app.use((req, res, next) => {
@@ -910,6 +943,10 @@ export class MobileGateway {
     app.get("/mobile-api/journal/images/:name", (req, res) => {
       sendJournalImage(journal(), req.params.name, res);
     });
+    app.use(
+      "/mobile-api/teams",
+      createMobileTeamsRouter(() => this.operations.teams),
+    );
     app.post("/mobile-api/requests/:id/answer", (req, res) => {
       const request = this.stateFor(res.locals.deviceId).requests.find(
         (r) => r.id === req.params.id,

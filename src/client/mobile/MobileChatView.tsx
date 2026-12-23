@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowDown, TerminalSquare } from "lucide-react";
 import type { Terminal } from "@xterm/xterm";
 import type { TerminalInfo } from "../../shared/types";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { agyPickerPanel, nativeChoiceDialog } from "../terminal-native-chrome";
 import { MobileConversation } from "./MobileConversation";
+import { useChatPlace } from "./chat-place";
 import { liveActivityLines } from "./live-activity";
 import type { SentMessage } from "./sent-messages";
 import { agentWaits, agentWorks, turnOver } from "./session-activity";
@@ -47,10 +48,7 @@ export function MobileChatView({
   renderText(text: string): ReactNode;
   onOpenTerminal(): void;
 }) {
-  const scroller = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLDivElement>(null);
-  const following = useRef(true);
-  const [atBottom, setAtBottom] = useState(true);
+  const { scroller, content, following, atBottom, keepPlace, toNewest } = useChatPlace();
   const [live, setLive] = useState<string[]>([]);
   const [choice, setChoice] = useState(false);
   // The newest saved message, and what the AI has not read yet.
@@ -105,68 +103,9 @@ export function MobileChatView({
       clearTimeout(timer);
     };
   }, [term, active, answers, unread]);
-  // The scroller is column-reverse: scrollTop 0 is the newest line and older
-  // pages grow above without moving anything, so following the bottom and
-  // loading history need no script (iOS Safari has no scroll anchoring, and
-  // scripted scrolling fights its momentum). Only growth below a reader who
-  // scrolled up, such as an answer that is still arriving, is offset here.
-  const anchor = useRef<{ key: string; top: number } | undefined>(undefined);
-  // Runs in the same step as a DOM change (layout effects below and in the
-  // conversation), so no frame is painted with the text shifted; the
-  // ResizeObserver covers other size changes such as fonts and images.
-  const keepPlace = useRef(() => {});
-  useLayoutEffect(() => {
-    const node = scroller.current,
-      body = content.current;
-    if (!node || !body) return;
-    const record = () => {
-      const box = node.getBoundingClientRect();
-      const first = [
-        ...node.querySelectorAll<HTMLElement>("[data-message-key]"),
-      ].find((el) => el.getBoundingClientRect().bottom > box.top + 1);
-      anchor.current = first && {
-        key: first.dataset.messageKey!,
-        top: first.getBoundingClientRect().top - box.top,
-      };
-    };
-    const scroll = () => {
-      const bottom = -node.scrollTop < 32;
-      following.current = bottom;
-      setAtBottom(bottom);
-      record();
-    };
-    const keep = () => {
-      const saved = anchor.current;
-      if (!following.current && saved) {
-        const box = node.getBoundingClientRect();
-        const same = [
-          ...node.querySelectorAll<HTMLElement>("[data-message-key]"),
-        ].find((el) => el.dataset.messageKey === saved.key);
-        const moved = same
-          ? same.getBoundingClientRect().top - box.top - saved.top
-          : 0;
-        if (Math.abs(moved) >= 1) node.scrollTop += moved;
-      }
-      record();
-    };
-    keepPlace.current = keep;
-    node.addEventListener("scroll", scroll, { passive: true });
-    const observer = new ResizeObserver(keep);
-    observer.observe(node);
-    observer.observe(body);
-    return () => {
-      keepPlace.current = () => {};
-      node.removeEventListener("scroll", scroll);
-      observer.disconnect();
-    };
-  }, []);
   useLayoutEffect(() => keepPlace.current(), [live, choice, working, waiting, ending]);
   useLayoutEffect(() => {
-    const node = scroller.current;
-    if (!node || !latest) return;
-    following.current = true;
-    setAtBottom(true);
-    node.scrollTop = 0;
+    if (latest) toNewest();
   }, [latest]);
   const card = choice ? (
     <div className="chat-live chat-attention" role="status">
@@ -236,17 +175,7 @@ export function MobileChatView({
         </div>
       </div>
       {!atBottom && (
-        <button
-          className="jump-latest chat-jump"
-          aria-label="맨 아래로"
-          onClick={() => {
-            const node = scroller.current;
-            if (!node) return;
-            following.current = true;
-            setAtBottom(true);
-            node.scrollTop = 0;
-          }}
-        >
+        <button className="jump-latest chat-jump" aria-label="맨 아래로" onClick={toNewest}>
           <ArrowDown size={18} />
         </button>
       )}

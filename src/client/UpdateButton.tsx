@@ -136,7 +136,8 @@ export function UpdateButton() {
             {["available", "preparing", "ready"].includes(state.phase) && (
               <p className="desktop-update-restart">
                 설치 후 자동으로 다시 시작합니다. IDE 파일을 먼저 저장하세요.
-                tmux 작업은 유지되며 로컬·일반 SSH 터미널은 종료됩니다.
+                tmux 작업과 팀이 하던 차례는 끊기지 않습니다. 이 PC의 터미널은
+                닫혔다가 같은 대화로 다시 열리고, 일반 SSH 터미널은 종료됩니다.
               </p>
             )}
           </div>

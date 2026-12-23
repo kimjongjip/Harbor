@@ -1,0 +1,71 @@
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+
+/** The reader's place in a chat that grows at its end.
+ *
+ * The scroller is column-reverse: scrollTop 0 is the newest line and older
+ * pages grow above without moving anything, so following the bottom and
+ * loading history need no script (iOS Safari has no scroll anchoring, and
+ * scripted scrolling fights its momentum). Only growth below a reader who
+ * scrolled up, such as an answer that is still arriving, is offset here.
+ * Every message carries `data-message-key`. */
+export function useChatPlace() {
+  const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
+  const anchor = useRef<{ key: string; top: number } | undefined>(undefined);
+  // For the step of a DOM change (a layout effect), so that no frame is
+  // painted with the text shifted; the ResizeObserver covers other size
+  // changes such as fonts and images.
+  const keepPlace = useRef(() => {});
+  useLayoutEffect(() => {
+    const node = scroller.current,
+      body = content.current;
+    if (!node || !body) return;
+    const record = () => {
+      const box = node.getBoundingClientRect();
+      const first = [...node.querySelectorAll<HTMLElement>("[data-message-key]")].find(
+        (el) => el.getBoundingClientRect().bottom > box.top + 1,
+      );
+      anchor.current = first && {
+        key: first.dataset.messageKey!,
+        top: first.getBoundingClientRect().top - box.top,
+      };
+    };
+    const scroll = () => {
+      const bottom = -node.scrollTop < 32;
+      following.current = bottom;
+      setAtBottom(bottom);
+      record();
+    };
+    const keep = () => {
+      const saved = anchor.current;
+      if (!following.current && saved) {
+        const box = node.getBoundingClientRect();
+        const same = [...node.querySelectorAll<HTMLElement>("[data-message-key]")].find(
+          (el) => el.dataset.messageKey === saved.key,
+        );
+        const moved = same ? same.getBoundingClientRect().top - box.top - saved.top : 0;
+        if (Math.abs(moved) >= 1) node.scrollTop += moved;
+      }
+      record();
+    };
+    keepPlace.current = keep;
+    node.addEventListener("scroll", scroll, { passive: true });
+    const observer = new ResizeObserver(keep);
+    observer.observe(node);
+    observer.observe(body);
+    return () => {
+      keepPlace.current = () => {};
+      node.removeEventListener("scroll", scroll);
+      observer.disconnect();
+    };
+  }, []);
+  const toNewest = useCallback(() => {
+    if (!scroller.current) return;
+    following.current = true;
+    setAtBottom(true);
+    scroller.current.scrollTop = 0;
+  }, []);
+  return { scroller, content, following, atBottom, keepPlace, toNewest };
+}

@@ -2,12 +2,16 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
   dayBounds,
+  dayKey,
+  dayTaskName,
   type DayNumber,
   type DayQuestion,
+  type DayResult,
   type DaySpan,
   type DaySummary,
   type DayTaskView,
   type DayView,
+  isTeamTalk,
 } from "../shared/day";
 import {
   dayAfter,
@@ -54,6 +58,7 @@ import {
   clock,
   HourLine,
   hoursOf,
+  isGoing,
   Now,
   Opens,
   Questions,
@@ -367,11 +372,10 @@ const dateOf = (date: string) => {
 };
 const weekday = (date: string, style: "long" | "short") =>
   dateOf(date).toLocaleDateString("ko-KR", { weekday: style });
+const shortDay = (date: string) => `${dateOf(date).getMonth() + 1}월 ${dateOf(date).getDate()}일`;
 /** "12월 22일", and the year when it is another one. */
-const dayName = (date: string, today: string) => {
-  const d = dateOf(date);
-  return `${date.slice(0, 4) === today.slice(0, 4) ? "" : `${d.getFullYear()}년 `}${d.getMonth() + 1}월 ${d.getDate()}일`;
-};
+const dayName = (date: string, today: string) =>
+  `${date.slice(0, 4) === today.slice(0, 4) ? "" : `${date.slice(0, 4)}년 `}${shortDay(date)}`;
 const weekName = (monday: string, today: string) =>
   `${weekYear(monday) === weekYear(mondayOf(today)) ? "" : `${weekYear(monday)}년 `}${weekLabel(monday)}`;
 const pageName = (key: string, today: string) =>
@@ -480,7 +484,9 @@ function Figures({
     </figure>
   ));
 }
-const Work = ({ work }: { work: JournalWork }) => (
+/** A piece of work, and what the AIs of a team did for it. */
+type Made = JournalWork & { parts?: DayResult[] };
+const Work = ({ work }: { work: Made }) => (
   <div className="journal-work">
     <State
       state={work.outcome === "ongoing" ? "working" : work.outcome}
@@ -498,6 +504,12 @@ const Work = ({ work }: { work: JournalWork }) => (
         <p className="journal-how">
           <b>이유</b> {work.why}
         </p>
+      )}
+      {!!work.parts?.length && (
+        <div className="journal-how">
+          <b>나눠 한 일</b>
+          <Lines items={work.parts.map(({ title, text }) => `${title}: ${text}`)} />
+        </div>
       )}
     </div>
   </div>
@@ -554,8 +566,9 @@ interface Chat {
   terminalId?: string;
   state?: DayTaskView["state"];
   talks: JournalTalk[];
-  /** What the user said since the text was written. */
-  asks: { at: number; text: string }[];
+  /** What the user said since the text was written, and what came of it when
+   * a team tells that. */
+  asks: { at: number; text: string; result?: DayResult }[];
 }
 /** The conversations of a project: what was written about each, and after it
  * what the user has said since then. */
@@ -570,7 +583,9 @@ function chatsOf(talks: JournalTalk[], tasks: DayTaskView[], since: number): Cha
     const chat = found.get(key) || {
       key,
       name: talk.tab,
-      where: [agentNames[talk.provider], talk.host].filter(Boolean).join(", "),
+      where: [isTeamTalk(talk.sessionId) ? "" : agentNames[talk.provider], talk.host]
+        .filter(Boolean)
+        .join(", "),
       time: times.length ? `${clock(Math.min(...times))}~${clock(Math.max(...times))}` : "",
       talks: [],
       asks: [],
@@ -580,7 +595,7 @@ function chatsOf(talks: JournalTalk[], tasks: DayTaskView[], since: number): Cha
   }
   for (const task of tasks) {
     const key = `${task.hostId}\n${task.sessionId || task.id}`;
-    const began = task.spans[0][0],
+    const began = task.askedAt ?? task.spans[0][0],
       last = task.spans.at(-1)![0];
     const asks = (
       began >= since ? [task.ask, ...task.more] : last > since ? task.more.slice(-1) : []
@@ -590,7 +605,7 @@ function chatsOf(talks: JournalTalk[], tasks: DayTaskView[], since: number): Cha
     const chat = known || {
       key,
       name: task.tab || agentNames[task.provider],
-      where: [agentNames[task.provider], task.hostId === "local" ? "" : task.host]
+      where: [task.team ? "" : agentNames[task.provider], task.hostId === "local" ? "" : task.host]
         .filter(Boolean)
         .join(", "),
       time: "",
@@ -598,8 +613,14 @@ function chatsOf(talks: JournalTalk[], tasks: DayTaskView[], since: number): Cha
       asks: [],
     };
     if (task.live) chat.terminalId = task.terminalId;
-    if (task.open) chat.state = task.state;
-    chat.asks.push(...asks.map((text) => ({ at: began >= since ? began : last, text })));
+    if (isGoing(task)) chat.state = task.state;
+    chat.asks.push(
+      ...asks.map((text) => ({
+        at: began >= since ? began : last,
+        text,
+        ...(task.team ? { result: task.result } : {}),
+      })),
+    );
     found.set(key, chat);
   }
   return [...found.values()];
@@ -608,10 +629,13 @@ function chatsOf(talks: JournalTalk[], tasks: DayTaskView[], since: number): Cha
 const ASKS = 5;
 const Chats = ({
   chats,
+  start,
   since,
   open,
 }: {
   chats: Chat[];
+  /** The day's midnight. */
+  start: number;
   /** The text was written then; empty when there is none. */
   since: number;
   open(terminalId: string): void;
@@ -639,10 +663,16 @@ const Chats = ({
           <div className="journal-since">
             {!!chat.talks.length && <h4>{clock(since)} 뒤에 시킨 말</h4>}
             <dl>
-              {asks.slice(-ASKS).map((ask, n) => (
+              {asks.slice(-ASKS).map(({ at, text, result }, n) => (
                 <Fragment key={n}>
-                  <dt>{clock(ask.at)}</dt>
-                  <dd className="journal-said">“{ask.text}”</dd>
+                  <dt>{at < start ? shortDay(dayKey(at)) : clock(at)}</dt>
+                  <dd className="journal-said">“{text}”</dd>
+                  {result && (
+                    <>
+                      <dt>{clock(result.at)}</dt>
+                      <dd className="journal-said">{result.text}</dd>
+                    </>
+                  )}
                 </Fragment>
               ))}
             </dl>
@@ -735,7 +765,10 @@ const Came = ({
   figures,
   image,
   onError,
-}: Pick<JournalProject, "works" | "numbers" | "figures"> & Pick<Shared, "image" | "onError">) => (
+}: Pick<JournalProject, "numbers" | "figures"> & { works: Made[] } & Pick<
+    Shared,
+    "image" | "onError"
+  >) => (
   <>
     {works.map((work, n) => (
       <Work key={n} work={work} />
@@ -751,19 +784,27 @@ const hasCome = ({
 }: Pick<JournalProject, "works" | "numbers" | "figures">) =>
   works.length + numbers.length + figures.length > 0;
 
-/** Results the AIs told themselves since the text was written, in its form. */
+/** Results the AIs told themselves since the text was written, in its form. A
+ * team that is still at it has told only what its AIs did so far. */
 const toldWorks = (
   tasks: DayTaskView[],
   since: number,
-): { works: JournalWork[]; numbers: DayNumber[] } => {
-  const results = tasks.flatMap(({ result }) => (result && result.at >= since ? [result] : []));
+): { works: Made[]; numbers: DayNumber[] } => {
+  const news = tasks
+    .map((task) => ({
+      name: dayTaskName(task),
+      result: task.result && task.result.at >= since ? task.result : undefined,
+      parts: (task.parts || []).filter((part) => part.at >= since),
+    }))
+    .filter(({ result, parts }) => result || parts.length);
   return {
-    works: results.map(({ title, outcome, text }) => ({
-      title,
-      outcome,
-      result: text,
+    works: news.map(({ name, result, parts }) => ({
+      title: name,
+      outcome: result?.outcome || "ongoing",
+      result: result?.text || "",
+      parts,
     })),
-    numbers: results.flatMap(({ number }) => number || []),
+    numbers: news.flatMap(({ result }) => result?.number || []),
   };
 };
 const projectSpans = (project: JournalProject): DaySpan[] =>
@@ -1129,7 +1170,7 @@ function Day({
                   {
                     name: "나눈 얘기",
                     empty: !chats.length,
-                    body: <Chats chats={chats} since={since} open={open} />,
+                    body: <Chats chats={chats} start={start} since={since} open={open} />,
                   },
                   {
                     name: "한 일과 결과",
@@ -1520,7 +1561,7 @@ function Place({
               {
                 name: "나눈 얘기",
                 empty: !chats.length,
-                body: <Chats chats={chats} since={0} open={open} />,
+                body: <Chats chats={chats} start={0} since={0} open={open} />,
               },
               {
                 name: "한 일과 결과",

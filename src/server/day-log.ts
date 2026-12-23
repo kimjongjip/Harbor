@@ -10,6 +10,7 @@ import {
   dayKey,
   dayOutcomes,
   daySpent,
+  dayTaskName,
   type DayCheck,
   type DayQuestion,
   type DayResult,
@@ -21,11 +22,13 @@ import {
 } from "../shared/day.js";
 import type { HarborRequest } from "../shared/requests.js";
 import type { MessageItem, TerminalInfo } from "../shared/types.js";
-import { spanTime } from "../shared/journal.js";
+import { joinSpans, spanTime } from "../shared/journal.js";
 import { classifyUserMessage } from "../shared/user-message-origin.js";
 import { addChecks, addFiles, turnWork } from "./day-work.js";
+import { teamChatId, teamFile } from "./journal-team.js";
 import { maskNoteSecrets, wellFormed } from "./note-store.js";
 import { readIfAny, replaceFile } from "./replace-file.js";
+import type { TeamRecord } from "./team-ports.js";
 
 /** How often it looks at the terminals by itself. */
 const WATCH_MS = 5_000;
@@ -104,6 +107,7 @@ const checkSchema = z.object({ text: z.string().max(400), ok: z.boolean().option
 const taskSchema = z.object({
   id: z.string().min(1).max(64),
   terminalId: z.string().max(128),
+  team: z.string().max(128).optional().catch(undefined),
   sessionId: z.string().max(256).optional().catch(undefined),
   provider: z.enum(["codex", "claude", "antigravity"]),
   hostId: z.string().max(128),
@@ -112,6 +116,7 @@ const taskSchema = z.object({
   cwd: text(4096),
   ask: text(DAY_ASK_LIMIT),
   more: z.array(z.string().max(2000)).catch([]),
+  askedAt: z.number().optional().catch(undefined),
   auto: z.boolean().optional().catch(undefined),
   spans: z.array(z.tuple([z.number(), z.number(), z.enum(["work", "wait"])])).catch([]),
   open: z.boolean().catch(false),
@@ -149,6 +154,43 @@ const line = (value: string, limit: number) => {
     .trim();
   return plain.length > limit ? `${plain.slice(0, limit - 1).trimEnd()}…` : plain;
 };
+/** The start of a long text in plain words, up to the end of a sentence. */
+const gist = (value: string, limit = 160) => {
+  const said = value.replace(/```[^]*?(?:```|$)/g, " ").replace(/^[ \t]*#{1,6}[ \t].*$/gm, "");
+  const plain = line(
+    (said.trim() ? said : value)
+      .replace(/^[ \t]*(?:#{1,6}|[-*+>]|\d+[.)])[ \t]+/gm, "")
+      .replace(/\*\*|`/g, ""),
+    limit * 4,
+  );
+  if (plain.length <= limit) return plain;
+  const whole = [...plain.slice(0, limit + 1).matchAll(/[.!?](?=\s)/g)].at(-1);
+  return whole && whole.index >= 20 ? plain.slice(0, whole.index + 1) : line(plain, limit);
+};
+/** The line of one task of a team or, as task "team", of all it was for. */
+const teamPlace = (teamId: string, taskId: string) => `${teamChatId(teamId)}:${taskId}`;
+type TeamWork = DayTask & Pick<DayTaskView, "parts">;
+/** The lines of a team as the one piece of work that the user asked for. */
+function teamWork(lines: DayTask[]): TeamWork {
+  const [first] = lines;
+  const isWhole = ({ terminalId }: DayTask) => terminalId === teamPlace(first.team!, "team");
+  const goal = lines.find((line) => line.ask);
+  const spans = lines.flatMap((line) => line.spans.map(([from, to]): [number, number] => [from, to]));
+  return {
+    ...first,
+    terminalId: teamChatId(first.team!),
+    tab: lines.at(-1)!.tab,
+    ask: goal?.ask || "",
+    askedAt: goal?.askedAt,
+    spans: joinSpans(spans).map(([from, to]) => [from, to, "work"]),
+    result: lines.filter(isWhole).at(-1)?.result,
+    files: [...new Set(lines.flatMap((line) => line.files))],
+    moreFiles: lines.reduce((sum, line) => sum + (line.moreFiles || 0), 0) || undefined,
+    parts: lines
+      .flatMap((line) => (line.result && !isWhole(line) ? [line.result] : []))
+      .sort((a, b) => a.at - b.at),
+  };
+}
 const folderName = (cwd: string) =>
   basename(cwd.replace(/\\/g, "/").replace(/\/+$/, "")) || cwd || "폴더 없음";
 
@@ -355,6 +397,7 @@ export class DayLog {
     for (let back = LOOK_BACK_DAYS; back >= 0; back--) {
       const date = this.before(today, back);
       for (const task of this.tasks(date)) {
+        if (task.team) continue;
         const cut = task.open;
         if (cut) {
           task.open = false;
@@ -566,6 +609,65 @@ export class DayLog {
         })
         .catch(() => undefined);
     return task;
+  }
+
+  /** A team finished a task or, as task "team", all it was for. There is no
+   * terminal to watch, so the line is written when the work is over; work that
+   * is finished again corrects its line. `worked` is when its members were at
+   * it: between their turns a task only waits. `goal` is what the user asked
+   * the team for: a task's own words are those of an AI. */
+  record(
+    entry: TeamRecord,
+    worked: [from: number, to: number][] = [],
+    goal = entry.taskId === "team" ? { text: entry.ask, at: entry.startedAt } : undefined,
+  ) {
+    if (this.closed) return;
+    const end = Math.min(entry.endedAt, this.clock());
+    // What went into the whole stands with its tasks already.
+    const start = entry.taskId === "team" ? end : Math.min(entry.startedAt, end);
+    const turns = joinSpans(
+      worked.flatMap(([from, to]): [number, number][] => {
+        const a = Math.max(from, start),
+          b = Math.min(to, end);
+        return a < b ? [[a, b]] : [];
+      }),
+    );
+    const spans = turns.length ? turns : [[start, end] as [number, number]];
+    const last = dayKey(end),
+      first = dayKey(spans[0][0]);
+    const date = first < this.before(last, LOOK_BACK_DAYS) ? last : first;
+    const place = teamPlace(entry.teamId, entry.taskId);
+    const tasks = this.tasks(date);
+    const known = tasks.findIndex((task) => task.terminalId === place);
+    const task: DayTask = {
+      id: tasks[known]?.id || randomUUID().slice(0, 13),
+      terminalId: place,
+      team: entry.teamId,
+      sessionId: teamChatId(entry.teamId),
+      provider: entry.provider,
+      hostId: entry.hostId,
+      host: this.deps.hostName(entry.hostId) || "",
+      tab: line(`팀 · ${entry.title}`, 200),
+      cwd: entry.cwd,
+      ask: goal ? line(goal.text, DAY_ASK_LIMIT) : "",
+      askedAt: goal?.at,
+      more: [],
+      spans: spans.map(([from, to]) => [from, to, "work"]),
+      open: false,
+      result: {
+        title: line((entry.taskId !== "team" && entry.ask.trim().split("\n")[0]) || entry.title, 60),
+        text: gist(entry.result),
+        outcome: entry.outcome,
+        at: end,
+      },
+      files: [],
+      checks: [],
+      tools: 0,
+    };
+    this.files(task, entry.files);
+    if (known < 0) tasks.push(task);
+    else tasks[known] = task;
+    this.touch(date);
   }
 
   // -- Turns ------------------------------------------------------------------
@@ -981,7 +1083,10 @@ export class DayLog {
       revision: this.revision,
       days: this.dates().filter((d) => d !== day),
       questions: this.questions(new Map(this.deps.terminals().map((t) => [t.id, t]))),
-      tasks: this.between(day, from, to),
+      tasks: this.between(day, from, to).map(({ files, ...task }) => ({
+        ...task,
+        files: task.team ? files.map((file) => teamFile(task.team!, file)) : files,
+      })),
     };
   }
   /** A day in a few words, for the list of days: its results, the longest
@@ -998,7 +1103,7 @@ export class DayLog {
     }
     if (!tasks.length) return;
     const long = [...tasks].sort((a, b) => daySpent(b.spans) - daySpent(a.spans));
-    const titles = long.flatMap((task) => (task.result ? [task.result.title] : []));
+    const titles = long.map(dayTaskName).filter(Boolean);
     const brief = {
       line: titles.slice(0, 3).join(", ") || `시킨 일 ${tasks.length}개`,
       worked: spanTime(
@@ -1012,14 +1117,15 @@ export class DayLog {
     return brief;
   }
   /** What was going on between two moments that begin on `day`, each task
-   * with only that part of its time. */
+   * with only that part of its time, and a team as one. */
   between(day: string, from: number, to: number): DayTaskView[] {
     const now = this.clock();
     const terminals = new Map(this.deps.terminals().map((t) => [t.id, t]));
     const open = new Map(
       [...this.live.values()].flatMap((live) => (live.open ? [[live.taskId, live]] : [])),
     );
-    const tasks: DayTaskView[] = [];
+    const found: { task: TeamWork; spans: DayTask["spans"] }[] = [];
+    const teams = new Map<string, DayTask[]>();
     const last = dayKey(to - 1);
     const days = Array.from({ length: LOOK_BACK_DAYS + 1 }, (_, n) =>
       this.before(day, LOOK_BACK_DAYS - n),
@@ -1036,10 +1142,17 @@ export class DayLog {
           return a < b || (date >= day && a <= b) ? [[a, b, kind]] : [];
         });
         if (!spans.length) continue;
+        if (task.team) teams.set(task.team, [...(teams.get(task.team) || []), { ...task, spans }]);
+        else found.push({ task, spans });
+      }
+    for (const task of [...teams.values()].map(teamWork)) found.push({ task, spans: task.spans });
+    return found
+      .map(({ task, spans }): DayTaskView => {
+        const live = open.get(task.id);
         const project = this.deps.project(task.hostId, task.cwd, task.sessionId);
         const terminal = terminals.get(task.terminalId);
         const doing = live && this.deps.doing?.(task.terminalId);
-        tasks.push({
+        return {
           ...task,
           spans,
           tab: terminal?.title || task.tab,
@@ -1048,6 +1161,7 @@ export class DayLog {
           state: this.state(task, live),
           talk:
             !live &&
+            !task.team &&
             !task.result &&
             !task.files.length &&
             !task.checks.length &&
@@ -1057,15 +1171,19 @@ export class DayLog {
             !terminal.exited &&
             (!terminal.agentSessionId || terminal.agentSessionId === task.sessionId),
           ...(doing ? { doing } : {}),
-        });
-      }
-    return tasks.sort((a, b) => a.spans[0][0] - b.spans[0][0]);
+        };
+      })
+      .sort((a, b) => a.spans[0][0] - b.spans[0][0]);
   }
-  private state(task: DayTask, live?: Live): DayState {
+  private state(task: TeamWork, live?: Live): DayState {
     if (live) return live.kind === "wait" ? "waiting" : "working";
     // A line from before the last turn does not say how that one ended.
-    const last = task.spans.at(-1)?.[0] ?? 0;
-    if (task.stopped && !(task.result && task.result.at >= last)) return "stopped";
+    const last = task.parts?.at(-1)?.at ?? task.spans.at(-1)?.[0] ?? 0;
+    if (!(task.result && task.result.at >= last)) {
+      if (task.stopped) return "stopped";
+      // A team is over when it says how it ended.
+      if (task.team) return "working";
+    }
     return task.result?.outcome || "ended";
   }
 }

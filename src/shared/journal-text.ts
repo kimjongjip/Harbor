@@ -1,4 +1,4 @@
-import { dayNumberLabel, type DayNumber } from "./day.js";
+import { dayNumberLabel, isTeamTalk, type DayNumber } from "./day.js";
 import {
   joinSpans,
   journalDateLabel,
@@ -43,9 +43,9 @@ export const numberNote = (evidence: string, missing?: boolean) =>
   `근거: ${evidence}${missing ? " (지금은 이 파일이 없음)" : ""}`;
 export const flowNote = "AI가 대화를 읽고 그린 그림";
 const agents = { claude: "Claude Code", codex: "Codex", antigravity: "agy" };
-/** Where something was said: "주문 오류, Codex, GPU 서버". */
-export const talkPlace = ({ tab, provider, host }: Pick<JournalTalk, "tab" | "provider" | "host">) =>
-  [tab, agents[provider], host].filter(Boolean).join(", ");
+/** Where something was said: "주문 오류, Codex, GPU 서버". A team is several AIs. */
+export const talkPlace = ({ tab, provider, host, sessionId }: Pick<JournalTalk, "tab" | "provider" | "host" | "sessionId">) =>
+  [tab, isTeamTalk(sessionId) ? "" : agents[provider], host].filter(Boolean).join(", ");
 export const drawFigure = (
   figure: Exclude<JournalFigure, JournalImage>,
   colors: FigureColors,

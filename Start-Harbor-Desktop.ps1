@@ -61,7 +61,7 @@ if ($CheckOnly) {
 if (-not $harborCompatible) {
   Add-Type -AssemblyName System.Windows.Forms
   [void][Windows.Forms.MessageBox]::Show(
-    "실행 중인 Harbor: $harborRunningVersion`n설치된 Harbor: $harborInstalledVersion`n`n작업을 저장한 뒤 기존 Harbor에서 Ctrl+Q로 완전히 종료하고 다시 실행하세요. 새로고침이나 일부 창만 닫는 것으로는 버전이 바뀌지 않습니다.`n`n실행 중인 터미널은 자동으로 종료하지 않았습니다.",
+    "실행 중인 Harbor: $harborRunningVersion`n설치된 Harbor: $harborInstalledVersion`n`n작업을 저장한 뒤 기존 Harbor에서 Ctrl+Q로 완전히 종료하고 다시 실행하세요. 새로고침이나 일부 창만 닫는 것으로는 버전이 바뀌지 않습니다.`n`n창이 보이지 않으면 팀이 뒤에서 일하는 중입니다. 작업 표시줄 오른쪽의 Harbor 아이콘을 눌러 여세요.`n`n실행 중인 터미널은 자동으로 종료하지 않았습니다.",
     'Harbor 업데이트 실행 안내', [Windows.Forms.MessageBoxButtons]::OK, [Windows.Forms.MessageBoxIcon]::Information)
   exit 0
 }

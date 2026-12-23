@@ -1,9 +1,11 @@
 import { Fragment, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Check, ChevronRight, HelpCircle, X } from "lucide-react";
 import {
+  DAY_FILES_LIMIT,
   dayAmount,
   daySpent,
   dayStateLabel,
+  dayTaskName,
   type DayNumber,
   type DayQuestion,
   type DaySpan,
@@ -284,6 +286,8 @@ export const Band = ({
   </div>
 );
 
+/** Of a team the record knows only that it is not over. */
+export const isGoing = ({ state }: DayTaskView) => state === "working" || state === "waiting";
 /** What goes on now, one line for each conversation: what waits comes first. */
 export function Now({
   tasks,
@@ -295,7 +299,7 @@ export function Now({
   open(terminalId: string): void;
 }) {
   const going = tasks
-    .filter((task) => task.open)
+    .filter(isGoing)
     .sort(
       (a, b) =>
         Number(b.state === "waiting") - Number(a.state === "waiting") ||
@@ -304,30 +308,24 @@ export function Now({
   if (!going.length) return <p className="journal-none">지금 일하는 AI는 없습니다.</p>;
   return going.map((task) => {
     const asked = task.more.at(-1) || task.ask;
-    const [from] = task.spans.at(-1)!;
-    return (
-      <button
-        key={task.id}
-        type="button"
-        className="journal-now"
-        title="이 대화 열기"
-        disabled={!task.live}
-        onClick={() => open(task.terminalId)}
-      >
+    const from = task.team ? task.askedAt : task.spans.at(-1)![0];
+    const line = (
+      <>
         <State state={task.state} />
         <span>
           {task.doing && <b>{task.doing}</b>}
           {asked ? (
             <span className={task.doing ? "journal-said small" : "journal-said"}>“{asked}”</span>
           ) : (
-            !task.doing && <span className="journal-none">무엇을 시켰는지 기록되지 않음</span>
+            !task.doing &&
+            !task.team && <span className="journal-none">무엇을 시켰는지 기록되지 않음</span>
           )}
           <small>
             {[
               ...new Set([
                 task.group,
                 task.tab,
-                agents[task.provider],
+                task.team ? "" : agents[task.provider],
                 ...(task.hostId === "local" ? [] : [task.host]),
               ]),
             ]
@@ -335,8 +333,23 @@ export function Now({
               .join(", ")}
           </small>
         </span>
-        <time>{spanLabel(now - from)}째</time>
+        <time>{from !== undefined && `${spanLabel(now - from)}째`}</time>
+      </>
+    );
+    return task.live ? (
+      <button
+        key={task.id}
+        type="button"
+        className="journal-now"
+        title="이 대화 열기"
+        onClick={() => open(task.terminalId)}
+      >
+        {line}
       </button>
+    ) : (
+      <div key={task.id} className="journal-now">
+        {line}
+      </div>
     );
   });
 }
@@ -368,15 +381,17 @@ function Task({
   const spans = spansOf(task, now);
   const waited = daySpent(spans, "wait");
   const { result } = task;
+  const name = dayTaskName(task);
+  const unlisted = Math.max(0, task.files.length - DAY_FILES_LIMIT) + (task.moreFiles || 0);
   return (
     <details className="journal-task">
-      <summary className={result ? "journal-row" : "journal-row whole"}>
+      <summary className={name ? "journal-row" : "journal-row whole"}>
         <div className="journal-side">
           <State state={task.state} />
         </div>
-        {result && (
+        {name && (
           <div className="journal-label">
-            <h4>{result.title}</h4>
+            <h4>{name}</h4>
           </div>
         )}
         <div className="journal-main">
@@ -396,7 +411,7 @@ function Task({
           ) : task.ask ? (
             <p className="journal-said">“{task.ask}”</p>
           ) : (
-            <p className="journal-none">무엇을 시켰는지 기록되지 않음</p>
+            !name && <p className="journal-none">무엇을 시켰는지 기록되지 않음</p>
           )}
         </div>
         <Opens>
@@ -424,8 +439,24 @@ function Task({
               </dd>
             </>
           )}
-          <dt>한 AI</dt>
-          <dd>{[agents[task.provider], task.tab, task.host].filter(Boolean).join(", ")}</dd>
+          {!!task.parts?.length && (
+            <>
+              <dt>나눠 한 일</dt>
+              <dd>
+                {task.parts.map(({ title, text }, index) => (
+                  <span key={index}>
+                    {title}: {text}
+                  </span>
+                ))}
+              </dd>
+            </>
+          )}
+          <dt>{task.team ? "한 팀" : "한 AI"}</dt>
+          <dd>
+            {[task.team ? "" : agents[task.provider], task.tab, task.host]
+              .filter(Boolean)
+              .join(", ")}
+          </dd>
           <dt>시각</dt>
           <dd>
             {clock(spans[0][0])}~{task.open ? "지금" : clock(spans.at(-1)![1])}
@@ -447,10 +478,10 @@ function Task({
             <>
               <dt>바뀐 파일</dt>
               <dd>
-                {task.files.map((file) => (
+                {task.files.slice(0, DAY_FILES_LIMIT).map((file) => (
                   <span key={file}>{file}</span>
                 ))}
-                {!!task.moreFiles && <span>그 밖에 {task.moreFiles}개</span>}
+                {!!unlisted && <span>그 밖에 {unlisted}개</span>}
               </dd>
             </>
           )}
@@ -494,7 +525,7 @@ export function Tasks({
       found.set(key, [...(found.get(key) || []), task]);
     }
     const latest = (list: DayTaskView[]) =>
-      Math.max(...list.map((task) => (task.open ? Infinity : task.spans.at(-1)![1])));
+      Math.max(...list.map((task) => (isGoing(task) ? Infinity : task.spans.at(-1)![1])));
     return [...found]
       .sort(([, a], [, b]) => {
         const x = latest(a),
@@ -503,7 +534,9 @@ export function Tasks({
       })
       .map(([key, list]) => ({
         key,
-        list: list.sort((a, b) => Number(b.open) - Number(a.open) || b.spans[0][0] - a.spans[0][0]),
+        list: list.sort(
+          (a, b) => Number(isGoing(b)) - Number(isGoing(a)) || b.spans[0][0] - a.spans[0][0],
+        ),
       }));
   }, [tasks]);
   return groups.map(({ key, list }) => {

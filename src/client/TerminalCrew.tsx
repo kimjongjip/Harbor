@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -15,47 +16,98 @@ import {
   crewCharacterNames,
   type CrewCharacterKind,
 } from "./CrewCharacter";
+import { castAgents, type Cast } from "./crew-figure";
 import { CrewAgentFacts, crewStatus as status } from "./CrewAgentFacts";
 import { nativeAgentModels, type NativeCrewFooter } from "./native-crew-footer";
 import { CrewDemo } from "./CrewDemo";
+import {
+  changeCrewAppearance as change,
+  useCrewAppearance,
+  useCrewMotion,
+  useIdlePose,
+  useInSight,
+} from "./crew-motion";
+import { breakCaption } from "./crew-poses";
 import type {
   TerminalAgentState,
   TerminalCrewSnapshot,
 } from "../shared/terminal-agents";
 import "./terminal-crew.css";
 
-type Preferences = {
-  character: "auto" | CrewCharacterKind;
-  scale: number;
-  motion: boolean;
-};
-const initial: Preferences = { character: "auto", scale: 100, motion: true };
-const key = "harbor.crewAppearance";
-function saved(): Preferences {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || "null");
-    return {
-      character: ["auto", ...crewCharacters].includes(value?.character)
-        ? value.character
-        : "auto",
-      scale: Number.isFinite(value?.scale)
-        ? Math.max(70, Math.min(150, value.scale))
-        : 100,
-      motion: value?.motion !== false,
-    };
-  } catch {
-    return initial;
-  }
-}
-const caption: Record<TerminalAgentState, string> = {
+const caption: Record<Exclude<TerminalAgentState, "idle">, string> = {
   working: "열심히 작업하고 있어요",
   waiting: "확인이나 입력을 기다려요",
-  idle: "커피 한 잔 하며 기다리고 있어요",
   completed: "작업을 마쳤어요",
   failed: "작업 내용을 확인해 주세요",
   stopped: "작업이 멈췄어요",
   unknown: "연결 상태를 확인하고 있어요",
 };
+
+/** The animals of the helpers, kept while the list changes. */
+function useCast(now: readonly { id: string; role: string }[]) {
+  const [had, keep] = useState<Cast>([]);
+  const cast = castAgents(had, now);
+  if (cast !== had) keep(cast);
+  return cast;
+}
+
+/** One of the helpers. What it does in a break changes only this picture. */
+const Helper = memo(function Helper({
+  id,
+  character,
+  state,
+  activity,
+  moves,
+}: {
+  id: string;
+  character: CrewCharacterKind;
+  state: TerminalAgentState;
+  activity?: string;
+  moves: boolean;
+}) {
+  const pose = useIdlePose(id, character, state === "idle", moves);
+  return (
+    <CrewCharacter
+      character={character}
+      state={state}
+      activity={activity}
+      pose={pose}
+      seed={id}
+      miniature
+    />
+  );
+});
+/** The terminal itself, with a line about what it does. */
+const Main = memo(function Main({
+  character,
+  state,
+  moves,
+  label,
+}: {
+  character: CrewCharacterKind;
+  state: TerminalAgentState;
+  moves: boolean;
+  label: string;
+}) {
+  const pose = useIdlePose(useId(), character, state === "idle", moves);
+  return (
+    <div className="crew-main" data-state={state}>
+      <div className="crew-leader-label">{label}</div>
+      <div className="crew-stage">
+        <CrewCharacter character={character} state={state} pose={pose} leader />
+      </div>
+      <div className="crew-main-caption">
+        <span className="crew-state">
+          <i />
+          {status[state]}
+        </span>
+        <span>
+          {state === "idle" ? breakCaption(pose || "coffee", character) : caption[state]}
+        </span>
+      </div>
+    </div>
+  );
+});
 
 export const TerminalCrew = memo(function TerminalCrew({
   provider,
@@ -74,33 +126,16 @@ export const TerminalCrew = memo(function TerminalCrew({
   nativeCrew?: NativeCrewFooter;
   unavailable?: boolean;
 }) {
-  const [preferences, setPreferences] = useState(saved);
+  const preferences = useCrewAppearance();
   const [settings, setSettings] = useState(false);
   const [demo, setDemo] = useState(false);
   const closeDemo = useCallback(() => setDemo(false), []);
   useEffect(() => {
     if (!active) setDemo(false);
   }, [active]);
-  const [visible, setVisible] = useState(
-    () => document.visibilityState !== "hidden",
-  );
+  const place = useRef<HTMLElement>(null);
+  const moves = useCrewMotion(useInSight(place) && active);
   const settingsId = useId();
-  useEffect(() => {
-    const visibility = () => setVisible(document.visibilityState !== "hidden");
-    document.addEventListener("visibilitychange", visibility);
-    return () => document.removeEventListener("visibilitychange", visibility);
-  }, []);
-  const change = (next: Partial<Preferences>) => {
-    setPreferences((previous) => {
-      const value = { ...previous, ...next };
-      try {
-        localStorage.setItem(key, JSON.stringify(value));
-      } catch {
-        /* Appearance still works. */
-      }
-      return value;
-    });
-  };
   const character =
     preferences.character === "auto"
       ? provider === "claude"
@@ -167,8 +202,20 @@ export const TerminalCrew = memo(function TerminalCrew({
     (live && !!celebrations[agent.id]);
   const running = agents.filter(onStage),
     finished = agents.filter((agent) => !onStage(agent));
-  const colleague = (index: number) => preferences.character === "auto" ? crewCharacters[index % crewCharacters.length] : character;
-  const row = (agent: (typeof agents)[number], index: number) => {
+  const cast = useCast(agents.map(({ id }) => ({ id, role: id })));
+  const nativeRows = useMemo(
+    () =>
+      (nativeCrew?.agents || []).map((agent) => ({
+        ...agent,
+        id: agent.name + "\n" + agent.task,
+        role: agent.name,
+      })),
+    [nativeCrew],
+  );
+  const nativeCast = useCast(nativeRows);
+  const animal = (one: Cast[number] | undefined) =>
+    preferences.character === "auto" && one ? one.kind : character;
+  const row = (agent: (typeof agents)[number]) => {
     const title =
       agent.task ||
       (/^(?:general[\s_-]*purpose|agent|에이전트)$/i.test(agent.name.trim())
@@ -193,7 +240,13 @@ export const TerminalCrew = memo(function TerminalCrew({
             : "off"
         }
       >
-        <CrewCharacter character={colleague(index)} state={agent.state} activity={agent.activity || agent.task} miniature />
+        <Helper
+          id={agent.id}
+          character={animal(cast.find((one) => one.id === agent.id))}
+          state={agent.state}
+          activity={agent.activity || agent.task}
+          moves={moves && !!live}
+        />
         <div className="crew-agent-name">
           <strong className="crew-agent-title" title={title}>
             {title}
@@ -207,9 +260,10 @@ export const TerminalCrew = memo(function TerminalCrew({
   };
   return (
     <section
+      ref={place}
       className="terminal-crew"
       aria-label="에이전트 활동"
-      data-motion={active && visible && preferences.motion ? "on" : "off"}
+      data-motion={moves ? "on" : "off"}
       style={{ "--crew-scale": preferences.scale / 100 } as CSSProperties}
     >
       <div className="crew-heading">
@@ -289,26 +343,19 @@ export const TerminalCrew = memo(function TerminalCrew({
           </label>
         </div>
       )}
-      <div className="crew-main" data-state={state}>
-        <div className="crew-leader-label">메인 · {agentLabel(provider)}{mainModel ? " · " + mainModel : ""}</div>
-        <div className="crew-stage">
-          <CrewCharacter character={character} state={state} leader />
-        </div>
-        <div className="crew-main-caption">
-          <span className="crew-state">
-            <i />
-            {status[state]}
-          </span>
-          <span>{caption[state]}</span>
-        </div>
-      </div>
+      <Main
+        character={character}
+        state={state}
+        moves={moves}
+        label={`메인 · ${agentLabel(provider)}${mainModel ? " · " + mainModel : ""}`}
+      />
       {nativeCrew?.taskCount !== undefined && <div className="crew-native-count crew-task-station">
         {nativeCrew.taskCount > 0 && <CrewCharacter character={character} state="working" activity="run" miniature />}
         <span>작업 {nativeCrew.taskCount}개 · /tasks</span>
       </div>}
       {!!nativeCrew?.agents.length && <div className="crew-agent-list">
-        {nativeCrew.agents.map((agent, index) => <div className="crew-native-row" key={agent.name + index}>
-          <CrewCharacter character={colleague(index)} state="working" activity={agent.task} miniature />
+        {nativeRows.map((agent, index) => <div className="crew-native-row" key={agent.name + index}>
+          <CrewCharacter character={animal(nativeCast[index])} state="working" activity={agent.task} seed={agent.name + index} miniature />
           <strong title={agent.name + " · " + agent.task}>{agent.task}</strong>
           <span className="crew-native-model" title={nativeModels[index]}>{nativeModels[index] || "모델 미확인"}</span>
           <div className="crew-native-metrics"><span title="CLI에 표시된 작업 경과 시간">{agent.elapsed}</span>
@@ -336,11 +383,7 @@ export const TerminalCrew = memo(function TerminalCrew({
         </p>
       )}
       {demo && active && (
-        <CrewDemo
-          onClose={closeDemo}
-          motion={preferences.motion}
-          character={character}
-        />
+        <CrewDemo onClose={closeDemo} character={character} />
       )}
     </section>
   );

@@ -1,5 +1,5 @@
 import type { AgentProvider } from "../shared/agent-provider.js";
-import { dayNumberLabel, type DayCheck, type DayTaskView } from "../shared/day.js";
+import { dayNumberLabel, type DayCheck, type DayResult, type DayTaskView } from "../shared/day.js";
 import {
   joinSpans,
   journalOutcomeLabel,
@@ -11,6 +11,7 @@ import {
 import type { MessageItem } from "../shared/types.js";
 import { classifyUserMessage } from "../shared/user-message-origin.js";
 import { addChecks, addFiles, turnWork } from "./day-work.js";
+import { teamFile, teamOfChat } from "./journal-team.js";
 import type { JournalChat, JournalMaterial, JournalPicture, JournalTurn } from "./journal-write.js";
 
 export interface JournalConversation {
@@ -32,12 +33,15 @@ export interface JournalSourceDependencies {
   ): Promise<{ found: JournalConversation[]; missed: number }>;
   /** Whether Harbor kept the day's record before this day already. */
   recorded(date: string): boolean;
-  /** One page of a conversation, the newest first, with times. */
+  /** One page of a conversation, the newest first, with times, for a day that
+   * ends at `to`. `spans`: when an AI was at work, where the items do not show
+   * it. */
   read(
     chat: JournalConversation,
     cursor: string | undefined,
     activity: boolean,
-  ): Promise<{ items: MessageItem[]; nextCursor: string | null }>;
+    to: number,
+  ): Promise<{ items: MessageItem[]; nextCursor: string | null; spans?: [number, number][] }>;
   project(hostId: string, cwd: string, sessionId?: string): { id: string; name: string } | undefined;
   hostName(hostId: string): string;
   /** What the user set as a project's goal, a line each. */
@@ -191,24 +195,21 @@ export function pictureShape(
   }
 }
 
+const resultLine = (from: string, { title, text, outcome, number }: DayResult) =>
+  `${from} (${journalOutcomeLabel[outcome]}): ${title}. ${text}${
+    number ? ` 숫자: ${number.name} ${dayNumberLabel(number)}, 결과 파일 ${number.evidence}` : ""
+  }`;
 type Recorded = Pick<DayTaskView, "checks" | "files"> & Partial<DayTaskView>;
 function recordLines(tasks: Recorded[]) {
   return tasks.flatMap((task) => {
-    const { result } = task;
+    const { result, parts = [] } = task;
     const passed = task.checks.filter((check) => check.ok).map((check) => check.text),
       failed = task.checks.filter((check) => check.ok === false).map((check) => check.text);
     const files = [...task.files.slice(0, 12)];
     const more = task.files.length - files.length + (task.moreFiles || 0);
     return [
-      ...(result
-        ? [
-            `AI가 적은 결과 (${journalOutcomeLabel[result.outcome]}): ${result.title}. ${result.text}${
-              result.number
-                ? ` 숫자: ${result.number.name} ${dayNumberLabel(result.number)}, 결과 파일 ${result.number.evidence}`
-                : ""
-            }`,
-          ]
-        : []),
+      ...(result ? [resultLine("AI가 적은 결과", result)] : []),
+      ...parts.map((part) => resultLine("팀이 나눠 한 일", part)),
       ...(passed.length ? [`통과한 검사: ${passed.join(", ")}`] : []),
       ...(failed.length ? [`실패한 검사: ${failed.join(", ")}`] : []),
       ...(files.length ? [`바뀐 파일: ${files.join(", ")}${more ? ` 그 밖에 ${more}개` : ""}`] : []),
@@ -237,11 +238,12 @@ export async function collectDay(
 ): Promise<JournalMaterial> {
   const { since } = known;
   // A line written after this time belongs to the next page.
-  const tasks = deps.tasks(from, to).map((task) => {
-    if (!task.result || (task.result.at >= from && task.result.at < to)) return task;
-    const { result: _later, ...rest } = task;
-    return rest;
-  });
+  const inside = ({ at }: DayResult) => at >= from && at < to;
+  const tasks = deps.tasks(from, to).map(({ result, parts, ...task }) => ({
+    ...task,
+    ...(result && inside(result) ? { result } : {}),
+    ...(parts ? { parts: parts.filter(inside) } : {}),
+  }));
   const chats = new Map<string, { chat: JournalConversation; tasks: DayTaskView[] }>();
   const at = (hostId: string, sessionId: string) => `${hostId}\n${sessionId}`;
   for (const task of tasks) {
@@ -283,8 +285,10 @@ export async function collectDay(
       continue;
     }
     // Harbor's own record says it all, unless it began in the middle of this
-    // day: then the conversation itself fills in the rest.
-    const whole = !!own.length && recorded;
+    // day: then the conversation itself fills in the rest. Of a team the
+    // record has only what was finished.
+    const team = teamOfChat(chat.sessionId);
+    const whole = !!own.length && recorded && !team;
     const quiet =
       whole &&
       since !== undefined &&
@@ -293,14 +297,17 @@ export async function collectDay(
           (task.result && task.result.at >= since) || task.spans.some(([, end]) => end > since),
       );
     let day: ChatDay | undefined;
+    const worked: [number, number][] = [];
     if (!quiet && chat.sessionId && !off.has(chat.hostId))
       try {
         const pages: MessageItem[][] = [];
         let cursor: string | undefined;
         for (let page = 0; page < PAGES; page++) {
-          const next = await deps.read(chat, cursor, !whole);
+          const next = await deps.read(chat, cursor, !whole, to);
           signal.throwIfAborted();
           pages.unshift(next.items);
+          for (const [a, b] of next.spans || [])
+            if (a < to && b > from) worked.push([Math.max(a, from), Math.min(b, to)]);
           const first = next.items.find((item) => item.at !== undefined)?.at;
           if (!next.nextCursor || first === undefined || first < from) break;
           cursor = next.nextCursor;
@@ -351,15 +358,17 @@ export async function collectDay(
         task.spans.flatMap(([a, b, kind]): [number, number][] => (kind === "work" && b > a ? [[a, b]] : [])),
       ),
       ...(whole ? [] : day?.spans || []),
+      ...worked,
     );
     const turns: JournalTurn[] = quiet
       ? []
       : day?.turns.length
         ? // Earlier ones are in the page already.
           day.turns.filter((turn) => since === undefined || turn.end === undefined || turn.end >= since)
-        : own.flatMap((task) =>
-            [task.ask, ...task.more].filter(Boolean).map((ask, n) => ({
-              ...(n ? {} : { at: task.spans[0][0] }),
+        : own.flatMap(({ ask, more, spans, askedAt = spans[0][0] }) =>
+            // The goal of a team that was set before was not said in this time.
+            [askedAt >= from ? ask : "", ...more].filter(Boolean).map((ask, n) => ({
+              ...(n ? {} : { at: askedAt }),
               ask,
               answer: "",
             })),
@@ -375,7 +384,10 @@ export async function collectDay(
     read.push({
       key: "",
       project: project.key,
-      label: [agents[chat.provider], deps.hostName(chat.hostId), chat.title].filter(Boolean).join(" · "),
+      // A team is several AIs; its title says that it is one.
+      label: [team ? "" : agents[chat.provider], deps.hostName(chat.hostId), chat.title]
+        .filter(Boolean)
+        .join(" · "),
       place: {
         provider: chat.provider,
         tab: chat.title,
@@ -390,8 +402,14 @@ export async function collectDay(
         whole
           ? own
           : [
-              ...own.map(({ moreFiles: _more, ...task }) => ({ ...task, files: [], checks: [] })),
-              { checks: ownChecks, files: ownFiles },
+              // What a team tells has its results already.
+              ...(team && day?.turns.length
+                ? []
+                : own.map(({ moreFiles: _more, ...task }) => ({ ...task, files: [], checks: [] }))),
+              {
+                checks: ownChecks,
+                files: team ? ownFiles.map((file) => teamFile(team, file)) : ownFiles,
+              },
             ],
       ),
     });

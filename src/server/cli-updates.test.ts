@@ -1,6 +1,6 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import headless from "@xterm/headless";
@@ -140,6 +140,7 @@ function harness(options: {
   busy?: string[];
   installFails?: boolean;
   hour?: number;
+  teamTurns?: () => number[];
 }) {
   const dir = mkdtempSync(join(tmpdir(), "harbor-cli-updates-"));
   const installs = { ...options.installs };
@@ -165,6 +166,7 @@ function harness(options: {
     },
     busy: (id) => !!options.busy?.includes(id),
     notify: (report) => notified.push(reportSummary(report)),
+    ...(options.teamTurns ? { teamTurns: options.teamTurns } : {}),
   };
   const system: CliSystem = {
     inspect: async (kind) => installs[kind],
@@ -348,6 +350,123 @@ test("npm replaces files in place: Claude installs only when every running Claud
   assert.equal(failed[1].type, "restarted");
 });
 
+/** A member of a team works: the program that carries its turn, and its Claude
+ * below. Time passes only while `over` looks whether something has ended. */
+function teamAtWork(t: TestContext) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const started = Date.now() - HOUR;
+  const turns: number[] = [];
+  const rows: ProcessRow[] = [];
+  const work = () => {
+    turns.push(30);
+    rows.push(
+      { pid: 30, ppid: 1, path: "C:\\harbor\\node.exe", started },
+      { pid: 31, ppid: 30, path: "C:\\npm\\claude.exe", started },
+    );
+  };
+  work();
+  const made = harness({
+    installs: {
+      claude: {
+        kind: "claude",
+        method: "npm",
+        paths: ["c:\\npm\\claude.exe"],
+        version: "2.1.352",
+        installedAt: Date.now() - 48 * HOUR,
+        npm: { prefix: "C:\\npm", name: "@anthropic-ai/claude-code" },
+      },
+    },
+    release: "2.1.353",
+    sessions: [],
+    rows,
+    teamTurns: () => turns,
+  });
+  t.after(made.cleanup);
+  made.updates.activate();
+  return {
+    ...made,
+    rows,
+    /** An editor's Claude, outside of Harbor. */
+    outside: { pid: 90, ppid: 1, path: "C:\\npm\\claude.exe", started },
+    work,
+    rest: () => {
+      turns.length = 0;
+      rows.splice(rows.findIndex((row) => row.pid === 30), 2);
+    },
+    over: async (done: Promise<void>, ms: number) => {
+      let over = false;
+      void done.then(() => (over = true));
+      for (let gone = 0; gone < ms && !over; gone += 1000) {
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+        t.mock.timers.tick(1000);
+      }
+      for (let i = 0; i < 50; i++) await Promise.resolve();
+      return over;
+    },
+  };
+}
+
+test("an install waits for the running turns of teams, once a night, and never replaces files under them", async (t) => {
+  const { updates, log, rest, over } = teamAtWork(t);
+  const first = updates.tick();
+  assert.equal(await over(first, 10 * 60_000), false, "it still waits after ten minutes");
+  assert.equal(updates.replacing, "claude", "no new turn starts now");
+  assert.deepEqual(log, []);
+  assert.equal(await over(first, 6 * 60_000), true);
+  assert.equal(updates.replacing, undefined);
+  assert.equal(updates.view().report!.events[0].detail, "팀이 일하고 있어 2.1.353 설치를 미뤘습니다.");
+  // Later in the same night the teams are not held up again.
+  assert.equal(await over(updates.tick(), 3000), true);
+  assert.deepEqual(log, []);
+  // The turn is over: now it is installed.
+  rest();
+  assert.equal(await over(updates.tick(), 3000), true);
+  assert.deepEqual(log, ["install claude 2.1.353"]);
+});
+
+test("teams stand still only for an install that nothing else refuses, and it is asked again after the wait", async (t) => {
+  const { updates, log, rows, outside, rest, over } = teamAtWork(t);
+  rows.push(outside);
+  assert.equal(await over(updates.tick(), 3000), true, "an editor's Claude refuses at once");
+  assert.match(updates.view().report!.events[0].detail!, /^Harbor 밖에서 실행 중인 Claude Code/);
+  // The editor is closed: only now the teams have to stand still.
+  rows.pop();
+  const second = updates.tick();
+  assert.equal(await over(second, 60_000), false);
+  assert.equal(updates.replacing, "claude");
+  // Its turn ends, but the editor is open again.
+  rest();
+  rows.push(outside);
+  assert.equal(await over(second, 5000), true);
+  assert.equal(updates.replacing, undefined);
+  assert.deepEqual(log, []);
+});
+
+test("a rollback waits for nothing: a running update or a team at work refuses it at once", async (t) => {
+  const { updates, log, rows, outside, rest, work, over } = teamAtWork(t);
+  const pass = updates.tick();
+  assert.equal(await over(pass, 5000), false);
+  await assert.rejects(updates.rollback("claude"), /^Error: 지금 업데이트하고 있습니다\. 끝난 뒤 다시 눌러 주세요\.$/);
+  rest();
+  assert.equal(await over(pass, 5000), true);
+  work();
+  await assert.rejects(
+    updates.rollback("claude"),
+    /^Error: 팀이 일하고 있어, 팀 화면에서 멈춤을 누르고 하던 차례가 끝나야 되돌릴 수 있습니다\.$/,
+  );
+  rest();
+  rows.push(outside);
+  await assert.rejects(
+    updates.rollback("claude"),
+    /^Error: Harbor 밖에서 실행 중인 Claude Code가 있어, 그 프로그램을 끝내야 되돌릴 수 있습니다\.$/,
+  );
+  rows.pop();
+  assert.deepEqual([updates.view().running, updates.replacing], [false, undefined]);
+  assert.deepEqual(log, ["install claude 2.1.353"]);
+  assert.equal((await updates.rollback("claude")).version, "2.1.352");
+  assert.deepEqual(log, ["install claude 2.1.353", "install claude 2.1.352"]);
+});
+
 test("a rollback installs the version before, and that release is not installed again", async (t) => {
   const codex: CliInstall = {
     kind: "codex",
@@ -370,6 +489,21 @@ test("a rollback installs the version before, and that release is not installed 
   (h.updates as any).nightly.night = "";
   await h.updates.tick();
   assert.deepEqual(h.log, []);
+});
+
+test("an update from a preview leaves a state that can be read again", async (t) => {
+  const codex: CliInstall = {
+    kind: "codex",
+    method: "standalone",
+    paths: ["c:\\codex\\codex.exe"],
+    version: "0.179.0-alpha.3",
+    installedAt: Date.now() - 48 * HOUR,
+  };
+  const h = harness({ installs: { codex }, release: "0.180.0", sessions: [], rows: [] });
+  t.after(h.cleanup);
+  await h.updates.tick();
+  const saved = JSON.parse(readFileSync(join(h.dir, "cli-updates.json"), "utf8"));
+  assert.deepEqual([h.log, saved.previous, saved.installed.codex?.version], [["install codex 0.180.0"], {}, "0.180.0"]);
 });
 
 test("Claude's own updater is turned off only while Harbor runs and installs Claude", (t) => {

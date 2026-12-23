@@ -42,9 +42,16 @@ export interface DayCheck {
   ok?: boolean;
 }
 
+/** Conversations of a team go by this and its id: a team is several AIs. */
+export const TEAM_TALK = "team:";
+export const isTeamTalk = (sessionId?: string) => !!sessionId?.startsWith(TEAM_TALK);
+
 export interface DayTask {
   id: string;
+  /** For the work of a team, which has no terminal, only a name of its own. */
   terminalId: string;
+  /** The team that did it. */
+  team?: string;
   sessionId?: string;
   provider: AgentProvider;
   hostId: string;
@@ -56,6 +63,8 @@ export interface DayTask {
    * until it is known. */
   ask: string;
   more: string[];
+  /** When a team was given its goal: its work can begin on a later day. */
+  askedAt?: number;
   /** Another AI or a notice began it, not the user. */
   auto?: boolean;
   spans: DaySpan[];
@@ -101,7 +110,13 @@ export interface DayTaskView extends DayTask {
   live: boolean;
   /** What its AI says it is working on, from the project's notes. */
   doing?: string;
+  /** The tasks a team shared out among its AIs, as they were finished. Not a
+   * word of them is the user's. */
+  parts?: DayResult[];
 }
+/** What a piece of work is called: by its result, or by the team that is still
+ * at it. */
+export const dayTaskName = ({ result, team, tab }: DayTask) => result?.title || (team ? tab : "");
 
 /** Something an AI waits for the user to answer. */
 export interface DayQuestion {

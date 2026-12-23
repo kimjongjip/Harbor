@@ -35,7 +35,7 @@ import { DelimitedPreview } from "./DelimitedPreview";
 import { HtmlPreview } from "./HtmlPreview";
 import { usePreviewSize } from "./preview-size";
 import { useDocumentZoom } from "./useDocumentZoom";
-import { resolvePreviewBase } from "./previewPath";
+import { readPreview, resolvePreviewBase } from "./previewPath";
 import { copyPreviewImage } from "./preview-clipboard";
 import { svgImageUrl } from "./svg-image";
 import "./resource-preview.css";
@@ -47,10 +47,13 @@ const DocumentPreview = lazy(() => import("./DocumentPreview"));
 export interface ResourceLocation {
   hostId: string;
   cwd: string;
+  /** Where a file can be that is not below `cwd`. */
+  also?: string;
 }
 export interface Target {
   hostId?: string;
   cwd?: string;
+  also?: string;
   path?: string;
   url?: string;
   image?: boolean;
@@ -112,6 +115,7 @@ export function PreviewProvider({
         openFile({
           hostId: location.hostId,
           cwd: location.cwd,
+          also: location.also,
           path: link.path,
           line: link.line,
         });
@@ -232,10 +236,9 @@ function ResourcePreview({
       if (ignore) return null;
       setResolvedBase(base);
       if (relativePath) setFolderInput(base);
-      return api<PreviewData>(
-        `/hosts/${target.hostId}/files/preview?${new URLSearchParams({ path: target.path!, cwd: base })}`,
-        undefined,
-        "GET",
+      return readPreview<PreviewData>(
+        { hostId: target.hostId!, cwd: base, also: target.also },
+        target.path!,
       );
     })()
       .then((d) => {

@@ -42,6 +42,8 @@ export interface MobileState {
   day?: import("./day.js").DaySummary;
   /** Missing on backends before 2.3.0. */
   journal?: import("./journal.js").JournalSummary;
+  /** Missing on backends before 2.6.0. */
+  teams?: import("./team.js").TeamsState;
   labs: Pick<
     ResearchLabView,
     | "id"

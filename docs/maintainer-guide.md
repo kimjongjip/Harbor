@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.4.0)
+## 현재 기준 (2.6.0)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -13,6 +13,87 @@
 5. 폴더를 `release/Harbor-X.Y.Z-win32-x64`로 옮기고 `scripts/desktop-release.mjs`의 `writeDesktopReleasePointer`로 `release/current.json`을 갱신한다. `Start-Harbor-Desktop.ps1 -CheckOnly`로 설치·실행 버전을 확인한다. 새 버전은 사용자가 Harbor를 다시 실행할 때 적용된다.
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
+
+### 에이전트 팀 (2.6.0)
+
+목표 하나를 Claude Code와 Codex 여러 명이 역할을 나눠 함께 한다. 사용자는 누가 무엇을 하고 어떤 의견이 오갔는지 지켜본다. 토론 기능이 아니다. 개발, 조사, 실험, 아이디어 내기 같은 실제 일을 하고, 말은 그 일 때문에 오간다.
+
+**뼈대**
+
+- 진행자는 AI가 아니라 `src/server/teams.ts`의 `Teams`다. 팀원을 부르고, 말을 전하고, 할 일을 한 명에게 하나씩 주고, 끝난 일을 합치고, 검사를 돌리고, 사용량을 본다.
+- 팀원 한 명은 화면 없는 CLI 대화 하나다. 부를 때만 한 차례 일하고(`claude --print --resume`, `codex exec resume`) 끝나면 프로세스도 없다. 그래서 열두 명짜리 팀도 동시에 일하는 네 명만큼만 무겁다.
+- 진행자는 CLI, Git, 서버를 직접 모른다. 모두 `src/server/team-ports.ts`의 인터페이스로 받는다. 그래서 `teams.test.ts`는 AI 없이 팀 하나를 처음부터 끝까지 돌린다.
+
+**파일**
+
+| 파일 | 하는 일 |
+|---|---|
+| `src/shared/team.ts` | 타입, 한도, 화면에 쓰는 이름. PC와 휴대폰이 함께 쓴다 |
+| `src/server/teams.ts`, `team-rules.ts`, `team-store.ts` | 진행자, 판단만 하는 순수 함수, 저장 |
+| `src/server/team-tools.ts` | 팀원이 쓰는 도구의 이름·설명·검사. 표 하나가 전부다 |
+| `src/server/team-cards.ts` | 역할 카드(시스템 프롬프트)와 차례를 시작하는 글 |
+| `src/server/team-turn.ts`, `team-runner.ts`, `team-stream.ts`, `team-agy.ts` | 차례 하나를 Harbor와 따로 돌리고 따라 읽기, CLI 출력 해석, agy |
+| `src/server/team-git.ts`, `team-shell.ts` | 사본·합치기·내 폴더에 넣기, 검사 명령과 팀 폴더 |
+| `src/server/team-usage.ts`, `team-guard.ts` | 남은 사용량, 먼저 물어볼 명령 |
+| `src/server/teams-router.ts`, `team-terminal-tools.ts`, `team-notes.ts` | `/api/teams`, 터미널 AI의 `harbor_team_*`, 프로젝트 노트 |
+| `src/client/Team*.tsx`, `team-data.ts` | 팀 화면 |
+| `src/client/TeamScene.tsx`, `team-scene-layout.ts`, `team-scene-member.ts` | 팀의 사무실: 자리 계산(순수 함수), 팀원의 상태를 자세와 말로 바꾸기 |
+| `src/client/crew-figure.tsx`, `CrewScene.tsx`, `crew-poses.ts`, `crew-motion.ts` | 캐릭터의 몸, 함께 노는 장면, 쉴 때 무엇을 할지, 움직임을 켜고 끄는 한 곳 |
+| `desktop/background.cjs` | 창을 닫아도 남아 있기 |
+
+**차례 하나 (`team-runner.ts`)**
+
+차례마다 작은 실행 프로그램이 Harbor와 따로 돈다(이 PC는 Node, 서버는 Python 3). CLI를 띄우고, 그 CLI가 쓸 팀 도구(MCP)와 훅의 주소를 `127.0.0.1`에 직접 연다. CLI의 출력, 도구 호출, 붙잡은 명령을 `stream.jsonl` 한 파일에 덧붙인다. Harbor는 이 파일을 저장해 둔 위치부터 따라 읽고, 답과 전할 말을 `reply/`, `inbox/`에 파일로 넣는다.
+
+이렇게 한 이유: Harbor의 MCP 주소는 켤 때마다 바뀌고, 서버에서는 터널이 끊길 수 있다. 실행 프로그램이 도구를 직접 받으면 Harbor를 껐다 켜도, 업데이트해도 호출이 사라지지 않는다. Harbor가 닫혀 있으면 쓰는 도구에는 "저장했고 나중에 처리한다", 읽는 도구에는 "지금은 볼 수 없다"고 답한다.
+
+- 일하는 도중에 전하는 말은 `PostToolUse`, 팀 도구의 답, `Stop` 가운데 먼저 오는 곳으로 들어간다. 역할 카드에 "[팀 알림]·[팀 메시지]는 Harbor가 전하는 진짜 말"이라고 적어야 Claude가 따른다. 적지 않으면 훅에서 왔다며 무시한다(실제 CLI로 확인).
+- Codex는 사용자의 `config.toml`과 연결된 앱을 빼고 띄운다(`--ignore-user-config --disable apps`). 앱 도구가 많으면 팀 도구 목록이 잘려 이름을 틀리게 추측한다. 모델과 effort의 기본값은 파일에서 읽어 넘긴다. 훅은 해시로 미리 믿게 한다.
+- 역할 카드는 첫 차례에 기록되고, 이어 하는 차례에서 바꾼 카드는 무시된다. 바뀐 것은 차례를 시작하는 글에 넣는다.
+- 차례의 길이(3시간)는 컴퓨터가 깨어 있던 시간으로 센다. `job.json`에는 시각이 아니라 길이(`lastsMs`)를 적는다. PC가 잠들거나 서버의 시계가 틀려도 끊지 않기 위해서다. 세 번 연달아 끝까지 가서 끊기면 그 일은 막힌 것으로 두고 리더를 부른다.
+- 끊긴 것으로 보기 전에 Harbor가 그 차례의 `lock`을 먼저 만든다. 늦게 도착한 시작이 다음 차례와 나란히 돌지 않게 하기 위해서다. 서버에서는 시작을 하나씩 보내고, 로그인이 느리면 3분까지 기다린다.
+- 서버에서는 역할 카드를 명령줄에 넣지 않는다(다른 사용자가 `ps`로 볼 수 있다). root로 로그인한 서버에서는 Claude가 `bypassPermissions`를 거부하므로 `acceptEdits`와 허용 목록(`claudeAsRoot`)으로 띄운다. 그러면 `.git`, `.claude` 같은 보호된 폴더의 파일은 편집 도구로 고치지 못한다(문서로만 확인했다). 답을 마치고도 끝나지 않는 CLI는 60초 뒤에 끝내고, 그 답은 그대로 쓴다.
+- 사본에서 하는 커밋에는 Harbor의 이름을 쓴다(`teamSignature`). Git에 이름이 없는 컴퓨터에서도 합칠 수 있어야 하고, AI가 사본에서 정한 이름은 사용자의 저장소에 남기 때문이다.
+- 살아 있는지는 파일 시각으로 판단하지 않는다. PC가 잠들면 시각이 어긋나기 때문이다. 따라 읽는 쪽이 자기 시계로 20초 동안 박동이 멈춘 것을 보고, 프로세스도 없을 때만 끊긴 것으로 본다.
+
+**저장 (`<데이터 폴더>/teams/<id>/`)**
+
+`team.json`(지금 상태와 진행자만 쓰는 값), `log.jsonl`(오간 말과 일, 덧붙이기만 한다), `turns/`(차례마다 한 일). 기록을 먼저 덧붙이고 상태를 나중에 저장한다. 켤 때 저장된 상태보다 뒤의 줄은 잘라 낸다. 그 사건은 저장된 위치부터 다시 읽으면서 똑같이 다시 생긴다. 어느 순간에 꺼져도 도구 호출이 빠지거나 두 번 처리되지 않는 것은 이 순서 때문이다.
+
+앱 상태에는 `teams`(요약)만 싣는다. 열린 팀 화면은 `GET /api/teams/:id/changes?after=&rev=`를 1초마다 묻고, 새것이 없으면 아무것도 다시 그리지 않는다.
+
+**끝내기**
+
+리더의 `finish` → 약속한 검사를 Harbor가 공용 사본에서 실행 → 그 일을 하지 않은 반박하는 이(되도록 다른 회사의 AI)의 `verdict`. 리더는 이 둘을 건너뛸 수 없고, 사용자가 정한 검사는 바꿀 수 없다. 검토하는 동안 사용자가 검사나 조건을 바꾸면 처음부터 다시 확인한다(`judgeAnew`).
+
+팀이 영원히 돌거나 서 있지 않게 하는 한도는 `team-rules.ts`의 맨 위에 모여 있다. 반박에 세 번 되돌아오거나(`REVIEW_ROUNDS`), 검사가 다섯 번 연달아 실패하거나(`CHECK_FAILS`), 마흔 차례 동안 아무것도 나오지 않으면(`BARREN_TURNS`) 사용자에게 묻는다. 답장에 대한 답장은 상대를 깨우지 않는다. 새 규칙을 넣을 때는 "아무도 부르지 않는데 끝나지도 않는 상태"가 생기는지 먼저 본다.
+
+**Git**
+
+- 시작점은 사용자의 폴더의 지금 상태다. 커밋하지 않은 것까지 임시 인덱스로 커밋을 만들어 쓴다. 사용자의 인덱스, 브랜치, stash, 파일은 `apply()` 말고는 건드리지 않는다.
+- 사본은 worktree다. 이 PC는 `<데이터 폴더>/team-work/`, 서버는 저장소 옆의 `.harbor-team/`(쓸 수 없으면 `~/.harbor/team/work/`)에 둔다.
+- 하던 일이 그 팀원의 것이 아니게 된 뒤(버림, 넘김, 막힘) 다른 일을 받으면, 사본에 남은 변경은 `left-T<번호>` 브랜치로 옮기고 사본을 공용 사본과 같게 만든다(`refresh`의 `aside`). 옮기지 않으면 버린 일의 코드가 다음 일과 함께 합쳐진다.
+- 합치기는 팀마다 한 번에 하나다. 부딪히면 두 사본 모두 그대로 두고 만든 이에게 돌려보낸다.
+- 내 폴더에 넣기(`apply()`)는 전부 아니면 전무다. 쓰는 동안 `code.applying`을 저장해 두고, 도중에 Harbor가 꺼지면 다음에 켤 때 마저 넣는다. 사용자의 Git에 없던 파일은 지우지 않는다(`kept`). 종료할 때는 넣기가 끝나기를 최대 1.5초 기다린다.
+
+**창 없이 계속하기 (`desktop/background.cjs`)**
+
+- 백엔드는 끝나지 않은 팀의 수가 바뀔 때마다 `harbor:background`를 보낸다. 데스크톱은 자기가 띄운 백엔드의 팀만 센다. 다른 프로그램이 띄운 백엔드는 앱을 종료해도 남기 때문이다.
+- 창을 닫을 때는 Chromium의 `beforeunload`에 맡기지 않고 `main.cjs`의 `closeWindow`가 페이지에 직접 묻는다(`unsaved`). Chromium은 1초 안에 답하지 않는 페이지를 그냥 닫기 때문이다. 3초 안에 답이 없으면 저장하지 않은 내용이 있는 것으로 본다. 함께 닫히는 창은 `closing`에 모으고, 그중 마지막 창이 Harbor 전체의 질문을 맡는다. 아이콘 뒤에는 창이 항상 하나 있다. 로그오프(`session-end`)는 창만 듣기 때문이다.
+- 마지막 창을 닫을 때의 답은 `<데이터 폴더>/last-window.json`에 있다. 답을 기다리거나 쉬는 팀도 Harbor를 켜 둔다. 휴대폰에서 답할 수 있기 때문이다.
+- 잠들지 않게 하는 것은 전원에 연결되어 있고 일하는 팀이 있을 때뿐이다.
+- 업데이트 직전에는 `harbor:teams-hold`로 새 차례를 막고, 실패하면 `harbor:teams-release`로 푼다. 하던 차례는 막지 않는다.
+- 밤의 CLI 업데이트(`cli-updates.ts`)는 npm 설치를 막는 다른 이유가 없을 때만 팀을 세운다. 하던 차례가 끝나기를 하룻밤에 한 번, 최대 15분 기다리고, 그 뒤 조건을 다시 확인한다. 그동안 `replacing`이 그 CLI를 알리고, 이 PC에서 그 CLI를 쓰는 팀원만 기다린다. 되돌리기는 기다리지 않는다. 팀이 일하거나 업데이트가 진행 중이면 이유를 답하고 아무것도 설치하지 않는다.
+
+**지킬 것**
+
+- 팀의 대화는 대화 기록 목록에 나오지 않는다(`ownsSession`). 일지에는 `team:<id>`로 들어간다. 하루 기록은 끝난 할 일마다 한 줄로 저장하고(`DayLog.record`), 보여 줄 때 팀마다 한 건으로 합친다(`DayLog.between`). 사용자의 말(`ask`)은 목표뿐이고, AI끼리 나눈 할 일은 `parts`다.
+- `team-guard.ts`는 흔한 경우를 붙잡는 그물이지 벽이 아니다. "이 명령은 계속 허용"은 글자까지 같은 명령만 연다. 그래서 규칙이 평범한 명령을 붙잡으면 사용자가 그때마다 질문을 받는다. 규칙을 더할 때는 통과해야 하는 평범한 명령도 시험에 함께 넣는다. 실제 AI와 해 본 네 팀에서 붙잡힌 명령은 모두 평범한 명령이었다. 파일에 쓰는 글(heredoc)은 그 파일을 뒤에서 실행할 때만 명령으로 보고, 스스로 만든 임시 폴더를 지우는 것은 묻지 않는다. Harbor가 돌리는 검사 명령(`set_check`)도 같은 규칙으로 본다. 규칙은 JavaScript와 Python에서 똑같이 읽히는 정규식이어야 한다. 사본에서 일하는 팀원에게만 거는 규칙(`user`, `repository`, `stash`, `link`)은 사용자의 폴더와 저장소를 지키는 것이다. 사본은 worktree라서 브랜치, 설정, stash를 사용자의 저장소와 함께 쓴다.
+- 팀원 도구를 더하거나 바꾸면 `team-tools.ts`의 표만 고친다. 설명은 AI가 읽는 글이다. 짧고 구체적으로 쓴다.
+- 시험에서 실제 CLI를 부르지 않는다. 시험용 백엔드는 데이터 폴더에 있는 팀만 이어 간다.
+- 캐릭터를 그리는 곳은 `terminal-crew.css`를 부르고 둘레 요소에 `data-crew-motion`을 둔다(`useCrewMotion`). 보이지 않거나 동작 줄이기면 `off`이고, 그러면 아무 애니메이션도 돌지 않는다.
+- `src/client/main.tsx`는 `animationiteration`을 듣지 못하게 한다. React는 모든 이벤트를 듣는데, 이것을 듣는 페이지는 CSS 애니메이션이 한 바퀴 돌 때마다 깨어난다.
+- 옛 공동 작업(`research-lab.ts`)은 전에 만든 기록을 읽고 마무리하는 데만 남아 있다. 새로 만들지 않는다.
 
 ### 일지 (2.5.0)
 
@@ -43,7 +124,7 @@
 - `src/client/JournalWindow.tsx`: 일지만 있는 창(`/?preview=1&page=journal`). `/journal`과 `/today`는 여기로 넘긴다. `preview` 창에서는 `Notifications.tsx`가 창 제목을 바꾸지 않는다.
 - **화면을 꽉 채운다.** 폭을 제한하지 않는다. 2.4.0은 1120px로 묶어 두어 사용자가 "화면도 다 안 찬다"고 했다. 프로젝트마다 한 장(`Part`)이고, 하루·한 주·프로젝트 화면 모두 같은 세 칸(어디까지 왔나, 나눈 얘기, 한 일과 결과)을 쓴다. 내용이 없는 칸은 빼고 나머지가 자리를 나눠 갖는다. 아주 넓으면(128em) 얘기를 두 줄로 놓고, 74em 이하면 "어디까지 왔나"가 위로 가고, 50em 이하면 모두 아래로 쌓인다. 저장되는 웹 페이지(`journal-file.ts`)도 같은 칸을 쓴다. 테마의 색 변수만 쓰고, 눈에 띄는 색은 "답 기다림"과 "안 됨"뿐이다. 그림 장식이나 색 배지를 넣지 않는다. 사용자가 2.3.0의 항구 그림을 "색이 쨍하고 AI 티가 난다"고 물렸다.
 - 프로젝트는 id가 아니라 **이름으로** 고른다. 폴더가 나중에 프로젝트가 되면 id가 바뀌기 때문이다. 글 복사와 Word도 같은 선택을 쓴다.
-- 저장된 화면 이름 `day`는 `journal`로, `research`는 `debates`로 읽는다(`currentWorkspaceName`, `src/shared/desktop-workspace.ts`).
+- 저장된 화면 이름 `day`는 `journal`로, `research`와 `debates`는 `teams`로 읽는다(`currentWorkspaceName`, `src/shared/desktop-workspace.ts`).
 
 **CLI마다 아는 것이 다르다**
 
@@ -621,11 +702,11 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
   - **종료**: 서버 `shutdown`은 토론을 취소하지 않는다. 작업을 끝내는 것은 `signal` 취소(멈춤·건너뛰기·삭제)뿐이며, 성공·실패 뒤에는 작업 폴더를 지운다.
 - **API**: `/api/debates`(목록·생성), `/api/debates/:id`(GET·PATCH·DELETE, PATCH의 `scribe`는 객체 또는 null), `/messages`·`/next`·`/summary`·`/stop`, `/api/debates/:id/participants/:participant/skip`, `/api/debates/:id/scribe`(지금 기록)·`/scribe/skip`, `/api/hosts/:id/debate-models?provider=`(10분 캐시)가 있다.
 - **화면**: `src/client/DebateRoom.tsx`·`debate-room.css`가 그린다. 오른쪽 참여자 카드는 `CrewCharacter`를 쓴다. 휴대폰 화면에는 넣지 않는다.
-  - **터미널 옆 탭 (2.0.62)**: App이 창마다 `harbor.debateTabs[.<workspace>]`에 열린 토론 id(최대 8개)를 두고 `TerminalWorkspace`에 `debates`·`debateFocus`·`renderDebate`로 넘긴다. 분할 트리의 잎은 `debate:<id>`라서 `terminal-tree.ts`는 그대로 쓰고 `reconcileTree`의 available에 토론 잎을 더한다. 잎이 available에서 빠지면 트리에서 지워지므로 IDE 단일 터미널 보기에서도 토론 잎은 available에 남긴다(탭·창만 숨김).
-  - 토론에 포커스가 있으면 `focusId`가 `debate:<id>`이고 App의 `activeId`(터미널)는 그대로다. 터미널을 고르면 `focus`가 `debatePane`을 비운다.
-  - 탭 끌기는 `application/x-harbor-debate-pane`만 쓰고 `data-terminal-tab`을 달지 않아 데스크톱 탭 분리 IPC를 타지 않는다. 카드는 `.terminal-card.debate-card`이며 `container-type: inline-size`라 창 너비에 맞춰 `@container`로 참여자 열을 줄이거나 아래로 내린다. 아래로 내릴 때 행은 `fit-content(40%)`로 제한한다(그리드 행을 잴 때는 % max-height가 걸리지 않는다).
-  - 목록 요약은 `useDebateSummaries`가 4초마다 읽고, 다른 곳에서 지운 토론의 탭은 닫는다(방금 연 탭은 15초 유예). IDE 보기는 page `debates`를 계속 쓴다.
-  - **다시 그리기 비용 (2.0.73)**: `renderDebate`의 `DebateRoom`은 숨어 있어도 App이 다시 그릴 때마다(AI 작업 중 초당 약 5번) 함께 그려진다. 그래서 받은 토론은 `keepDebate`(`debate-keep.ts`)로 같은 메시지·참여자·사회자 객체를 유지하고, `Transcript`는 memo이며 `byId`·`onBegin`이 안정적이다. 메시지는 바뀐 것만 다시 그린다. 2.0.72에서는 숨은 토론방 하나가 메시지 55개를 초당 약 5번 다시 파싱해 화면 스레드가 70~100% 바빴고 한글 입력이 사라졌다. `debate-render.browser.test.ts`가 react-markdown 호출 수를 센다. 모든 화면의 `Markdown`(`RichMarkdown.tsx`)도 글·`hostId`·`cwd`·미리보기 함수·앵커 처리 여부가 같으면 만든 문서를 `useMemo`로 그대로 쓴다. `onFileLink`·`onAnchor`는 클릭할 때 ref로 읽으므로 호출하는 쪽이 매번 새 함수·새 `location` 객체를 넘겨도 다시 파싱하지 않는다.
+  - **터미널 옆 탭 (2.0.62)**: App이 창마다 `harbor.roomTabs[.<workspace>]`에 열린 팀과 토론(`team:<id>`, `debate:<id>`, 종류마다 최대 8개, `src/client/room-tabs.ts`)을 두고 `TerminalWorkspace`에 `rooms`·`roomFocus`·`renderRoom`으로 넘긴다. 2.5.0까지 쓰던 `harbor.debateTabs`는 처음 한 번 옮겨 온다. 분할 트리의 잎도 같은 이름이라서 `terminal-tree.ts`는 그대로 쓰고 `reconcileTree`의 available에 토론 잎을 더한다. 잎이 available에서 빠지면 트리에서 지워지므로 IDE 단일 터미널 보기에서도 토론 잎은 available에 남긴다(탭·창만 숨김).
+  - 팀이나 토론에 포커스가 있으면 `focusId`가 그 이름이고 App의 `activeId`(터미널)는 그대로다. 터미널을 고르면 `focus`가 `roomFocus`를 비운다.
+  - 탭 끌기는 `application/x-harbor-room-pane`만 쓰고 `data-terminal-tab`을 달지 않아 데스크톱 탭 분리 IPC를 타지 않는다. 카드는 `.terminal-card.debate-card`이며 `container-type: inline-size`라 창 너비에 맞춰 `@container`로 참여자 열을 줄이거나 아래로 내린다. 아래로 내릴 때 행은 `fit-content(40%)`로 제한한다(그리드 행을 잴 때는 % max-height가 걸리지 않는다).
+  - 목록 요약은 `useDebateSummaries`가 4초마다 읽고, 다른 곳에서 지운 토론의 탭은 닫는다(방금 연 탭은 15초 유예). IDE 보기와 터미널이 하나인 창에는 탭이 없어서 page `teams`에서 연다.
+  - **다시 그리기 비용 (2.0.73)**: `renderRoom`의 `DebateRoom`은 숨어 있어도 App이 다시 그릴 때마다(AI 작업 중 초당 약 5번) 함께 그려진다. 그래서 받은 토론은 `keepDebate`(`debate-keep.ts`)로 같은 메시지·참여자·사회자 객체를 유지하고, `Transcript`는 memo이며 `byId`·`onBegin`이 안정적이다. 메시지는 바뀐 것만 다시 그린다. 2.0.72에서는 숨은 토론방 하나가 메시지 55개를 초당 약 5번 다시 파싱해 화면 스레드가 70~100% 바빴고 한글 입력이 사라졌다. `debate-render.browser.test.ts`가 react-markdown 호출 수를 센다. 모든 화면의 `Markdown`(`RichMarkdown.tsx`)도 글·`hostId`·`cwd`·미리보기 함수·앵커 처리 여부가 같으면 만든 문서를 `useMemo`로 그대로 쓴다. `onFileLink`·`onAnchor`는 클릭할 때 ref로 읽으므로 호출하는 쪽이 매번 새 함수·새 `location` 객체를 넘겨도 다시 파싱하지 않는다.
 - **테스트**: `debates.test.ts`, `side-antigravity.test.ts`, `cli-progress.test.ts`(가짜 Codex 스크립트로 빠른 실패·프로세스 종료·나뉜 UTF-8), `debate-room.browser.test.ts`·`debate-turn-progress.browser.test.ts`·`debate-scribe.browser.test.ts`(실제 `Debates`와 가짜 CLI), `debate-pane.browser.test.ts`(탭·분할 끌어 놓기·좁은 창·새로 고침 뒤 배치·탭 닫기), `cli-jobs.test.ts`(시작한 프로세스가 끝나도 이어지는 로컬 작업, 중지, 이 PC의 `sh`로 원격 스크립트의 끊김·재연결)가 있다. 실제 CLI 확인은 격리 데이터 폴더·포트의 서버로 낮은 effort에서 했다.
 
 ### 2.0.20 이후 주요 모듈
@@ -1056,6 +1137,8 @@ $env:PATH = "$(Join-Path $PWD '.runtime\node-v24.22.3-win-x64');$env:PATH"
 
 1.5.1의 사용자 인증 API `DELETE /research/:id`, `DELETE /research`의 `{ids: string[]}`는 공동 작업 기록을 개별·일괄 삭제한다. 일괄 요청은 명시한 최대 100개 ID만 처리하고 이미 삭제된 ID의 재시도는 허용한다. 삭제 전에 모든 대상의 등록된 실행 작업을 검사하여 소유 터미널이 살아 있으면 전체 요청을 거부한다. 종료된 소유 터미널의 오래된 작업은 정리할 수 있다. 공동 작업 상태를 먼저 저장한 뒤 `research.labId` 또는 `labId`가 일치하는 받은함 메시지를 일괄 제거하여 변경 이벤트가 다음 배정을 만들지 못하게 한다. 공동 작업 저장 실패는 메모리 상태도 되돌린다. 받은함 저장 실패 후에는 같은 ID로 재시도하여 남은 메시지를 정리할 수 있다. 네이티브 CLI 기록·터미널·프로젝트·worktree·내보낸 문서는 삭제하지 않는다. 이미 전달된 native 알림이나 명령은 취소되지 않는다. UI 확인 창은 대상 ID를 고정하고 실행 중 등록 작업을 안내한다. 삭제·재시작 복구·동일 대화 재참여·관련 메시지 제거·자원 예약·일괄 실패 시 보존을 회귀 테스트로 유지한다.
 
+2.6.0부터 새 공동 작업은 팀이 된다(`POST /research`와 `harbor_lab_launch`는 팀을 만들고 `/research/prepare`는 410으로 답한다). 아래는 전에 만든 공동 작업에만 해당한다.
+
 1.5부터 기본 흐름은 `/research/prepare`로 참여자 한 명의 `status=preparing`, `phase=preparation` 공동 작업을 만든다. 목표·기준은 비어 있어도 되고 준비 단계에는 scheduler 배정이 없다. 주 대화는 새 CLI 또는 선택한 기존 CLI 그대로다. `harbor_lab_plan`은 실제 주 대화 ID에 인증된 AI만 제안할 수 있고 저장만 한다. 사용자 UI의 `/proposal`은 revision을 검사한다. `/plan-request`는 기존 FIFO·Claude 채널로 계획 정리 요청만 전달하며 `assignmentId=preparation:<labId>`를 정식 배정과 구분한다.
 
 1.7.1의 `ResearchLabView.planRequest`는 현재 주 대화 ID에 맞는 마지막 preparation 메시지에서 queued·offered·consumed를 읽고 실제 agent 제안이 해당 요청 이후 저장돼야 saved로 표시한다. UI 상태만으로 읽기나 저장을 조작하지 않는다. API의 반복 요청은 미확인된 같은 메시지 ID를 반환한다. Claude working 상태에서는 `PeerDelivery.events`가 preparation 메시지를 Stop까지 보류하여 도구 응답 안의 텍스트로 섞이지 않게 한다.
@@ -1331,7 +1414,7 @@ git push origin v1.0.1
 
 ## 실행 파일 배포와 완료 보고
 
-관리자 AI의 공동 작업 실행은 `research-manager.ts`의 별도 MCP 도구로 제공한다. `harbor_lab_hosts`, `harbor_lab_launch`, `harbor_lab_status`, `harbor_lab_control`은 인증된 터미널의 네이티브 host/provider/session으로 소유권을 판별한다. launch는 항상 새 Claude·Codex를 만들며 기존 대화 연결 기능과 구분한다. `requestId`와 입력 지문을 공동 작업에 저장하여 같은 요청의 병렬 호출·재시도·앱 재시작으로 중복 실행하지 않는다. 새 요청 ID는 새 작업이다. 두 설정의 사전 검증을 마친 뒤 작업 공간과 CLI를 만들고, 일부 생성 실패 시 생성한 터미널만 정리한다. 정리 실패는 터미널 ID와 함께 보고한다.
+관리자 AI의 공동 작업 도구는 `research-manager.ts`에 있다. 2.6.0부터 끝나지 않은 공동 작업이 있을 때만 목록에 나오고, `harbor_lab_launch`는 팀을 만든다. `harbor_lab_hosts`, `harbor_lab_launch`, `harbor_lab_status`, `harbor_lab_control`은 인증된 터미널의 네이티브 host/provider/session으로 소유권을 판별한다. launch는 항상 새 Claude·Codex를 만들며 기존 대화 연결 기능과 구분한다. `requestId`와 입력 지문을 공동 작업에 저장하여 같은 요청의 병렬 호출·재시도·앱 재시작으로 중복 실행하지 않는다. 새 요청 ID는 새 작업이다. 두 설정의 사전 검증을 마친 뒤 작업 공간과 CLI를 만들고, 일부 생성 실패 시 생성한 터미널만 정리한다. 정리 실패는 터미널 ID와 함께 보고한다.
 
 관리자는 참여자가 아니므로 참여자 전용 context/report 권한을 부여하지 않는다. 자신의 공동 작업만 조회·제어하고, 참여자는 하위 공동 작업을 재귀 생성할 수 없다. 종료는 scheduler 일시정지 후 소유한 동일 네이티브 대화의 터미널만 닫는다. 사용자 전용 pendingDecision을 관리자 directive로 지우거나 answer로 처리할 수 없다. 새 실행·종료 도구를 기존 데이터 교환용 자동 승인 allowlist에 추가하지 않는다. 종료는 미완료를 완료로 바꾸지 않으며 모델 보고와 실제 검증을 구분한다. `harbor_lab_status(waitMs)`는 최대 25초의 진행 조회이며 관리자 턴을 영구 실행하거나 자동 재개하지 않는다.
 

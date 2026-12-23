@@ -21,8 +21,7 @@ import {
   type ResourceLocation,
   fileUrl,
 } from "./ResourcePreview";
-import { api } from "./api";
-import { resolvePreviewBase } from "./previewPath";
+import { readPreview, resolvePreviewBase } from "./previewPath";
 import { svgImageUrl } from "./svg-image";
 
 function MarkdownImage({
@@ -54,15 +53,12 @@ function MarkdownImage({
     }
     void (async () => {
       const cwd = await resolvePreviewBase(source.hostId, source.cwd);
-      const result = await api<{
+      const result = await readPreview<{
         kind: string;
         path: string;
         streaming?: boolean;
-      }>(
-        `/hosts/${encodeURIComponent(source.hostId)}/files/preview?${new URLSearchParams({ path: link.path, cwd })}`,
-        undefined,
-        "GET",
-      );
+        resolvedFrom?: string;
+      }>({ ...source, cwd }, link.path);
       if (
         !result.streaming &&
         /\.svg$/i.test(result.path) &&
@@ -88,7 +84,7 @@ function MarkdownImage({
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [src, source?.hostId, source?.cwd]);
+  }, [src, source?.hostId, source?.cwd, source?.also]);
   return (
     <span
       className="markdown-inline-image"

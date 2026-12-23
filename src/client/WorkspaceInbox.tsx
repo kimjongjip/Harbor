@@ -17,6 +17,7 @@ import { api } from "./api";
 import SessionMessages from "./SessionMessages";
 import { useNotifications } from "./Notifications";
 import { ReportNoticeDialog } from "./ReportNotifications";
+import { TeamAskBox } from "./TeamAsk";
 
 export type InboxTab = "requests" | "messages" | "notifications";
 function RequestCard({
@@ -193,6 +194,7 @@ export default function WorkspaceInbox({
   onTab,
   terminalId,
   onOpen,
+  onOpenTeam,
   onError,
   onClose,
 }: {
@@ -201,6 +203,7 @@ export default function WorkspaceInbox({
   onTab: (tab: InboxTab) => void;
   terminalId: string;
   onOpen: (id: string) => void;
+  onOpenTeam: (id: string) => void;
   onError: (message: string) => void;
   onClose: () => void;
 }) {
@@ -212,6 +215,10 @@ export default function WorkspaceInbox({
   const requests = state.requests || [];
   const pending = requests.filter((r) => r.status === "pending");
   const visible = showDone ? requests : pending;
+  const questions = (state.teams?.teams || []).flatMap((team) =>
+    team.asking.map((ask) => ({ team, ask })),
+  );
+  const waiting = pending.length + questions.length;
   const unread = notices.filter((n) => !n.read).length;
   return (
     <section className="workspace-inbox" aria-label="왼쪽 받은함">
@@ -236,7 +243,7 @@ export default function WorkspaceInbox({
           onClick={() => onTab("requests")}
         >
           <CircleHelp size={14} />
-          요청{pending.length > 0 && <b>{pending.length}</b>}
+          요청{waiting > 0 && <b>{waiting}</b>}
         </button>
         <button
           role="tab"
@@ -266,10 +273,26 @@ export default function WorkspaceInbox({
             처리한 요청 함께 보기
           </label>
           <div className="inbox-scroll">
+            {questions.map(({ team, ask }) => (
+              <article
+                key={`${team.id}/${ask.id}`}
+                className="inbox-request pending"
+              >
+                <div className="inbox-source">
+                  <span>팀</span>
+                  <span> / </span>
+                  <button title="팀 열기" onClick={() => onOpenTeam(team.id)}>
+                    {team.title}
+                    <ArrowUpRight size={12} />
+                  </button>
+                </div>
+                <TeamAskBox teamId={team.id} ask={ask} />
+              </article>
+            ))}
             {visible.map((request) => (
               <RequestCard key={request.id} request={request} onOpen={onOpen} />
             ))}
-            {!visible.length && (
+            {!visible.length && !questions.length && (
               <div className="inbox-empty">
                 <CircleHelp size={27} />
                 <b>
@@ -279,7 +302,7 @@ export default function WorkspaceInbox({
                 </b>
                 <p>
                   {state.requests
-                    ? "Codex의 질문과 Codex·Claude의 실행 승인 요청을 여기에서 처리합니다. Claude의 일반 질문은 알림에서 해당 터미널로 이동해 답변하세요."
+                    ? "팀과 Codex의 질문, Codex·Claude의 실행 승인 요청을 여기에서 처리합니다. Claude의 일반 질문은 알림에서 해당 터미널로 이동해 답변하세요."
                     : "열려 있는 작업을 마친 뒤 Harbor를 완전히 종료하고 다시 실행하면, 이곳에서 질문과 실행 승인을 처리할 수 있습니다."}
                 </p>
                 {state.requests && (
@@ -306,7 +329,7 @@ export default function WorkspaceInbox({
       {tab === "notifications" && (
         <>
           <div className="inbox-notice-toolbar">
-            <span>조사 보고서와 터미널 알림</span>
+            <span>조사 보고서, 터미널, 팀 알림</span>
             <button
               aria-label="조사 알림 새로고침"
               onClick={() =>
@@ -329,6 +352,8 @@ export default function WorkspaceInbox({
                   read(notice.targetId);
                   if (notice.target === "report" && notice.report)
                     setReport(notice.report);
+                  else if (notice.target === "team")
+                    onOpenTeam(notice.targetId);
                   else onOpen(notice.targetId);
                 }}
               >
@@ -349,7 +374,11 @@ export default function WorkspaceInbox({
                     )}
                   </time>
                   <span>
-                    {notice.target === "report" ? "보고서 읽기" : "터미널 열기"}{" "}
+                    {notice.target === "report"
+                      ? "보고서 읽기"
+                      : notice.target === "team"
+                        ? "팀 열기"
+                        : "터미널 열기"}{" "}
                     <ArrowUpRight size={12} />
                   </span>
                 </footer>

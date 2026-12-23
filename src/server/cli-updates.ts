@@ -38,6 +38,9 @@ export const INPUT_QUIET = 15 * MINUTE;
 export const OUTPUT_QUIET = 10 * MINUTE;
 /** Harbor tries to install one version at most this often a night. */
 const INSTALL_ATTEMPTS = 2;
+/** So long an install waits for the running turns of teams to end. No new
+ * ones start meanwhile, so this happens once a night for each CLI. */
+export const TEAM_WAIT = 15 * MINUTE;
 
 export interface CliInstall {
   kind: CliKind;
@@ -81,6 +84,10 @@ export interface CliUpdateHost {
   /** Other Harbor work uses this terminal now (a research lab turn). */
   busy(id: string): boolean;
   notify(report: CliUpdateReport): void;
+  /** Members of teams run this CLI on this PC without a terminal: the pids of
+   * the programs that carry their turns now. No new turn starts while
+   * `replacing` names the CLI. */
+  teamTurns?(kind: CliKind): number[];
 }
 
 /** The PC's side: installs, releases and processes. */
@@ -92,6 +99,12 @@ export interface CliSystem {
   processes(): Promise<ProcessRow[]>;
   /** Without running the CLI: how it is installed, if found. */
   quickMethod?(kind: CliKind): CliInstallMethod | undefined;
+}
+
+/** Why an install cannot be now, and what has to happen before it can. */
+interface Refusal {
+  why: string;
+  first: string;
 }
 
 const version = z.string().regex(/^\d+\.\d+\.\d+$/);
@@ -233,7 +246,10 @@ export class CliUpdates {
   private state: State;
   private timer?: ReturnType<typeof setInterval>;
   private startup?: ReturnType<typeof setTimeout>;
-  private running?: Promise<void>;
+  private running = false;
+  /** The CLI whose files are replaced now, or as soon as the running turns of
+   * teams have ended. */
+  replacing?: CliKind;
   /** Started by the desktop app on its own data; otherwise nothing runs. */
   private active = false;
   private installs = new Map<CliKind, CliInstall | null>();
@@ -243,6 +259,8 @@ export class CliUpdates {
     attempts: new Map<CliKind, number>(),
     releases: new Map<CliKind, string | null>(),
     deferred: new Set<string>(),
+    /** CLIs for which teams were asked to pause already. */
+    teams: new Set<CliKind>(),
   };
 
   constructor(
@@ -325,7 +343,7 @@ export class CliUpdates {
           : { kind, found: false, managed: false };
       }),
       ...(this.state.report ? { report: this.state.report } : {}),
-      running: !!this.running,
+      running: this.running,
       active: this.active,
     };
   }
@@ -348,17 +366,18 @@ export class CliUpdates {
   }
 
   /** One pass when the window is open; never two at once. */
-  tick() {
+  async tick() {
     const now = this.clock();
-    if (!this.settings.enabled || !inUpdateWindow(this.settings, now))
-      return Promise.resolve();
-    return this.exclusive(() => this.pass(now));
+    if (this.running || !this.settings.enabled || !inUpdateWindow(this.settings, now))
+      return;
+    await this.exclusive(() => this.pass(now));
   }
 
-  /** Installs the version before Harbor's last update, now. */
+  /** Installs the version before Harbor's last update, now, or says why not. */
   async rollback(kind: CliKind) {
-    let outcome = "";
-    await this.exclusive(async () => {
+    if (this.running)
+      throw new Error("지금 업데이트하고 있습니다. 끝난 뒤 다시 눌러 주세요.");
+    const version = await this.exclusive(async () => {
       const install = await this.system.inspect(kind);
       this.installs.set(kind, install || null);
       const previous = this.state.previous[kind];
@@ -372,21 +391,19 @@ export class CliUpdates {
       delete this.state.previous[kind];
       this.save();
       await this.reopen(kind, night);
-      outcome = previous;
+      return previous;
     });
-    return { version: outcome, view: this.view() };
+    return { version, view: this.view() };
   }
 
-  /** One update at a time: a nightly pass skips while another runs; a
-   * rollback waits for it. */
-  private async exclusive(work: () => Promise<void>, wait = false) {
-    if (this.running && !wait) return;
-    while (this.running) await this.running.catch(() => undefined);
-    const run: Promise<void> = work().finally(() => {
-      if (this.running === run) this.running = undefined;
-    });
-    this.running = run;
-    return run;
+  /** One update at a time: both callers look at `running` first. */
+  private async exclusive<T>(work: () => Promise<T>) {
+    this.running = true;
+    try {
+      return await work();
+    } finally {
+      this.running = false;
+    }
   }
 
   private async pass(now: Date) {
@@ -397,6 +414,7 @@ export class CliUpdates {
         attempts: new Map(),
         releases: new Map(),
         deferred: new Set(),
+        teams: new Set(),
       };
     for (const kind of cliKinds) {
       if (!this.settings.kinds[kind]) continue;
@@ -446,6 +464,16 @@ export class CliUpdates {
     }
   }
 
+  /** Waits for the running turns of teams, which end by themselves. */
+  private async teamsRest(kind: CliKind) {
+    const turns = () => this.host.teamTurns?.(kind).length;
+    if (!turns()) return;
+    this.nightly.teams.add(kind);
+    const until = Date.now() + TEAM_WAIT;
+    while (this.active && turns() && Date.now() < until)
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+
   /** When the installed version arrived: on disk, or when Harbor installed
    * it (a version reinstalled from an older folder keeps its old date). */
   private arrived(install: CliInstall) {
@@ -476,17 +504,91 @@ export class CliUpdates {
     return "";
   }
 
+  /** The open conversations that run this install, and why its files cannot
+   * be replaced now. */
+  private async inUse(
+    install: CliInstall,
+    waitsForTeams = false,
+  ): Promise<{ users: AgentSession[]; refusal?: Refusal }> {
+    const sessions = this.host
+      .sessions()
+      .filter((s) => s.pid && s.kind === install.kind);
+    const turns = this.host.teamTurns?.(install.kind) || [];
+    const roots = new Map([
+      ...sessions.map((s): [number, string] => [s.pid!, s.id]),
+      ...turns.map((pid): [number, string] => [pid, "team"]),
+    ]);
+    const owners = processOwners(await this.system.processes(), install, roots);
+    const users = sessions.filter((s) => owners.some((o) => o.owner === s.id));
+    const refuse = (why: string, first: string) => ({ users, refusal: { why, first } });
+    if (!waitsForTeams && owners.some((o) => o.owner === "team"))
+      return refuse("팀이 일하고 있어", "팀 화면에서 멈춤을 누르고 하던 차례가 끝나야");
+    if (owners.some((o) => !o.owner))
+      return refuse(
+        `Harbor 밖에서 실행 중인 ${cliNames[install.kind]}가 있어`,
+        "그 프로그램을 끝내야",
+      );
+    for (const session of users) {
+      const reason = await this.ready(session);
+      if (reason)
+        return refuse(
+          `"${session.title}" 대화(${reason})가 끝나지 않아`,
+          "그 대화가 쉬거나 탭을 닫아야",
+        );
+    }
+    return { users };
+  }
+
+  /** npm replaces the files in place: no process of this install may run. The
+   * teams stand still for that only when nothing else is in the way. */
   private async installVersion(
     install: CliInstall,
     target: string,
     night: string,
     rollback = false,
   ): Promise<{ ok: boolean; deferred?: boolean; detail?: string }> {
+    const { kind } = install;
+    if (install.method !== "npm")
+      return this.replace(install, target, night, rollback, []);
+    const refuse = ({ why, first }: Refusal) => {
+      if (rollback) return { ok: false, detail: `${why}, ${first} 되돌릴 수 있습니다.` };
+      const events: CliUpdateEvent[] = [];
+      this.deferOnce(night, events, `install:${kind}`, {
+        kind,
+        type: "deferred",
+        to: target,
+        detail: `${why} ${target} 설치를 미뤘습니다.`,
+      });
+      this.append(night, events);
+      return { ok: false, deferred: true };
+    };
+    // Once a night. Who rolls back is asked to pause the team instead.
+    const waitsForTeams = !rollback && !this.nightly.teams.has(kind);
+    const before = await this.inUse(install, waitsForTeams);
+    if (before.refusal) return refuse(before.refusal);
+    this.replacing = kind;
+    try {
+      if (waitsForTeams) await this.teamsRest(kind);
+      const { users, refusal } = await this.inUse(install);
+      if (refusal) return refuse(refusal);
+      return await this.replace(install, target, night, rollback, users);
+    } finally {
+      this.replacing = undefined;
+    }
+  }
+
+  /** Closes these conversations, installs `target` and opens them again. */
+  private async replace(
+    install: CliInstall,
+    target: string,
+    night: string,
+    rollback: boolean,
+    users: AgentSession[],
+  ) {
     const name = cliNames[install.kind];
     const events: CliUpdateEvent[] = [];
     const record = (event: Omit<CliUpdateEvent, "at" | "kind">) =>
       events.push({ at: Date.now(), kind: install.kind, ...event });
-    // npm replaces the files in place: no process of this install may run.
     const stopped: {
       session: AgentSession;
       plan: LocalSessionRecord;
@@ -510,54 +612,19 @@ export class CliUpdates {
       this.append(night, events);
       return { ok, detail };
     };
+    for (const session of users) {
+      const plan = await this.suspend(
+        session.id,
+        `${name} ${target} 설치를 위해 이 대화를 잠시 닫습니다.`,
+      );
+      if (plan) stopped.push({ session, plan });
+      else {
+        const detail = `"${session.title}" 대화를 닫지 못해 ${target}을(를) 설치하지 않았습니다.`;
+        record({ type: "update-failed", from: install.version, to: target, detail });
+        return finish(false, detail);
+      }
+    }
     if (install.method === "npm") {
-      const sessions = this.host
-        .sessions()
-        .filter((s) => s.pid && s.kind === install.kind);
-      const roots = new Map(sessions.map((s) => [s.pid!, s.id]));
-      const owners = processOwners(
-        await this.system.processes(),
-        install,
-        roots,
-      );
-      const outside = owners.filter((o) => !o.owner).length;
-      const defer = (detail: string) => {
-        if (!rollback)
-          this.deferOnce(night, events, `install:${install.kind}`, {
-            kind: install.kind,
-            type: "deferred",
-            to: target,
-            detail,
-          });
-        this.append(night, events);
-        return { ok: false, deferred: true, detail };
-      };
-      if (outside)
-        return defer(
-          `Harbor 밖에서 실행 중인 ${name}가 있어 ${target} 설치를 미뤘습니다.`,
-        );
-      const users = sessions.filter((s) =>
-        owners.some((o) => o.owner === s.id),
-      );
-      for (const session of users) {
-        const reason = await this.ready(session);
-        if (reason)
-          return defer(
-            `"${session.title}" 대화(${reason})가 끝나지 않아 ${target} 설치를 미뤘습니다.`,
-          );
-      }
-      for (const session of users) {
-        const plan = await this.suspend(
-          session.id,
-          `${name} ${target} 설치를 위해 이 대화를 잠시 닫습니다.`,
-        );
-        if (plan) stopped.push({ session, plan });
-        else {
-          const detail = `"${session.title}" 대화를 닫지 못해 ${target}을(를) 설치하지 않았습니다.`;
-          record({ type: "update-failed", from: install.version, to: target, detail });
-          return finish(false, detail);
-        }
-      }
       let left = 0;
       for (let attempt = 0; attempt < 5; attempt++) {
         left = processOwners(await this.system.processes(), install, new Map())
@@ -585,7 +652,9 @@ export class CliUpdates {
       record({ type: "update-failed", from: install.version, to: target, detail });
       return finish(false, detail);
     }
-    if (!rollback) this.state.previous[install.kind] = install.version;
+    // A preview such as 2.2.0-beta.1 cannot be saved, nor be gone back to.
+    if (!rollback && version.safeParse(install.version).success)
+      this.state.previous[install.kind] = install.version;
     this.state.installed[install.kind] = { version: target, at: Date.now() };
     this.save();
     record({

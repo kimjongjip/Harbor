@@ -7,6 +7,7 @@ import { MobileAccess } from "../server/mobile-access";
 import { MobileGateway, type MobileOperations } from "../server/mobile-gateway";
 import { TerminalScreen } from "../server/terminal-screen";
 import type { MobileState } from "../shared/mobile";
+import { fakeTeams } from "./mobile-team";
 export const origin = "https://fixture.example.ts.net";
 export async function mobileFixture() {
   const root = resolve(".cache/mobile-tests");
@@ -140,7 +141,8 @@ export async function mobileFixture() {
     },
     cancelUpload: async (id) => void uploads.delete(id),
   };
-  const gateway = new MobileGateway(access, operations);
+  // Another build than the shared dist/ can be tried by its folder.
+  const gateway = new MobileGateway(access, operations, resolve(process.env.HARBOR_TEST_CLIENT || "dist/client"));
   await gateway.start();
   const url = `http://127.0.0.1:${port}`;
   async function http(
@@ -221,6 +223,16 @@ export async function mobileFixture() {
     pair,
     upload: () => upload,
     directory,
+    /** Gives the PC teams, which it has none of at first. */
+    teams() {
+      const teams = fakeTeams(() => {
+        state.teams = teams.list();
+        gateway.changed();
+      });
+      state.teams = teams.list();
+      operations.teams = teams.teams;
+      return teams;
+    },
     async close() {
       await gateway.stop();
       screen.dispose();

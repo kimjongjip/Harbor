@@ -1,0 +1,830 @@
+/* The page behind the tab "팀". It follows the journal: white sheets on the
+   quiet ground, one grid for every list, the whole width of the window, and a
+   colour only where something waits for the user or went wrong. */
+.teams-scroll {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  background: var(--panel);
+}
+.teams-page {
+  --teams-small: 0.8667em;
+  --teams-soft: color-mix(in srgb, var(--text) 86%, var(--bg));
+  --teams-pad: 22px;
+  container: teams / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 100%;
+  padding: 10px 20px 40px;
+  color: var(--text);
+  font-size: calc(var(--ui-font-size, 14px) * 15 / 14);
+  line-height: 1.62;
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.teams-page > * {
+  flex: none;
+}
+.teams-page :where(p, ul, h2) {
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+  list-style: none;
+}
+.teams-page small {
+  color: var(--muted);
+  font-size: var(--teams-small);
+}
+.teams-page :is(button, input, textarea, select):focus-visible {
+  outline-offset: 2px;
+}
+.teams-sheet {
+  min-width: 0;
+  padding: 16px var(--teams-pad) 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.teams-none,
+.teams-lost {
+  padding: 6px 2px;
+  color: var(--muted);
+}
+.teams-lost summary {
+  width: max-content;
+  cursor: pointer;
+}
+.teams-lost p {
+  margin: 6px 0 0 1.1em;
+  overflow-wrap: anywhere;
+}
+.teams-page .teams-quiet,
+.teams-page .teams-new {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.9333em;
+}
+.teams-page .teams-quiet:hover:not(:disabled) {
+  background: var(--panel);
+  color: var(--text);
+}
+.teams-page .teams-new {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+.teams-page .teams-new:hover:not(:disabled) {
+  background: var(--surface);
+}
+.teams-page .teams-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.teams-page .teams-icon:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* Which list */
+.teams-parts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+}
+.teams-parts > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.teams-parts > div button {
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.9333em;
+}
+.teams-parts > div button:hover {
+  color: var(--text);
+}
+.teams-parts > div button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+.teams-parts b {
+  margin-left: 0.45em;
+  color: var(--warning);
+  font-weight: 700;
+}
+.teams-parts .teams-quiet:hover:not(:disabled) {
+  background: var(--surface);
+}
+
+/* A new team: the goal, and what may stay as it is */
+.teams-start {
+  display: grid;
+  gap: 14px 3em;
+}
+.teams-start > * {
+  min-width: 0;
+}
+.teams-goal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.teams-goal label {
+  font-size: 1.3em;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: -0.015em;
+}
+.teams-goal textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 5.6em;
+  max-height: 45vh;
+  padding: 11px 14px;
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 1.0667em;
+  line-height: 1.6;
+  field-sizing: content;
+  resize: none;
+}
+.teams-goal textarea:focus {
+  background: var(--bg);
+}
+.teams-choices {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-auto-flow: dense;
+  gap: 12px 1.8em;
+  align-content: start;
+}
+.teams-field {
+  min-width: 0;
+}
+/* Project, server and folder are there or not; what was found about them has
+   the rest of their line. */
+:is(.teams-folder, .teams-place) {
+  grid-column: span 2;
+}
+[data-places="1"] .teams-place {
+  grid-column: span 3;
+}
+[data-places="0"] .teams-place {
+  grid-column: span 4;
+}
+.teams-rules {
+  grid-column: 1 / -1;
+}
+/* A flat field whose text can have several lines: it grows with them. */
+textarea.flat-input {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  max-height: 11em;
+  padding: 3px 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  field-sizing: content;
+  resize: none;
+}
+textarea.flat-input:hover:not(:disabled) {
+  border-bottom-color: var(--muted);
+}
+textarea.flat-input:focus {
+  box-shadow: 0 1px 0 var(--accent);
+}
+/* A date takes more room than its column has: it stands below it. */
+.teams-choices > .teams-until {
+  grid-column: 4 / 6;
+  margin-top: -10px;
+}
+.teams-field > small {
+  display: block;
+}
+.teams-place {
+  display: flex;
+  align-items: center;
+  align-self: end;
+  min-height: 32px;
+  color: var(--muted);
+  font-size: 0.9333em;
+  line-height: 1.4;
+}
+.teams-place[data-wrong] {
+  color: var(--red);
+}
+.teams-crew,
+.teams-start-end,
+.teams-examples {
+  grid-column: 1 / -1;
+}
+.teams-crew {
+  padding-top: 8px;
+}
+.teams-crew-head,
+.teams-crew ul {
+  display: grid;
+  grid-template-columns:
+    8em minmax(9em, 1.7fr) minmax(6.6em, 0.7fr) minmax(9em, 1.1fr)
+    minmax(8em, 0.8fr) 28px;
+  column-gap: 1.8em;
+}
+.teams-crew-head > small {
+  display: block;
+}
+.teams-crew ul {
+  row-gap: 6px;
+  align-items: center;
+}
+.teams-crew li,
+.teams-crew .agent-picker {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+.teams-crew .agent-picker {
+  grid-column: 3 / 6;
+  column-gap: inherit;
+}
+.teams-crew li > b {
+  font-weight: 600;
+}
+.teams-crew-duty {
+  color: var(--muted);
+}
+.teams-crew > p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  margin: 6px 0 0 -10px;
+}
+.teams-start-end,
+.teams-start-end > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-items: center;
+}
+.teams-start-end > div:first-child {
+  margin-left: -10px;
+}
+.teams-start-end > div:last-child {
+  flex: 1;
+  flex-wrap: nowrap;
+  gap: 16px;
+  justify-content: flex-end;
+}
+.teams-start-end p {
+  color: var(--muted);
+  font-size: 0.9333em;
+}
+.teams-start-end p b {
+  margin-left: 0.7em;
+  color: var(--warning);
+  font-weight: 500;
+}
+.teams-start-end p[role="alert"] {
+  color: var(--red);
+}
+.teams-page .teams-go {
+  flex: none;
+  min-width: 7.2em;
+  min-height: 38px;
+  padding: 0 20px;
+  border-radius: 7px;
+  background: var(--primary-bg, var(--accent));
+  color: var(--on-primary, var(--on-accent));
+  font-weight: 600;
+}
+.teams-page .teams-go:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.teams-page .teams-go:disabled {
+  background: var(--surface);
+  color: var(--muted);
+  opacity: 1;
+}
+.teams-examples {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+}
+.teams-examples ul {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 1.8em;
+  margin-top: 6px;
+}
+.teams-examples button {
+  display: block;
+  width: calc(100% + 20px);
+  height: 100%;
+  margin: 0 -10px;
+  padding: 8px 10px 10px;
+  border-radius: 6px;
+  text-align: left;
+  line-height: inherit;
+}
+.teams-examples button:hover {
+  background: var(--panel);
+}
+.teams-examples :is(b, span) {
+  display: block;
+}
+.teams-examples b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Lists */
+.teams-list > h2 {
+  margin: 6px 0 8px 2px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.teams-list > h2 span {
+  margin-left: 0.2em;
+  color: var(--muted);
+  font-weight: 400;
+}
+.teams-rows {
+  padding-block: 0;
+  overflow: hidden;
+}
+/* State, name with text, faces, numbers. The columns are as wide in every row,
+   so that they line up; a row without faces gives their place to the text. */
+.teams-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 8.6em minmax(0, 1fr) 11.4em 9.4em;
+  grid-template-rows: auto 1fr;
+  gap: 0 1.8em;
+  align-items: start;
+  margin: 0 calc(var(--teams-pad) * -1);
+  padding: 13px var(--teams-pad) 14px;
+}
+.teams-row[data-act] {
+  grid-template-columns: 8.6em minmax(0, 1fr) 11.4em 9.4em 28px;
+}
+.teams-row + .teams-row {
+  border-top: 1px solid var(--border);
+}
+.teams-row:hover {
+  background: color-mix(in srgb, var(--panel) 55%, var(--bg));
+}
+.teams-row small {
+  display: block;
+  line-height: 1.5;
+}
+.teams-row-state {
+  grid-row: 1 / 3;
+}
+.teams-row-state b {
+  font-weight: 600;
+}
+.teams-row-state b[data-waiting] {
+  color: var(--warning);
+}
+.teams-row-name,
+.teams-row-says {
+  grid-column: 2;
+  min-width: 0;
+}
+.teams-row:where(:not(:has(.teams-row-crew))) > :is(.teams-row-name, .teams-row-says) {
+  grid-column: 2 / 4;
+}
+.teams-page .teams-row-name button {
+  padding: 0;
+  font-weight: 600;
+  text-align: left;
+  line-height: inherit;
+}
+/* The whole row opens it; what can be used by itself lies above. */
+.teams-row-name button::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+.teams-row-name button:focus-visible {
+  outline: none;
+}
+.teams-row-name button:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: 6px;
+}
+.teams-row-name small {
+  display: inline;
+  margin-left: 0.8em;
+}
+.teams-row-says {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--teams-soft);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.teams-row-crew {
+  grid-row: 1 / 3;
+  grid-column: 3;
+}
+.teams-row-end {
+  grid-row: 1 / 3;
+  grid-column: 4;
+  text-align: right;
+}
+.teams-row > .teams-icon {
+  position: relative;
+  grid-row: 1 / 3;
+  grid-column: 5;
+}
+.teams-row-more {
+  position: relative;
+  grid-column: 2 / -1;
+  margin-top: 10px;
+}
+.teams-rows > .teams-quiet {
+  width: calc(100% + var(--teams-pad) * 2);
+  min-height: 42px;
+  margin: 0 calc(var(--teams-pad) * -1);
+  padding-inline: var(--teams-pad);
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+}
+
+/* Faces: bright while at work, faded while asleep */
+.teams-faces {
+  display: flex;
+  align-items: center;
+  height: 1.62em;
+  padding-left: 2px;
+}
+.teams-faces > span {
+  margin-left: 0.4em;
+  color: var(--muted);
+  font-size: var(--teams-small);
+}
+.teams-face {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-left: -4px;
+  overflow: hidden;
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+  background: var(--surface);
+}
+.teams-face > svg {
+  display: block;
+}
+.teams-face:is([data-state="asleep"], [data-state="queued"]) > svg {
+  filter: grayscale(0.3);
+  opacity: 0.55;
+}
+.teams-face[data-state="failed"] {
+  border-color: var(--red);
+}
+
+/* A wide window: the goal beside its choices, one column for each thing */
+@container teams (min-width: 88em) {
+  .teams-row {
+    grid-template-columns: 8.6em 19em minmax(0, 1fr) 11.4em 9.4em;
+  }
+  .teams-row[data-act] {
+    grid-template-columns: 8.6em 19em minmax(0, 1fr) 11.4em 9.4em 28px;
+  }
+  .teams-row > .teams-row-name {
+    grid-column: 2;
+  }
+  .teams-row-name small {
+    display: block;
+    margin-left: 0;
+  }
+  .teams-row > .teams-row-says {
+    grid-column: 3;
+  }
+  .teams-row:where(:not(:has(.teams-row-crew))) > .teams-row-says {
+    grid-column: 3 / 5;
+  }
+  .teams-row-crew {
+    grid-column: 4;
+  }
+  .teams-row-end {
+    grid-column: 5;
+  }
+  .teams-row > .teams-icon {
+    grid-column: 6;
+  }
+  .teams-row-more {
+    grid-column: 3 / -1;
+  }
+  .teams-row > :not(.teams-row-more) {
+    grid-row: 1;
+  }
+}
+@container teams (min-width: 96em) {
+  .teams-start {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  }
+  .teams-goal {
+    grid-row: 1 / 3;
+  }
+  .teams-start-end {
+    grid-column: 2;
+    align-self: end;
+  }
+  .teams-crew {
+    grid-row: 3;
+  }
+  /* What a member is for stands below the goal, and its AI below the choices,
+     column for column: AI in one of the six, model and effort in two each. */
+  .teams-crew-head,
+  .teams-crew ul {
+    --teams-one: calc(((100% - 3em) * 7 / 12 - 9em) / 6);
+    grid-template-columns:
+      8em calc((100% - 3em) * 5 / 12 - 8.6em) var(--teams-one)
+      repeat(2, calc(var(--teams-one) * 2 + 1.8em)) var(--teams-one);
+  }
+  .teams-crew li > :nth-child(2) {
+    margin-right: 1.2em;
+  }
+}
+@container teams (max-width: 58em) {
+  .teams-choices > .teams-field {
+    grid-column: span 2;
+  }
+  [data-places="2"] > :nth-child(-n + 2),
+  [data-places="1"] > :nth-child(-n + 2) {
+    grid-column: span 3;
+  }
+  .teams-choices > :is(.teams-place, .teams-rules),
+  :is([data-places="2"], [data-places="0"]) > .teams-folder {
+    grid-column: 1 / -1;
+  }
+  .teams-choices > .teams-until {
+    grid-column: 1 / 5;
+  }
+  .teams-place {
+    min-height: 0;
+  }
+  .teams-crew-head {
+    display: none;
+  }
+  .teams-crew ul {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 28px;
+    row-gap: 14px;
+  }
+  .teams-crew li > :nth-child(2) {
+    grid-column: 2 / 4;
+  }
+  .teams-crew .agent-picker {
+    grid-row: 2;
+    grid-column: 1 / 4;
+  }
+  .teams-examples ul {
+    grid-template-columns: 1fr;
+  }
+}
+@container teams (max-width: 46em) {
+  .teams-page > .teams-sheet,
+  .teams-list > .teams-sheet,
+  .teams-sheet {
+    --teams-pad: 16px;
+  }
+  .teams-row,
+  .teams-row[data-act] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: none;
+    gap: 2px 1em;
+  }
+  .teams-row-state {
+    display: flex;
+    gap: 0.6em;
+    align-items: baseline;
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .teams-row > :is(.teams-row-name, .teams-row-says) {
+    grid-column: 1 / -1;
+  }
+  .teams-row-end {
+    display: flex;
+    gap: 0.8em;
+    align-items: baseline;
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .teams-row-crew {
+    display: flex;
+    gap: 0.6em;
+    align-items: center;
+    grid-row: auto;
+    grid-column: 1 / -1;
+    margin-top: 2px;
+  }
+  .teams-row[data-act] > .teams-row-name {
+    grid-column: 1;
+  }
+  .teams-row > .teams-icon {
+    grid-row: 2;
+    grid-column: 2;
+    justify-self: end;
+    margin-right: -7px;
+  }
+  .teams-row-more {
+    grid-column: 1 / -1;
+  }
+  .teams-choices {
+    column-gap: 1.2em;
+  }
+  .teams-start-end > div:last-child {
+    flex-basis: 100%;
+    justify-content: space-between;
+  }
+}
+
+@container teams (max-width: 30em) {
+  .teams-choices > .teams-field:not(.teams-folder, .teams-rules) {
+    grid-column: span 3;
+  }
+  .teams-choices > .teams-until {
+    grid-column: 1 / -1;
+  }
+}
+
+/* The tab has the shortest name of all: room for its count beside the icon. */
+.harbor-app .harbor-side-switch .teams-tab {
+  min-width: 2.9em;
+}
+.harbor-app .harbor-side-switch .teams-tab .harbor-count {
+  right: auto;
+  left: calc(50% + 4px);
+}
+
+/* What stands where a room or the page could not be drawn */
+.teams-broken {
+  display: grid;
+  gap: 10px;
+  place-content: center;
+  justify-items: center;
+  min-height: 100%;
+  padding: 20px;
+  color: var(--text);
+  text-align: center;
+}
+.teams-broken small {
+  color: var(--muted);
+}
+.harbor-app .teams-broken button {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+/* The left panel */
+.teams-side {
+  gap: 14px;
+}
+.teams-side > * + * {
+  margin-top: 0;
+}
+.teams-side .research-sidebar {
+  margin: 0;
+}
+.teams-side-list ul {
+  margin: 0;
+  padding: 0 8px;
+  list-style: none;
+}
+.teams-side-list li button {
+  display: grid;
+  grid-template-columns: 7px minmax(0, 1fr);
+  gap: 1px 9px;
+  align-items: center;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 7px;
+  color: var(--text);
+  text-align: left;
+}
+.teams-side-list li button:hover,
+.teams-side-list li button.active {
+  background: var(--surface);
+}
+.teams-side-list :is(b, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.teams-side-list b {
+  font-weight: 600;
+}
+.teams-side-list small {
+  grid-column: 2;
+  color: var(--muted);
+}
+/* The three lists of the panel in one size. */
+.teams-side :is(.teams-side-list, .debate-list) small {
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+}
+.teams-side-list i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.teams-side-list i[data-look="works"] {
+  background: var(--success);
+}
+.teams-side-list i[data-look="asks"] {
+  background: var(--warning);
+}
+.teams-side-list i[data-look="new"] {
+  background: var(--muted);
+}
+.teams-side-list i[data-look="rests"] {
+  border: 1.5px solid var(--muted);
+}
+
+/* One team or debate as the whole page: the IDE view has no tabs */
+.teams-alone {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+}
+.harbor-app .teams-alone > .teams-back {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 32px;
+  margin: 8px 12px 0;
+  padding: 0 9px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.harbor-app .teams-alone > .teams-back:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.teams-alone > :last-child {
+  flex: 1;
+  min-height: 0;
+}
+
+/* A team beside the terminals */
+.terminal-tab.team-tab .team-tab-title {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.team-tab-icon {
+  flex: none;
+}
+.team-tab-icon[data-waiting] {
+  color: var(--warning);
+}
+.team-tab-icon[data-working]:not([data-waiting]) {
+  color: var(--success);
+}
+.terminal-tab.team-tab .team-tab-close {
+  padding: 4px 6px 4px 2px;
+  opacity: 0.7;
+}
+.terminal-tab.team-tab .team-tab-close:hover {
+  opacity: 1;
+}
+.terminal-card.team-card {
+  background: var(--bg);
+}
+.team-card > * {
+  flex: 1;
+  min-height: 0;
+}

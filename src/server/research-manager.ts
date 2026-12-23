@@ -1,27 +1,27 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { HostConfig, TerminalInfo } from "../shared/types.js";
 import type {
-  ResearchLab,
+  ResearchAgentSettings,
   ResearchManager,
-  ResearchParticipant,
 } from "../shared/research.js";
+import { TEAM_TITLE_SIZE, type TeamInput } from "../shared/team.js";
 import type { PeerRuntimeStatus } from "./peer-delivery.js";
 import { ResearchLabs, researchCreateSchema } from "./research-lab.js";
 import { researchSettingsSchema } from "./research-settings.js";
+import type { TerminalTeamStart } from "./team-terminal-tools.js";
 
 const id = z.string().trim().min(1).max(256);
-export const managerLaunchSchema = researchCreateSchema
-  .omit({ terminalIds: true })
+/** Only an AI that was started before teams existed still calls this tool. What
+ * a lab needed and a team decides by itself is left out. */
+const launchSchema = researchCreateSchema
+  .pick({ hostId: true, title: true, goal: true, cwd: true, criteria: true })
   .extend({
     requestId: id,
     context: z.string().trim().max(16000).default(""),
     claude: researchSettingsSchema.optional(),
     codex: researchSettingsSchema.optional(),
-    sshSessionMode: z.enum(["direct", "tmux"]).optional(),
   })
-  .strict();
-export type ManagerLaunch = z.infer<typeof managerLaunchSchema>;
+  .strip();
 const statusSchema = z
   .object({
     labId: id.optional(),
@@ -36,29 +36,56 @@ const controlSchema = z
   })
   .strict();
 
+/** What was asked of two AIs, as a team has to hear it. */
+export function labAsTeam(lab: {
+  title: string;
+  goal: string;
+  criteria: string[];
+  context?: string;
+  claude?: ResearchAgentSettings;
+  codex?: ResearchAgentSettings;
+}): Pick<TeamInput, "title" | "goal" | "context" | "leader" | "members"> {
+  const chosen = ({ model, effort }: Partial<ResearchAgentSettings> = {}) => ({
+    ...(model ? { model } : {}),
+    ...(effort && effort !== "default" ? { effort } : {}),
+  });
+  const { title, claude, codex, context } = lab;
+  return {
+    title:
+      title.length > TEAM_TITLE_SIZE
+        ? `${title.slice(0, TEAM_TITLE_SIZE - 1).trimEnd()}…`
+        : title,
+    goal: [
+      lab.goal,
+      "",
+      "끝났다고 볼 기준:",
+      ...lab.criteria.map((one) => `- ${one}`),
+    ].join("\n"),
+    ...(context ? { context } : {}),
+    // The user named the models. Without that the team is put together freely.
+    ...(claude || codex
+      ? {
+          leader: { provider: "claude" as const, ...chosen(claude) },
+          members: [
+            { role: "maker" as const, provider: "codex" as const, ...chosen(codex) },
+          ],
+        }
+      : {}),
+  };
+}
+
+/** For labs that exist. New joint work is a team (team-terminal-tools.ts). */
 export const managerTools = [
-  {
-    name: "harbor_lab_hosts",
-    description:
-      "List registered Harbor host IDs and names (no credentials) for a user-requested managed lab. Launch defaults to your own terminal's host; use the user's specified host and project folder.",
-    inputSchema: z.toJSONSchema(z.object({}).strict()),
-  },
-  {
-    name: "harbor_lab_launch",
-    description:
-      "Only when the user asks you to delegate joint work: create a NEW Claude and NEW Codex in Harbor and start their lab. You remain manager, separate from both participants. Supply the actual goal, fixed constraints/context, completion criteria and project cwd. Stable requestId retries return the same lab; never change it to retry a timeout. Models/efforts default to each CLI's settings; explicit settings are validated before launch. SSH defaults to persistent tmux; use direct SSH only when the user asks. Native login, trust and command approvals remain native. Participants cannot recursively launch labs. Result 'connecting' is not receipt: use harbor_lab_status to inspect actual delivery/reports, then summarize results for the user. No existing conversations are restarted or attached.",
-    inputSchema: z.toJSONSchema(managerLaunchSchema, { io: "input" }),
-  },
   {
     name: "harbor_lab_status",
     description:
-      "Read your managed lab's real participant connections, assignment receipt, reports, work and final result. Omit labId to list your labs. With labId, waitMs (0..25000) waits for progress or timeout; while monitoring use a bounded wait instead of rapid polling. Timeout is not completion. Results are agent-reported evidence, not independently verified tests. This does not submit reports or claim completion. Do not relaunch a connecting lab.",
+      "Read your managed lab's real participant connections, assignment receipt, reports, work and final result. Omit labId to list your labs. With labId, waitMs (0..25000) waits for progress or timeout; while monitoring use a bounded wait instead of rapid polling. Timeout is not completion. Results are agent-reported evidence, not independently verified tests. This does not submit reports or claim completion.",
     inputSchema: z.toJSONSchema(statusSchema),
   },
   {
     name: "harbor_lab_control",
     description:
-      "Control only a lab created by your authenticated manager conversation: pause new assignments (in-flight native work continues), resume, retry delivery, or stop (pause then close its still-bound owned terminals). Stop preserves reports and never marks unfinished work complete. An optional directive on resume starts a revised analysis within the user's authorized scope. Cannot answer a user-only pending decision or override native approval. Cannot close unrelated/reused sessions; partial close failures are returned. The user may also control the lab in Harbor's Research tab.",
+      "Control only a lab created by your authenticated manager conversation: pause new assignments (in-flight native work continues), resume, retry delivery, or stop (pause then close its still-bound owned terminals). Stop preserves reports and never marks unfinished work complete. An optional directive on resume starts a revised analysis within the user's authorized scope. Cannot answer a user-only pending decision or override native approval. Cannot close unrelated/reused sessions; partial close failures are returned. The user may also control the lab in Harbor.",
     inputSchema: z.toJSONSchema(controlSchema),
   },
 ];
@@ -68,21 +95,12 @@ interface Options {
   terminals(): TerminalInfo[];
   runtime(id: string): PeerRuntimeStatus | undefined;
   hosts(): Pick<HostConfig, "id" | "name" | "kind">[];
-  /** Validates both settings and prepares isolated workspaces before opening either CLI. */
-  prepare(input: ManagerLaunch & { hostId: string }): Promise<{
-    cwd: string;
-    workspace?: ResearchLab["workspace"];
-    spawn(index: 0 | 1): Promise<ResearchParticipant>;
-  }>;
+  startTeam(terminalId: string, input: TerminalTeamStart): Promise<unknown>;
   close(id: string): Promise<void>;
 }
 
 /** Authority is the native conversation, never owner IDs supplied in tool arguments. */
 export class ResearchLabManager {
-  private pending = new Map<
-    string,
-    { fingerprint: string; promise: Promise<unknown> }
-  >();
   private controls = new Set<string>();
   private watchers = new Set<string>();
   constructor(private options: Options) {}
@@ -146,7 +164,7 @@ export class ResearchLabManager {
             .map(({ id, name, kind }) => ({ id, name, kind })),
         };
       case "harbor_lab_launch":
-        return this.launch(terminalId, args);
+        return this.launch(actor, args);
       case "harbor_lab_status": {
         const { labId, waitMs } = statusSchema.parse(args);
         if (labId) {
@@ -228,16 +246,8 @@ export class ResearchLabManager {
     });
   }
 
-  private launch(terminalId: string, args: unknown) {
-    const actor = this.actor(terminalId);
-    const parsed = managerLaunchSchema.parse(args);
-    const input = { ...parsed, hostId: parsed.hostId || actor.hostId };
-    input.sshSessionMode ??=
-      this.options.hosts().find((h) => h.id === input.hostId)?.kind === "ssh"
-        ? "tmux"
-        : "direct";
-    if (!this.options.hosts().some((h) => h.id === input.hostId))
-      throw new Error("Harbor에 등록된 서버를 선택하세요.");
+  private launch(actor: ReturnType<ResearchLabManager["actor"]>, args: unknown) {
+    const { requestId, hostId, cwd, ...lab } = launchSchema.parse(args);
     if (
       this.options.labs
         .list()
@@ -249,95 +259,19 @@ export class ResearchLabManager {
                 p.hostId === actor.hostId &&
                 p.kind === actor.kind &&
                 (p.sessionId === actor.sessionId ||
-                  p.terminalId === terminalId),
+                  p.terminalId === actor.terminalId),
             ),
         )
     )
       throw new Error(
-        "연구 참여자는 추가 공동 작업을 만들 수 없습니다. 별도 관리자 대화에서 요청하세요.",
+        "공동 작업에 참여 중인 AI는 팀을 만들 수 없습니다. 다른 대화에서 요청하세요.",
       );
-    const fingerprint = createHash("sha256")
-      .update(JSON.stringify(input))
-      .digest("hex");
-    const existing = this.options.labs
-      .list()
-      .find(
-        (l) =>
-          this.sameOwner(l.manager, actor) &&
-          l.manager?.requestId === input.requestId,
-      );
-    if (existing) {
-      if (existing.manager!.fingerprint !== fingerprint)
-        throw new Error(
-          "같은 requestId의 요청 내용이 달라졌습니다. 기존 공동 작업을 확인하세요.",
-        );
-      return Promise.resolve(this.view(existing.id));
-    }
-    const key = JSON.stringify([
-      actor.hostId,
-      actor.kind,
-      actor.sessionId,
-      input.requestId,
-    ]);
-    const pending = this.pending.get(key);
-    if (pending) {
-      if (pending.fingerprint !== fingerprint)
-        throw new Error("같은 requestId의 실행 요청이 이미 처리 중입니다.");
-      return pending.promise;
-    }
-    // One concurrent launch per manager prevents accidental fan-out from repeated tool calls.
-    const ownerPrefix =
-      JSON.stringify([actor.hostId, actor.kind, actor.sessionId]).slice(0, -1) +
-      ",";
-    if ([...this.pending.keys()].some((k) => k.startsWith(ownerPrefix)))
-      throw new Error(
-        "이 관리자 대화의 새 공동 작업을 만드는 중입니다. 기존 requestId로 결과를 확인하세요.",
-      );
-    const promise = (async () => {
-      const participants: ResearchParticipant[] = [];
-      try {
-        const prepared = await this.options.prepare(input);
-        for (const index of [0, 1] as const) {
-          if (!this.sameOwner(actor, this.actor(terminalId)))
-            throw new Error("관리자 대화가 변경되어 실행을 취소했습니다.");
-          participants.push(await prepared.spawn(index));
-        }
-        if (!this.sameOwner(actor, this.actor(terminalId)))
-          throw new Error("관리자 대화가 변경되어 실행을 취소했습니다.");
-        const lab = this.options.labs.create(
-          {
-            title: input.title,
-            hostId: input.hostId,
-            goal: input.goal,
-            kind: input.kind,
-            cwd: prepared.cwd,
-            criteria: input.criteria,
-            effort: input.effort,
-          },
-          participants,
-          prepared.workspace,
-          {
-            manager: { ...actor, requestId: input.requestId, fingerprint },
-            context: input.context,
-          },
-        );
-        return this.view(lab.id);
-      } catch (error) {
-        const results = await Promise.allSettled(
-          participants.map((p) => this.options.close(p.terminalId)),
-        );
-        const unclosed = participants
-          .filter((_, i) => results[i].status === "rejected")
-          .map((p) => p.terminalId);
-        if (unclosed.length)
-          throw new Error(
-            `${error instanceof Error ? error.message : error} 생성 중 오류로 중단했으나 종료 확인이 필요한 새 터미널: ${unclosed.join(", ")}`,
-          );
-        throw error;
-      }
-    })().finally(() => this.pending.delete(key));
-    this.pending.set(key, { fingerprint, promise });
-    return promise;
+    return this.options.startTeam(actor.terminalId, {
+      requestId,
+      hostId,
+      cwd,
+      ...labAsTeam(lab),
+    });
   }
 
   private async control(terminalId: string, args: unknown) {

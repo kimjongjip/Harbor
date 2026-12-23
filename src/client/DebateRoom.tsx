@@ -37,8 +37,10 @@ import {
   crewCharacters,
   type CrewCharacterKind,
 } from "./CrewCharacter";
+import { useCrewMotion } from "./crew-motion";
 import { DebateTable, gpuText } from "./DebateTable";
 import { keepDebate } from "./debate-keep";
+import { useCatalog } from "./AgentPicker";
 import type { TerminalAgentState } from "../shared/terminal-agents";
 import type { HostView } from "../shared/types";
 import {
@@ -66,7 +68,6 @@ import {
   debateOpeningSpeakers,
   debateStatusLabel,
   type Debate,
-  type DebateCatalog,
   type DebateGoal,
   type DebateGpu,
   type DebateMessage,
@@ -233,16 +234,6 @@ function characters(participants: readonly DebateParticipant[]) {
   }
   return result;
 }
-function motionPreference() {
-  try {
-    return (
-      JSON.parse(localStorage.getItem("harbor.crewAppearance") || "{}")
-        ?.motion !== false
-    );
-  } catch {
-    return true;
-  }
-}
 
 export function DebateSidebar({
   selectedId,
@@ -291,11 +282,6 @@ export function DebateSidebar({
           질문 하나에 여러 AI가 각자 답한 뒤 서로의 답을 읽고 토론합니다.
         </p>
       )}
-      {list && !list.length && (
-        <button className="debate-sidebar-empty" onClick={onNew} disabled={creating}>
-          <Plus size={14} /> 첫 토론방 만들기
-        </button>
-      )}
       <ul className="debate-list">
         {list?.map((d) => (
           <li key={d.id}>
@@ -320,44 +306,6 @@ export function DebateSidebar({
       </ul>
     </div>
   );
-}
-
-const catalogs = new Map<string, Promise<DebateCatalog>>();
-function useCatalog(hostId: string, provider: DebateProvider) {
-  const [state, setState] = useState<{
-    key: string;
-    catalog?: DebateCatalog;
-    error?: string;
-  }>();
-  const [refresh, setRefresh] = useState(0);
-  const key = hostId + "\0" + provider;
-  useEffect(() => {
-    if (!hostId) return;
-    let active = true;
-    let pending = catalogs.get(key);
-    if (!pending || refresh) {
-      pending = api<{ catalog: DebateCatalog }>(
-        `/hosts/${encodeURIComponent(hostId)}/debate-models?provider=${provider}${refresh ? "&refresh=1" : ""}`,
-        undefined,
-        "GET",
-      ).then((r) => r.catalog);
-      catalogs.set(key, pending);
-      pending.catch(() => catalogs.delete(key));
-    }
-    setState({ key });
-    pending.then(
-      (catalog) => active && setState({ key, catalog }),
-      (error) => active && setState({ key, error: message(error) }),
-    );
-    return () => {
-      active = false;
-    };
-  }, [key, refresh]);
-  return {
-    catalog: state?.key === key ? state.catalog : undefined,
-    error: state?.key === key ? state.error : undefined,
-    reload: () => setRefresh((n) => n + 1),
-  };
 }
 
 type Draft = Omit<DebateParticipant, "id"> & { id?: string; file?: string };
@@ -876,7 +824,7 @@ const explores = (d: Debate) => d.settings.goal === "explore";
 const ideates = (d: Debate) => d.settings.goal === "ideate";
 /** The room's state; talking with the moderator after a topic is about
  * its results, before the first one it shapes the topic. */
-const debateStatusText = (d: Pick<Debate, "status" | "topic">) =>
+export const debateStatusText = (d: Pick<Debate, "status" | "topic">) =>
   d.status === "framing" && d.topic ? "결과 이야기" : debateStatusLabel[d.status];
 /** What the moderator is doing in the current phase. */
 function moderatorTask(d: Debate) {
@@ -1901,7 +1849,7 @@ export function DebateRoom({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [title, setTitle] = useState("");
   const [folder, setFolder] = useState("");
-  const [motion] = useState(motionPreference);
+  const motion = useCrewMotion(visible);
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const current = debate?.id === id ? debate : undefined;
@@ -2479,10 +2427,10 @@ export function DebateRoom({
       <aside
         className="debate-cast"
         aria-label="토론 참여자"
-        data-motion={visible && motion ? "on" : "off"}
+        data-motion={motion ? "on" : "off"}
         style={{ "--crew-scale": 1 } as CSSProperties}
       >
-        <DebateTable debate={d} motion={visible && motion} />
+        <DebateTable debate={d} motion={motion} />
         <div className="debate-cast-heading debate-moderator-heading">
           <b>
             {DEBATE_MODERATOR_NAME} <small>{d.moderator ? "진행·정리" : "없음"}</small>

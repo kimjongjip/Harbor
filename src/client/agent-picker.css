@@ -1,0 +1,77 @@
+/* Fields as on a printed form: a value and a line below it. */
+.flat-select {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.flat-select > select,
+input.flat-input {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  margin: 0;
+  padding: 3px 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+.flat-select > select {
+  padding-right: 18px;
+  overflow: hidden;
+  appearance: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.flat-select option {
+  background: var(--bg);
+  color: var(--text);
+}
+.flat-select > svg {
+  position: absolute;
+  top: calc(50% - 7px);
+  right: 0;
+  color: var(--muted);
+  pointer-events: none;
+}
+.flat-select > select:hover:not(:disabled),
+input.flat-input:hover:not(:disabled) {
+  border-bottom-color: var(--muted);
+}
+.flat-select > select:focus,
+input.flat-input:focus {
+  box-shadow: 0 1px 0 var(--accent);
+}
+.flat-select > select:disabled {
+  color: var(--muted);
+  opacity: 1;
+  cursor: default;
+}
+
+.agent-picker {
+  display: grid;
+  grid-template-columns: minmax(7em, 0.8fr) minmax(9em, 1.5fr) minmax(8em, 1fr);
+  gap: 4px 1.4em;
+  min-width: 0;
+}
+.agent-picker small,
+.agent-picker p {
+  color: var(--muted);
+  font-size: 0.8667em;
+}
+.agent-picker > p {
+  grid-column: 1 / -1;
+}
+.agent-picker > p > button {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  margin-left: 0.6em;
+  padding: 0;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}

@@ -157,4 +157,10 @@ test("mobile push displays a deduplicating tag and opens the notified session", 
     data: { json: () => ({ url: "https://evil.example" }) },
   });
   assert.equal(shown[1].options.data.url, "/mobile/");
+  // The notice of a team opens that team.
+  await run("push", { data: { json: () => ({ url: "/mobile/?team=fixture" }) } });
+  await run("notificationclick", {
+    notification: { close: () => {}, data: shown[2].options.data },
+  });
+  assert.equal(posted[1].url, origin + "/mobile/?team=fixture");
 });

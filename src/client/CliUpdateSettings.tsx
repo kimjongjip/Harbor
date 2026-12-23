@@ -43,6 +43,11 @@ function eventText(event: CliUpdateEvent) {
   }
 }
 
+/** An answer stands at the end of a dialog that may be taller than the window. */
+function intoView(answer: HTMLElement | null) {
+  answer?.scrollIntoView({ block: "center" });
+}
+
 /** This PC only: when and which AI CLIs Harbor updates at night. */
 export function CliUpdateSettings({ host }: { host: HostView }) {
   return host.kind === "local" ? <CliUpdateDialog /> : null;
@@ -272,9 +277,13 @@ function CliUpdateDialog() {
                   )}
                 </>
               )}
-              {notice && <p className="cli-updates-notice">{notice}</p>}
+              {notice && (
+                <p ref={intoView} className="cli-updates-notice">
+                  {notice}
+                </p>
+              )}
               {error && (
-                <div className="form-error" role="alert">
+                <div ref={intoView} className="form-error" role="alert">
                   {error}
                 </div>
               )}

@@ -31,7 +31,7 @@
 }
 .harbor-app .terminal-compact .terminal-tabs {
   gap: 2px;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
 .terminal-compact .terminal-tab {
   flex-shrink: 0;
