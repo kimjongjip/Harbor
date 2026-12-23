@@ -761,6 +761,10 @@ test("what waits above the window is known from the record", () => {
   assert.deepEqual(waitingAbove(on("???"), all), []);
   assert.deepEqual(waitingAbove([{ text: all[2], waiting: false }], all), []);
   assert.deepEqual(waitingAbove([], all), []);
+  // Beside a tall dialog there is room for none, and nothing is read meanwhile.
+  assert.deepEqual(waitingAbove([], all, [" Do you want to proceed?", " ❯ 1. Yes"], true), all);
+  assert.deepEqual(waitingAbove([{ text: all[0], waiting: false }], all, [], true), all.slice(1));
+  assert.deepEqual(waitingAbove(on(...all.slice(2)), all, [], true), all.slice(0, 2));
   // One that the AI has just been given stands above the next that waits.
   assert.deepEqual(waitingAbove([{ text: all[0], waiting: false }, ...on(all[2])], all), [all[1]]);
   // A shell command waits in a row of its own. The record has it without its mark.

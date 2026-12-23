@@ -89,6 +89,8 @@ interface Entry {
   workingPrompt?: boolean;
   /** Runs while Claude's prompt is at rest though its hooks say otherwise. */
   resting?: ReturnType<typeof setTimeout>;
+  /** A hook said that Claude works while its title still said that it asks. */
+  mayWork?: boolean;
   /** Claude's shells or monitors run in the background and would end with it. */
   jobs?: boolean;
   /** Until when Claude waits to go on by itself, as in a /loop. Its screen does
@@ -446,9 +448,15 @@ export class Terminals extends EventEmitter {
           event.hook_event_name,
         )
       ) {
+        // A question stays open as long as the title says so: a message sent
+        // just before it and another tool that ends are no answer.
+        entry.mayWork =
+          info.agentState === "waiting" && entry.buffer.claudeTitleRests;
         // A background agent goes on after Claude's own end. When it is done
         // too, only the title tells: without one, Claude stays at rest.
-        if (
+        if (entry.mayWork) {
+          // The title can come after the hook: see checkScreen.
+        } else if (
           !event.agent_id ||
           info.agentState !== "idle" ||
           entry.buffer.claudeTitleWorks
@@ -653,6 +661,16 @@ export class Terminals extends EventEmitter {
         )
           return;
         if (kind === "claude") this.watchRest(entry, screen.rest);
+        if (
+          entry.mayWork &&
+          entry.info.agentState === "waiting" &&
+          entry.buffer.claudeTitleWorks
+        ) {
+          entry.mayWork = false;
+          entry.info.agentState = "working";
+          this.persist(entry);
+          this.emit("change");
+        }
         entry.jobs = screen.jobs;
         const current = screen.working ? session : undefined;
         const prompt = screen.working && screen.prompt;

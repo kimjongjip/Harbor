@@ -33,6 +33,7 @@ import {
   codexComposerTop,
   codexPanelStart,
   codexStatusRows,
+  nativeChoiceDialog,
   selectedChoiceRow,
 } from "./terminal-native-chrome";
 import { agyStatusFooter } from "./agy-status-footer";
@@ -143,6 +144,19 @@ function composerStart(view: View) {
     return selectedChoiceRow.test(lines[row]) ? view.split : row;
   }
   return end;
+}
+
+/** Claude shows that messages wait, though perhaps none of them: it asks
+ * something and reads nothing meanwhile, or its empty input offers to take them
+ * back. Its hooks do not tell: a message sent just before the question or the
+ * tool of a background agent ends their "waiting", an answer does not. */
+function messagesWait(frame: NativeFlowFrame) {
+  return (
+    nativeChoiceDialog(frame.lines, frame.end, frame.baseY, frame) ||
+    frame.lines
+      .slice(Math.max(frame.baseY, frame.end - 12), frame.end)
+      .some((row) => /^\s{0,2}❯\s+Press up to edit queued messages(?:, Enter to send them now)?\s*$/.test(row))
+  );
 }
 
 type RowView = ComponentProps<typeof NativeRow>;
@@ -891,8 +905,25 @@ export function TerminalNativeFlow({
   const emitted = new Set<string>();
   const onDisplay = view.historyBase ?? view.outputBase ?? view;
   let unseen = queued?.length
-    ? waitingAbove(onDisplay.questions ?? [], queued, onDisplay.frame.lines.slice(onDisplay.start))
+    ? waitingAbove(
+        onDisplay.questions ?? [],
+        queued,
+        onDisplay.frame.lines.slice(onDisplay.start),
+        messagesWait(view.frame),
+      )
     : [];
+  /** The transcript has it by now, though not when these rows were read. */
+  const savedSince = (view: View, words: string) => {
+    const begins = letters(words).slice(0, 24);
+    return !!begins && !!shownTexts?.some((text) => !view.shownTexts?.includes(text) && letters(text).startsWith(begins));
+  };
+  const drawUnseen = () => {
+    const nodes = unseen.flatMap((text, index) =>
+      savedSince(onDisplay, text) ? [] : [<Fragment key={`unseen:${index}`}>{renderQuestion?.(text, true)}</Fragment>],
+    );
+    unseen = [];
+    return nodes;
+  };
   const renderParts = (view: View, parts: ViewPart[], showCursor = true, origin?:number, output=false) => {
     const first = Math.max(view.frame.baseY, view.frame.end - 64);
     const footer = mirroredCrew && nativeCrewFooter(agyComposer ? "antigravity" : "claude", view.frame.lines.slice(first, view.frame.end));
@@ -913,23 +944,15 @@ export function TerminalNativeFlow({
         tools.push(part.tool);
         continue;
       }
-      const saved = (words: string) => {
-        const begins = letters(words).slice(0, 24);
-        return !!begins && shownTexts?.some((text) => !view.shownTexts?.includes(text) && letters(text).startsWith(begins));
-      };
       if (part.kind === "question") {
         const { text, waiting, hint, start } = part.question;
         flush(!waiting);
-        if (waiting) {
-          for (const [index, one] of unseen.entries())
-            if (!saved(one)) nodes.push(<Fragment key={`unseen:${index}`}>{renderQuestion!(one, true)}</Fragment>);
-          unseen = [];
-        }
-        if (!saved(text)) nodes.push(<Fragment key={`question:${start}`}>{renderQuestion!(text, waiting, hint)}</Fragment>);
+        if (waiting) nodes.push(...drawUnseen());
+        if (!savedSince(view, text)) nodes.push(<Fragment key={`question:${start}`}>{renderQuestion!(text, waiting, hint)}</Fragment>);
         continue;
       }
       if (part.kind === "text") {
-        const known = saved(part.text.blocks.join("\n"));
+        const known = savedSince(view, part.text.blocks.join("\n"));
         flush(part.text.blocks.length > 0);
         if (part.text.blocks.length && !known)
           nodes.push(
@@ -1073,6 +1096,8 @@ export function TerminalNativeFlow({
     !view.historyBase,
     transcript.split, true,
   );
+  // None of them is on the screen: what is there, a dialog, stands below them.
+  activity.unshift(...drawUnseen());
   const inputStart = view.historyBase ? view.split : view.outputBase ? composerStart(view) : boundary;
   const footer = agyComposer && view.agyPromptRow !== undefined && !view.promptHistory
     ? agyStatusFooter(view.frame.lines, view.frame.end) : undefined;

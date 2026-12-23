@@ -543,6 +543,66 @@ test("Esc ends Claude's turn and closes its question, though no hook tells", asy
   screen.dispose();
 });
 
+test("a question of Claude's stays open until its title turns, whatever ends meanwhile", async () => {
+  const terminals = new Terminals();
+  const screen = new TerminalScreen();
+  const claude = info("claude", { agentKind: "claude", agentSessionId: "s1", agentState: "idle" });
+  const entry: any = {
+    info: claude,
+    buffer: screen,
+    process: { write() {}, resize() {}, kill() {} },
+    colors: { consume: (output: string) => ({ output, replies: [] }) },
+    cwdObserver: { consume: () => [] },
+  };
+  Object.assign(terminals as any, { claudeRestMs: 200, persist() {} });
+  (terminals as any).entries.set("claude", entry);
+  const rule = "─".repeat(60);
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  const show = async (title: string, ...rows: string[]) => {
+    (terminals as any).receive(entry, `${title && `\x1b]0;${title}\x07`}\x1b[2J\x1b[${31 - rows.length};1H${rows.join("\r\n")}`);
+    await wait(50);
+  };
+  const box = [rule, "❯ ", rule, "  ⏸ manual mode on"];
+  const asks = ["  어느 색으로 할까요?", "", "  ❯ 1. 파랑", "    2. 빨강", "", "  ↑/↓ to navigate · enter to select · esc to cancel"];
+  const hook = (hook_event_name: string, more = {}) =>
+    terminals.markClaudeEvent("claude", claudeHookSchema.parse({ hook_event_name, session_id: "s1", ...more }));
+  const agent = { tool_name: "Bash", tool_input: { command: "node wait.mjs" }, agent_id: "agent-1" };
+
+  // The order of a recording: the hook of a message that was sent at the last
+  // moment and those of an agent come while the question is open.
+  await show("◐ 합성", ...box);
+  hook("UserPromptSubmit");
+  await show("✳ 합성", ...asks);
+  hook("PermissionRequest", { tool_name: "AskUserQuestion" });
+  hook("UserPromptSubmit");
+  assert.equal(claude.agentState, "waiting");
+  hook("PostToolUse", agent);
+  await wait(900);
+  assert.equal(claude.agentState, "waiting");
+  // The answer. Its hook can come before the title.
+  hook("PostToolUse", { tool_name: "AskUserQuestion" });
+  assert.equal(claude.agentState, "waiting");
+  await show("◐ 합성", ...box);
+  await wait(500);
+  assert.equal(claude.agentState, "working");
+
+  // The title first, as it mostly is.
+  await show("✳ 합성", ...asks);
+  hook("PermissionRequest", { tool_name: "Write" });
+  await show("◐ 합성", ...box);
+  hook("PostToolUse", { tool_name: "Write" });
+  assert.equal(claude.agentState, "working");
+
+  // Without a title the hooks decide.
+  await show("", ...box);
+  (terminals as any).receive(entry, "\x1b]0;합성\x07");
+  await wait(50);
+  hook("PermissionRequest", { tool_name: "Write" });
+  hook("PostToolUse", agent);
+  assert.equal(claude.agentState, "working");
+  screen.dispose();
+});
+
 test("the phone keeps Claude's hook state, which its answer notice waits on", () => {
   const terminals = new Terminals();
   const claude = info("claude", { agentKind: "claude", agentSessionId: "s1", agentState: "idle" });

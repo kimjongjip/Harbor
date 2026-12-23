@@ -20,7 +20,7 @@ interface Step {
   saved?: MessageItem[];
   /** What waits for the AI by the record from now on. */
   waiting?: string[];
-  state?: "working" | "idle";
+  state?: "working" | "waiting" | "idle";
 }
 interface Script {
   provider: "claude" | "codex";
@@ -524,6 +524,27 @@ test(
       await shown.nth(1).waitFor({ timeout: 15000 });
       // The third takes the first one's place in the window.
       await apply({ rows: screen([...work, ...waits(...messages.slice(1))], footer), waiting: messages });
+      await shown.nth(2).waitFor({ timeout: 5000 });
+      assert.deepEqual(await said(".conversation-unsaved-question"), [0, 1, 2]);
+      // A dialog that takes the whole window stands below them. The hook of a
+      // message sent just before it says that Claude works.
+      const lines = Array.from({ length: height - 5 }, (_, n) => `  ${n + 20} synthetic row ${n + 20}`);
+      await apply({ rows: [...lines, " Do you want to create fixture.txt?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel · Tab to amend"] });
+      await page.locator("[data-native-row]").getByText("Do you want to create fixture.txt?").waitFor({ timeout: 5000 });
+      await page.waitForTimeout(700);
+      assert.deepEqual(await said(".conversation-unsaved-question"), [0, 1, 2]);
+      const [message, dialog] = await Promise.all([shown.last().boundingBox(), page.locator("[data-native-row]").filter({ hasText: "20 synthetic row 20" }).boundingBox()]);
+      assert.ok(message!.y + message!.height <= dialog!.y + 1, `${message!.y} + ${message!.height}, ${dialog!.y}`);
+      // Taken back into the input, none of them waits. The record tells later,
+      // and the hook of a dialog that has its answer still says "waiting".
+      const draft = [...footer.slice(0, 3), `❯ ${messages[0]}`, ...messages.slice(1).map((text) => `  ${text}`), ...footer.slice(4)];
+      await apply({ state: "waiting", rows: screen(work, draft) });
+      await shown.first().waitFor({ state: "detached", timeout: 5000 });
+      await page.waitForTimeout(300);
+      assert.deepEqual(await said(".conversation-unsaved-question"), []);
+      // Sent once more they wait, with no room for any. The input tells.
+      const offers = footer.map((row) => (row === "❯ " ? "❯ Press up to edit queued messages" : row));
+      await apply({ state: "working", rows: screen(work, offers) });
       await shown.nth(2).waitFor({ timeout: 5000 });
       assert.deepEqual(await said(".conversation-unsaved-question"), [0, 1, 2]);
       // Read by the AI, each is a saved message and none of them waits.

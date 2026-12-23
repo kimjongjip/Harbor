@@ -236,17 +236,25 @@ const indent = (line: string) => line.length - line.trimStart().length;
  * table rules, emphasis and punctuation, not in letters and digits. */
 export const letters = (text: string) => text.normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "");
 /** What waits for the AI above the messages on the screen: a small window has
- * room only for the last ones. `record` is all that waits, oldest first. */
+ * room only for the last ones, beside a tall dialog for none. `record` is all
+ * that waits, oldest first. It can be old, so it needs a sign of the screen:
+ * a message that waits, or else `wait`. */
 export function waitingAbove(
   onScreen: readonly { text: string; waiting: boolean }[],
   record: readonly string[],
   rows: readonly string[] = [],
+  wait = false,
 ): string[] {
   // Of a long one the screen has the beginning, and how many rows follow.
   const begins = (text: string) => letters(text.split("\n").filter((row) => !cutRows.test(row)).join("\n"));
-  const first = begins(onScreen.find((one) => one.waiting)?.text ?? "");
-  const above = first ? record.slice(0, Math.max(0, record.findIndex((text) => letters(text).startsWith(first)))) : [];
-  if (!above.length) return above;
+  const next = onScreen.find((one) => one.waiting),
+    first = begins(next?.text ?? "");
+  const above = first
+    ? record.slice(0, Math.max(0, record.findIndex((text) => letters(text).startsWith(first))))
+    : wait && !next
+      ? record
+      : [];
+  if (!above.length) return [];
   // The record has a shell command without its `!`. The CLI's own row shows it.
   const shown = [...onScreen.map((one) => one.text), ...rows.filter((row) => /^\s{0,2}!\s+\S/.test(row))]
     .map(begins)

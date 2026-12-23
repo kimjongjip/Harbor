@@ -855,6 +855,12 @@ test("a question with a field to type in waits for an answer too", () => {
   const keys = "  enter submit   ctrl+] skip   shift+→ main prompt";
   assert.equal(nativeChoiceDialog(["  What name?", "", "  Type your answer", "", keys]), true);
   assert.equal(nativeChoiceDialog(["  Which color?", "", "  › 1. Red", "    2. Blue", "", keys]), true);
+  // Claude names the editor below an own answer.
+  const own = (footer: string) => ["  Which color?", "", "    1. Red", "       A warm one", "  ❯ 2. like the sea", "", footer];
+  assert.equal(nativeChoiceDialog(own("  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Notepad · esc to cancel")), true);
+  assert.equal(nativeChoiceDialog(own("  ↑/↓ to navigate · enter to submit · ctrl+g to edit in")), true, "a narrow window");
+  assert.equal(nativeChoiceDialog(own("  ctrl+g to edit in Notepad")), false, "a draft with a list");
+  assert.equal(nativeChoiceDialog(own("  ? for shortcuts · ctrl+g to edit in Notepad")), false);
   // It is still open while an earlier choice of the same row is in the text.
   assert.equal(nativeChoiceDialog(["• The keys: enter submit   ctrl+] skip", "", "› draft"]), false);
 });

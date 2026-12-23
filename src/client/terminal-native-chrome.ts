@@ -248,15 +248,21 @@ export { codexFooterRow };
 function dialogControlRow(line: string) {
   // Real footer hints are standalone controls, not phrases quoted in a prompt
   // or a tool's explanation. Each middle-dot-separated segment must be a hint.
-  return line
+  // Below an own answer Claude adds "ctrl+g to edit in Notepad", which a narrow
+  // window cuts. An ordinary input may offer that too, so it says nothing alone.
+  const parts = line
     .trim()
     .split(/\s*[·•]\s*/)
-    .every((part) =>
+    .filter((part) => !/^ctrl\+g to(?: edit(?: in\b.*)?)?$/i.test(part));
+  return (
+    !!parts.length &&
+    parts.every((part) =>
       // AgY's permission prompt adds "ctrl+g edit/expand command".
       /^(?:press (?:enter|return|any key)(?: to (?:select|confirm|continue))?|(?:enter|return|esc|escape|tab|shift\+tab|tab\/arrow keys|arrow keys|ctrl\+[a-z]|↑\/?↓|←\/?→|↑↓|↵)\s+(?:to\s+)?(?:select|confirm|continue|cancel|navigate|amend|submit|dismiss|move|switch|change|edit(?:\/expand)?|expand)(?:\s+(?:questions?|options?|tabs?|selection|command))?)[.!…]?$/i.test(
         part,
       ),
-    );
+    )
+  );
 }
 
 /** The choice of a Claude dialog that the arrows have reached. */

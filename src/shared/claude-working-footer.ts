@@ -37,6 +37,7 @@ const empty = /^\s*(?:│\s*)?[❯>]\s*│?\s*$/;
 const interrupted = /^\s*(?:\S\s+)?Interrupted(?:\s·|\s*$)/u;
 
 export const claudeTitleWorks = (title: string) => titleTurning.test(title);
+export const claudeTitleRests = (title: string) => titleAtRest.test(title);
 
 /**
  * Reads Claude Code's live area around the cursor. `working`: its spinner
