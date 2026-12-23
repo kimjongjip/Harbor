@@ -1,5 +1,13 @@
 import type { TerminalInfo } from "../../shared/types";
 
+/** Claude's hooks are silent while an approved command runs. Its screen is not. */
+export const agentWorks = (t: TerminalInfo) => t.agentState === "working" || !!t.screenWorking;
+export const agentWaits = (t: TerminalInfo) => t.agentState === "waiting" && !t.screenWorking;
+
+/** agy tells no state, so its record does. No word of an end is none. */
+export const turnOver = (last?: { turnStatus?: string }) =>
+  /^(?:completed|failed|interrupted)$/.test(last?.turnStatus || "");
+
 export function mobileActivity(
   t: TerminalInfo,
   pending: boolean,
@@ -7,8 +15,8 @@ export function mobileActivity(
 ) {
   if (t.exited) return "closed";
   if (t.connectionState !== "connected") return "disconnected";
-  if (pending || t.agentState === "waiting") return "waiting";
-  if (t.agentState === "working" || (t.agentKind === "codex" && nativeWorking))
+  if (pending || agentWaits(t)) return "waiting";
+  if (agentWorks(t) || (t.agentKind === "codex" && nativeWorking))
     return "working";
   if (t.agentKind && !t.agentState) return "unknown";
   return "ready";

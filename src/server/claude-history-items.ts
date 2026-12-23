@@ -1,5 +1,5 @@
 import type { MessageItem } from "../shared/types.js";
-import { classifyUserMessage } from "../shared/user-message-origin.js";
+import { classifyUserMessage, questionReply, withoutPasteMarks } from "../shared/user-message-origin.js";
 
 /**
  * Newer Claude Code (2.1.325 and later) can ask for thinking shown as
@@ -11,6 +11,53 @@ import { classifyUserMessage } from "../shared/user-message-origin.js";
  */
 export function claudeProgressUpdates(row: any): boolean {
   return row?.type === "assistant" && row.thinkingDisplay === "updates";
+}
+
+/**
+ * What a person sends while Claude works is taken into the running turn. It is
+ * then stored as an attachment, not as a user record like any other message.
+ * Here it becomes the user record it stands for. Notices of background tasks
+ * and other AIs' messages that arrive the same way are left as they are.
+ */
+export function claudeUserRow(row: any): any {
+  const queued = row?.type === "attachment" ? row.attachment : undefined;
+  if (queued?.type !== "queued_command") return row;
+  // Copies for a subagent name an origin but no mode.
+  if ((queued.commandMode ?? (queued.origin ? "" : "prompt")) !== "prompt") return row;
+  return {
+    ...row,
+    type: "user",
+    message: { role: "user", content: queued.prompt },
+    origin: queued.origin,
+    isMeta: queued.isMeta || row.isMeta,
+    midTurn: true,
+    // Stopped at that moment, Claude keeps the message and stores it once more
+    // under this id, as the message that begins the next turn.
+    ...(typeof queued.source_uuid === "string" ? { queuedId: queued.source_uuid } : {}),
+  };
+}
+
+/**
+ * What a person sent and Claude has not read yet, oldest first. Claude only
+ * notes what enters and leaves its queue. `rows` are those notes and the
+ * prompts that began a turn, in the order of the record.
+ */
+export function claudeWaiting(rows: any[]): string[] {
+  let waiting: string[] = [];
+  for (const row of rows) {
+    const text = typeof row.content === "string" ? row.content.trim() : "";
+    // A new turn takes all that was held back.
+    if (row.type !== "queue-operation" || row.operation === "popAll") waiting = [];
+    else if (row.operation === "enqueue") {
+      // Notices, other AIs' messages and commands wait there too.
+      if (text && !/^(?:\/|<(?!pasted_content))/.test(text) && !classifyUserMessage(text).origin) waiting.push(text);
+    }
+    else if (text) waiting = waiting.filter((one, i) => one !== text || i !== waiting.indexOf(text));
+    else if (row.operation === "popOne") waiting.pop();
+    // Without its text: what a person wrote is taken before any notice.
+    else waiting.shift();
+  }
+  return waiting.map(withoutPasteMarks);
 }
 
 /** Projection of one native record; never retain image bytes or private thinking. */
@@ -54,6 +101,27 @@ function toolResult(part: any): string {
   return text;
 }
 
+/**
+ * What a person answers to Claude's own questions, or says while refusing a
+ * tool, is stored only as the result of that tool.
+ */
+function dialogReply(row: any, content: any[]): string {
+  const result = row.toolUseResult;
+  if (result?.answers && typeof result.answers === "object") {
+    // Nobody was there: the dialog went on by itself.
+    if (result.afkTimeoutMs) return "";
+    const replies = Object.entries(result.answers).flatMap(([question, answer]) => {
+      const { notes, unanswered } = result.annotations?.[question] ?? {};
+      const said = [answer, notes].flatMap(part => typeof part === "string" && part.trim() ? [part.trim()] : []);
+      return said.length && !unanswered ? [questionReply(question, said.join("\n"))] : [];
+    });
+    const instead = typeof result.response === "string" ? result.response.trim() : "";
+    return [...replies, ...(instead && !replies.some(reply => reply.includes(instead)) ? [instead] : [])].join("\n\n");
+  }
+  const refused = content.find((part: any) => part?.type === "tool_result" && part.is_error);
+  return /^The user doesn't want to [^\n]* the user said:\n([\s\S]+)$/.exec(refused ? toolResult(refused) : "")?.[1].trim() ?? "";
+}
+
 /** Claude's own record of an edit: the exact hunks its TUI renders, with line numbers. */
 function editResult(value: any): Pick<MessageItem, "text" | "detail" | "format"> | undefined {
   if (!value || typeof value !== "object") return;
@@ -91,13 +159,14 @@ export function projectClaudeRecord(
   const hasToolResult = content.some((part: any) => part?.type === "tool_result");
   // Slash commands, their output, background notices and channel deliveries
   // are stored as user records but were not typed by the person.
-  const generated = row.type !== "user" || input || hasToolResult || !text ? undefined
+  const generated = row.type !== "user" || input || !text ? undefined
     : row.isCompactSummary
       ? { origin: "system" as const, text: "이전 대화를 요약해 이어서 진행했습니다.", detail: text, startsTurn: false }
       : classifyUserMessage(text, row.origin?.kind);
+  if (row.midTurn && generated?.origin) return;
   const shown = generated && !generated.hidden ? generated.text : generated ? "" : text;
   const visible = ["user", "assistant"].includes(row.type) && (!!shown || (row.type === "user" && images > 0));
-  const actualPrompt = row.type === "user" && visible && !row.isCompactSummary && !hasToolResult &&
+  const actualPrompt = row.type === "user" && visible && !row.midTurn && !row.isCompactSummary && !hasToolResult &&
     (generated ? generated.startsTurn : true);
   const record: ClaudeHistoryRecord = {
     id,
@@ -122,17 +191,24 @@ export function projectClaudeRecord(
     if (row.subtype === "success" && row.is_error === false && row.stop_reason === "end_turn") record.outcome = "completed";
     else if (row.is_error === true) record.outcome = "failed";
   }
-  if (visible) record.items.push({
-    id: input ? `harbor-ide-user:${input.requestId}` : id,
+  // Words given along with a permission are stored beside the result of the
+  // tool they allowed, and belong below it.
+  const beside = row.type === "user" && hasToolResult;
+  const message: MessageItem | undefined = visible ? {
+    // Both copies of one that is stored twice have the same id: two pages, or a
+    // view that had read the first copy, then keep only one.
+    id: input ? `harbor-ide-user:${input.requestId}` : (row.midTurn && row.queuedId) || id,
     kind: row.type,
     text: input?.text || shown,
     imageCount: images,
+    ...(row.midTurn || beside ? { midTurn: true } : {}),
     ...(generated?.origin ? { origin: generated.origin, ...(generated.detail ? { detail: generated.detail } : {}) } : {}),
     ...(row.type === "assistant" ? {
       phase: completed ? "final_answer" : tools || note || row.message?.stop_reason === "tool_use" ? "commentary" : undefined,
       turnStatus: record.outcome || "unknown",
     } : {}),
-  });
+  } : undefined;
+  if (message && !beside) record.items.push(message);
   // Only conversation records carry work. Newer CLIs also store copies of API
   // requests (e.g. "api-request-blob") whose tool results duplicate the real ones.
   if (includeActivity && (row.type === "user" || row.type === "assistant")) for (const [index, part] of content.entries()) {
@@ -150,6 +226,11 @@ export function projectClaudeRecord(
       ...(!part.is_error && content.filter((entry: any) => entry?.type === "tool_result").length === 1
         ? editResult(row.toolUseResult) : {}),
     });
+  }
+  if (beside) {
+    if (message) record.items.push(message);
+    const said = dialogReply(row, content);
+    if (said) record.items.push({ id: `${id}:said`, kind: "user", text: said, imageCount: 0, midTurn: true, dialog: true });
   }
   return record.items.length || record.outcome ? record : undefined;
 }

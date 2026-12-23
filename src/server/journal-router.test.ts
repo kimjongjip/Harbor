@@ -17,6 +17,7 @@ test("the journal's addresses read, save and open, and only on Harbor's own PC",
   const settings = { remind: true, journal: true, tidy: true, nightAt: 1430, tidyProvider: "claude" as const };
   const journal = new Journal(directory, {
     settings: () => settings,
+    recordedDays: () => [],
     projectName: (id: string) => (id === "shop" ? "새 쇼핑몰" : undefined),
     clock: () => new Date("2026-12-24T12:00:00").getTime(),
   } as unknown as JournalDependencies);
@@ -25,7 +26,7 @@ test("the journal's addresses read, save and open, and only on Harbor's own PC",
   const { router, files } = createJournalRouter(journal, {
     remote: () => remote,
     open: (target) => void opened.push(target),
-    address: (page) => `http://127.0.0.1:1/${page}`,
+    address: () => "http://127.0.0.1:1/journal",
   });
   const app = express();
   app.use(express.json({ limit: "20mb" }));
@@ -46,10 +47,10 @@ test("the journal's addresses read, save and open, and only on Harbor's own PC",
     });
 
   const index = await (await fetch(`${base}/journal`)).json();
-  assert.deepEqual(index.weeks.map((week: { monday: string; written: boolean }) => [week.monday, week.written]), [
-    ["2026-12-21", true],
-    ["2026-12-14", false],
-    ["2026-12-07", false],
+  assert.deepEqual(index.weeks.map((week: { monday: string; line?: string }) => [week.monday, week.line]), [
+    ["2026-12-21", "상품 검색을 0.14초로 줄였습니다"],
+    ["2026-12-14", undefined],
+    ["2026-12-07", undefined],
   ]);
   assert.deepEqual(index.projects, [
     { name: "번역 앱", projectId: "translate" },
@@ -79,17 +80,74 @@ test("the journal's addresses read, save and open, and only on Harbor's own PC",
   assert.equal((await fetch(`${base}/files/documents/unknown`)).status, 404);
 
   assert.equal((await post("/open")).status, 200);
-  assert.equal((await post("/browser", { page: "today" })).status, 200);
-  assert.deepEqual(opened, [journal.readable(), "http://127.0.0.1:1/today"]);
+  // The address is Harbor's own, whatever is sent.
+  assert.equal((await post("/browser", { page: "http://elsewhere.example" })).status, 200);
+  assert.deepEqual(opened, [journal.readable(), "http://127.0.0.1:1/journal"]);
   assert.ok(existsSync(opened[0]), "the folder is there before the first page is written");
-  assert.equal((await post("/browser", { page: "http://elsewhere.example" })).status, 400);
   // On another PC the page is there, but this PC opens nothing for it.
   remote = true;
   assert.equal((await post("/open")).status, 409);
-  assert.equal((await post("/browser", { page: "journal" })).status, 409);
+  assert.equal((await post("/browser")).status, 409);
   assert.equal(opened.length, 2);
 
   // What cannot be written is told at once.
   assert.match((await (await post("/days/2027-01-01")).json()).error, /날짜를 확인하세요/);
   assert.match((await (await post("/weeks/2026-12-22")).json()).error, /날짜를 확인하세요/);
+});
+
+test("the page hears whether there is anything to write, however long the search takes", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "harbor-journal-router-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const midday = new Date("2026-12-24T12:00:00").getTime();
+  let work = false,
+    write = (_text: string) => {};
+  const journal = new Journal(directory, {
+    settings: () => ({ remind: true, journal: true, tidy: true, nightAt: 1430, tidyProvider: "claude" as const }),
+    recordedDays: () => [],
+    recorded: () => true,
+    tasks: () => [],
+    hostName: () => "이 컴퓨터",
+    project: () => undefined,
+    projectName: () => undefined,
+    notes: () => [],
+    conversations: async () => {
+      // Longer than the page's own look at the journal.
+      await new Promise((done) => setTimeout(done, 400));
+      return { found: work ? [{ hostId: "local", provider: "claude", sessionId: "s1", title: "주문", cwd: "/work/shop" }] : [], missed: 0 };
+    },
+    read: async () => ({
+      items: [
+        { id: "m1", kind: "user", text: "고쳐줘", at: midday - 60_000 },
+        { id: "m2", kind: "assistant", text: "고쳤습니다", at: midday - 30_000, phase: "final_answer", turnStatus: "completed" },
+      ],
+      nextCursor: null,
+    }),
+    picture: async () => undefined,
+    exists: async () => "found",
+    ask: () => new Promise<string>((done) => (write = done)),
+    clock: () => midday,
+  } as unknown as JournalDependencies);
+  const app = express();
+  app.use(express.json());
+  app.use("/journal", createJournalRouter(journal).router);
+  app.use((error: Error & { status?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) =>
+    void res.status(error.status || 400).json({ error: error.message }),
+  );
+  const server = createServer(app).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise((done) => (server.closeAllConnections(), server.close(done))));
+  const ask = async () => {
+    const answer = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/journal/days/2026-12-24`, { method: "POST" });
+    return [answer.status, (await answer.json()).error];
+  };
+  assert.deepEqual(await ask(), [409, "이날은 기록된 일이 없습니다."]);
+  assert.equal(journal.summary().writing, undefined);
+  // It answers as soon as the AI has the material, not when the page is done.
+  work = true;
+  assert.deepEqual(await ask(), [200, undefined]);
+  assert.equal(journal.summary().writing, "2026-12-24");
+  assert.match((await ask())[1], /다른 일지를 쓰는 중입니다/);
+  write(JSON.stringify({ headline: ["주문을 고쳤습니다"], projects: [{ key: "P1", summary: "고쳤습니다", works: [{ title: "주문", outcome: "done", result: "됩니다" }] }], decide: [] }));
+  for (let n = 0; n < 100 && journal.summary().writing; n++) await new Promise((done) => setTimeout(done, 20));
+  assert.equal(journal.index().weeks[0].days[0].written, true);
 });

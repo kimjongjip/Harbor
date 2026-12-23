@@ -87,6 +87,13 @@ interface Entry {
   workingConversation?: string;
   /** Claude's prompt box offered "esc to interrupt": no dialog is open. */
   workingPrompt?: boolean;
+  /** Runs while Claude's prompt is at rest though its hooks say otherwise. */
+  resting?: ReturnType<typeof setTimeout>;
+  /** Claude's shells or monitors run in the background and would end with it. */
+  jobs?: boolean;
+  /** Until when Claude waits to go on by itself, as in a /loop. Its screen does
+   * not show it, and the timer ends with it too. */
+  wakesAt?: number;
   /** Codex runs here but its launch never reached Harbor: seen on screen. */
   screenAgent?: "codex";
   colors: TerminalColorResponder;
@@ -438,11 +445,19 @@ export class Terminals extends EventEmitter {
         ["UserPromptSubmit", "PostToolUse", "PostToolUseFailure"].includes(
           event.hook_event_name,
         )
-      )
-        info.agentState = "working";
-      else if (
+      ) {
+        // A background agent goes on after Claude's own end. When it is done
+        // too, only the title tells: without one, Claude stays at rest.
+        if (
+          !event.agent_id ||
+          info.agentState !== "idle" ||
+          entry.buffer.claudeTitleWorks
+        )
+          info.agentState = "working";
+      } else if (
         event.hook_event_name === "PermissionRequest" ||
-        event.hook_event_name === "Notification"
+        (event.hook_event_name === "Notification" &&
+          event.notification_type !== "idle_prompt")
       )
         info.agentState = "waiting";
       else if (
@@ -452,9 +467,18 @@ export class Terminals extends EventEmitter {
           event.source === "compact" &&
           info.agentState
         ) &&
-        ["SessionStart", "Stop", "StopFailure"].includes(event.hook_event_name)
+        // Claude reminds a minute after its answer that it is at rest.
+        ["SessionStart", "Stop", "StopFailure", "Notification"].includes(event.hook_event_name)
       )
         info.agentState = "idle";
+      if (
+        event.hook_event_name === "PostToolUse" &&
+        event.tool_name === "ScheduleWakeup"
+      ) {
+        // A minute more, as it goes on a moment late. Without a time it ends.
+        const wait = Math.min(event.tool_input?.delaySeconds ?? 0, 3600);
+        entry.wakesAt = wait > 0 ? Date.now() + (wait + 60) * 1000 : undefined;
+      }
       if (
         event.hook_event_name === "Stop" &&
         typeof event.last_assistant_message === "string" &&
@@ -467,10 +491,34 @@ export class Terminals extends EventEmitter {
             .update(event.last_assistant_message, "utf8")
             .digest("hex"),
         };
+      this.watchRest(entry, true, true);
     }
     this.persist(entry);
     this.emit("change");
   }
+  /** Esc ends a turn and closes a question, and no hook tells. The screen
+   * does: Claude's prompt box and window title stay at rest. */
+  private watchRest(entry: Entry, rest: boolean, again = false) {
+    const { info } = entry;
+    if (again || !rest) {
+      clearTimeout(entry.resting);
+      entry.resting = undefined;
+    }
+    if (!rest || !info.agentState || info.agentState === "idle") return;
+    entry.resting ??= setTimeout(async () => {
+      entry.resting = undefined;
+      const state = info.agentState;
+      if (info.exited || info.agentKind !== "claude") return;
+      const screen = await entry.buffer.claudeWorking();
+      // A hook that came meanwhile knows better.
+      if (!screen.rest || entry.resting || info.agentState !== state) return;
+      info.agentState = "idle";
+      this.emit("rest", info.id, info.agentSessionId);
+      this.persist(entry);
+      this.emit("change");
+    }, this.claudeRestMs).unref();
+  }
+  private readonly claudeRestMs = 2_000;
   markClaudeContinuation(id: string, sessionId: string) {
     const entry = this.entries.get(id);
     if (
@@ -483,6 +531,7 @@ export class Terminals extends EventEmitter {
     // A successful Stop response requested more native work, rather than input.
     delete entry.info.agentCompletion;
     entry.info.agentState = "working";
+    this.watchRest(entry, true, true);
     this.persist(entry);
     this.emit("change");
   }
@@ -529,12 +578,15 @@ export class Terminals extends EventEmitter {
     });
   }
   mobileList() {
-    // The phone keeps a Codex seen only on screen as the shell it shows,
-    // and Claude's hook state: its answer notice waits for Stop's idle.
+    // The phone keeps a Codex seen only on screen as the shell it shows, and
+    // Claude's hook state beside what its screen shows: the notice of an
+    // answer waits for Stop's idle.
     return [...this.entries.values()].map((entry) =>
-      entry.info.agentKind === "codex" && this.screenWorking(entry)
-        ? { ...entry.info, agentState: "working" as const }
-        : entry.info,
+      !entry.info.agentKind || !this.screenWorking(entry)
+        ? entry.info
+        : entry.info.agentKind === "codex"
+          ? { ...entry.info, agentState: "working" as const }
+          : { ...entry.info, screenWorking: true },
     );
   }
   private receive(entry: Entry, data: string) {
@@ -591,7 +643,7 @@ export class Terminals extends EventEmitter {
           kind === "claude"
             ? await entry.buffer.claudeWorking()
             : kind === "codex"
-              ? { working: await entry.buffer.codexWorking(), prompt: false }
+              ? { working: await entry.buffer.codexWorking(), prompt: false, rest: false, jobs: false }
               : undefined;
         if (
           !screen ||
@@ -600,6 +652,8 @@ export class Terminals extends EventEmitter {
             (entry.info.agentSessionId || entry.info.resumeThreadId || "")
         )
           return;
+        if (kind === "claude") this.watchRest(entry, screen.rest);
+        entry.jobs = screen.jobs;
         const current = screen.working ? session : undefined;
         const prompt = screen.working && screen.prompt;
         if (
@@ -1934,7 +1988,7 @@ export class Terminals extends EventEmitter {
         );
       if (researchLaunch && !managed)
         throw new Error(
-          "원격 연구실에는 관리형 SSH 연결과 TCP forwarding이 필요합니다. 서버 연결 설정을 확인하세요.",
+          "원격 공동 작업에는 관리형 SSH 연결과 TCP forwarding이 필요합니다. 서버 연결 설정을 확인하세요.",
         );
       const noBash = researchLaunch
         ? "printf 'Remote research requires Bash. Install bash on this server.\\n' >&2; exit 1"
@@ -2305,6 +2359,7 @@ export class Terminals extends EventEmitter {
           pid: entry.process.monitorPid,
           state: info.agentState,
           working: this.screenWorking(entry),
+          jobs: !!entry.jobs || (entry.wakesAt ?? 0) > Date.now(),
           lastInput: entry.lastInput ?? 0,
           lastOutput: entry.lastOutput ?? 0,
         },

@@ -9,6 +9,7 @@ import express from "express";
 import type { TerminalInfo } from "../shared/types.js";
 import { AgentBridge } from "./agent-bridge.js";
 import { createBridgeRouter } from "./bridge-router.js";
+import { DayLog } from "./day-log.js";
 import { Mailbox } from "./mailbox.js";
 import { noteHostKey, Notes, noteTools, type NoteFolderProbe } from "./notes.js";
 import { createNotesRouter } from "./notes-router.js";
@@ -42,8 +43,19 @@ async function fixture(t: TestContext, results?: { source: any; line: any }[]) {
     terminal: (id) => terminals.find((x) => x.id === id),
     host: (id) => ({ id, name: id }),
   });
+  // It knows whether a turn is still going on.
+  const day = new DayLog(undefined, {
+    terminals: () => terminals,
+    lastOutput: () => undefined,
+    requests: () => [],
+    hostName: () => undefined,
+    project: () => undefined,
+    read: async () => [],
+    clock: () => now,
+  });
   const bridge = new AgentBridge(mailbox, {
     notes: () => notes,
+    day: () => day,
     terminals: () => terminals,
     host: (id) => ({ id, name: id }),
   });
@@ -60,6 +72,7 @@ async function fixture(t: TestContext, results?: { source: any; line: any }[]) {
   await once(server, "listening");
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   t.after(async () => {
+    day.close();
     server.closeAllConnections();
     await new Promise<void>((done) => server.close(() => done()));
     await rm(dir, { recursive: true, force: true });
@@ -95,7 +108,7 @@ async function fixture(t: TestContext, results?: { source: any; line: any }[]) {
     return (await res.json()) as any;
   };
   return {
-    terminals, probes, files, labs, claude, codex, agy, rpc, tool, api, bridge,
+    terminals, probes, files, labs, claude, codex, agy, rpc, tool, api, bridge, day,
     get notes() {
       return notes;
     },
@@ -222,9 +235,116 @@ test("the end of a working turn is checked once, only when nothing was saved", a
   f.labs.add("claude");
   assert.deepEqual(await f.claude("Stop"), {}, "a research lab has its own reports");
   f.labs.clear();
+  await f.claude("Stop");
+  // What is added while it works does not begin the count again.
+  f.tick(11 * MINUTE);
+  await turn(work.slice(0, 3));
+  await turn(work.slice(3));
+  assert.equal((await f.claude("Stop")).decision, "block");
+  await f.claude("Stop", { stop_hook_active: true });
+  f.tick(11 * MINUTE);
+  await turn(work.slice(0, 3));
+  await f.claude("Stop");
+  await turn(work.slice(3));
+  assert.deepEqual(await f.claude("Stop"), {}, "the next turn counts its own");
   await turn(work);
   await f.api("PUT", "/settings", { remind: false, journal: true, tidy: true, nightAt: 1430, tidyProvider: "claude" });
   assert.deepEqual(await f.claude("Stop"), {});
+});
+
+test("a turn that was stopped or failed does not count for what comes after it", async (t) => {
+  const f = await fixture(t, []);
+  const work = ["Bash", "Edit", "Bash", "Write", "Bash"];
+  for (const cli of ["claude", "codex"] as const) {
+    await f[cli]("SessionStart", { source: "startup" });
+    await f.api("POST", `/terminals/${cli}`, { action: "create", name: cli });
+    await f.rpc(cli, "tools/list");
+  }
+  const turn = async (prompt: string, tools: string[] = []) => {
+    await f.claude("UserPromptSubmit", { prompt });
+    for (const tool_name of tools) await f.claude("PostToolUse", { tool_name });
+  };
+  // No CLI reports Esc: its screen shows no work any more.
+  const escaped = () => {
+    f.tick(21_000);
+    f.day.watch();
+    f.tick(2 * 60 * MINUTE);
+  };
+  await turn("큰 일", work);
+  escaped();
+  await turn("이 말은 무슨 뜻이야?");
+  assert.deepEqual(await f.claude("Stop"), {}, "a plain question ends normally");
+  await turn("큰 일", work);
+  await f.claude("StopFailure");
+  await turn("이 말은 무슨 뜻이야?");
+  assert.deepEqual(await f.claude("Stop"), {}, "also after an error");
+  // Its lines were for the work that was stopped.
+  await turn("첫 일", work);
+  await f.tool("claude", "harbor_notes_add", { kind: "fact", text: "적었음" });
+  await f.tool("claude", "harbor_notes_result", { title: "첫 일", result: "됐습니다", outcome: "done" });
+  escaped();
+  await turn("다른 일", work);
+  assert.match((await f.claude("Stop")).reason, /harbor_notes_result/);
+  await f.claude("Stop", { stop_hook_active: true });
+  // Codex is asked by the time a turn took.
+  await f.codex("UserPromptSubmit", { prompt: "일" });
+  escaped();
+  await f.codex("UserPromptSubmit", { prompt: "이 말은 무슨 뜻이야?" });
+  f.tick(5_000);
+  assert.deepEqual(await f.codex("Stop"), {});
+});
+
+test("a hook's own turn tells a stopped one from the next, also seconds later", async (t) => {
+  const f = await fixture(t, []);
+  const work = ["Bash", "Edit", "Bash", "Write", "Bash"];
+  for (const cli of ["claude", "codex"] as const) {
+    await f[cli]("SessionStart", { source: "startup" });
+    await f.api("POST", `/terminals/${cli}`, { action: "create", name: cli });
+    await f.rpc(cli, "tools/list");
+  }
+  const says = (prompt_id: string, prompt = "일") => f.claude("UserPromptSubmit", { prompt_id, prompt });
+  const works = async (prompt_id: string, tools = work) => {
+    for (const tool_name of tools) await f.claude("PostToolUse", { prompt_id, tool_name });
+  };
+  const ends = (prompt_id: string, extra = {}) => f.claude("Stop", { prompt_id, ...extra });
+  // Added while it works: the same turn, whose count goes on.
+  await says("p1");
+  await works("p1", work.slice(0, 3));
+  await says("p1", "색도 바꿔줘");
+  await works("p1", work.slice(3));
+  assert.equal((await ends("p1")).decision, "block");
+  assert.deepEqual(await ends("p1", { stop_hook_active: true }), {});
+  // Stopped with Esc, and a plain question right after it.
+  f.tick(11 * MINUTE);
+  await says("p2");
+  await works("p2");
+  f.tick(5_000);
+  await says("p3", "이 말은 무슨 뜻이야?");
+  assert.deepEqual(await ends("p3"), {});
+  // Typed during the work that was stopped: Claude begins with it by itself.
+  await says("p4");
+  await works("p4");
+  await says("p4", "이 말은 무슨 뜻이야?");
+  assert.deepEqual(await ends("p5"), {});
+  // What was saved belongs to the work that was stopped.
+  await says("p6");
+  await works("p6");
+  await f.tool("claude", "harbor_notes_add", { kind: "fact", text: "적었음" });
+  await f.tool("claude", "harbor_notes_result", { title: "첫 일", result: "됐습니다", outcome: "done" });
+  f.tick(5_000);
+  await says("p7", "다른 일");
+  await works("p7");
+  assert.match((await ends("p7")).reason, /harbor_notes_result/);
+  // Codex is asked by the time a turn took.
+  await f.codex("UserPromptSubmit", { turn_id: "c1", prompt: "일" });
+  f.tick(4 * MINUTE);
+  await f.codex("UserPromptSubmit", { turn_id: "c2", prompt: "이 말은 무슨 뜻이야?" });
+  f.tick(5_000);
+  assert.deepEqual(await f.codex("Stop", { turn_id: "c2" }), {});
+  await f.codex("UserPromptSubmit", { turn_id: "c3", prompt: "일" });
+  f.tick(4 * MINUTE);
+  await f.codex("UserPromptSubmit", { turn_id: "c3", prompt: "색도 바꿔줘" });
+  assert.equal((await f.codex("Stop", { turn_id: "c3" })).decision, "block");
 });
 
 test("Codex is asked after a long turn and AgY gets the notes and the check through its own hooks", async (t) => {
@@ -1040,11 +1160,11 @@ test("a finished lab is shared once, also when Harbor stopped in between", async
   f.notes.flush();
   f.notes.shareLabs([lab("old"), lab("new")]);
   f.notes.shareLabs([lab("old"), lab("new")]);
-  assert.deepEqual(posts(), ["연구실 결과: new"]);
+  assert.deepEqual(posts(), ["공동 작업 결과: new"]);
   // Stopped before the state was written.
   f.notes = f.make();
   f.notes.shareLabs([lab("old"), lab("new")]);
-  assert.deepEqual(posts(), ["연구실 결과: new"]);
+  assert.deepEqual(posts(), ["공동 작업 결과: new"]);
 
   // A disk that fails for a moment only delays it.
   const add = t.mock.method(f.notes.store, "add", () => { throw new Error("disk"); });
@@ -1056,7 +1176,7 @@ test("a finished lab is shared once, also when Harbor stopped in between", async
   f.tick(MINUTE);
   f.notes.sweep();
   f.notes.sweep();
-  assert.deepEqual(posts(), ["연구실 결과: new", "연구실 결과: late"]);
+  assert.deepEqual(posts(), ["공동 작업 결과: new", "공동 작업 결과: late"]);
   // One the notes refuse is not tried for ever.
   f.notes.shareLabs([{ ...lab("secret"), text: "sk-" + "a".repeat(30) }]);
   f.notes.flush();

@@ -122,3 +122,34 @@ test("mobile activity reads are opt-in, preserve native outcome metadata and do 
   mismatch = true;
   await assert.rejects(service.read("terminal", "session"), /조회 중 대화가 변경/);
 });
+
+test("the phone is told what the user did not say, and what was said during work", async () => {
+  const user = (id: string, more = {}) => ({ id, kind: "user", text: id, ...more });
+  const conversations = new MobileConversations(
+    () => ({ id: "t", hostId: "h", agentKind: "claude", agentSessionId: "s" }) as any,
+    async () =>
+      ({
+        thread: { id: "s", hostId: "h" },
+        items: [
+          user("typed"),
+          user("notice", { origin: "notification" }),
+          user("peer", { origin: "channel", detail: "다른 AI" }),
+          user("summary", { origin: "system", detail: "x".repeat(5000) }),
+          user("added", { midTurn: true }),
+        ],
+        nextCursor: null,
+      }) as any,
+  );
+  const page = await conversations.read("t", "s");
+  assert.deepEqual(
+    page.items.map(({ origin, detail, midTurn }) => [origin, detail, midTurn]),
+    [
+      [undefined, undefined, undefined],
+      ["notification", undefined, undefined],
+      ["channel", "다른 AI", undefined],
+      // A summary's whole text stays on the PC.
+      ["system", undefined, undefined],
+      [undefined, undefined, true],
+    ],
+  );
+});

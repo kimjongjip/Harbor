@@ -9,11 +9,13 @@ import { build } from "esbuild";
 import { _electron } from "playwright";
 import { DayLog } from "../server/day-log";
 import { createDayRouter } from "../server/day-router";
+import { Journal, type JournalDependencies } from "../server/journal";
+import { createJournalRouter } from "../server/journal-router";
 import { Requests } from "../server/requests";
 import type { TerminalInfo } from "../shared/types";
 
 test(
-  "the page of the day answers questions, shows each piece of work in fixed fields and goes back to earlier days",
+  "today's page answers questions, shows each piece of work in fixed fields and goes back to earlier days",
   { skip: process.platform !== "win32", timeout: 90000 },
   async () => {
     const root = resolve(".cache/day-browser-tests");
@@ -34,7 +36,8 @@ test(
     });
     // Noon, whatever the time is now: the page needs one whole day behind it.
     const noon = new Date().setHours(12, 0, 0, 0);
-    let now = noon - 24 * 60 * MIN;
+    let now = noon - 24 * 60 * MIN,
+      nightAt = 1430;
     const day = new DayLog(join(directory, "day"), {
       terminals: () => terminals,
       lastOutput: () => undefined,
@@ -79,16 +82,27 @@ test(
     });
     day.watch();
 
+    const journal = new Journal(join(directory, "journal"), {
+      settings: () => ({ remind: true, journal: true, tidy: true, nightAt, tidyProvider: "claude" }),
+      recordedDays: () => day.dates(),
+      brief: (date: string) => day.brief(date),
+      projectName: () => undefined,
+      clock: () => now,
+    } as unknown as JournalDependencies);
+
     const code = `import React,{useState,useEffect}from'react';import{createRoot}from'react-dom/client';
-import{DayPage,DaySidebar,useDay}from'./src/client/DayView';import{ThemeProvider}from'./src/client/Theme';
+import{JournalPage,JournalList,useJournal}from'./src/client/Journal';import{journalActions,journalLoad}from'./src/client/journal-client';
+import{setToken}from'./src/client/api';import{ThemeProvider}from'./src/client/Theme';
 import'./src/client/styles.css';import'./src/client/workspace.css';import'./src/client/themes.css';import'./src/client/harbor.css';
 const get=async p=>{const r=await fetch(p);return r.json()};
-function Fixture(){const[date,setDate]=useState('');const[revision,setRevision]=useState();
-useEffect(()=>{const timer=setInterval(async()=>setRevision((await get('/summary')).revision),100);return()=>clearInterval(timer)},[]);
-const day=useDay(d=>get('/api/day'+(d?'?date='+d:'')),date,revision);
-return <div className="harbor-app" style={{height:'100vh',display:'flex'}}><aside className="harbor-sidebar" style={{width:220}}><DaySidebar day={day.day} onDate={setDate}/></aside>
-<main className="harbor-content" style={{flex:1,minWidth:0,display:'flex'}}><div className="day-scroll"><DayPage day={day.day} error={day.error} now={day.now} onDate={setDate} open={id=>{window.opened=id}}
+function Fixture(){const[live,setLive]=useState();
+useEffect(()=>{const timer=setInterval(async()=>setLive(await get('/summary')),100);return()=>clearInterval(timer)},[]);
+const journal=useJournal(journalLoad,{day:live?.revision,live});window.again=journal.again;
+return <div className="harbor-app" style={{height:'100vh',display:'flex'}}><aside className="harbor-sidebar" style={{width:220}}><JournalList journal={journal}/></aside>
+<main className="harbor-content" style={{flex:1,minWidth:0,display:'flex'}}><div className="journal-scroll"><JournalPage journal={journal} image={journalLoad.image} listed open={id=>{window.opened=id}}
+actions={{...journalActions,settings:()=>{}}}
 answer={async(q,a)=>{const r=await fetch('/respond/'+q.requestId,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(a)});if(!r.ok)throw Error((await r.json()).error)}}/></div></main></div>}
+setToken('fixture-token');
 createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></ThemeProvider>);`;
     await build({
       stdin: { contents: code, resolveDir: process.cwd(), sourcefile: "day-fixture.tsx", loader: "tsx" },
@@ -101,6 +115,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
     });
     const app = express();
     app.use("/api/day", createDayRouter(day));
+    app.use("/api/journal", createJournalRouter(journal).router);
     app.get("/summary", (_req, res) => void res.json(day.summary()));
     app.post("/respond/:id", express.json(), (req, res) => {
       try {
@@ -138,12 +153,15 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       };
 
       // The question is first, and one press answers it.
-      const band = page.getByRole("region", { name: "내가 답해야 하는 것" });
+      const band = page.getByRole("region", { name: "내가 답할 것" });
       await band.getByText("안내 문구를 어디에 보여줄까요?").waitFor();
-      assert.match((await band.textContent())!, /쇼핑몰, 주문 오류, Claude Code, \d+:\d\d부터 기다림/);
-      const title = page.locator("h1");
-      assert.equal(await title.innerText(), "내 답을 기다리는 질문이 1개 있습니다");
-      const work = page.locator(".day-task").filter({ hasText: "주문이 두 번" });
+      assert.match((await band.textContent())!, /쇼핑몰, 주문 오류, Claude Code.*\d+:\d\d부터/);
+      const title = page.locator(".journal-title"),
+        list = page.getByRole("navigation", { name: "지난 일지" });
+      assert.match(await title.innerText(), /^\d+월 \d+일 .요일\s+오늘\s/);
+      await title.getByText("내가 답할 것 1개").waitFor();
+      await list.getByText("답할 것 1개").waitFor();
+      const work = page.locator(".journal-task").filter({ hasText: "주문이 두 번" });
       assert.match((await work.textContent())!, /^\s*답 기다림/);
       await shot("question");
       await band.getByRole("button", { name: "알림 줄" }).click();
@@ -151,19 +169,20 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       assert.equal(requests.result("t1", ask.id).answer?.text, "알림 줄");
       set("t1", { agentState: "working", screenWorking: true });
       day.watch();
-      await page.getByText("지금 답할 것은 없습니다.").waitFor();
-      assert.equal(await title.innerText(), "지금 AI 하나가 일하고 있습니다");
-      await page.waitForFunction(() => /^\s*진행 중/.test(document.querySelector(".day-task")?.textContent || ""));
+      await title.getByText("일하는 중인 대화 1개").waitFor();
+      await list.getByText("일하는 중인 대화 1개").waitFor();
+      assert.equal(await band.count(), 0, "nothing to answer, nothing to say about it");
+      await page.waitForFunction(() => /^\s*진행 중/.test(document.querySelector(".journal-task")?.textContent || ""));
 
       // One line per piece of work: state, name, result, number, time.
-      const search = page.locator(".day-task").filter({ hasText: "상품 검색 속도" });
+      const search = page.locator(".journal-task").filter({ hasText: "상품 검색 속도" });
       assert.equal(
         await search.locator("summary").innerText().then((text) => text.replace(/\s+/g, " ")),
         "끝남 상품 검색 속도 색인을 새로 만들었습니다 검색 시간 820 → 140 ms 50분",
       );
       assert.equal(await search.getByText("상품 검색이 느린데").isVisible(), false);
       await search.locator("summary").click();
-      const more = search.locator(".day-more");
+      const more = search.locator(".journal-facts");
       const fields = await more.locator("dl").innerText();
       for (const text of ["상품 검색이 느린데 원인을 찾아서 빠르게 해줘", "Codex, 느린 검색, 이 컴퓨터", "12:00~12:50", "npm test", "search/query.ts", "/work/shop/bench.json"])
         assert.ok(fields.includes(text), `${text} in ${fields}`);
@@ -179,13 +198,16 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       await page.getByText("이게 뭐야?").first().waitFor();
       await shot("work");
 
-      // The harbour: one boat per conversation, and a press opens it.
-      const harbor = page.locator(".scene svg").first(),
-        boats = page.locator(".scene-press");
-      assert.equal(await boats.count(), 3);
-      assert.equal(await page.locator(".scene-boat:not(.still)").count(), 1, "one is at work");
-      assert.match((await harbor.getAttribute("aria-label"))!, /느린 검색 \(Codex\) 12:00~12:50\./);
-      await page.getByRole("button", { name: "느린 검색 대화 열기" }).click();
+      // The hours: one line per conversation, and a press opens it.
+      const time = page.getByRole("region", { name: "일한 시간" }),
+        lanes = time.locator(".journal-lane");
+      assert.equal(await lanes.count(), 3);
+      assert.equal(await time.locator(".live").count(), 1, "one is at work");
+      const slow = lanes.filter({ hasText: "느린 검색" });
+      assert.match(await slow.innerText(), /느린 검색\s+Codex\s+50분/);
+      await slow.getByRole("img", { name: "12:00~12:50 일함" }).waitFor();
+      await page.evaluate(() => delete (window as any).opened);
+      await slow.getByRole("button", { name: "느린 검색" }).click();
       assert.equal(await page.evaluate(() => (window as any).opened), "t2");
       now += 2 * MIN;
       set("t1", { agentState: "waiting", screenWorking: false });
@@ -196,10 +218,8 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       assert.equal(await page.evaluate(() => (window as any).opened), "t1");
       now += 10 * MIN;
       day.watch();
-      await page.waitForFunction(() =>
-        / 답 기다림/.test(document.querySelector(".scene svg")?.getAttribute("aria-label") || ""),
-      );
-      assert.equal(await page.locator(".scene-lamp").count(), 1);
+      await lanes.filter({ hasText: "주문 오류" }).getByText("답 기다림").waitFor();
+      await time.getByText("가는 선은 내 답을 기다린 시간").waitFor();
 
       // Several answers, and words of one's own.
       const both = requests.createNative("t1", {
@@ -209,7 +229,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       day.watch();
       day.end("none", "none");
       day.prompt("t3", { sessionId: "s3", provider: "antigravity", text: "새 버전을 올려줘" });
-      const card = band.locator(".day-question").filter({ hasText: "무엇을 넣을까요?" });
+      const card = band.locator(".journal-question").filter({ hasText: "무엇을 넣을까요?" });
       await card.getByRole("button", { name: "표" }).click();
       await card.getByRole("button", { name: "목차" }).click();
       await card.getByLabel("직접 답하기").fill("부록도");
@@ -218,26 +238,67 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       assert.equal(requests.result("t1", both.id).answer?.text, "표, 목차, 부록도");
 
       // One project at a time.
-      await page.getByRole("button", { name: "번역 앱" }).click();
-      assert.equal(await boats.count(), 1);
-      assert.equal(await page.getByText("상품 검색 속도").count(), 0);
-      await page.getByRole("button", { name: "전체" }).click();
+      const filter = page.getByRole("group", { name: "프로젝트 고르기" });
+      await filter.getByRole("button", { name: "번역 앱" }).click();
+      assert.equal(await lanes.count(), 1);
+      assert.equal(await page.locator(".journal-page").getByText("상품 검색 속도").count(), 0);
+      await band.getByText("계획대로 진행할까요?").waitFor();
+      await filter.getByRole("button", { name: "전체" }).click();
 
       // Nothing spills on a narrow window.
       for (const width of [390, 560, 1200]) {
         await desktop.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 900), width);
         await page.waitForFunction((w) => innerWidth === w, width);
-        const spill = await page.locator(".day-scroll").evaluate((e) => e.scrollWidth - e.clientWidth);
-        assert.ok(spill <= 0, `${width}: ${spill}`);
+        const [spill, ...who] = await page.locator(".journal-scroll").evaluate((e) => {
+          const edge = e.getBoundingClientRect().left + e.clientWidth + 0.5;
+          return [
+            e.scrollWidth - e.clientWidth,
+            ...[...e.querySelectorAll("*")]
+              .filter((one) => one.getBoundingClientRect().right > edge)
+              .map((one) => `${one.tagName} ${one.className} ${one.textContent?.slice(0, 20)}`),
+          ] as [number, ...string[]];
+        });
+        assert.ok(spill <= 0, `${width}: ${spill} ${who.join("; ")}`);
       }
 
       // Yesterday is still there, and no question belongs to it.
-      await page.getByRole("button", { name: "앞선 날" }).click();
+      await list.getByRole("button", { name: "문서 정리" }).click();
       await page.getByText("세 문서를 하나로 합쳤습니다").waitFor();
       assert.equal(await band.count(), 0);
+      assert.doesNotMatch(await title.innerText(), /오늘|일하는 중/);
+      await page.getByText("이날의 일지는 아직 쓰지 않았습니다.").waitFor();
       await shot("yesterday");
-      await page.getByRole("button", { name: "다음 날" }).click();
-      await page.getByText("상품 검색 속도").first().waitFor();
+      const write = page.getByRole("button", { name: "지금 쓰기" });
+      assert.equal(await write.count(), 1);
+      // Work after the nightly hour belongs to the next day's page: nothing
+      // can be written here.
+      nightAt = 12 * 60;
+      await page.evaluate(() => (window as any).again());
+      await page.getByText("뒤에 한 일은 다음 날 일지에 들어갑니다.").waitFor();
+      assert.equal(await write.count(), 0);
+      nightAt = 1430;
+      await page.evaluate(() => (window as any).again());
+      await write.waitFor();
+      await page.getByTitle("다음 날").click();
+      await page.locator(".journal-page").getByText("상품 검색 속도").first().waitFor();
+      await page.getByText("오늘 일지는 밤 11시 50분에 Claude가 씁니다.").waitFor();
+
+      // Midnight: the page becomes that of the new day, and a half typed answer
+      // stays in its field.
+      requests.createNative("t1", {
+        title: "더 적을 것", question: "보고서에 무엇을 더 적을까요?", multi: true,
+        options: [{ id: "1", label: "없음" }, { id: "2", label: "비용" }],
+      });
+      day.watch();
+      const typing = band.locator(".journal-question").filter({ hasText: "무엇을 더 적을까요?" }).getByLabel("직접 답하기");
+      await typing.fill("두 줄로");
+      now = new Date(noon).setHours(24, 1);
+      day.watch();
+      await page.evaluate(() => (window as any).again());
+      await title.getByText(`${new Date(now).getMonth() + 1}월 ${new Date(now).getDate()}일`).waitFor();
+      await title.getByText("오늘", { exact: true }).waitFor();
+      assert.equal(await typing.inputValue(), "두 줄로");
+      assert.equal(await typing.evaluate((e) => e === document.activeElement), true);
       assert.deepEqual(errors, []);
     } finally {
       await desktop.close().catch(() => undefined);

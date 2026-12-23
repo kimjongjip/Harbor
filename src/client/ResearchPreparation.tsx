@@ -76,7 +76,7 @@ export function NewResearchDialog({
     [error, setError] = useState("");
   return (
     <Modal
-      title="새 연구실"
+      title="새 공동 작업"
       subtitle="먼저 한 AI와 대화하세요. 주제와 목표는 대화하며 정하고, 다른 AI는 준비됐을 때 참여시킵니다."
       onClose={onClose}
     >
@@ -91,7 +91,7 @@ export function NewResearchDialog({
             const selected = sessions.find((t) => t.id === terminalId);
             onCreated(
               await api<ResearchLab>("/research/prepare", {
-                title: title.trim() || "새 연구실",
+                title: title.trim() || "새 공동 작업",
                 cwd: mode === "existing" ? selected?.cwd : cwd,
                 hostId: mode === "existing" ? selected?.hostId : hostId,
                 leadKind,
@@ -108,7 +108,7 @@ export function NewResearchDialog({
         }}
       >
         <label>
-          연구실 이름{" "}
+          공동 작업 이름{" "}
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -268,7 +268,7 @@ export function PreparationPanel({
   const connected = ["automatic", "boundary", "manual"].includes(
     lead.connection,
   );
-  const planPrompt = `Harbor 연구실 ${JSON.stringify(lab.id)}의 작업 계획을 지금까지의 대화로 정리해줘. harbor_lab_context로 이 연구실을 확인한 뒤 harbor_lab_plan에 목표, 작업 종류, 완료 기준과 배경·결정을 저장해줘. 계획만 저장하고 공동 작업은 아직 시작하지 마.`;
+  const planPrompt = `Harbor 공동 작업 ${JSON.stringify(lab.id)}의 작업 계획을 지금까지의 대화로 정리해줘. harbor_lab_context로 이 공동 작업을 확인한 뒤 harbor_lab_plan에 목표, 작업 종류, 완료 기준과 배경·결정을 저장해줘. 계획만 저장하고 공동 작업은 아직 시작하지 마.`;
   function insertPlanRequest(messageId: string) {
     if (insertedRequest === messageId) {
       setNotice(
@@ -530,7 +530,7 @@ export function PreparationPanel({
         disabled={busy}
         onClick={onRemove}
       >
-        연구실 기록 삭제
+        공동 작업 기록 삭제
       </button>
       {editing && (
         <StartResearchDialog

@@ -10,6 +10,8 @@
  * Purely presentational: nothing here sends input or decides completion.
  */
 
+import { answerKey } from "./conversation-turns";
+
 /** How a row is drawn, which its text alone cannot tell. */
 export interface RowMark {
   /** Colour of the first visible character. */
@@ -50,6 +52,9 @@ export interface LiveTailInput {
   toolOnDisplay: boolean;
   /** The live area begins with a running tool. */
   toolBelow: boolean;
+  /** The live area is a dialog. Claude then prints no note below a message that
+   * waits. */
+  dialog?: boolean;
 }
 
 /** Rows of a text the transcript does not have. */
@@ -78,6 +83,22 @@ export interface LiveTool {
   hint?: string;
 }
 
+/** A message the user sent while the turn runs, which the transcript does not
+ * have yet. */
+export interface LiveQuestion {
+  start: number;
+  /** Row after its last one, with the notes below it. */
+  end: number;
+  /** Row after its text. */
+  body: number;
+  /** Claude shows only the beginning of a long one: `… +20 lines`. */
+  more?: string;
+  /** The AI has not been given it yet. */
+  waiting: boolean;
+  /** What the CLI prints to send it at once. */
+  hint?: string;
+}
+
 export interface LiveTail {
   /** First row to show; `limit` when every row is already on display. */
   start: number;
@@ -86,6 +107,8 @@ export interface LiveTail {
   /** Texts and tools among the rows to show, in screen order. */
   texts: LiveTextRange[];
   tools: LiveTool[];
+  /** Messages of the user among them. */
+  questions: LiveQuestion[];
   /** The screen shows a running tool and no text newer than the transcript
    * before it: the same tool the transcript may know as unfinished. */
   runningTool: boolean;
@@ -104,6 +127,9 @@ const codexBullet = /^[●⏺•]\s+(?=\S)/;
 /** Codex's one-line tool row. */
 const codexCall = /^\s{2,6}[▸▹►]\s+(?=\S)/;
 const prompt = /^[❯›»]\s/;
+/** Claude's logo with its version, at the margin. */
+const startScreen = /^ ?[▐▗▝▜][\u2580-\u259f ]*\s{2,}Claude Code v\d/u;
+const blockArt = /^\s{0,2}[\u2580-\u259f]/u;
 /** A row hanging below a tool's own row. */
 const child = /^\s*[⎿└├│]/;
 /** Claude draws a quote with a grey bar in front. */
@@ -112,6 +138,16 @@ const listMark = /^\s*(?:>\s*)*(?:[-+*•·◦▪]|\d{1,9}[.)])\s+/;
 const tableRow = /[│┃|]/;
 const border = /^[\s─━═┄┈┌┬┐├┼┤└┴┘│┃╭╮╰╯|:+-]+$/;
 const noteEnd = /^\s*[·•]\s*summary\s*$/;
+
+/** Claude prints this below the last message that still waits. A window of
+ * fewer than 39 columns has room only for how to send it at once. */
+const queuedNote = /^\s*(?:⎿\s+Queued\b(?:\s*·\s*(.*\S))?|((?:\S+\+\S+ )+to send(?: now|…)))\s*$/;
+export const waitingNote = (line: string) => queuedNote.test(line);
+/** And this above it, or alone, when one that waits is long. */
+const cutRows = /^\s*…\s*\+\d+ lines?\s*$/;
+export const belowQuestion = (line: string) => queuedNote.test(line) || cutRows.test(line);
+/** An image or a pasted block, as both CLIs print it in a prompt. */
+const placeholder = /\[(?:Image|Pasted (?:text|content))\b[^\]]*\]/i;
 
 const typedMark = /^(\s*)[●⏺•▸▹►](?=\s)/;
 /** A question keeps the bullets its user typed. They begin no block of the
@@ -199,6 +235,24 @@ const indent = (line: string) => line.length - line.trimStart().length;
 /** Words only: the CLI and the saved Markdown differ in wrapping, bullets,
  * table rules, emphasis and punctuation, not in letters and digits. */
 export const letters = (text: string) => text.normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "");
+/** What waits for the AI above the messages on the screen: a small window has
+ * room only for the last ones. `record` is all that waits, oldest first. */
+export function waitingAbove(
+  onScreen: readonly { text: string; waiting: boolean }[],
+  record: readonly string[],
+  rows: readonly string[] = [],
+): string[] {
+  // Of a long one the screen has the beginning, and how many rows follow.
+  const begins = (text: string) => letters(text.split("\n").filter((row) => !cutRows.test(row)).join("\n"));
+  const first = begins(onScreen.find((one) => one.waiting)?.text ?? "");
+  const above = first ? record.slice(0, Math.max(0, record.findIndex((text) => letters(text).startsWith(first)))) : [];
+  if (!above.length) return above;
+  // The record has a shell command without its `!`. The CLI's own row shows it.
+  const shown = [...onScreen.map((one) => one.text), ...rows.filter((row) => /^\s{0,2}!\s+\S/.test(row))]
+    .map(begins)
+    .filter(Boolean);
+  return above.filter((text) => !shown.some((words) => letters(text).startsWith(words)));
+}
 const knownRows = new Map<string, string>();
 /** Every saved text is compared with the same few rows of a screen. */
 function rowLetters(line: string) {
@@ -343,7 +397,16 @@ function resembles(input: LiveTailInput, start: number, end: number, text: strin
 
 type Block =
   | { kind: "answer"; start: number; end: number; id: string }
-  | { kind: "text" | "prompt" | "other"; start: number; end: number }
+  | { kind: "text" | "other"; start: number; end: number }
+  | {
+      kind: "prompt";
+      start: number;
+      end: number;
+      /** Row after its text. */
+      body: number;
+      /** The note below it: the AI has not been given this message. */
+      waits: boolean;
+    }
   | {
       kind: "tool";
       start: number;
@@ -366,8 +429,8 @@ const runningCalls = /^[A-Z][a-z]+ing\b[^.!?]*…$/;
 /** And for those that have ended. Not every theme draws it grey. */
 const endedCalls =
   /^(?:Ran \d+ (?:shell|bash) commands?|Read \d+ files?|Searched for \d+ patterns?|Listed \d+ director(?:y|ies)|Recalled \d+ memor(?:y|ies))(?=,| ·|$)/;
-/** Codex closes a turn with a line of its own. */
-const turnEnd = /^\s*(?:─+\s*)?(?:Worked|Waited) for \d/;
+/** Both CLIs close a turn with a line of their own, also one that was stopped. */
+const turnEnd = /^\s*(?:─+\s*)?(?:Worked|Waited) for \d|^[·✢✳✶✻✽*∗] \S+ for \d+(?:\.\d+)?(?:ms|s|m|h)\b|^∷ Interrupted\b/;
 /** Or, above the answer, with one for all of its tools. */
 const turnTools = /^\s{0,6}[▸▹►]\s+(?:Worked|Waited) for \d/;
 const finishedCalls =
@@ -501,7 +564,11 @@ function blocksFrom(input: LiveTailInput, from: number): Block[] {
       while (end < limit && reserved.exec(lines[end])?.[1] === answer[1]) end++;
       block = { kind: "answer", start: row, end, id: answer[1] };
     } else if (prompt.test(line)) {
-      block = { kind: "prompt", start: row, end: promptEnd(input, row) };
+      const body = promptEnd(input, row);
+      end = body;
+      if (end < limit && cutRows.test(lines[end])) end++;
+      const waits = end < limit && queuedNote.test(lines[end]);
+      block = { kind: "prompt", start: row, end: waits ? end + 1 : end, body, waits };
     } else if (hasBullet(input, line) || codexCall.test(line)) {
       end = codexCall.test(line) ? end : toolEnd(input, row);
       block = noCall.test(rowText(line))
@@ -541,9 +608,21 @@ function textEnd(input: LiveTailInput, row: number) {
 function promptEnd(input: LiveTailInput, row: number) {
   const { lines, marks, limit } = input;
   let end = row + 1;
-  while (end < limit && !head(input, lines[end]) && (marks?.[row]?.filled ? marks[end]?.filled : lines[end].trim()))
+  while (
+    end < limit &&
+    !head(input, lines[end]) &&
+    !belowQuestion(lines[end]) &&
+    (marks?.[row]?.filled ? marks[end]?.filled : lines[end].trim())
+  )
     end++;
   return end;
+}
+
+/** A prompt that says nothing to compare with its record: an image, a pasted
+ * block, or signs alone. */
+function unreadable(input: LiveTailInput, row: number) {
+  const rows = input.lines.slice(row, promptEnd(input, row));
+  return rows.some((line) => placeholder.test(line)) || !rows.some((line) => rowLetters(line));
 }
 
 interface Anchor {
@@ -558,7 +637,7 @@ interface Anchor {
 function answerIndex({ answers, shown, previous }: LiveTailInput, id: string) {
   const answer = answers.get(id);
   if (!answer) return;
-  const own = lastIndex(shown, (item) => item.id === answer.messageId);
+  const own = lastIndex(shown, (item) => answerKey(item.id) === answerKey(answer.messageId));
   if (own >= 0) return own;
   const same = lastIndex(shown, (item) => item.kind === "text" && item.text === answer.text);
   return same >= 0 ? same : answer.text === previous ? -1 : undefined;
@@ -623,24 +702,51 @@ function fragmentAnchor(input: LiveTailInput, from: number): Anchor | undefined 
   }
 }
 
+/** The words of a saved question stand right above a message that is not saved.
+ * They are said once more if the turn has gone on from the question: a text of
+ * the CLI's would stand between the two. Not every call prints a row; then the
+ * question has to be on the screen as well. */
+function saidAgain(input: LiveTailInput, row: number, index: number) {
+  const { lines, floor, shown } = input;
+  let above = row - 1;
+  while (above >= floor && !lines[above].trim()) above--;
+  // The question of a turn that has only begun on the screen.
+  if (above < floor || turnEnd.test(lines[above]) || /^\s*⎿\s+Interrupted\b/.test(lines[above])) return false;
+  if (shown.slice(index + 1).some(({ kind }) => kind === "text")) return true;
+  for (; above >= floor; above--)
+    if (prompt.test(lines[above]) && questionAnchor(input, above)?.index === index) return true;
+  return false;
+}
+
 /** The lowest row at which something already on display ends. */
 function findAnchor(input: LiveTailInput): Anchor | undefined {
   const { lines, marks, floor, limit, shown } = input;
-  let unknownPrompt: number | undefined;
+  let unknownPrompt: number | undefined,
+    waits = false,
+    /** A message that is not saved stands right below. */
+    more = false;
   for (let row = limit - 1; row >= floor; row--) {
     const line = lines[row];
     const answer = reserved.exec(line);
-    if (answer) {
+    if (queuedNote.test(line)) waits = true;
+    else if (answer) {
       const index = answerIndex(input, answer[1]);
       if (index !== undefined) return { row: row + 1, index, aligned: true };
     } else if (hasBullet(input, line)) {
       const anchor = textAnchor(input, row);
       if (anchor) return anchor;
     } else if (prompt.test(line)) {
-      const anchor = questionAnchor(input, row);
-      if (anchor) return (!anchor.aligned && fragmentAnchor(input, anchor.row)) || anchor;
-      unknownPrompt ??= row;
+      // One that still waits is in no record, even if it says the same as the
+      // question of the turn.
+      const anchor = waits ? undefined : questionAnchor(input, row);
+      if (anchor && !(more && saidAgain(input, row, anchor.index)))
+        return (!anchor.aligned && fragmentAnchor(input, anchor.row)) || anchor;
+      if (!anchor && !waits && unreadable(input, row)) unknownPrompt ??= row;
+      else more = true;
+      waits = false;
+      continue;
     }
+    if (line.trim() && !marks?.[row]?.filled && !belowQuestion(line)) more = false;
   }
   const question = lastIndex(shown, (item) => item.kind === "question");
   let top = floor;
@@ -658,8 +764,8 @@ function findAnchor(input: LiveTailInput): Anchor | undefined {
     const index = lastIndex(shown, (item) => item.kind === "text" && resembles(input, row, end, item.text));
     if (index >= 0) return { row: end, index, aligned: true };
   }
-  // An image or a pasted block is a placeholder on the screen. In a running
-  // turn without a text yet, the last prompt there is still its question.
+  // In a running turn without a text yet, the last prompt that cannot be read
+  // is still its question. One that can be read and is not saved is new.
   if (unknownPrompt !== undefined && question >= 0 && question === shown.length - 1)
     return { row: promptEnd(input, unknownPrompt), index: question, aligned: false };
 }
@@ -711,8 +817,32 @@ function topFragment(input: LiveTailInput, from: number): Block | undefined {
     : { kind: "text", start: row, end: textEnd(input, row) };
 }
 
+/** The first row that can be of the turn. Claude's start screen and the notices
+ * below it are not, and they are all that is left when Esc takes the first
+ * question back into the input. Nor is what began a turn without a question: a
+ * shell command, an event. */
+function firstRow(input: LiveTailInput) {
+  const { lines, floor, limit } = input;
+  let row = limit - 1;
+  while (row >= floor && !startScreen.test(lines[row])) row--;
+  if (row < floor) return floor;
+  while (row < limit && blockArt.test(lines[row])) row++;
+  for (; row < limit; row++) {
+    const line = lines[row],
+      text = line.trim();
+    // The row above the question: on the very first one it could be a part.
+    if (prompt.test(line)) return row - 1;
+    if (head(input, line)) return row;
+    // The bullet of a running tool can be off.
+    if (indent(line) === 2 && !child.test(line) &&
+      (runningCalls.test(text) || endedCalls.test(text) || child.test(lines[row + 1] ?? "")))
+      return row;
+  }
+  return limit;
+}
+
 export function liveTail(screen: LiveTailInput): LiveTail {
-  const input = plainQuestions(codexQuestions(screen));
+  const input = plainQuestions(codexQuestions({ ...screen, floor: firstRow(screen) }));
   const { limit, floor, shown } = input;
   const anchor = findAnchor(input);
   let index = anchor?.index ?? lastIndex(shown, (item) => item.kind === "text");
@@ -743,8 +873,10 @@ export function liveTail(screen: LiveTailInput): LiveTail {
   else if (top) blocks.unshift(top);
   if (!anchor) {
     // Everything on display has left the screen, so all of this is newer. Or
-    // none of it could be read; then only the newest text can be new.
-    const last = lastIndex(blocks, (block) => block.kind === "text" || block.kind === "answer");
+    // none of it could be read; then only the newest text can be new, and what
+    // the user said right above it: that could be read, and is not saved.
+    let last = lastIndex(blocks, (block) => block.kind === "text" || block.kind === "answer");
+    while (last > 0 && blocks[last - 1].kind === "prompt" && !unreadable(input, blocks[last - 1].start)) last--;
     if (index >= 0 && last > 0) blocks = blocks.slice(last);
   }
   /** Calls on the screen from this tool on, until something else follows. */
@@ -800,7 +932,7 @@ export function liveTail(screen: LiveTailInput): LiveTail {
         continue;
       }
     } else if (block.kind === "prompt" || block.kind === "text") {
-      if (!fresh && nextShown(block)) {
+      if (!fresh && !(block.kind === "prompt" && block.waits) && nextShown(block)) {
         after = letters(shown[index].text).slice(0, 24);
         toolRows = 0;
         continue;
@@ -817,6 +949,28 @@ export function liveTail(screen: LiveTailInput): LiveTail {
     visible.set(block, undefined);
   }
   if (input.toolBelow && !fresh) runningTool = true;
+  const questions: LiveQuestion[] = [];
+  let waiting = !!input.dialog;
+  for (const block of [...blocks].reverse()) {
+    // Both CLIs fill the rows of what the user said. A choice of a dialog that
+    // was not found begins the same way.
+    if (
+      block.kind !== "prompt" ||
+      !visible.has(block) ||
+      (input.marks && !input.marks[block.start]?.filled)
+    ) {
+      // A shell command can be the last one that waits, and has the note then.
+      waiting = input.lines.slice(block.start, block.end).some(waitingNote);
+      continue;
+    }
+    // Of several that wait only the last one has the note.
+    waiting ||= block.waits;
+    const { start, end, body } = block,
+      notes = input.lines.slice(body, end),
+      more = notes.find((line) => cutRows.test(line))?.trim(),
+      hint = notes.map((line) => queuedNote.exec(line)?.slice(1).find(Boolean)).find(Boolean);
+    questions.unshift({ start, end, body, waiting, ...(more ? { more } : {}), ...(hint ? { hint } : {}) });
+  }
   const texts = blocks.flatMap((block) =>
     block.kind === "text" && visible.has(block)
       ? { start: block.start, end: block.end, whole: block !== top }
@@ -836,6 +990,7 @@ export function liveTail(screen: LiveTailInput): LiveTail {
     hidden,
     texts,
     tools,
+    questions,
     runningTool,
     newAnswers,
     anchored: !!anchor,

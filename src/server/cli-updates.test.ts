@@ -88,8 +88,8 @@ test("a terminal's CLI is found under its process, and every process of an insta
   );
 });
 
-function screen(lines: string[]) {
-  const term = new headless.Terminal({ cols: 60, rows: 8, allowProposedApi: true });
+function screen(lines: string[], rows = 8) {
+  const term = new headless.Terminal({ cols: 60, rows, allowProposedApi: true });
   return new Promise<"empty" | "draft" | "unknown">((resolve) =>
     term.write(lines.join("\r\n"), () =>
       resolve(promptInput(term.buffer.active, term.rows, term.cols)),
@@ -115,6 +115,9 @@ test("the input box is empty with a dim placeholder, a draft with typed text, un
     assert.equal(await screen(["", "", "", "", rule, `${grey}❯\u00a0\x1b[39m${typed}`, rule, ""]), "draft");
   // agy's box.
   assert.equal(await screen(["", "", "", "", rule, "> ", rule, "? for shortcuts"]), "empty");
+  // A CLI without a full-screen view begins at the top of a tall window.
+  assert.equal(await screen(["● 합성", "", rule, "❯\u00a0", rule, "  ? for shortcuts"], 50), "empty");
+  assert.equal(await screen(["● 합성", "", rule, "❯\u00a0보내지 않은 글", rule, "  ? for shortcuts"], 50), "draft");
   // A transcript line or a dialog without the box is not an input box.
   assert.equal(await screen(["", "› an earlier prompt", "", "Allow command?", "  1. Yes", "  2. No", "", ""]), "unknown");
 });
@@ -221,8 +224,9 @@ test("at night a pinned release is installed and idle conversations on the old v
       session("draft", 30),
       session("lab", 40),
       session("fresh", 50, { lastInput: Date.now() }),
+      session("jobs", 60, { jobs: true }),
     ],
-    rows: [10, 20, 30, 40, 50].map((pid) => ({
+    rows: [10, 20, 30, 40, 50, 60].map((pid) => ({
       pid: pid + 1,
       ppid: pid,
       path: "C:\\Codex\\codex.exe",
@@ -248,13 +252,15 @@ test("at night a pinned release is installed and idle conversations on the old v
     "deferred:draft",
     "deferred:lab",
     "deferred:fresh",
+    "deferred:jobs",
   ]);
-  assert.match(h.notified.at(-1)!, /Codex 0\.179\.0 → 0\.180\.0 · 대화 1개를 새 버전으로 다시 열었습니다 · 사용 중인 대화 4개는 다음 밤에 다시 시도합니다/);
+  assert.equal(view.report!.events.at(-1)!.detail, "백그라운드 작업 중이라 다음 확인 때 다시 엽니다.");
+  assert.match(h.notified.at(-1)!, /Codex 0\.179\.0 → 0\.180\.0 · 대화 1개를 새 버전으로 다시 열었습니다 · 사용 중인 대화 5개는 다음 밤에 다시 시도합니다/);
   // The next pass the same night: nothing installed again, deferrals not repeated.
   h.log.length = 0;
   await h.updates.tick();
   assert.deepEqual(h.log, []);
-  assert.equal(h.updates.view().report!.events.length, 6);
+  assert.equal(h.updates.view().report!.events.length, 7);
 });
 
 test("outside the window, or switched off, nothing runs", async (t) => {

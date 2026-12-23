@@ -90,6 +90,14 @@ function harborEnvelope(text: string): ClassifiedUserMessage | undefined {
   }
 }
 
+/** A prompt on a CLI's screen, wrapped or cut there, that nobody typed. */
+export const generatedPrompt = (text: string) =>
+  harborCodexPrefixes.some((prefix) => text.startsWith(prefix)) || !!classifyUserMessage(text).origin;
+
+/** An answer to a question that the AI asked, as Codex prints it. */
+export const questionReply = (question: unknown, answer: string) =>
+  typeof question === "string" && question.trim() ? `Re: ${question.trim()}\n\n${answer}` : answer;
+
 /** Codex stores the user's answer to a question of its own as JSON in this
  * tag, and shows it as `Re: question` with the answer below. */
 export function codexQuestionReply(text: string): string | undefined {
@@ -102,13 +110,7 @@ export function codexQuestionReply(text: string): string | undefined {
     const replies: unknown = JSON.parse(body);
     if (!Array.isArray(replies) || !replies.length) return;
     if (replies.some((reply) => typeof reply?.answer !== "string")) return;
-    return replies
-      .map(({ question, answer }) =>
-        typeof question === "string" && question.trim()
-          ? `Re: ${question.trim()}\n\n${answer}`
-          : answer,
-      )
-      .join("\n\n");
+    return replies.map(({ question, answer }) => questionReply(question, answer)).join("\n\n");
   } catch {
     return;
   }

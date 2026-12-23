@@ -419,18 +419,25 @@ nav button {
   min-height: 49px;
   color: #8693a6;
 }
-.page.day-tab {
+/* The colours journal.css has from the PC's theme. */
+.page.journal-tab {
+  --bg: #fff;
+  --panel: #f5f7fa;
+  --surface: #eceff4;
+  --text: #1b2638;
+  --muted: #5d6b80;
+  --border: #dbe2ed;
+  --accent: #3f5fc7;
+  --on-accent: #fff;
+  --red: #b92e45;
+  --warning: #8b5d14;
+  --shadow-color: #1c243818;
   padding: 0;
   background: #fff;
 }
-.view-switch.day-switch {
-  display: flex;
-  margin: 6px 16px 10px;
-}
-.view-switch.day-switch button {
-  flex: 1;
-  min-height: 40px;
-  font-size: 15px;
+/* Safari enlarges the page for a field with smaller text. */
+:is(.journal-tab .journal-page, .journal-tab .journal-question input) {
+  font-size: 16px;
 }
 .nav-count {
   position: absolute;
@@ -1036,6 +1043,28 @@ nav button[aria-current] {
 }
 .chat-content .conversation-message.message-user > header {
   display: none;
+}
+.chat-content .conversation-message.message-waiting {
+  background: none;
+  box-shadow: inset 0 0 0 1px #c9d6ee;
+}
+.chat-content .message-waiting > small {
+  color: #5d6e8b;
+}
+/* A notice or a command: not a bubble of the user's. */
+.chat-content .conversation-message.message-generated {
+  width: auto;
+  max-width: none;
+  margin-left: 0;
+  padding: 0 0 0 10px;
+  border-left: 3px solid #e1e8f3;
+  border-radius: 0;
+  background: none;
+  color: #5d6e8b;
+  font-size: 0.92em;
+}
+.chat-content .conversation-message.message-generated > header {
+  display: block;
 }
 .chat-content .message-assistant[data-phase="commentary"] {
   padding-left: 10px;

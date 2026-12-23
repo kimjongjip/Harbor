@@ -1,3 +1,4 @@
+import type { DayView } from "../shared/day";
 import type { JournalIndex, JournalWeekView } from "../shared/journal";
 import { api, getToken } from "./api";
 import { trackDownload } from "./downloads";
@@ -7,6 +8,7 @@ import type { JournalActions, JournalLoad } from "./Journal";
 export const journalLoad: JournalLoad = {
   index: () => api<JournalIndex>("/journal", undefined, "GET"),
   week: (monday) => api<JournalWeekView>(`/journal/weeks/${monday}`, undefined, "GET"),
+  day: (date) => api<DayView>(`/day${date ? `?date=${date}` : ""}`, undefined, "GET"),
   image: (file) => `/api/journal-files/images/${file}`,
 };
 
@@ -38,7 +40,8 @@ export const journalActions: Omit<JournalActions, "settings"> = {
     await save();
   },
   openFolder: () => api("/journal/open", {}),
-  openBrowser: (page = "journal") => api("/journal/browser", { page }),
-  // The desktop app opens it as a document window, without terminals.
-  openWindow: () => void window.open("/?preview=1&page=journal", "_blank"),
+  openBrowser: () => api("/journal/browser", {}),
+  // The desktop app opens it as a document window, without terminals. On
+  // another PC Harbor is at an address of its own.
+  openWindow: () => void window.open(`${location.pathname}?preview=1&page=journal`, "_blank"),
 };

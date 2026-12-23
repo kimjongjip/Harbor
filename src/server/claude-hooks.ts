@@ -30,8 +30,8 @@ export const claudeHookSchema = z.object({
   is_interrupt: z.boolean().optional().catch(undefined),
   // Set for a subagent's own tools; its context is not the conversation's.
   agent_id: z.preprocess(value => typeof value === "string" && value.length <= 200 ? value : undefined, z.string().optional()),
-  // Which file a tool wrote, which command it ran or what it asks. The rest of
-  // the input, such as a file's text, is not kept.
+  // Which file a tool wrote, which command it ran, what it asks or how long it
+  // waits. The rest of the input, such as a file's text, is not kept.
   tool_input: z.preprocess(value => {
     const input = value && typeof value === "object" ? value as Record<string, unknown> : {};
     const short = (key: string, limit: number) => {
@@ -41,6 +41,7 @@ export const claudeHookSchema = z.object({
     return {
       ...short("file_path", 4096), ...short("notebook_path", 4096), ...short("command", 20000),
       ...(input.run_in_background === true ? { run_in_background: true } : {}),
+      ...(typeof input.delaySeconds === "number" ? { delaySeconds: input.delaySeconds } : {}),
       ...(Array.isArray(input.questions) ? { questions: input.questions } : {}),
     };
   }, z.object({
@@ -48,6 +49,7 @@ export const claudeHookSchema = z.object({
     notebook_path: z.string().optional(),
     command: z.string().optional(),
     run_in_background: z.boolean().optional(),
+    delaySeconds: z.number().optional(),
     questions: z.array(z.object({
       question: z.string(),
       header: z.string().optional().catch(undefined),
@@ -56,6 +58,8 @@ export const claudeHookSchema = z.object({
     })).min(1).max(8).optional().catch(undefined),
   })).optional(),
   prompt: z.string().max(128000).optional(),
+  // The turn a hook belongs to.
+  prompt_id: z.string().max(200).optional().catch(undefined),
   // Older CLIs omit this. Oversized text must not prevent the Stop status event.
   last_assistant_message: z.preprocess(
     value => typeof value === "string" && value.length > 128000 ? undefined : value,

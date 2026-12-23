@@ -887,7 +887,7 @@ export class MobileGateway {
       res.json({ ok: true, ...(reserved.left ? { left: true } : {}) });
     });
     app.get("/mobile-api/day", (req, res) => {
-      if (!this.operations.day) throw new Error("오늘 화면을 지원하지 않습니다.");
+      if (!this.operations.day) throw new Error("일지를 지원하지 않습니다.");
       res.json(this.operations.day(dayQuery.parse(req.query).date));
     });
     // The journal is only read on the phone.

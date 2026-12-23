@@ -116,7 +116,7 @@ export const researchCreateSchema = z
 export const researchPrepareSchema = z
   .object({
     hostId: id.optional(),
-    title: z.string().trim().min(1).max(180).default("새 연구실"),
+    title: z.string().trim().min(1).max(180).default("새 공동 작업"),
     cwd: z.string().trim().min(1).max(4096),
     leadKind: z.enum(["codex", "claude", "antigravity"]).default("claude"),
     effort: z.enum(["default", "low"]).default("low"),
@@ -304,7 +304,7 @@ export class ResearchLabs extends EventEmitter {
     this.file = join(directory, "research.json");
     try {
       if (statSync(this.file).size > 32 * 1024 * 1024)
-        throw new Error("연구실 기록이 너무 큽니다.");
+        throw new Error("공동 작업 기록이 너무 큽니다.");
       const saved = z
         .object({ version: z.literal(1), labs: z.array(labSchema).max(100) })
         .parse(JSON.parse(readFileSync(this.file, "utf8")));
@@ -454,7 +454,7 @@ export class ResearchLabs extends EventEmitter {
   ): ResearchLab {
     const parsed = researchCreateSchema.parse(input);
     if (this.labs.length >= 100)
-      throw new Error("연구실은 최대 100개까지 보관할 수 있습니다.");
+      throw new Error("공동 작업은 최대 100개까지 보관할 수 있습니다.");
     if (
       participants.length !== 2 ||
       participants[0].terminalId === participants[1].terminalId
@@ -562,7 +562,7 @@ export class ResearchLabs extends EventEmitter {
       ? researchSettings(participant.kind, parsed.agentSettings, parsed.effort)
       : participant.settings;
     if (this.labs.length >= 100)
-      throw new Error("연구실은 100개까지 보관할 수 있습니다.");
+      throw new Error("공동 작업은 100개까지 보관할 수 있습니다.");
     const hostId = this.validateParticipants([participant]);
     if (parsed.hostId && parsed.hostId !== hostId)
       throw new Error("선택한 대화의 서버가 다릅니다.");
@@ -631,7 +631,7 @@ export class ResearchLabs extends EventEmitter {
           ),
       )
     )
-      throw new Error("이 대화는 이미 다른 연구실에 참여하고 있습니다.");
+      throw new Error("이 대화는 이미 다른 공동 작업에 참여하고 있습니다.");
   }
 
   preparing(labId: string) {
@@ -639,7 +639,7 @@ export class ResearchLabs extends EventEmitter {
     const lab = this.get(labId),
       lead = lab.participants[0];
     if (lab.status !== "preparing")
-      throw new Error("주제 준비 중인 연구실이 아닙니다.");
+      throw new Error("주제 준비 중인 공동 작업이 아닙니다.");
     this.member(lead.terminalId, lead.sessionId, labId);
     return lab;
   }
@@ -647,7 +647,7 @@ export class ResearchLabs extends EventEmitter {
   removePreparation(labId: string) {
     const lab = this.get(labId);
     if (lab.status !== "preparing")
-      throw new Error("준비 중인 연구실만 삭제할 수 있습니다.");
+      throw new Error("준비 중인 공동 작업만 삭제할 수 있습니다.");
     this.remove([labId]);
     return { removed: true };
   }
@@ -692,7 +692,7 @@ export class ResearchLabs extends EventEmitter {
   ) {
     const lab = this.labs.find((l) => l.id === labId);
     if (!lab || lab.status !== "preparing")
-      throw new Error("주제 준비 중인 연구실에서만 계획을 저장할 수 있습니다.");
+      throw new Error("주제 준비 중인 공동 작업에서만 계획을 저장할 수 있습니다.");
     if (revision !== undefined && revision !== lab.revision)
       throw new Error("계획이 변경되었습니다. 최신 계획을 확인하세요.");
     lab.proposal = {
@@ -796,7 +796,7 @@ export class ResearchLabs extends EventEmitter {
     const lab = this.labs.find((l) => l.id === labId);
     if (!lab || lab.status !== "preparing")
       throw new Error(
-        "주제 준비 중인 연구실만 공동 작업을 시작할 수 있습니다.",
+        "주제를 준비하는 중일 때만 공동 작업을 시작할 수 있습니다.",
       );
     if (parsed.revision !== lab.revision)
       throw new Error(
@@ -1060,7 +1060,7 @@ export class ResearchLabs extends EventEmitter {
     const member = this.member(terminalId, sessionId, lab.id);
     if (member.status !== "running")
       throw new Error(
-        "연구실이 멈춰 있습니다. 원래 연결·고정 제약 요청을 확인하세요. 일반 연구 질문으로 새 사용자 요청을 만들지 않습니다.",
+        "공동 작업이 멈춰 있습니다. 원래 연결·고정 제약 요청을 확인하세요. 일반 연구 질문으로 새 사용자 요청을 만들지 않습니다.",
       );
     const index = lab.participants.findIndex(
         (p) => p.terminalId === terminalId,

@@ -6,12 +6,23 @@ export interface MobileConversationPage {
   provider: import("./agent-provider.js").AgentProvider;
   items: Pick<
     MessageItem,
-    "id" | "turnId" | "kind" | "text" | "imageCount" | "phase" | "turnStatus"
+    | "id"
+    | "turnId"
+    | "kind"
+    | "text"
+    | "imageCount"
+    | "phase"
+    | "turnStatus"
+    | "midTurn"
+    | "origin"
+    | "detail"
   >[];
   timeline?: MessageItem[];
   activity?: MessageItem[];
   timelineIds?: string[];
   nextCursor: string | null;
+  /** Sent, and not read by the AI yet. */
+  waiting?: string[];
   notice?: string;
 }
 import type { HarborRequest } from "./requests";

@@ -21,6 +21,7 @@ import {
 } from "../shared/day.js";
 import type { HarborRequest } from "../shared/requests.js";
 import type { MessageItem, TerminalInfo } from "../shared/types.js";
+import { spanTime } from "../shared/journal.js";
 import { classifyUserMessage } from "../shared/user-message-origin.js";
 import { addChecks, addFiles, turnWork } from "./day-work.js";
 import { maskNoteSecrets, wellFormed } from "./note-store.js";
@@ -37,6 +38,9 @@ const BEGIN_MS = 3_000;
 /** An interrupted turn reports no end: it ends when nothing shows it going
  * any more. AgY shows no state Harbor can read, only that it still draws. */
 const QUIET_MS = { claude: 20_000, codex: 20_000, antigravity: 60_000 };
+/** The same while Claude's state says that it works: the user can have scrolled
+ * up in its window, away from the rows that show it. */
+const UNSEEN_MS = 10 * 60_000;
 /** The CLI writes the end of a turn to its record a moment later. */
 const RECORD_MS = 1_500;
 const RETRY_MS = 20_000;
@@ -83,9 +87,12 @@ export interface DayPrompt {
   /** AgY does not say what was typed. */
   text?: string;
   cwd?: string;
+  /** The CLI's own name for the turn this belongs to. */
+  turn?: string;
 }
 /** A tool that ran during a turn. */
 export interface DayTool {
+  turn?: string;
   file?: string;
   checks?: DayCheck[];
 }
@@ -153,6 +160,7 @@ export const goesOn = (ask: string) =>
 /** A conversation's newest turn. */
 interface Live {
   sessionId?: string;
+  turn?: string;
   provider: AgentProvider;
   date: string;
   taskId: string;
@@ -180,6 +188,9 @@ interface Live {
 export class DayLog {
   private readonly days = new Map<string, DayTask[]>();
   private readonly dirty = new Set<string>();
+  private readonly briefs = new Map<string, { line: string; worked: number }>();
+  /** The last day of the work that began on a day, once all of it ended. */
+  private readonly reached = new Map<string, string>();
   private readonly live = new Map<string, Live>();
   /** Terminals that work without a known turn, and since when. */
   private readonly unannounced = new Map<string, number>();
@@ -254,6 +265,8 @@ export class DayLog {
   }
   private touch(date: string) {
     this.dirty.add(date);
+    this.reached.delete(date);
+    for (let n = 0; n <= LOOK_BACK_DAYS; n++) this.briefs.delete(this.before(date, -n));
     this.revision++;
     if (!this.closed && !this.saving) {
       this.saving = setTimeout(() => {
@@ -283,7 +296,25 @@ export class DayLog {
         }
       }
   }
-  private dates(): string[] {
+  /** The last day into which work that began on `date` went on. */
+  private reach(date: string): string {
+    const known = this.reached.get(date);
+    if (known) return known;
+    let tasks: DayTask[];
+    try {
+      tasks = this.tasks(date);
+    } catch {
+      return date;
+    }
+    const open = tasks.some((task) => task.open);
+    const end = open ? this.clock() : Math.max(1, ...tasks.map((task) => task.spans.at(-1)?.[1] ?? 1));
+    const day = dayKey(end - 1);
+    const last = day > date ? day : date;
+    if (!open) this.reached.set(date, last);
+    return last;
+  }
+  /** Every day on which something was going on, the newest first. */
+  dates(): string[] {
     const kept = this.directory
       ? readdirSync(this.directory).flatMap((name) =>
           name.endsWith(".json") && DATE.test(name.slice(0, -5))
@@ -292,7 +323,14 @@ export class DayLog {
         )
       : [];
     const used = [...this.days].flatMap(([date, tasks]) => (tasks.length ? [date] : []));
-    return [...new Set([...kept, ...used])].sort().reverse();
+    const found = new Set([...kept, ...used]);
+    // Work that ran over midnight can be all there is of the next day.
+    for (const date of [...found])
+      for (let n = 1; n <= LOOK_BACK_DAYS; n++) {
+        const day = this.before(date, -n);
+        if (!found.has(day) && day <= this.reach(date)) found.add(day);
+      }
+    return [...found].sort().reverse();
   }
   private before(date: string, days: number) {
     const [y, m, d] = date.split("-").map(Number);
@@ -352,32 +390,37 @@ export class DayLog {
     return live.date === dayKey(this.clock());
   }
 
-  /** The user, a notice or another AI sent a conversation something. */
-  prompt(terminalId: string, event: DayPrompt) {
+  /** The user, a notice or another AI sent a conversation something. True when
+   * its turn was still going on. */
+  prompt(terminalId: string, event: DayPrompt): boolean {
     const said = event.text === undefined ? undefined : classifyUserMessage(event.text);
-    if (said?.hidden) return;
-    const typed = said && !said.origin ? line(said.text, DAY_ASK_LIMIT) : "";
-    const auto = !!said?.origin;
     const live = this.live.get(terminalId);
     const task = this.task(live);
     const same = !!live && !!task && live.sessionId === event.sessionId;
-    if (same && live.open) {
+    if (said?.hidden) return same && live.open;
+    const typed = said && !said.origin ? line(said.text, DAY_ASK_LIMIT) : "";
+    const auto = !!said?.origin;
+    // One the user stopped ends without a word: the next has another name.
+    const stopped = !!event.turn && !!live?.turn && event.turn !== live.turn;
+    if (same && live.open && !stopped) {
       live.hooked = true;
+      live.turn ??= event.turn;
       live.seenAt = this.clock();
       if (typed && !task.ask) {
         task.ask = typed;
         live.prompt = said!.text;
       } else if (typed) this.add(task, typed);
       this.touch(live.date);
-      return;
+      return true;
     }
     if (live?.open) this.end(terminalId, live.sessionId, { stopped: true });
     if (same && this.today(live) && (auto || goesOn(typed))) {
       this.reopen(live, task);
       live.prompt = said?.text;
+      live.turn = event.turn;
       if (typed) this.add(task, typed);
       this.touch(live.date);
-      return;
+      return false;
     }
     this.begin(terminalId, {
       ...event,
@@ -386,6 +429,7 @@ export class DayLog {
       prompt: said?.text,
       hooked: true,
     });
+    return false;
   }
   /** AgY reports each call to its model: the first one after a turn ended
    * begins the next. */
@@ -405,6 +449,7 @@ export class DayLog {
       if (now - live.endedAt >= BEGIN_MS && this.today(live)) this.reopen(live, task);
     }
     if (live.open) live.seenAt = now;
+    if (tool.turn && live.open) live.turn = tool.turn;
     task.tools++;
     const files = task.files.length + (task.moreFiles || 0),
       checks = JSON.stringify(task.checks);
@@ -437,11 +482,19 @@ export class DayLog {
   end(
     terminalId: string,
     sessionId: string | undefined,
-    { stopped = false }: { stopped?: boolean } = {},
+    { stopped = false, turn }: { stopped?: boolean; turn?: string } = {},
   ) {
     const live = this.live.get(terminalId);
-    if (!live?.open || live.sessionId !== sessionId) return;
+    if (!live || live.sessionId !== sessionId) return;
+    if (!live.open) {
+      // Taken for over, as nothing showed it going. Its own word counts more.
+      const task = live.by === "quiet" && turn && turn === live.turn ? this.task(live) : undefined;
+      if (!task) return;
+      this.reopen(live, task);
+    }
     this.finish(terminalId, live, this.clock(), "stop", stopped);
+    // Said and done: what goes on from here has another name.
+    live.turn = undefined;
   }
 
   /** The one line an AI wrote about its work. */
@@ -561,6 +614,7 @@ export class DayLog {
     this.tasks(date).push(task);
     this.live.set(terminalId, {
       sessionId: event.sessionId,
+      turn: event.turn,
       provider: event.provider,
       date,
       taskId: task.id,
@@ -692,7 +746,11 @@ export class DayLog {
       if (working || waiting) live.seenAt = now;
       else if (live.provider === "antigravity")
         live.seenAt = Math.max(live.seenAt, this.deps.lastOutput(id) ?? 0);
-      if (now - live.seenAt > QUIET_MS[live.provider])
+      const quiet =
+        live.provider === "claude" && terminal.agentState === "working"
+          ? UNSEEN_MS
+          : QUIET_MS[live.provider];
+      if (now - live.seenAt > quiet)
         this.finish(id, live, live.seenAt, "quiet", true);
       else this.extend(live, now);
     }
@@ -710,7 +768,7 @@ export class DayLog {
     if (this.dirty.size && now - this.savedAt >= SAVE_MS && !this.saving) this.save();
   }
   private shows(terminal: TerminalInfo, provider: AgentProvider, asked: boolean) {
-    // Claude's hooks still say "working" after Esc: only its screen counts.
+    // Claude has no hook for Esc, so what its hooks say is no proof.
     const working =
       !!terminal.screenWorking ||
       (provider !== "claude" && terminal.agentState === "working");
@@ -924,9 +982,32 @@ export class DayLog {
       tasks: this.between(day, from, to),
     };
   }
-  /** The first day this record has. */
-  first() {
-    return this.dates().at(-1);
+  /** A day in a few words, for the list of days: its results, the longest
+   * work first. */
+  brief(date: string): { line: string; worked: number } | undefined {
+    const known = this.briefs.get(date);
+    if (known) return known;
+    let tasks: DayTaskView[];
+    try {
+      tasks = this.between(date, ...dayBounds(date));
+    } catch {
+      // Another program holds the file: only this day is missing, for now.
+      return;
+    }
+    if (!tasks.length) return;
+    const long = [...tasks].sort((a, b) => daySpent(b.spans) - daySpent(a.spans));
+    const titles = long.flatMap((task) => (task.result ? [task.result.title] : []));
+    const brief = {
+      line: titles.slice(0, 3).join(", ") || `시킨 일 ${tasks.length}개`,
+      worked: spanTime(
+        tasks.flatMap((task) =>
+          task.spans.flatMap(([from, to, kind]): [number, number][] => (kind === "work" ? [[from, to]] : [])),
+        ),
+      ),
+    };
+    // Running work still grows.
+    if (!tasks.some((task) => task.open)) this.briefs.set(date, brief);
+    return brief;
   }
   /** What was going on between two moments that begin on `day`, each task
    * with only that part of its time. */

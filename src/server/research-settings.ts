@@ -18,7 +18,7 @@ export function researchReconnectOptions(
 ): Pick<TerminalOptions, "researchLaunch" | "resumeCwd"> {
   if (participant.owned) {
     if (!validatedSettings)
-      throw new Error("연구실 실행 설정을 먼저 확인하세요.");
+      throw new Error("공동 작업 실행 설정을 먼저 확인하세요.");
     return { researchLaunch: { cwd: participant.cwd, ...validatedSettings } };
   }
   // Resuming an existing research Claude requests its per-launch peer channel,

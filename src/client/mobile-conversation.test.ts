@@ -51,6 +51,21 @@ test("conversation page overlap keeps questions and answers ordered and updates 
   );
   assert.equal(mergeConversation(updated, [question("q1")], true), updated);
 });
+test("a message that was taken in just before a stop moves below it when it is asked again", () => {
+  const one = (id: string, more = {}) => ({ id, kind: "user", text: id, ...more }) as any;
+  const known = [one("u"), one("q", { midTurn: true })];
+  const next = [one("u"), one("s", { kind: "notice", origin: "interrupt" }), one("q"), one("a", { kind: "assistant" })];
+  assert.deepEqual(mergeConversation(known, next, false).map((i) => i.id), ["u", "s", "q", "a"]);
+});
+test("a long Claude turn whose beginning left the page is not shown twice", () => {
+  const item = (id: string, turnId?: string) => ({ ...answer(id), ...(turnId ? { turnId } : {}) });
+  const known = [question("q"), item("a", "claude-user:q"), item("b", "claude-user:q")];
+  // The newest page begins inside the turn now, and cannot name it any more.
+  const next = mergeConversation(known, [item("a"), item("b"), item("c")], false);
+  assert.deepEqual(next.map((one) => one.id), ["q", "a", "b", "c"]);
+  // Codex can use an id again in another turn.
+  assert.equal(mergeConversation([item("1", "one")], [item("1", "two")], false).length, 2);
+});
 test("phone native rows trim only right-hand empty cells and keep original styles and indentation", () => {
   const row = [
     { text: "  한글 ", style: { color: "red" } },

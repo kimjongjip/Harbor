@@ -152,6 +152,63 @@ test("a go-ahead belongs to the work before it, a new request does not", async (
   assert.equal(day.view().tasks.length, 3);
 });
 
+test("a request right after a stopped turn is one of its own when the CLI names its turns", async (t) => {
+  const f = fixture(t);
+  f.terminals = [f.terminal("a", "claude", { agentState: "working", screenWorking: true })];
+  const day = f.open();
+  const says = (text: string, turn: string) => day.prompt("a", { sessionId: "s-a", provider: "claude", text, turn });
+  assert.equal(says("빌드해줘", "p1"), false);
+  await f.pass(day, 60 * S);
+  assert.equal(says("색도 바꿔줘", "p1"), true, "added to the work that goes on");
+  // Esc, and the next request before the screen was looked at again.
+  f.skip(5 * S);
+  assert.equal(says("이제 문서를 써줘", "p2"), false);
+  assert.deepEqual(day.view().tasks.map((task) => [task.ask, task.more, task.state]), [
+    ["빌드해줘", ["색도 바꿔줘"], "stopped"],
+    ["이제 문서를 써줘", [], "working"],
+  ]);
+  // Typed during a turn that is stopped then: Claude begins the next with it by
+  // itself, and only its tools tell.
+  assert.equal(says("표도 넣어줘", "p2"), true);
+  day.tool("a", "s-a", { turn: "p3" });
+  assert.equal(says("그림도 넣어줘", "p3"), true);
+  assert.deepEqual(day.view().tasks[1].more, ["표도 넣어줘", "그림도 넣어줘"]);
+  day.end("a", "s-a");
+  f.skip(20 * S);
+  assert.equal(says("응 진행해줘", "p4"), false);
+  assert.equal(says("제목도 바꿔줘", "p4"), true, "the same work goes on under the new name");
+  assert.equal(day.view().tasks.length, 2);
+});
+
+test("a turn that begins without a hook goes on with work that was answered", async (t) => {
+  const f = fixture(t);
+  f.terminals = [f.terminal("a", "claude", { agentState: "working", screenWorking: true })];
+  const day = f.open();
+  const says = (text: string, turn: string) => day.prompt("a", { sessionId: "s-a", provider: "claude", text, turn });
+  // What was typed while Claude wrote its last words begins the next turn by
+  // itself. One more follows during that one.
+  assert.equal(says("표를 만들어줘", "p1"), false);
+  assert.equal(says("색은 빼줘", "p1"), true);
+  day.end("a", "s-a");
+  await f.pass(day, 20 * S);
+  assert.equal(says("제목도 빼줘", "p2"), true);
+  day.end("a", "s-a");
+  f.set("a", { agentState: "idle", screenWorking: false });
+  day.watch();
+  assert.deepEqual(day.view().tasks.map((task) => [task.ask, task.more, task.state]), [
+    ["표를 만들어줘", ["색은 빼줘", "제목도 빼줘"], "ended"],
+  ]);
+  // The tool of a background agent bears the name of the turn that began it.
+  day.tool("a", "s-a", { turn: "p2" });
+  f.skip(20 * S);
+  day.tool("a", "s-a", { turn: "p2" });
+  assert.equal(says("응 진행해줘", "p3"), false);
+  day.end("a", "s-a");
+  day.tool("a", "s-a", { turn: "p3" });
+  assert.equal(says("이제 문서를 써줘", "p4"), false);
+  assert.equal(day.view().tasks[0].state, "ended");
+});
+
 test("a turn that was interrupted ends when nothing shows it going", async (t) => {
   const f = fixture(t);
   f.terminals = [f.terminal("a", "claude", { agentState: "working", screenWorking: true })];
@@ -159,8 +216,8 @@ test("a turn that was interrupted ends when nothing shows it going", async (t) =
   const day = f.open();
   day.prompt("a", { sessionId: "s-a", provider: "claude", text: "빌드해줘" });
   await f.pass(day, 20 * S);
-  // After Esc Claude's hooks still say that it works.
-  f.set("a", { screenWorking: false });
+  // Esc: no hook, but its screen says so.
+  f.set("a", { agentState: "idle", screenWorking: false });
   await f.pass(day, 60 * S);
   let [task] = day.view().tasks;
   assert.equal(task.state, "stopped");
@@ -170,6 +227,29 @@ test("a turn that was interrupted ends when nothing shows it going", async (t) =
   [task] = day.view().tasks;
   assert.equal(task.state, "working");
   assert.equal(daySpent(task.spans), 80 * S);
+});
+
+test("work goes on while the user reads further up, and ends by its own word", async (t) => {
+  const f = fixture(t);
+  f.terminals = [f.terminal("a", "claude", { agentState: "working", screenWorking: true })];
+  const day = f.open();
+  const state = () => day.view().tasks.map((task) => [task.state, daySpent(task.spans) / S]);
+  day.prompt("a", { sessionId: "s-a", provider: "claude", text: "보고서를 써줘", turn: "p1" });
+  await f.pass(day, 20 * S);
+  // Its window shows an earlier part of the answer, and no row of the work.
+  f.set("a", { screenWorking: false });
+  await f.pass(day, 5 * 60 * S);
+  assert.deepEqual(state(), [["working", 320]]);
+  await f.pass(day, 6 * 60 * S);
+  assert.deepEqual(state(), [["stopped", 20]]);
+  // The end of another turn is not its end.
+  day.end("a", "s-a", { turn: "p0" });
+  day.end("a", "s-a");
+  assert.deepEqual(state(), [["stopped", 20]]);
+  day.end("a", "s-a", { turn: "p1" });
+  assert.deepEqual(state(), [["ended", 680]]);
+  await f.pass(day, 60 * S);
+  assert.deepEqual(state(), [["ended", 680]]);
 });
 
 test("Codex: the files, checks and end come from its own record", async (t) => {
@@ -269,6 +349,12 @@ test("a turn over midnight is on both days, each with its own part", async (t) =
   assert.equal(daySpent(today.tasks[0].spans), 2 * MIN);
   assert.equal(daySpent(day.view("2026-01-15").tasks[0].spans), MIN);
   day.end("a", "s-a");
+  // Nothing was asked on the second day, yet it is one with work.
+  assert.deepEqual(day.dates(), ["2026-01-16", "2026-01-15"]);
+  assert.deepEqual(day.dates().map((date) => day.brief(date)), [
+    { line: "시킨 일 1개", worked: 2 * MIN },
+    { line: "시킨 일 1개", worked: MIN },
+  ]);
   // The next day's request is its own work, even a go-ahead.
   day.prompt("a", { sessionId: "s-a", provider: "claude", text: "계속해줘" });
   assert.equal(day.view().tasks.length, 2);

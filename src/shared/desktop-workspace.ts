@@ -9,19 +9,32 @@ export const desktopPreferenceKeys = [
   "harbor.usagePanelWidth",
   "harbor.terminalTree",
 ] as const;
+export const workspacePages = [
+  "hosts",
+  "terminals",
+  "files",
+  "debates",
+  "notes",
+  "journal",
+] as const;
+export type WorkspacePage = (typeof workspacePages)[number];
+export const workspaceSidebars = [
+  "servers",
+  "files",
+  "activity",
+  "debates",
+  "notes",
+  "journal",
+] as const;
+export type WorkspaceSidebar = (typeof workspaceSidebars)[number];
+/** What a window that is still open from before 2.4.0 calls them. */
+export const currentWorkspaceName = (name: unknown) =>
+  name === "day" ? "journal" : name === "research" ? "debates" : name;
 export interface DesktopWorkspace {
   activeId: string;
-  page: "hosts" | "terminals" | "files" | "debates" | "notes" | "day" | "journal";
+  page: WorkspacePage;
   workspaceView: "terminal" | "ide";
-  sidebar:
-    | "servers"
-    | "files"
-    | "activity"
-    | "research"
-    | "debates"
-    | "notes"
-    | "day"
-    | "journal";
+  sidebar: WorkspaceSidebar;
   sidebarVisible: boolean;
   preferences: Partial<Record<(typeof desktopPreferenceKeys)[number], string>>;
 }

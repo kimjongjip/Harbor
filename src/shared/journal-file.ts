@@ -1,29 +1,31 @@
-import { drawHarbor } from "./harbor-scene.js";
+import { dayNumberLabel, type DayNumber } from "./day.js";
 import {
+  joinSpans,
   journalDateLabel,
+  journalOutcomeLabel,
+  spanLabel,
+  spanTime,
   weekLabel,
   weekRange,
   weekYear,
+  type JournalDay,
+  type JournalFigure,
   type JournalImage,
+  type JournalOutcome,
   type JournalWeekView,
 } from "./journal.js";
-import { drawingSvg, escapeXml } from "./journal-figure.js";
-import {
-  journalCalmScene,
-  journalDayScene,
-  journalWeekScene,
-  type JournalScene,
-} from "./journal-scene.js";
-import { dayCounts, journalBlocks, journalHtml, type JournalBlock } from "./journal-text.js";
+import { drawingSvg, drawTime, escapeXml, paperColors } from "./journal-figure.js";
+import { dayCounts, drawFigure, flowNote, numberNote } from "./journal-text.js";
 
 /** The journal as pages any browser opens, without Harbor and without a net.
- * Each stands alone, except for the font of its titles beside it. */
-export const JOURNAL_FONT = "글꼴/MaruBuri-Bold.woff2";
+ * Each stands alone and looks like the page in Harbor. */
 export const JOURNAL_LIST = "일지 목록.html";
 /** Names of the files, without ".html". */
 export const dayFileName = (date: string) => `${date} ${journalDateLabel(date).split(" ").at(-1)}`;
 export const weekFolderName = (monday: string) => `${monday} ${weekLabel(monday)}`;
 export const WEEK_FILE = "주간 정리";
+/** Goes up when the pages change their look: those on disk are written again. */
+export const JOURNAL_LOOK = 2;
 
 type Picture = (image: JournalImage) => string | undefined;
 const e = escapeXml;
@@ -31,151 +33,212 @@ const e = escapeXml;
 const address = (...names: string[]) => names.map(encodeURIComponent).join("/");
 const link = (to: string, text: string) => `<a href="${to}">${e(text)}</a>`;
 
-const style = (up: string) => `
-@font-face{font-family:"Harbor MaruBuri";src:url("${up}${JOURNAL_FONT.split("/").map(encodeURIComponent).join("/")}") format("woff2");font-weight:700;font-display:swap}
-:root{--text:#182033;--muted:#59657c;--line:#dde3ee;--sea:#12607c;--title:"Harbor MaruBuri","MaruBuri","Nanum Myeongjo",Batang,AppleMyungjo,serif}
+const style = `
+:root{--text:#20242c;--soft:#3d434e;--muted:#626a78;--line:#dde1e7}
 *{box-sizing:border-box}
-body{margin:0;color:var(--text);background:#fff;font:16px/1.6 Pretendard,"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
-h1,h2,h3,h4,p,ul,figure{margin:0;padding:0}ul{list-style:none}a{color:inherit;text-underline-offset:3px}
-header.top{position:relative;overflow:hidden;background:#0e3a56;color:#fff}
-header.top svg{display:block;width:100%;height:auto}.phone{display:none}
-.head{position:absolute;inset:0 0 auto;padding:16px 28px;text-shadow:0 1px 9px rgb(8 26 54/.4)}
-header.top nav{display:flex;gap:18px;font-size:15px;font-weight:500;min-height:24px}
-header.top h1{margin-top:8px;font:700 38px/1.25 var(--title);letter-spacing:-.01em}
-header.top p{margin-top:4px;font-size:15px;font-weight:500}
-main,header.top{width:100%;max-width:1120px;margin:0 auto}
-main{padding:0 28px 72px}
-.lead{padding:30px 0 8px;font-family:var(--title);font-weight:700;font-size:20px;line-height:1.55}
-.lead li+li{margin-top:8px}.lead li:first-child{font-size:27px;line-height:1.45}
-section{display:grid;grid-template-columns:196px minmax(0,1fr);gap:10px 52px;padding:30px 0}
-section+section,.weeks{border-top:1px solid var(--line)}
-h3{font:700 25px/1.35 var(--title)}h3+p{margin-top:5px;font-size:15px;color:var(--muted)}
-h4{margin:20px 0 4px;font-size:15px}section>div>h4:first-child{margin-top:4px}
-section li,.decide li{position:relative;margin-top:5px;padding-left:17px}
-section li:before{content:"";position:absolute;top:.72em;left:0;width:9px;height:2.5px;border-radius:2px;background:#71a0b0}
-.works li{margin:0 0 20px;padding-left:92px}.works li:before{display:none}.works strong{font-size:18px}
-.works b{position:absolute;left:0;top:3px;font-size:14px;color:var(--sea)}.works .done{color:#1b7a50}.works .partial{color:#8f5200}.works .failed{color:#b3323a}
-small,.small{color:var(--muted);font-size:14px}
-table{width:100%;margin:8px 0;border-collapse:collapse;font-size:15px}th,td{padding:8px 14px 8px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-weight:500}td:nth-child(2){font-size:18px;font-weight:700}
-figure{margin-top:24px}figcaption{margin-bottom:8px;font-size:15px;font-weight:700}figure svg,figure img{display:block;max-width:100%;height:auto}
-.decide{margin:18px 0;padding:18px 22px 20px;border-radius:14px;background:#ffefcb}.decide h4{margin:0;color:#8f5200}
-.decide li{padding-left:22px}.decide li:before{content:"";position:absolute;top:.52em;left:2px;width:9px;height:9px;border-radius:50%;background:#eda31a}
-.weeks{padding:26px 0}.weeks:first-child{border:0}.weeks h2{font:700 25px/1.35 var(--title)}.weeks li{margin-top:7px}.weeks li a{font-weight:600}
-@media(max-width:720px){section{grid-template-columns:minmax(0,1fr)}.wide,header.top p{display:none}.phone{display:block}.head,main{padding-inline:16px}header.top h1{font-size:28px}.works li{padding-left:0}.works b{position:static;display:block}}
-@media print{header.top,.decide{print-color-adjust:exact;-webkit-print-color-adjust:exact}section,figure{break-inside:avoid}}
+body{margin:0;color:var(--text);background:#fff;font:15px/24px Pretendard,"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+h1,h2,h3,p,figure{margin:0;font-weight:inherit;font-size:inherit}
+main{max-width:1048px;margin:0 auto;padding:28px 24px 64px}
+nav{display:flex;gap:20px;margin-bottom:18px;font-size:13px;color:var(--muted)}
+a{color:inherit;text-decoration:none}a:hover{text-decoration:underline;text-underline-offset:4px}
+header{padding-bottom:22px}h1{font-size:25px;line-height:36px;font-weight:700;letter-spacing:-.02em}
+.lead{font-size:18px;line-height:29px;font-weight:500;letter-spacing:-.012em}h1+.lead{margin-top:8px}.sum{margin-top:6px;color:var(--muted)}
+section{border-top:1px solid var(--line);padding:18px 0 20px}
+.row{display:grid;grid-template:"side name main end"/76px 224px minmax(0,1fr) auto;column-gap:24px;align-items:baseline}
+.whole{grid-template-areas:"side main main end"}
+.side{grid-area:side}.label{grid-area:name}.main{grid-area:main;color:var(--soft)}.end{grid-area:end;white-space:nowrap}
+.side,.end,small,.how>*{font-size:13px;color:var(--muted)}.how>*{line-height:21px}
+h2,h3{font-weight:600}.side h2{color:var(--text)}.name h2{font-size:17px;line-height:26px;font-weight:700;letter-spacing:-.012em}
+.item{margin-top:12px}.item:first-child{margin-top:0}.field h3{font-weight:400;color:var(--muted)}
+.side b{font-weight:400}.side .partial,.side .ongoing{font-weight:600;color:var(--text)}.side .failed{font-weight:600;color:#b92e45}
+.main b{font-weight:600;color:var(--text)}.main b+small{margin-left:14px}
+.figure{align-items:start}figure svg,figure img{display:block;max-width:100%;height:auto;margin:3px 0}
+.days .row+.row{margin-top:10px}
+@media(max-width:860px){.row{grid-template:"side name end" auto "side main end" auto/76px minmax(0,1fr) auto}.whole{grid-template:"side main end"/76px minmax(0,1fr) auto}.how,.field{grid-template:"side name main end"/76px 96px minmax(0,1fr) auto}}
+@media(max-width:600px){main{padding:20px 20px 48px}.row{grid-template:"side end" auto "name name" auto "main main" auto/minmax(0,1fr) auto;column-gap:12px}.whole{grid-template:"side end" auto "main main" auto/minmax(0,1fr) auto}.name{grid-template:"name end" auto "main main" auto/minmax(0,1fr) auto}.how,.field{grid-template:"name main"/84px minmax(0,1fr)}.side:empty,.end:empty{display:none}}
+@media print{main{padding:0}nav{display:none}.item,figure{break-inside:avoid}}
 `;
 
-function page(
-  title: string,
-  up: string,
-  scene: JournalScene,
-  sky: number,
-  head: { nav?: string; facts?: string },
-  body: string,
-) {
-  const wide = drawingSvg(drawHarbor({ ...scene, id: "wide", width: 1120, sky })),
-    phone = drawingSvg(drawHarbor({ ...scene, id: "phone", width: 390, narrow: true, sky: 150 }));
+/** One line as in Harbor: how it stands, its name, the text, the time. Without
+ * a name the text takes both places. */
+const row = (cells: { side?: string; name?: string; main?: string; end?: string }, kind = "") =>
+  `<div class="row ${cells.name === undefined ? "whole " : ""}${kind}"><div class="side">${cells.side || ""}</div>${
+    cells.name === undefined ? "" : `<div class="label">${cells.name}</div>`
+  }<div class="main">${cells.main || ""}</div><div class="end">${cells.end || ""}</div></div>`;
+const lines = (items: string[]) => items.map((item) => `<p>${e(item)}</p>`).join("");
+const field = (name: string, main: string) => row({ name: `<h3>${e(name)}</h3>`, main }, "item field");
+const item = (name: string, items: string[]) => (items.length ? field(name, lines(items)) : "");
+const part = (html: string, name = "") => `<section${name && ` class="${name}"`}>${html}</section>`;
+const how = (name: string, text?: string) => (text ? row({ name, main: e(text) }, "how") : "");
+const outcome = (of: JournalOutcome) => `<b class="${of}">${journalOutcomeLabel[of]}</b>`;
+/** The name of the page, what came out, and how much there was. */
+const heading = (name: string, headline: string[], sum: string) =>
+  `<h1>${e(name)}</h1>${headline.map((line) => `<p class="lead">${e(line)}</p>`).join("")}<p class="sum">${e(sum)}</p>`;
+
+function page(title: string, nav: string[], head: string, parts: string[]) {
   return `<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${e(title)}</title>
-<style>${style(up)}</style></head><body>
-<header class="top"><div class="wide">${wide}</div><div class="phone" aria-hidden="true">${phone}</div><div class="head"><nav>${head.nav || ""}</nav><h1>${e(title)}</h1>${head.facts ? `<p>${e(head.facts)}</p>` : ""}</div></header>
-<main>
-${body}
+<style>${style}</style></head><body><main>
+${nav.length ? `<nav>${nav.join("")}</nav>` : ""}
+<header>${head}</header>
+${parts.filter(Boolean).join("\n")}
 </main></body></html>
 `;
 }
 
-/** Each project beside its name; what stands before the first one leads. */
-function sections(blocks: JournalBlock[], picture: Picture) {
-  const parts: string[] = [];
-  let lead: JournalBlock[] = [],
-    decide: JournalBlock[] = [];
-  let project: { name: string; summary: string; blocks: JournalBlock[] } | undefined;
-  const close = () => {
-    if (project)
-      parts.push(
-        `<section><div><h3>${e(project.name)}</h3>${project.summary}</div><div>${journalHtml(project.blocks, picture)}</div></section>`,
+const numbers = (items: DayNumber[]) =>
+  items
+    .map((number) =>
+      field(
+        number.name,
+        `<b>${e(dayNumberLabel(number))}</b><small>${e(numberNote(number.evidence, number.missing))}</small>`,
+      ),
+    )
+    .join("");
+const figures = (items: JournalFigure[], picture: Picture) =>
+  items
+    .map((figure) => {
+      const source = figure.kind === "image" ? picture(figure) : "";
+      if (figure.kind === "image" && !source) return "";
+      const drawn =
+        figure.kind === "image"
+          ? `<img src="${e(source!)}" alt="${e(figure.title)}">`
+          : drawingSvg(drawFigure(figure, paperColors));
+      const note =
+        figure.kind === "image"
+          ? `원본: ${figure.path}`
+          : figure.kind === "flow"
+            ? flowNote
+            : numberNote(figure.evidence, figure.missing);
+      return row(
+        { name: e(figure.title), main: `<figure>${drawn}<small>${e(note)}</small></figure>` },
+        "item figure",
       );
-    project = undefined;
-  };
-  for (const block of blocks) {
-    if (block.kind === "project") {
-      close();
-      project = { name: block.text, summary: "", blocks: [] };
-    } else if (block.kind === "label" && block.text === "내가 정하거나 답할 것") {
-      close();
-      decide = [block];
-    } else if (decide.length === 1) decide = [...decide, block];
-    else if (!project) lead = [...lead, block];
-    else if (block.kind === "text" && !project.blocks.length) project.summary = `<p>${e(block.text)}</p>`;
-    else project.blocks.push(block);
-  }
-  close();
-  return [
-    ...(lead.length ? [`<div class="lead">${journalHtml(lead, picture)}</div>`] : []),
-    ...(decide.length ? [`<div class="decide">${journalHtml(decide, picture)}</div>`] : []),
-    ...parts,
-  ].join("\n");
-}
+    })
+    .join("");
+const written = ({ writtenAt }: Pick<JournalDay, "writtenAt">) => {
+  const d = new Date(writtenAt);
+  return `${d.getMonth() + 1}월 ${d.getDate()}일 ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}에 씀`;
+};
 
 export function dayFile(view: JournalWeekView, date: string, picture: Picture) {
   const day = view.days.find((one) => one.date === date)!;
-  const blocks = journalBlocks(view, { date }).filter(
-    (block) => block.kind !== "day" && block.kind !== "small" && !(block.kind === "drawing" && block.key.endsWith(":time")),
-  );
+  const lanes = day.projects
+    .map((project) => ({ name: project.name, spans: joinSpans(project.spans) }))
+    .filter((lane) => lane.spans.length);
   return page(
     journalDateLabel(date),
-    "../",
-    journalDayScene(day),
-    146,
-    {
-      nav: `${link(`../${address(JOURNAL_LIST)}`, "일지 목록")}${view.week ? link(address(`${WEEK_FILE}.html`), `${weekLabel(view.monday)} 정리`) : ""}`,
-      facts: dayCounts(day).join(", "),
-    },
-    `${sections(blocks, picture)}${day.missed ? `\n<p class="small">${e(day.missed)}</p>` : ""}`,
+    [
+      link(`../${address(JOURNAL_LIST)}`, "일지 목록"),
+      ...(view.week ? [link(address(`${WEEK_FILE}.html`), `${weekLabel(view.monday)} 정리`)] : []),
+    ],
+    heading(journalDateLabel(date), day.headline, dayCounts(day).join(", ")),
+    [
+      day.decide.length ? part(row({ side: "<h2>내가 정할 것</h2>", main: lines(day.decide) })) : "",
+      lanes.length
+        ? part(row({ side: "<h2>일한 시간</h2>", main: `<figure>${drawingSvg(drawTime(lanes, paperColors))}</figure>` }, "figure"))
+        : "",
+      ...day.projects.map((project) =>
+        part(
+          row(
+            {
+              name: `<h2>${e(project.name)}</h2>`,
+              main: e(project.summary || ""),
+              end: project.spans.length ? spanLabel(spanTime(project.spans)) : "",
+            },
+            "name",
+          ) +
+            project.works
+              .map(
+                (work) =>
+                  row(
+                    {
+                      side: outcome(work.outcome),
+                      name: `<h3>${e(work.title)}</h3>`,
+                      main: e(work.result || ""),
+                    },
+                    "item",
+                  ) +
+                  how("한 방법", work.did) +
+                  how("이유", work.why),
+              )
+              .join("") +
+            numbers(project.numbers) +
+            figures(project.figures, picture) +
+            item("남은 일", project.left),
+        ),
+      ),
+      part(`<small>${e([written(day), ...(day.missed ? [day.missed] : [])].join(". "))}</small>`),
+    ],
   );
 }
 
 export function weekFile(view: JournalWeekView, picture: Picture) {
-  const blocks = journalBlocks({ ...view, days: [] }).filter(
-    (block) => block.kind !== "title" && block.kind !== "small",
-  );
+  const week = view.week!;
   const days = [...view.days].sort((a, b) => (a.date < b.date ? -1 : 1));
   return page(
     weekLabel(view.monday),
-    "../",
-    journalWeekScene(view.monday, view.days),
-    176,
-    {
-      nav: link(`../${address(JOURNAL_LIST)}`, "일지 목록"),
-      facts: `${weekYear(view.monday)}년 ${weekRange(view.monday)}`,
-    },
-    `${sections(blocks, picture)}
-<div class="weeks"><h2>이 주의 일지</h2><ul>${days
-      .map((day) => `<li>${link(address(`${dayFileName(day.date)}.html`), journalDateLabel(day.date))}<br>${e(day.headline[0] || "")}</li>`)
-      .join("")}</ul></div>`,
+    [link(`../${address(JOURNAL_LIST)}`, "일지 목록")],
+    heading(
+      weekLabel(view.monday),
+      week.headline,
+      `${weekYear(view.monday)}년 ${weekRange(view.monday)}`,
+    ),
+    [
+      ...week.projects.map((project) =>
+        part(
+          row({ name: `<h2>${e(project.name)}</h2>` }, "name") +
+            item("한 일", project.did) +
+            numbers(project.numbers) +
+            figures(project.figures, picture) +
+            project.failed
+              .map(({ what, why }) =>
+                row(
+                  { side: outcome("failed"), name: `<h3>${e(what)}</h3>`, main: e(why || "") },
+                  "item",
+                ),
+              )
+              .join("") +
+            item("남은 일", project.left),
+        ),
+      ),
+      part(days.map((day) => dayLine(day)).join(""), "days"),
+      part(`<small>${written(week)}</small>`),
+    ],
   );
 }
+const dayLine = (day: JournalDay, folder?: string) =>
+  row({
+    name: link(
+      address(...(folder ? [folder] : []), `${dayFileName(day.date)}.html`),
+      journalDateLabel(day.date),
+    ),
+    main: lines(day.headline.slice(0, 1)),
+  });
 
 /** Every week with its days, the newest first. */
-export function listFile(weeks: JournalWeekView[], night: number) {
+export function listFile(weeks: JournalWeekView[]) {
   return page(
     "Harbor 일지",
-    "",
-    journalCalmScene(night, "list"),
-    176,
-    { facts: "날마다 한 장, 주마다 한 장" },
-    weeks
-      .map((view) => {
-        const folder = weekFolderName(view.monday);
-        return `<div class="weeks"><h2>${e(`${weekYear(view.monday)}년 ${weekLabel(view.monday)}`)}</h2><ul>${
-          view.week
-            ? `<li>${link(address(folder, `${WEEK_FILE}.html`), WEEK_FILE)}<br>${e(view.week.headline[0] || "")}</li>`
-            : ""
-        }${view.days
-          .map((day) => `<li>${link(address(folder, `${dayFileName(day.date)}.html`), journalDateLabel(day.date))}<br>${e(day.headline[0] || "")}</li>`)
-          .join("")}</ul></div>`;
-      })
-      .join("\n"),
+    [],
+    heading("일지", [], "날마다 한 장, 주마다 한 장"),
+    weeks.map((view) => {
+      const folder = weekFolderName(view.monday);
+      return part(
+        row(
+          {
+            name: `<h2>${e(`${weekYear(view.monday)}년 ${weekLabel(view.monday)}`)}</h2>`,
+            ...(view.week
+              ? {
+                  main: lines(view.week.headline.slice(0, 1)),
+                  end: link(address(folder, `${WEEK_FILE}.html`), WEEK_FILE),
+                }
+              : {}),
+          },
+          "name",
+        ) + view.days.map((day) => dayLine(day, folder)).join(""),
+        "days",
+      );
+    }),
   );
 }

@@ -23,7 +23,10 @@ import { MobileAccess } from "./mobile-access.js";
 import { MobileGateway } from "./mobile-gateway.js";
 import { DesktopAccess } from "./desktop-access.js";
 import {
+  currentWorkspaceName,
   desktopPreferenceKeys,
+  workspacePages,
+  workspaceSidebars,
   type DesktopWorkspace,
 } from "../shared/desktop-workspace.js";
 import type { IncomingMessage } from "node:http";
@@ -598,6 +601,7 @@ const bridge = new AgentBridge(mailbox, {
 terminals.on("peer-runtime-restored", (id, runtime) =>
   bridge.setPeerRuntime(id, runtime),
 );
+terminals.on("rest", (id, sessionId) => bridge.claudeRests(id, sessionId));
 research = new ResearchLabs(store.directory, mailbox, {
   terminal: (id) => terminals.list().find((t) => t.id === id),
   host: (id) => store.data.hosts.find((h) => h.id === id),
@@ -668,8 +672,9 @@ const notesTidy = new NotesTidy({
 const PICTURE_BYTES = 4 * 1024 * 1024;
 const journalDependencies: JournalDependencies = {
   settings: () => notes.settings,
-  firstDay: () => dayLog.first(),
-  recorded: (date) => (dayLog.first() ?? date) < date,
+  recordedDays: () => dayLog.dates(),
+  brief: (date) => dayLog.brief(date),
+  recorded: (date) => (dayLog.dates().at(-1) ?? date) < date,
   tasks: (from, to) => dayLog.between(dayKey(from), from, to),
   hostName: (id) => store.data.hosts.find((item) => item.id === id)?.name || "",
   project: dayDependencies.project,
@@ -685,7 +690,6 @@ const journalDependencies: JournalDependencies = {
     broadcastState();
     mobile.changed();
   },
-  font: resolve("dist/client/fonts/maruburi/MaruBuri-Bold.woff2"),
   conversations: async (from, _to, all) => {
     const found = new Map<string, JournalConversation>();
     for (const chat of notes.heard(from)) found.set(`${chat.hostId}\n${chat.sessionId}`, chat);
@@ -1928,7 +1932,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.3.0" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.4.0" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -1965,18 +1969,9 @@ app.put("/api/desktop/workspace", (req, res) => {
   desktopWorkspace = z
     .object({
       activeId: z.string().max(128),
-      page: z.enum(["hosts", "terminals", "files", "debates", "notes", "day", "journal"]),
+      page: z.preprocess(currentWorkspaceName, z.enum(workspacePages)),
       workspaceView: z.enum(["terminal", "ide"]),
-      sidebar: z.enum([
-        "servers",
-        "files",
-        "activity",
-        "research",
-        "debates",
-        "notes",
-        "day",
-        "journal",
-      ]),
+      sidebar: z.preprocess(currentWorkspaceName, z.enum(workspaceSidebars)),
       sidebarVisible: z.boolean(),
       preferences: z.partialRecord(
         z.enum(desktopPreferenceKeys),
@@ -2115,13 +2110,12 @@ app.use(
 app.use("/api/day", createDayRouter(dayLog));
 const journalRoutes = createJournalRouter(journal, {
   remote: (req) => !!desktop.device(req),
-  address: (page) => `http://127.0.0.1:${port}/${page}`,
+  address: () => `http://127.0.0.1:${port}/journal`,
 });
 app.use("/api/journal", journalRoutes.router);
 app.use("/api/journal-files", journalRoutes.files);
-// Addresses one can remember, for a browser.
-for (const page of ["today", "journal"])
-  app.get(`/${page}`, (_req, res) => res.redirect(`/?preview=1&page=${page}`));
+// Addresses one can remember, for a browser. Today was a page of its own.
+app.get(["/journal", "/today"], (_req, res) => res.redirect("/?preview=1&page=journal"));
 app.get("/api/cli-updates", async (_req, res) => {
   res.json(await cliUpdates.refresh());
 });

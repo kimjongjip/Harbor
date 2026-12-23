@@ -115,9 +115,15 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
       const tabColors = await debateTab.evaluate((e) => {
         const style = getComputedStyle(e);
         const terminal = getComputedStyle(document.querySelector('.terminal-tab[data-terminal-tab="t1"]')!);
-        return { tab: style.borderColor, terminal: terminal.borderColor };
+        return {
+          tab: style.borderColor,
+          terminal: terminal.borderColor,
+          sizes: [style, terminal].map((one) => [one.flex, one.minHeight, one.overflow].join(" / ")),
+        };
       });
       assert.notEqual(tabColors.tab, tabColors.terminal);
+      // It takes the room of its name, however many tabs there are.
+      assert.equal(tabColors.sizes[0], tabColors.sizes[1]);
       assert.equal(await pane.evaluate((e) => getComputedStyle(e).display), "none");
 
       // Selecting it shows the debate room in the focused pane, like a terminal tab.

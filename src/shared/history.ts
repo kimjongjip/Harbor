@@ -23,6 +23,8 @@ export interface HistoryDetail {
   activity?: MessageItem[];
   timelineIds?: string[];
   nextCursor: string | null;
+  /** With Claude's newest messages: sent by the user, and not read yet. */
+  waiting?: string[];
   /** A bounded read omitted an oversized record; other messages remain usable. */
   notice?: string;
 }

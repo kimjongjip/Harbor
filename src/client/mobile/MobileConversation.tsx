@@ -2,6 +2,7 @@ import { providerName as agentLabel } from "../../shared/agent-provider";
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -11,12 +12,17 @@ import type { MobileConversationPage } from "../../shared/mobile";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { isLegacyClaudeHistoryLimit } from "../history-errors";
 import { userMessageView, userOriginLabel } from "../user-origin";
+import { heldBack, stillWaiting, type SentMessage } from "./sent-messages";
 
 type Item = MobileConversationPage["items"][number];
-const itemKey = (item: Item) => `${item.kind}:${item.turnId || ""}:${item.id}`;
+/** A page that begins inside a long Claude turn does not name the turn. The ids
+ * of Claude's lines are unique without it. */
+const itemKey = (item: Item) =>
+  `${item.kind}:${item.turnId?.startsWith("claude-user:") ? "" : item.turnId || ""}:${item.id}`;
 const sameItem = (a: Item, b: Item) =>
   a.text === b.text &&
   a.phase === b.phase &&
+  a.origin === b.origin &&
   a.imageCount === b.imageCount &&
   a.turnStatus === b.turnStatus;
 /** Merges a page into the shown conversation. Returns `old` itself when the
@@ -27,6 +33,12 @@ export function mergeConversation(
   older: boolean,
 ) {
   const incomingById = new Map(incoming.map((item) => [itemKey(item), item]));
+  // Stopped while Claude took it in, a message is asked again below the stop.
+  const moved = (item: Item) => {
+    const next = item.midTurn && incomingById.get(itemKey(item));
+    return !!next && !next.midTurn;
+  };
+  if (!older && old.some(moved)) old = old.filter((item) => !moved(item));
   const present = new Set(old.map(itemKey));
   // Native logs can repeat one UUID as an answer grows. An older byte page
   // must never replace the newer complete message already on the phone.
@@ -53,6 +65,15 @@ type Remembered = {
   loadedOlder: boolean;
 };
 const remembered = new Map<string, Remembered>();
+/** The newest message the chat holds. */
+export function newestMessage(terminalId: string, sessionId: string) {
+  const last = remembered.get(`${terminalId}:${sessionId}`)?.items.at(-1);
+  return last && itemKey(last);
+}
+const none: SentMessage[] = [];
+const nothing: string[] = [];
+/** So many pages are read at most to join what was said meanwhile. */
+const JOIN_PAGES = 3;
 function remember(key: string, value: Remembered) {
   remembered.delete(key);
   remembered.set(key, value);
@@ -72,6 +93,9 @@ export function MobileConversation({
   embeddedBefore,
   pollMs = 10000,
   onRendered,
+  sent = none,
+  sentFor,
+  onSaved,
 }: {
   terminalId: string;
   sessionId?: string;
@@ -87,8 +111,14 @@ export function MobileConversation({
   pollMs?: number;
   /** Called right after the chat's content changed in the DOM, before it is
    * painted, so the parent can keep the reader's place in the same frame.
-   * `ended`: a message was read, and with it the turn is over. */
-  onRendered?: (ended: boolean) => void;
+   * `ended`: a message was read, and with it the turn is over. `unread`: what
+   * the chat shows as sent and not read by the AI yet. */
+  onRendered?: (chat: { ended: boolean; last?: Item; unread: string[] }) => void;
+  /** Sent from this phone: shown until the conversation holds them. */
+  sent?: SentMessage[];
+  /** How long one can be missing. Not given while the AI works. */
+  sentFor?: number;
+  onSaved?: (ids: string[]) => void;
 }) {
   const pollRef = useRef(pollMs);
   pollRef.current = pollMs;
@@ -117,6 +147,8 @@ export function MobileConversation({
     loadedOlder = useRef(!!saved?.loadedOlder),
     shown = useRef(!!saved?.items.length);
   shown.current = items.length > 0;
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   const root = useRef<HTMLDivElement>(null);
   const previousHeight = useRef(0);
   // The terminal history belongs to the frozen reading frame. A new reply or
@@ -126,6 +158,25 @@ export function MobileConversation({
     frozenBlocks.current = blocks;
   const historyBlocks = embedded ? frozenBlocks.current || blocks : blocks;
   const refreshRevision = embedded ? 0 : revision;
+  const waiting = useMemo(() => stillWaiting(sent, items, itemKey), [sent, items]);
+  // What the AI's record names as waiting, sent from here or elsewhere. An AI
+  // at rest holds nothing back, so that one was closed before it read it.
+  const [queue, setQueue] = useState<string[]>(nothing),
+    [rested, setRested] = useState(!!sentFor);
+  useEffect(() => {
+    if (!sentFor) return setRested(false);
+    const timer = setTimeout(() => setRested(true), sentFor);
+    return () => clearTimeout(timer);
+  }, [sentFor]);
+  const queued = rested ? nothing : queue;
+  const held = useMemo(() => heldBack(waiting, queued), [waiting, queued]);
+  const unread = useMemo(
+    () => [
+      ...queued.map((text, i) => ({ id: `queued:${i}`, text, during: true })),
+      ...waiting.filter((message) => !held.includes(message)),
+    ],
+    [queued, waiting, held],
+  );
   const firstVisible = embeddedBefore?.length
     ? items.findIndex(
         (item) =>
@@ -141,9 +192,29 @@ export function MobileConversation({
   useEffect(() => {
     if (!active || !terminalId || !sessionId || paused.current) return;
     let stopped = false,
+      silent = false,
       timer: ReturnType<typeof setTimeout>;
     const controller = new AbortController();
     busy.current = false;
+    const get = async (at?: string | null) => {
+      const query = new URLSearchParams({ sessionId, ...(at ? { cursor: at } : {}) });
+      const response = await fetch(
+        `/mobile-api/terminals/${terminalId}/conversation?${query}`,
+        {
+          credentials: "same-origin",
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(65000),
+          ]),
+        },
+      );
+      if (response.status === 404) return;
+      const page: MobileConversationPage & { error?: string } =
+        await response.json();
+      if (!response.ok)
+        throw new Error(page.error || "대화 기록을 불러오지 못했습니다.");
+      return page;
+    };
     const load = async (older: boolean) => {
       if (
         stopped ||
@@ -158,28 +229,11 @@ export function MobileConversation({
       setLoading(older ? "older" : shown.current ? "" : "first");
       setError("");
       try {
-        const query = new URLSearchParams({
-          sessionId,
-          ...(next ? { cursor: next } : {}),
-        });
-        const response = await fetch(
-          `/mobile-api/terminals/${terminalId}/conversation?${query}`,
-          {
-            credentials: "same-origin",
-            signal: AbortSignal.any([
-              controller.signal,
-              AbortSignal.timeout(65000),
-            ]),
-          },
-        );
-        if (response.status === 404) {
+        const page = await get(next);
+        if (!page) {
           if (!stopped) setLegacy(true);
           return;
         }
-        const page: MobileConversationPage & { error?: string } =
-          await response.json();
-        if (!response.ok)
-          throw new Error(page.error || "대화 기록을 불러오지 못했습니다.");
         if (stopped || page.sessionId !== sessionId) return;
         if (older && page.nextCursor === next)
           throw new Error(
@@ -187,11 +241,38 @@ export function MobileConversation({
           );
         // The standalone chat's scroller keeps the reader's place itself.
         if (older) loadedOlder.current = true;
-        setItems((old) => mergeConversation(old, page.items, older));
+        // Nothing of the chat is in the newest page: what lies between is read
+        // too, or it would be missing, and later stand in the wrong place. A
+        // page of silent work holds no message at all; that is looked into once.
+        const known = new Set(itemsRef.current.map(itemKey));
+        const joins = (list: Item[]) => list.some((item) => known.has(itemKey(item)));
+        let news = page.items,
+          start = page.nextCursor;
+        if (!older && !embedded && known.size && (news.length || !silent))
+          for (let i = 0; i < JOIN_PAGES && start && !joins(news); i++) {
+            const before = await get(start);
+            if (stopped) return;
+            if (!before || before.nextCursor === start) break;
+            // What is older than the chat does not belong below it.
+            const from = before.items.findIndex((item) => known.has(itemKey(item)));
+            news = mergeConversation(news, before.items.slice(Math.max(from, 0)), true);
+            start = before.nextCursor;
+          }
+        if (!older) silent = !page.items.length;
+        // Too much was said meanwhile: the chat begins anew.
+        const anew =
+          !older && !embedded && !!start && known.size > 0 && news.length > 0 && !joins(news);
+        if (anew) loadedOlder.current = false;
+        setItems((old) => (anew ? news : mergeConversation(old, news, older)));
         if (older || !loadedOlder.current) {
-          cursorRef.current = page.nextCursor;
-          setCursor(page.nextCursor);
+          cursorRef.current = anew ? start : page.nextCursor;
+          setCursor(cursorRef.current);
         }
+        if (!older)
+          setQueue((old) => {
+            const next = page.waiting || nothing;
+            return old.length === next.length && old.every((text, i) => text === next[i]) ? old : next;
+          });
         setProvider(agentLabel(page.provider));
         if (page.notice) setNotice(page.notice);
         setLoaded(true);
@@ -247,6 +328,23 @@ export function MobileConversation({
       });
   }, [memoryKey, loaded, items, cursor, provider]);
 
+  const savedRef = useRef(onSaved);
+  savedRef.current = onSaved;
+  useEffect(() => {
+    // Not before the last of them: of two with the same words, one is still
+    // unread as long as the other is known.
+    if (sent.length && held.length === waiting.length)
+      savedRef.current?.(sent.map((message) => message.id));
+    if (!sentFor || !waiting.length) return;
+    // A CLI at rest has saved all it took. What is still missing was saved in
+    // other words, or was no message.
+    const timer = setTimeout(
+      () => savedRef.current?.(waiting.map((message) => message.id)),
+      sentFor,
+    );
+    return () => clearTimeout(timer);
+  }, [sent, waiting, held, sentFor]);
+
   // Above the terminal, history grows over the reader: keep their place.
   // (The standalone chat's own scroller keeps its place; it is told here.)
   const renderedRef = useRef(onRendered);
@@ -259,11 +357,14 @@ export function MobileConversation({
       const last = items.at(-1),
         news = told.current !== items;
       told.current = items;
-      renderedRef.current?.(
-        news &&
+      renderedRef.current?.({
+        ended:
+          news &&
           !!last &&
           !["unknown", "inProgress"].includes(last.turnStatus ?? (last.kind === "user" ? "unknown" : "")),
-      );
+        last,
+        unread: unread.map((message) => message.text),
+      });
       return;
     }
     const height = root.current?.getBoundingClientRect().height || 0;
@@ -271,6 +372,7 @@ export function MobileConversation({
     previousHeight.current = height;
   }, [
     items,
+    unread,
     blocks,
     active,
     legacy,
@@ -393,6 +495,17 @@ export function MobileConversation({
             </article>
           );
         })}
+      {unread.map((message) => (
+        <article
+          className={`conversation-message message-user${message.during ? " message-waiting" : ""}`}
+          key={`sent:${message.id}`}
+          data-message-key={`sent:${message.id}`}
+        >
+          <header>나</header>
+          <div className="question-text">{message.text}</div>
+          {message.during && <small>보냄, AI가 아직 읽지 않음</small>}
+        </article>
+      ))}
       {(legacy || (historyPaused && !visibleItems.length)) &&
         visibleBlocks.map((block) => (
           <article
@@ -404,7 +517,7 @@ export function MobileConversation({
             {renderText(block.text)}
           </article>
         ))}
-      {loaded && !historyPaused && !items.length && (
+      {loaded && !historyPaused && !items.length && !unread.length && (
         <p className="conversation-notice">
           {cursor
             ? "이 구간에는 표시할 질문과 답변이 없습니다. 위로 올려 이전 대화를 계속 불러올 수 있습니다."

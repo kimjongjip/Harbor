@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,12 +18,14 @@ import {
   journalOutcomes,
   mondayOf,
   placeKey,
+  spanTime,
   weekDates,
   weekLabel,
   type JournalDay,
   type JournalFigure,
   type JournalImage,
   type JournalIndex,
+  type JournalListDay,
   type JournalPlace,
   type JournalProblem,
   type JournalSummary,
@@ -32,8 +35,8 @@ import {
 import {
   dayFile,
   dayFileName,
-  JOURNAL_FONT,
   JOURNAL_LIST,
+  JOURNAL_LOOK,
   listFile,
   WEEK_FILE,
   weekFile,
@@ -67,11 +70,11 @@ export const READABLE = "Harbor 일지";
 
 export interface JournalDependencies extends JournalSourceDependencies {
   settings(): NoteSettings;
-  /** The first day of the page of the day's record. */
-  firstDay(): string | undefined;
+  /** The days Harbor kept a record of, the newest first. */
+  recordedDays(): string[];
+  /** One of them in a few words; nothing when no AI worked. */
+  brief(date: string): { line: string; worked: number } | undefined;
   projectName(id: string): string | undefined;
-  /** The titles' font for the readable files, with its licence beside it. */
-  font?: string;
   /** One answer without tools from an AI on this PC. */
   ask: JournalAsk;
   exists(
@@ -179,6 +182,8 @@ const stateSchema = z.object({
   problems: z
     .array(z.object({ key: z.string(), at: z.number(), text: z.string() }))
     .catch([]),
+  /** Which JOURNAL_LOOK the readable files have. */
+  look: z.number().optional().catch(undefined),
 });
 
 const refused = (text: string, status = 400) => Object.assign(new Error(text), { status });
@@ -193,6 +198,9 @@ export class Journal {
   private readonly clock: () => number;
   private readonly abort = new AbortController();
   private readonly tries = new Map<string, { night: number; count: number; at: number }>();
+  /** Weeks with a readable page that is not up to date. */
+  private readonly stale = new Set<string>();
+  private staleAt = 0;
   private revision = Date.now();
   private writing?: string;
 
@@ -245,39 +253,62 @@ export class Journal {
   readable() {
     return this.directory && this.path(READABLE);
   }
-  /** The same week as pages any browser opens. */
-  private publish(monday: string) {
-    try {
-      const folder = this.path(READABLE, weekFolderName(monday));
-      mkdirSync(folder, { recursive: true });
-      this.copyFont();
-      const view = this.week(monday);
-      const picture = (image: JournalImage) => {
-        const found = this.picture(image);
-        return found && `data:image/${found.type === "jpg" ? "jpeg" : found.type};base64,${found.bytes.toString("base64")}`;
-      };
-      for (const { date } of view.days)
-        replaceFile(join(folder, `${dayFileName(date)}.html`), dayFile(view, date, picture));
-      if (view.week) replaceFile(join(folder, `${WEEK_FILE}.html`), weekFile(view, picture));
-      replaceFile(
-        this.path(READABLE, JOURNAL_LIST),
-        listFile(
-          this.index().weeks.map((week) => this.week(week.monday)),
-          this.cut(dayKey(this.clock())),
-        ),
-      );
-    } catch (error) {
-      console.warn("The journal's readable files could not be written:", error);
-    }
+  /** The weeks that have a page, the newest first. */
+  private mondays() {
+    return [...new Set([...this.weeks.keys(), ...[...this.days.keys()].map(mondayOf)])].sort().reverse();
   }
-  /** Without it, the titles are shown in a font the reader's PC has. */
-  private copyFont() {
-    const { font } = this.deps,
-      target = this.path(READABLE, JOURNAL_FONT);
-    if (!font || existsSync(target) || !existsSync(font)) return;
-    mkdirSync(dirname(target), { recursive: true });
-    copyFileSync(font, target);
-    copyFileSync(join(dirname(font), "OFL.txt"), join(dirname(target), "OFL.txt"));
+  /** The same weeks as pages any browser opens. One that cannot be replaced,
+   * because it is open in Word for example, is left for a later time. */
+  private publish(mondays: string[], attempts?: number) {
+    const picture = (image: JournalImage) => {
+      const found = this.picture(image);
+      return found && `data:image/${found.type === "jpg" ? "jpeg" : found.type};base64,${found.bytes.toString("base64")}`;
+    };
+    const put = (monday: string, name: string, text: () => string) => {
+      const file = this.path(READABLE, name);
+      try {
+        mkdirSync(dirname(file), { recursive: true });
+        replaceFile(file, text(), attempts);
+      } catch (error) {
+        console.warn("A readable page of the journal could not be written:", error);
+        this.stale.add(monday);
+        try {
+          rmSync(`${file}.tmp`, { force: true });
+        } catch {
+          /* The next try writes over it. */
+        }
+      }
+    };
+    for (const monday of mondays) {
+      this.stale.delete(monday);
+      const folder = weekFolderName(monday);
+      const view = this.week(monday);
+      for (const { date } of view.days)
+        put(monday, join(folder, `${dayFileName(date)}.html`), () => dayFile(view, date, picture));
+      if (view.week) put(monday, join(folder, `${WEEK_FILE}.html`), () => weekFile(view, picture));
+    }
+    put(mondays[0], JOURNAL_LIST, () => listFile(this.mondays().map((monday) => this.week(monday))));
+  }
+  /** Writes again what could not be written, and gives the pages of an older
+   * Harbor the look of the new ones, once: it is done when all have it. */
+  private refresh() {
+    const older = this.state.look !== JOURNAL_LOOK;
+    if (older && !this.staleAt) for (const monday of this.mondays()) this.stale.add(monday);
+    if (this.stale.size && this.clock() - this.staleAt >= RETRY_MS) {
+      this.staleAt = this.clock();
+      this.publish([...this.stale], 1);
+    }
+    if (!older || this.stale.size) return;
+    // The title font of 2.3.0; no page names it any more.
+    const font = this.path(READABLE, "글꼴");
+    try {
+      for (const name of ["MaruBuri-Bold.woff2", "OFL.txt"]) rmSync(join(font, name), { force: true });
+      rmdirSync(font);
+    } catch {
+      /* It was not there, is in use, or holds something else. */
+    }
+    this.state.look = JOURNAL_LOOK;
+    this.saveState();
   }
   picture(image: Pick<JournalImage, "file">): DocxPicture | undefined {
     if (!this.directory || !/^[\w-]+\.(?:png|jpg|gif)$/.test(image.file)) return;
@@ -329,12 +360,13 @@ export class Journal {
   async tick() {
     if (!this.directory || this.writing || this.abort.signal.aborted) return;
     try {
+      this.refresh();
       const now = this.clock(),
         today = dayKey(now);
       if (!this.state.since || !this.deps.settings().journal) {
         // It begins with the days Harbor has already recorded. While it is
         // off, no day is owed.
-        const first = this.deps.firstDay();
+        const first = this.deps.recordedDays().at(-1);
         const oldest = dayAfter(today, -FIRST_DAYS);
         const since =
           this.deps.settings().journal && first && first < today
@@ -379,8 +411,9 @@ export class Journal {
 
   // -- Writing ------------------------------------------------------------------
 
-  /** Writes one page now: "2026-12-22" or "week:2026-12-21". One at a time. */
-  async write(key: string, night = false): Promise<void> {
+  /** Writes one page now: "2026-12-22" or "week:2026-12-21". One at a time.
+   * `begun` is told when there is something to write and the AI gets it. */
+  async write(key: string, night = false, begun?: () => void): Promise<void> {
     if (!this.directory)
       throw refused("일지 폴더를 열지 못해 쓸 수 없습니다. Harbor를 다시 시작해 보세요.", 409);
     if (this.writing) throw refused("다른 일지를 쓰는 중입니다. 끝난 뒤 다시 누르세요.", 409);
@@ -390,8 +423,8 @@ export class Journal {
     this.writing = key;
     this.touch();
     try {
-      if (isWeek(key)) await this.writeWeek(date);
-      else await this.writeDay(date, night);
+      if (isWeek(key)) await this.writeWeek(date, begun);
+      else await this.writeDay(date, night, begun);
       this.state.problems = this.state.problems.filter((problem) => problem.key !== key);
       this.saveState();
     } catch (error) {
@@ -425,7 +458,7 @@ export class Journal {
     };
   }
 
-  private async writeDay(date: string, night: boolean) {
+  private async writeDay(date: string, night: boolean, begun?: () => void) {
     const from = this.begin(date),
       to = Math.min(this.cut(date), this.clock());
     if (to <= from) throw refused("이날은 아직 기록된 일이 없습니다.", 409);
@@ -443,12 +476,14 @@ export class Journal {
       this.abort.signal,
     );
     if (!material.chats.length) {
-      if (!night) throw refused("이날은 기록된 일이 없습니다.", 409);
+      if (!night)
+        throw refused(["이날은 기록된 일이 없습니다.", material.missed].filter(Boolean).join(" "), 409);
       // A server that is off now can still have it tomorrow.
       if (material.missed) throw new Error(material.missed);
       this.state.empty = [...this.state.empty.filter((day) => day !== date), date].slice(-60);
       return;
     }
+    begun?.();
     const text = materialText(material);
     const { provider, ask } = this.ask();
     const draft = await askTwice(dayPrompt(material, text), ask, (answer) =>
@@ -470,7 +505,7 @@ export class Journal {
     this.keep("days", date, page);
     this.days.set(date, page);
     this.state.empty = this.state.empty.filter((day) => day !== date);
-    this.publish(mondayOf(date));
+    this.publish([mondayOf(date)]);
   }
   /** Copies the chosen pictures, and looks whether the files the numbers come
    * from are there. */
@@ -515,9 +550,10 @@ export class Journal {
     return done;
   }
 
-  private async writeWeek(monday: string) {
+  private async writeWeek(monday: string, begun?: () => void) {
     const { days } = this.week(monday);
     if (!days.length) throw refused("이 주에는 아직 일지가 없습니다.", 409);
+    begun?.();
     const material = weekMaterial(days);
     const { provider, ask } = this.ask();
     const draft = await askTwice(weekPrompt(monday, material), ask, (answer) =>
@@ -532,7 +568,7 @@ export class Journal {
     };
     this.keep("weeks", monday, page);
     this.weeks.set(monday, page);
-    this.publish(monday);
+    this.publish([monday]);
   }
 
   // -- Views ----------------------------------------------------------------------
@@ -546,9 +582,19 @@ export class Journal {
     return { revision: this.revision, ...(this.writing ? { writing: this.writing } : {}) };
   }
   index(): JournalIndex {
-    const mondays = new Map<string, string[]>();
-    for (const date of [...this.days.keys()].sort().reverse())
-      mondays.set(mondayOf(date), [...(mondays.get(mondayOf(date)) || []), date]);
+    const mondays = new Map<string, JournalListDay[]>();
+    const dates = new Set([...this.days.keys(), ...this.deps.recordedDays()]);
+    for (const date of [...dates].sort().reverse()) {
+      const page = this.days.get(date);
+      const brief = page
+        ? { line: page.headline[0] || "", worked: spanTime(page.projects.flatMap((one) => one.spans)) }
+        : this.deps.brief(date);
+      if (brief)
+        mondays.set(mondayOf(date), [
+          ...(mondays.get(mondayOf(date)) || []),
+          { date, written: !!page, ...brief },
+        ]);
+    }
     for (const monday of this.weeks.keys()) if (!mondays.has(monday)) mondays.set(monday, []);
     const projects = new Map<string, JournalPlace>();
     for (const date of [...this.days.keys()].sort().reverse())
@@ -562,7 +608,10 @@ export class Journal {
       today: dayKey(this.clock()),
       weeks: [...mondays]
         .sort(([a], [b]) => (a < b ? 1 : -1))
-        .map(([monday, days]) => ({ monday, days, written: this.weeks.has(monday) })),
+        .map(([monday, days]) => {
+          const line = this.weeks.get(monday)?.headline[0];
+          return { monday, days, ...(line ? { line } : {}) };
+        }),
       projects: [...projects.values()],
       ...(this.writing ? { writing: this.writing } : {}),
       problems: this.state.problems,
@@ -589,14 +638,9 @@ export class Journal {
     const view = this.week(monday);
     const blocks = journalBlocks(view, wanted);
     if (!blocks.some((block) => block.kind === "project")) throw refused("저장할 일지가 없습니다.", 404);
-    const project =
-      wanted.place &&
-      [...view.days.flatMap((day) => day.projects), ...(view.week?.projects || [])].find(
-        (one) => placeKey(one) === wanted.place,
-      )?.name;
     const name = [
       wanted.date ? `${wanted.date} 일지` : `${monday} ${weekLabel(monday)} 일지`,
-      ...(project ? [project] : []),
+      ...(wanted.place ? [wanted.place] : []),
     ].join(" ");
     const bytes = journalDocx(
       name,

@@ -418,7 +418,7 @@ def result(args):
         fail(u'--evidence는 --metric과 함께 씁니다.')
     index, found = open_project()
     hand_over(index, found, 'result', note)
-    print(u'결과를 적었습니다. Harbor의 오늘 화면에 보입니다.')
+    print(u'결과를 적었습니다. Harbor의 일지에 보입니다.')
 
 
 def main():

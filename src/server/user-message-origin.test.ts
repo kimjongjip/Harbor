@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyUserMessage, codexQuestionReply } from "../shared/user-message-origin";
+import { classifyUserMessage, codexQuestionReply, generatedPrompt } from "../shared/user-message-origin";
 import { historyItem } from "./history-items";
 import { normalizeItem } from "./session";
 import { parseClaudeHistory } from "./claude-history";
@@ -213,4 +213,15 @@ test("a pasted text loses the marks Claude puts around it, and nothing else", ()
     "  들여쓴 줄\n\n\n빈 줄 뒤  ",
   ])
     assert.equal(classifyUserMessage(text).text, text);
+});
+
+test("a prompt on the screen that nobody typed is known, also when it is cut", () => {
+  for (const text of [
+    "A Harbor peer session has a question about your current work. Answer from this conversation's existing con…",
+    'Your research peer replied. Read harbor_lab_context with the labId {"messageId":"m1","te',
+    "<task-notification> <summary>Build finished</summary> </task-notification>",
+  ])
+    assert.equal(generatedPrompt(text), true, text);
+  for (const text of ["색은 파란색으로 해 줘", "Your research peer is slow today", "/review the last change", "- 첫째\n- 둘째"])
+    assert.equal(generatedPrompt(text), false, text);
 });

@@ -3,7 +3,7 @@ import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
 import { TerminalReplay } from "./terminal-replay.js";
 import { codexWorkingFooter } from "../shared/codex-working-footer.js";
-import { claudeWorkingFooter } from "../shared/claude-working-footer.js";
+import { claudeTitleWorks, claudeWorkingFooter } from "../shared/claude-working-footer.js";
 import { promptInput, promptView } from "../shared/cli-prompt-input.js";
 import type { MessageScreen } from "./submit-message.js";
 import {
@@ -41,10 +41,13 @@ export class TerminalScreen {
   private draining = false;
   private rawImages = false;
   private prefix = "";
+  /** The window title the program set last. */
+  private title = "";
   private disposed = false;
   constructor(limit?: number) {
     this.history = new TerminalReplay(limit);
     this.terminal.loadAddon(this.serializer);
+    this.terminal.onTitleChange((title) => (this.title = title));
     // This emulator observes output only. Its device-query replies must never
     // reach the process; the visible terminal is the sole interactive client.
   }
@@ -186,12 +189,20 @@ export class TerminalScreen {
         codexWorkingFooter(this.terminal.buffer.active, this.terminal.rows),
     );
   }
-  /** Claude Code's spinner timer and prompt hint: claudeWorkingFooter. */
+  /** Claude's window title shows a turn or a background agent. */
+  get claudeTitleWorks() {
+    return claudeTitleWorks(this.title);
+  }
+  /** Claude Code's spinner timer, prompt hint and title: claudeWorkingFooter. */
   claudeWorking() {
     return this.schedule(() =>
       this.disposed
-        ? { working: false, prompt: false }
-        : claudeWorkingFooter(this.terminal.buffer.active, this.terminal.rows),
+        ? { working: false, prompt: false, rest: false, jobs: false }
+        : claudeWorkingFooter(
+            this.terminal.buffer.active,
+            this.terminal.rows,
+            this.title,
+          ),
     );
   }
   /** The CLI's input box: empty, a typed draft, or not shown. */

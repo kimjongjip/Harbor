@@ -117,6 +117,28 @@ test("Claude Code: a call counts with its result, also after messages added mean
   assert.equal(turnWork([item({ kind: "user", text: "알림", origin: "notification" })]).generated, true);
 });
 
+test("what was said while the AI worked does not cut the turn in two", () => {
+  const write = (id: string, path: string) => [
+    item({ kind: "tool", text: "Write", detail: `file_path: ${path}`, status: "started", toolUseId: id }),
+    item({ kind: "tool", text: "도구 결과", status: "completed", toolUseId: id }),
+  ];
+  const items = [
+    item({ kind: "user", text: "표를 만들어줘" }),
+    ...write("1", "/w/table.md"),
+    item({ kind: "user", text: "다른 AI의 말", origin: "channel", midTurn: true }),
+    item({ kind: "user", text: "그림도 넣어줘", midTurn: true }),
+    ...write("2", "/w/figure.md"),
+  ];
+  const whole = turnWork(items);
+  assert.equal(whole.ask, "표를 만들어줘");
+  assert.deepEqual(whole.files, ["/w/table.md", "/w/figure.md"]);
+  // The page can begin after the message that began the turn.
+  const part = turnWork(items.slice(1));
+  assert.equal(part.ask, "그림도 넣어줘");
+  assert.equal(part.generated, undefined, "another AI's words did not begin it");
+  assert.deepEqual(part.files, ["/w/table.md", "/w/figure.md"]);
+});
+
 test("AgY: its own record names the file it wrote", () => {
   const steps = [
     { step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", tool_calls: [

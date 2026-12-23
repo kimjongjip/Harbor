@@ -1,6 +1,6 @@
 {
   "name": "codex-harbor",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "private": true,
   "main": "desktop/main.cjs",
   "productName": "Harbor",

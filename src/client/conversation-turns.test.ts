@@ -11,6 +11,8 @@ import {
   stoppedTurn,
   unsavedAnswers,
 } from "./conversation-turns";
+import { newestHistoryTurns } from "./history-turns";
+import { transcriptSections } from "./transcript-steps";
 
 const item = (
   id: string,
@@ -162,6 +164,39 @@ test("native turn IDs group multiple question parts and separate new turns even 
     legacy.map((turn) => turn.items.map((message) => message.id)),
     [["partial"], ["q1", "a1"], ["q2", "a2"]],
   );
+});
+
+test("a message sent while the AI works stays between the work around it, also when a page begins there", () => {
+  const said: MessageItem = { id: "q", kind: "user", text: "색은 빼줘", midTurn: true };
+  const call = (id: string): MessageItem => ({ id, kind: "command", text: "Bash", detail: "command: make", status: "started", toolUseId: id });
+  const answer: MessageItem = { id: "a", kind: "assistant", text: "끝났습니다.", phase: "final_answer", turnStatus: "completed" };
+  const whole = conversationTurns(
+    [{ id: "u", kind: "user", text: "표를 만들어줘" } as MessageItem, call("one"), said, call("two"), answer].map((item) => ({ ...item, turnId: "claude-user:u" })),
+  );
+  assert.equal(whole.length, 1);
+  assert.equal(whole[0].complete, true);
+  assert.deepEqual(
+    transcriptSections(whole[0].items).map((section) => [section.kind, section.items.map((item) => item.id).join()]),
+    [["message", "u"], ["work", "one"], ["message", "q"], ["work", "two"], ["message", "a"]],
+  );
+  // The turn's beginning is on an older page, and its records do not name it.
+  const part = [call("one"), said, call("two"), answer];
+  assert.deepEqual(conversationTurns(part).map((turn) => turn.items.length), [4]);
+  assert.deepEqual(newestHistoryTurns(part).map((turn) => turn.items.length), [4]);
+  // On its own it is still shown.
+  assert.deepEqual(conversationTurns([said, answer]).map((turn) => turn.items.length), [2]);
+});
+
+test("a message that was taken in just before a stop moves below it when it is asked again", () => {
+  const ask = item("u", "user", { turnId: "one" }),
+    taken = item("q", "user", { turnId: "one", midTurn: true }),
+    stop = item("s", "notice", { turnId: "one", origin: "interrupt" }),
+    again = item("q", "user", { turnId: "two" }),
+    answer = item("a", "assistant", { turnId: "two" });
+  const ids = (list: MessageItem[]) => list.map(({ id }) => id);
+  assert.deepEqual(ids(mergeTimeline([ask, taken], [ask, stop, again, answer], false)), ["u", "s", "q", "a"]);
+  // Still the same message: it stays where it is.
+  assert.deepEqual(ids(mergeTimeline([ask, taken], [ask, taken, stop], false)), ["u", "q", "s"]);
 });
 
 test("older pages preserve newer complete text and its position while refreshing updates in place", () => {
@@ -364,6 +399,20 @@ test("only answers that arrived after everything saved are new", () => {
   );
   // None of the saved ones was received: where it belongs is unknown.
   assert.deepEqual(ids([received("a9")]), []);
+});
+
+test("after a picture Claude's screen counts parts in the ids of its answers", () => {
+  const id = (part: string) => `800d6928-a4f0-4ba3-88c0-${part}`,
+    next = "d6e349d7-d9c1-48e0-bfe1-000000000000";
+  const turns = conversationTurns([
+    item("q", "user"),
+    item("71b4aec7-9409-4cfa-af1d-39045b3fe67f", "assistant"),
+    { ...item("p", "user"), imageCount: 1 },
+    item(id("8e8655b78c31"), "assistant"),
+  ]);
+  const blocks = ["71b4aec7-9409-4cfa-af1d-39045b3fe67f", id("000000000000")].map((one) => received(one));
+  assert.deepEqual(unsavedAnswers(turns, blocks, "s"), []);
+  assert.deepEqual(unsavedAnswers(turns, [...blocks, received(next)], "s").map((block) => block.requestId), [next]);
 });
 
 test("the first answer of a conversation is new before anything is saved", () => {

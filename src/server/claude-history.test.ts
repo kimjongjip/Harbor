@@ -55,17 +55,165 @@ test('Claude progress notes stored as thinking "updates" show as mid-turn report
     assert.ok(shown.every(i => i.turnStatus === 'completed'), JSON.stringify(shown.map(i => i.turnStatus)));
   }
 });
+/** As Claude stores what is sent to it while it works. */
+const queued = (uuid: string, parentUuid: string, prompt: unknown, more: object = { origin: { kind: 'human' }, humanTurn: true }) =>
+  ({ type: 'attachment', uuid, parentUuid, attachment: { type: 'queued_command', prompt, commandMode: 'prompt', source_uuid: `${uuid}-source`, ...more } });
+const workWithMore = [
+  { type: 'user', uuid: 'u', message: { role: 'user', content: '표를 만들어줘' } },
+  { type: 'assistant', uuid: 't1', parentUuid: 'u', message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'one', name: 'Bash', input: { command: 'make table' } }] } },
+  { type: 'user', uuid: 'r1', parentUuid: 't1', message: { content: [{ type: 'tool_result', tool_use_id: 'one', content: 'ok' }] } },
+  { type: 'attachment', uuid: 'h', parentUuid: 'r1', attachment: { type: 'hook_success', content: '' } },
+  queued('q1', 'h', '색은 빼줘'),
+  queued('q2', 'q1', [{ type: 'text', text: '이 그림처럼' }, { type: 'image', source: { type: 'base64', data: 'QUJD' } }]),
+  queued('note', 'q2', '<task-notification><summary>끝난 작업</summary></task-notification>', { commandMode: 'task-notification', origin: { kind: 'task-notification' } }),
+  queued('peer', 'note', '<agent-message from="x">다른 AI의 말</agent-message>', { origin: { kind: 'peer' }, isMeta: true }),
+  { type: 'assistant', uuid: 't2', parentUuid: 'peer', message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'two', name: 'Bash', input: { command: 'make plain' } }] } },
+  { type: 'user', uuid: 'r2', parentUuid: 't2', message: { content: [{ type: 'tool_result', tool_use_id: 'two', content: 'ok' }] } },
+  { type: 'assistant', uuid: 'final', parentUuid: 'r2', message: { stop_reason: 'end_turn', content: '표를 색 없이 만들었습니다.' } },
+];
+test('what the user sends while Claude works stands in its place, in the turn that was running', () => {
+  const detail = parseClaudeHistory('h', 'id', jsonl(workWithMore), 1, { includeActivity: true });
+  assert.deepEqual(detail.items.map(({ kind, text, midTurn, imageCount }) => [kind, text, !!midTurn, imageCount]), [
+    ['user', '표를 만들어줘', false, 0],
+    ['user', '색은 빼줘', true, 0],
+    ['user', '이 그림처럼', true, 1],
+    ['assistant', '표를 색 없이 만들었습니다.', false, 0],
+  ]);
+  assert.deepEqual(detail.timeline!.map(item => item.id), ['u', 't1:tool:0', 'r1:result:0', 'q1-source', 'q2-source', 't2:tool:0', 'r2:result:0', 'final']);
+  assert.deepEqual([...new Set(detail.timeline!.map(item => item.turnId))], ['claude-user:u']);
+  assert.ok(detail.timeline!.every(item => item.turnStatus === 'completed'));
+  assert.equal(detail.thread.preview, '표를 만들어줘');
+  assert.doesNotMatch(JSON.stringify(detail), /QUJD|끝난 작업|다른 AI의 말/);
+  // An older Claude does not say who sent it.
+  const old = parseClaudeHistory('h', 'id', jsonl([workWithMore[0], queued('q', 'u', '파일로도 저장해줘', {}), queued('n', 'q', '<task-notification><summary>끝난 작업</summary></task-notification>', {})]), 1);
+  assert.deepEqual(old.items.map(item => item.text), ['표를 만들어줘', '파일로도 저장해줘']);
+  const command = { type: 'user', uuid: 'c', message: { content: '<command-name>/review</command-name><command-args></command-args>' } };
+  const notice = queued('n', 'c', '<task-notification><summary>끝난 작업</summary></task-notification>', {});
+  assert.equal(parseClaudeHistory('h', 'id', jsonl([command, notice]), 1).thread.title, '/review', 'a notice names no conversation');
+  // Copies for a subagent, and what was only waiting or taken back, are not messages.
+  const none = parseClaudeHistory('h', 'id', jsonl([
+    workWithMore[0],
+    queued('copy', 'u', '하위 에이전트에게', { commandMode: undefined, origin: { kind: 'unclassified' }, isMeta: undefined }),
+    { ...queued('side', 'u', '곁가지'), isSidechain: true },
+    { type: 'queue-operation', operation: 'enqueue', content: '보내려던 말' },
+    { type: 'queue-operation', operation: 'popAll' },
+  ]), 1);
+  assert.deepEqual(none.items.map(item => item.text), ['표를 만들어줘']);
+});
+test('what the user says in a dialog of Claude is a message of theirs, below the tool that asked', () => {
+  const call = (uuid: string, name = 'AskUserQuestion') => ({ type: 'assistant', uuid, message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: uuid, name, input: {} }] } });
+  const result = (uuid: string, of: string, content: string, toolUseResult: unknown, more: object[] = [], is_error = false) =>
+    ({ type: 'user', uuid, parentUuid: of, toolUseResult, message: { content: [{ type: 'tool_result', tool_use_id: of, content, is_error }, ...more] } });
+  const answered = (answers: object, more: object = {}) => ({ questions: [], answers, annotations: {}, ...more });
+  const refusal = (more: string) => `The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). ${more}`;
+  const read = (...rows: object[]) => parseClaudeHistory('h', 'id', jsonl([workWithMore[0], ...rows]), 1, { includeActivity: true });
+  const said = (...rows: object[]) => read(...rows).items.slice(1).map(({ text, midTurn, dialog }) => [text, midTurn, dialog]);
+
+  const detail = read(call('a'), result('ra', 'a', 'The user answered: …', answered({ '어떤 색으로 할까요?': '파란색으로 해줘' })),
+    call('b', 'Bash'), result('rb', 'b', 'ok', {}, [{ type: 'text', text: '그 대신 표로 해줘' }]));
+  assert.deepEqual(detail.timeline!.map(({ id }) => id), ['u', 'a:tool:0', 'ra:result:0', 'ra:said', 'b:tool:0', 'rb:result:0', 'rb']);
+  assert.deepEqual(detail.items.slice(1).map(({ text, midTurn, dialog }) => [text, midTurn, dialog]), [
+    ['Re: 어떤 색으로 할까요?\n\n파란색으로 해줘', true, true],
+    // Claude prints these words like any prompt.
+    ['그 대신 표로 해줘', true, undefined],
+  ]);
+  assert.ok(detail.items.every(({ turnId }) => turnId === 'claude-user:u'));
+
+  const several = answered({ '색은?': '파란색, 회색', '크기는?': '작게', '글꼴은?': '건너뜀' },
+    { annotations: { '크기는?': { notes: '표가 한 화면에 들어오게' }, '글꼴은?': { unanswered: 'skipped' } }, response: '나머지는 알아서 해줘' });
+  assert.deepEqual(said(call('c'), result('rc', 'c', 'Your questions have been answered: …', several)), [
+    ['Re: 색은?\n\n파란색, 회색\n\nRe: 크기는?\n\n작게\n표가 한 화면에 들어오게\n\n나머지는 알아서 해줘', true, true],
+  ]);
+  // Nobody was there to answer.
+  assert.deepEqual(said(call('d'), result('rd', 'd', 'ok', answered({ '색은?': '파란색' }, { afkTimeoutMs: 60000 }))), []);
+
+  const words = refusal('To tell you how to proceed, the user said:\n설치하지 말고\n있는 것을 써줘');
+  assert.deepEqual(said(call('e', 'Bash'), result('re', 'e', words, `Error: ${words}`, [], true)), [['설치하지 말고\n있는 것을 써줘', true, true]]);
+  assert.deepEqual(said(call('f', 'Bash'), result('rf', 'f', refusal('STOP what you are doing and wait for the user to tell you how to proceed.'), 'User rejected tool use', [], true)), []);
+  // A command that failed can print the same words.
+  assert.deepEqual(said(call('g', 'Bash'), result('rg', 'g', 'Exit code 1\nthe user said:\n아무 말', 'Error', [], true)), []);
+  // A notice beside a result is no message either.
+  const notice = { type: 'text', text: '<task-notification><summary>끝난 작업</summary></task-notification>' };
+  assert.equal(read(call('n', 'Bash'), result('rn', 'n', 'ok', {}, [notice])).items.at(-1)!.origin, 'notification');
+});
+test('the page the app reads has the messages sent during work, once, wherever it begins', async () => {
+  const rows = [
+    ...workWithMore.slice(0, 4).map((row, n) => ({ ...row, timestamp: new Date(1000 * n).toISOString() })),
+    // Sent before the step above it ended: its place is that in the file.
+    ...workWithMore.slice(4, -1).map((row) => ({ ...row, timestamp: new Date(1500).toISOString() })),
+    ...Array.from({ length: 60 }, (_, n) => ({ type: 'assistant', uuid: `w${n}`, parentUuid: n ? `w${n - 1}` : 'r2', message: { stop_reason: 'tool_use', content: `진행 ${n}` } })),
+    // Stopped just as it was taken in: Claude asks it again, as a new message.
+    queued('late', 'w59', '여기서 멈추고 다시'),
+    { type: 'user', uuid: 'late-source', message: { role: 'user', content: '여기서 멈추고 다시' } },
+    { type: 'assistant', uuid: 'end', parentUuid: 'late-source', message: { stop_reason: 'end_turn', content: '다시 했습니다' } },
+  ];
+  const text = jsonl(rows);
+  const reader: ClaudeHistoryReader = {
+    root: '/claude/projects', join: (...parts) => parts.join('/'),
+    async entries(dir) { return dir === '/claude/projects' ? [{ name: 'p', directory: true, size: 0, modified: 0 }] : [{ name: 'id.jsonl', directory: false, size: Buffer.byteLength(text), modified: 1 }]; },
+    async read(_file, start, length) { return Buffer.from(text).subarray(start, start + length).toString(); },
+    close() {},
+  };
+  const history = new ClaudeHistory(async () => reader);
+  const newest = await history.read(host, undefined, 'id', undefined, { includeActivity: true, times: true });
+  const older = await history.read(host, undefined, 'id', newest.nextCursor!, { includeActivity: true, times: true });
+  assert.equal(older.nextCursor, null);
+  const all = [...older.timeline!, ...newest.timeline!];
+  assert.deepEqual(all.filter(item => item.kind === 'user').map(item => [item.text, !!item.midTurn]), [
+    ['표를 만들어줘', false], ['색은 빼줘', true], ['이 그림처럼', true], ['여기서 멈추고 다시', false],
+  ]);
+  assert.equal(new Set(all.map(item => `${item.kind}:${item.id}`)).size, all.length);
+  assert.ok(newest.timeline![0].turnId === undefined, 'a page that begins inside a turn does not know it');
+  assert.equal(all.find(item => item.id === 'q1-source')!.at, 1500);
+  assert.deepEqual(parseClaudeHistory('h', 'id', text, 1).items.filter(item => item.kind === 'user').map(item => item.id), ['u', 'q1-source', 'q2-source', 'late-source']);
+  // Read before Claude stored it again, or on another page than its second
+  // copy, it has the same id: whoever merges the two keeps one.
+  const early = parseClaudeHistory('h', 'id', jsonl(rows.slice(0, -2)), 1).items.at(-1)!;
+  assert.deepEqual([early.id, early.text, early.midTurn], ['late-source', '여기서 멈추고 다시', true]);
+});
+test('what was sent and is not read yet comes with the newest page, as long as it waits', async () => {
+  const rows: any[] = [{ type: 'user', uuid: 'u', message: { role: 'user', content: '표를 만들어줘' } }];
+  const reader: ClaudeHistoryReader = {
+    root: '/claude/projects', join: (...parts) => parts.join('/'),
+    async entries(dir) { return dir === '/claude/projects' ? [{ name: 'p', directory: true, size: 0, modified: 0 }] : [{ name: 'id.jsonl', directory: false, size: Buffer.byteLength(jsonl(rows)), modified: rows.length }]; },
+    async read(_file, start, length) { return Buffer.from(jsonl(rows)).subarray(start, start + length).toString(); },
+    close() {},
+  };
+  const note = (operation: string, content?: string) => ({ type: 'queue-operation', operation, sessionId: 'id', ...(content ? { content } : {}) });
+  const after = async (...more: any[]) => {
+    rows.push(...more);
+    return (await new ClaudeHistory(async () => reader).read(host, undefined, 'id')).waiting;
+  };
+  const notice = '<task-notification><summary>끝난 작업</summary></task-notification>';
+  assert.equal(await after(), undefined);
+  assert.deepEqual(
+    await after(note('enqueue', '색은 빼줘'), note('enqueue', notice), note('enqueue', '<agent-message from="x">다른 AI의 말</agent-message>'), note('enqueue', '/compact'), note('enqueue', '계속해줘'), note('enqueue', '<pasted_content id="1">\n붙인 글\n</pasted_content>'), note('enqueue', '계속해줘')),
+    ['색은 빼줘', '계속해줘', '붙인 글', '계속해줘'],
+  );
+  // Taken into the running turn, one of two with the same words too.
+  assert.deepEqual(await after(note('remove', '색은 빼줘'), note('remove', notice), queued('q1', 'u', '색은 빼줘'), note('remove', '계속해줘'), queued('q2', 'q1', '계속해줘')), ['붙인 글', '계속해줘']);
+  // An older Claude names no text. A command that runs first leaves the rest waiting.
+  assert.deepEqual(await after(note('remove'), { type: 'user', uuid: 'c', message: { content: '<command-name>/compact</command-name>' } }), ['계속해줘']);
+  assert.equal(await after(note('popAll')), undefined, 'taken back into the input box');
+  assert.deepEqual(await after(note('enqueue', '하나'), note('enqueue', '둘'), note('popOne')), ['하나']);
+  assert.equal(await after(note('dequeue'), { type: 'user', uuid: 'v', message: { content: '하나' } }), undefined);
+  // Claude was closed while it waited: the next message tells that it does not any more.
+  assert.deepEqual(await after(note('enqueue', '잃은 말')), ['잃은 말']);
+  assert.equal(await after({ type: 'user', uuid: 'w', message: { content: '새 말' } }), undefined);
+});
 test('IDE channel user prompts survive meta filtering without displaying their internal envelope', () => {
   const prompt = 'Question "quoted"\nC:\\fixture\\path';
   const envelope = { sender: { kind: 'user' }, userInput: { version: 1, requestId: 'fixture-request-1' }, text: prompt };
   const detail = parseClaudeHistory('fixture', 'native-session', jsonl([
     { type: 'user', uuid: 'channel-message', isMeta: true, message: { content: [{ type: 'text', text: `<channel source="harbor">${JSON.stringify(envelope)}</channel>` }] } },
+    queued('while-working', 'channel-message', `<channel source="harbor">${JSON.stringify({ ...envelope, userInput: { version: 1, requestId: 'fixture-request-2' }, text: '하나 더' })}</channel>`, { origin: { kind: 'channel' }, isMeta: true }),
     { type: 'user', uuid: 'peer-note', isMeta: true, message: { content: JSON.stringify({ sender: { kind: 'terminal' }, text: 'Peer note' }) } },
     { type: 'user', uuid: 'invalid-marker', isMeta: true, message: { content: JSON.stringify({ ...envelope, sender: { kind: 'terminal' } }) } },
     { type: 'assistant', uuid: 'normal-answer', message: { content: 'Normal answer' } },
   ]), 1);
   assert.deepEqual(detail.items.map(item => ({ id: item.id, text: item.text })), [
     { id: 'harbor-ide-user:fixture-request-1', text: prompt },
+    { id: 'harbor-ide-user:fixture-request-2', text: '하나 더' },
     { id: 'normal-answer', text: 'Normal answer' },
   ]);
   assert.equal(detail.thread.title, prompt);

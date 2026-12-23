@@ -2,6 +2,7 @@ import type { AgentProvider } from "../shared/agent-provider.js";
 import { dayNumberLabel, type DayCheck, type DayTaskView } from "../shared/day.js";
 import { joinSpans, journalOutcomeLabel, placeKey, spanTime } from "../shared/journal.js";
 import type { MessageItem } from "../shared/types.js";
+import { classifyUserMessage } from "../shared/user-message-origin.js";
 import { addChecks, addFiles, turnWork } from "./day-work.js";
 import type { JournalChat, JournalMaterial, JournalPicture, JournalTurn } from "./journal-write.js";
 
@@ -66,9 +67,10 @@ function groups(items: MessageItem[]): Group[] {
   const all: Group[] = [];
   for (const item of items) {
     if (["command", "command-output", "interrupt"].includes(item.origin || "")) continue;
-    if (item.kind === "user" || !all.length)
+    if ((item.kind === "user" && !item.midTurn) || !all.length)
       all.push({
-        ask: item.kind === "user" && !item.origin ? item.text : "",
+        // Claude 2.1.35x calls a command of the project typed, tags and all.
+        ask: item.kind === "user" && !item.origin ? classifyUserMessage(item.text).text : "",
         auto: item.kind !== "user" || !!item.origin,
         items: [],
         at: item.at,
@@ -123,10 +125,14 @@ export function chatDay(
       ? group.items.filter((item) => item.at === undefined || (item.at >= from && item.at < to))
       : group.items;
     const answer = answerOf(inside) || "";
-    if (group.ask || answer)
+    const more = inside.flatMap((item) =>
+      item.midTurn && !item.origin && item !== group.items[0] && item.text.trim() ? [item.text] : [],
+    );
+    if (group.ask || more.length || answer)
       day.turns.push({
         ...(group.at === undefined ? {} : { at: Math.max(from, group.at) }),
         ask: group.ask,
+        ...(more.length ? { more } : {}),
         answer,
       });
     const times = inside.flatMap((item) => (item.at === undefined ? [] : [item.at]));

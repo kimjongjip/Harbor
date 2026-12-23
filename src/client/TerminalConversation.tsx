@@ -17,9 +17,10 @@ import type { TerminalInfo } from "../shared/types";
 import type { HistoryDetail } from "../shared/history";
 import type { RichTerminalBlock } from "../shared/rich-terminal";
 import { api } from "./api";
-import { TranscriptItems, type TranscriptItemsProps } from "./TranscriptItems";
+import { TranscriptItems, UnsavedQuestion, type TranscriptItemsProps } from "./TranscriptItems";
 import { Markdown } from "./RichMarkdown";
 import { toolArguments, transcriptEntries, transcriptSections } from "./transcript-steps";
+import { typedPrompt } from "./user-origin";
 import { LiveSteps } from "./TranscriptWork";
 import { drawnCalls, toolWords, type LiveTool } from "./terminal-live-tail";
 import { TerminalNativeFlow, type NativeFlowFrame } from "./TerminalNativeFlow";
@@ -37,6 +38,7 @@ import {
   conversationTurns,
   mergeTimeline,
   expandTimeline,
+  answerKey,
   runningTurns,
   unsavedAnswers,
   type ConversationTurn,
@@ -298,6 +300,8 @@ export function TerminalConversation({
         ? {
             ...result,
             notice: result.notice || previous.notice,
+            // An older page does not say what waits.
+            waiting: more ? previous.waiting : result.waiting,
             nextCursor:
               more || !loadedOlder.current
                 ? result.nextCursor
@@ -723,6 +727,10 @@ export function TerminalConversation({
   // follow seconds later and then takes its place.
   const [asked, setAsked] = useState<{ after?: string; turn: ConversationTurn }>();
   const question = asked && asked.after === turns.at(-1)?.id ? asked.turn : undefined;
+  // Since when the screen shows a message that was sent in the middle of the
+  // turn and is not saved yet. What is received after it stands below it, so
+  // that stays with the native rows until the record has both.
+  const [takenAt, setTakenAt] = useState<number>();
   const displayTurns = useMemo(() => {
     const own = question ? [...turns, question] : turns;
     if (provider !== "claude" || !(nativeTurn || question)) return own;
@@ -734,10 +742,12 @@ export function TerminalConversation({
     return runningTurns(
       own,
       unsavedAnswers(own, received, sessionId, times.keys()).filter(
-        ({ requestId }) => now - times.get(requestId)! <= unsavedAnswerMs,
+        ({ requestId }) =>
+          now - times.get(requestId)! <= unsavedAnswerMs &&
+          (takenAt === undefined || times.get(requestId)! < takenAt),
       ),
     );
-  }, [turns, question, nativeTurn, provider, received, sessionId]);
+  }, [turns, question, nativeTurn, provider, received, sessionId, takenAt]);
   /** Tools the transcript knows as started, without a result. One before a
    * text has ended: its result has only not been read yet. */
   const pendingCalls = useMemo(() => unfinishedCalls(displayTurns, provider), [displayTurns, provider]);
@@ -891,7 +901,11 @@ export function TerminalConversation({
           return {start:frame.end, split:frame.end};
         if (editor !== undefined) {
           const start = agyQueuedStart(frame.lines, editor, frame.baseY);
-          return {start, split: start};
+          // A message that AgY has taken leaves its queue before it is saved.
+          // With an empty editor its row stays until the record is read again;
+          // one that was taken back to be edited is in the editor.
+          const prompt = frame.lines.slice(editor, editor + 2).find((line) => /^\s{0,2}>/.test(line));
+          return {start, split: start, streamingOutput: prompt?.trim() === ">"};
         }
         if (!nativeInteractiveReplacement(frame.lines, frame.end, info.agentState === "waiting"))
           return {start: frame.end, defer: "repaint" as const};
@@ -901,6 +915,8 @@ export function TerminalConversation({
         hidden: next.hidden,
         texts: next.texts,
         tools: next.tools,
+        questions: next.questions,
+        asked: !!next.asked,
         place: next.place,
         streamingOutput: provider === "antigravity" && next.live &&
           (!!turns.length && !turns.at(-1)?.complete || info.agentState === "working"),
@@ -955,6 +971,30 @@ export function TerminalConversation({
     () => () => completionCue.timers.forEach(clearTimeout),
     [completionCue, active, mode],
   );
+  // What the screen announces is saved at about the same time. Retry a bounded
+  // number of times without requiring more native output.
+  const readSoon = useCallback(() => {
+    completionCue.timers.forEach(clearTimeout);
+    completionCue.timers = [0, 750, 2000, 5000].map((delay) =>
+      setTimeout(() => void load.current(false, true), delay),
+    );
+  }, [completionCue]);
+  /** Messages of the user on the screen that wait, with the first row of the
+   * newest, and whether it has one the AI was given that is not saved yet. */
+  const unsaved = useRef({ waiting: 0, newest: "", taken: false, read: 0 });
+  const noteUnsaved = useCallback((waiting: number, taken: boolean, newest = "") => {
+    const { read, ...before } = unsaved.current,
+      now = Date.now();
+    // One that no longer waits is being saved. AgY also erases its rows for a
+    // moment at each repaint; that must not ask for a read every time.
+    // A new one can push another out of a small window: the record has all.
+    const saving =
+      (waiting < before.waiting || (!!newest && newest !== before.newest) || (taken && !before.taken)) &&
+      now - read > 700;
+    unsaved.current = { waiting, newest, taken, read: saving ? now : read };
+    if (saving) readSoon();
+    setTakenAt((at) => (taken ? (at ?? now) : undefined));
+  }, [readSoon]);
   const [nativeWorkSummary, setNativeWorkSummary] = useState<ReadonlyMap<string,string[]>>(() => new Map());
   const currentQuestion = lastTurn?.items.find(item => item.kind === "user");
   const needsNativeSummary = provider === "antigravity" && !lastTurn?.items.some(item => item.kind === "tool" || item.kind === "command");
@@ -969,6 +1009,13 @@ export function TerminalConversation({
         }
         else if (generating >= 0 || agyBusyHint(footer?.hint))
           setAgyGenerating(true);
+        if (editor !== undefined)
+          noteUnsaved(
+            frame.lines
+              .slice(agyQueuedStart(frame.lines, editor, frame.baseY), editor)
+              .filter((line) => /^\s*▸\s/u.test(line)).length,
+            false,
+          );
       }
       if (needsNativeSummary && currentQuestion) {
         const editor = agyComposerStart(frame.lines,frame.end,frame);
@@ -988,21 +1035,23 @@ export function TerminalConversation({
           frameWithoutModPanels(term, frame, modSurface?.native).lines,
           provider,
         )
-      ) {
-        completionCue.timers.forEach(clearTimeout);
-        // The footer can arrive before the persisted turn becomes completed.
-        // Retry a bounded number of times without requiring more native output.
-        completionCue.timers = [0, 750, 2000, 5000].map((delay) =>
-          setTimeout(() => void load.current(false, true), delay),
-        );
-      }
-    }, [completionCue, provider, term, modSurface, needsNativeSummary, currentQuestion, nativeWhileWorking, sessionId],
+      )
+        readSoon();
+    }, [completionCue, readSoon, noteUnsaved, provider, term, modSurface, needsNativeSummary, currentQuestion, nativeWhileWorking, sessionId],
   );
   const updateNativeFrame = useCallback(
     (frame: NativeFlowFrame, held: boolean, text: boolean) => {
       const next = layoutForFrame(frame);
       const current = publishedLayout.current;
       if (next.asked && !held) setAsked(next.asked);
+      if (!held && provider !== "antigravity") {
+        const waiting = next.questions?.filter((message) => message.waiting) ?? [];
+        noteUnsaved(
+          waiting.length,
+          (next.questions?.length ?? 0) > waiting.length,
+          frame.lines[waiting.at(-1)?.start ?? -1]?.trim(),
+        );
+      }
       publishedFrame.current = frame;
       publishedBuffer.current = frame.bufferType;
       // Rows of an earlier frame are still on display: keep what belongs to
@@ -1026,7 +1075,7 @@ export function TerminalConversation({
       setNativeBusy((value) => (value === busy ? value : busy));
       setWriting(text);
     },
-    [layoutForFrame,provider],
+    [layoutForFrame,provider,noteUnsaved],
   );
   // A completed answer the CLI reserved rows for is typeset at once from its
   // received text, and already looks like the report it is saved as.
@@ -1058,6 +1107,12 @@ export function TerminalConversation({
   const renderNativeTools = useCallback(
     (tools: readonly LiveTool[], reported: boolean) => (
       <LiveSteps tools={tools} reported={reported} />
+    ),
+    [],
+  );
+  const renderNativeQuestion = useCallback(
+    (text: string, waiting: boolean, hint?: string) => (
+      <UnsavedQuestion text={text} waiting={waiting} hint={hint} />
     ),
     [],
   );
@@ -1135,12 +1190,12 @@ export function TerminalConversation({
     const messages = new Map<string, string>();
     for (const turn of shown.turns.slice(0, shown.count))
       for (const item of turn.items)
-        if (item.kind === "assistant") messages.set(item.id, item.text);
+        if (item.kind === "assistant") messages.set(answerKey(item.id), item.text);
     return { sessionId, messages };
   }, [provider, sessionId, shown.turns, shown.count]);
   const shownTexts = useMemo(
     () =>
-      shown.turns.at(-1)?.items.flatMap((item) => (item.kind === "assistant" ? [item.text] : [])),
+      shown.turns.at(-1)?.items.flatMap((item) => (item.kind === "assistant" || typedPrompt(item) ? [item.text] : [])),
     [shown.turns],
   );
   const running =
@@ -1326,16 +1381,17 @@ export function TerminalConversation({
                 : turn.items,
             );
             // A text from the agent after a run of work means that run is
-            // over. While the turn goes on it folds, so the reports stay in
-            // view and only the run still going is open. It folds as soon as
-            // the text begins: the page then moves once, not twice. A final
+            // over, and so does what the user said while the agent worked.
+            // While the turn goes on it folds, so the reports stay in view
+            // and only the run still going is open. It folds as soon as the
+            // text begins: the page then moves once, not twice. A final
             // answer is saved before its turn is known to have ended.
             const reported: boolean[] = [];
             for (let index = sections.length - 1, later = live && writing; index >= 0; index--) {
               reported[index] = later;
               later ||=
                 sections[index].kind === "message" &&
-                sections[index].items.some((item) => item.kind === "assistant");
+                sections[index].items.some((item) => item.kind === "assistant" || item.midTurn);
             }
             return (
               <section
@@ -1419,6 +1475,8 @@ export function TerminalConversation({
             renderAnswer={renderNativeAnswer}
             renderText={renderNativeText}
             renderTools={renderNativeTools}
+            renderQuestion={renderNativeQuestion}
+            queued={detail?.waiting}
           />
         </div>
       </div>

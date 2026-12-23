@@ -27,6 +27,8 @@ import { maskNoteSecrets, wellFormed } from "./note-store.js";
 export interface JournalTurn {
   at?: number;
   ask: string;
+  /** What the user added while the AI worked on it. */
+  more?: string[];
   answer: string;
 }
 export interface JournalChat {
@@ -105,6 +107,7 @@ export function materialText(material: JournalMaterial, limit = MATERIAL_LIMIT) 
               ...(turn.ask
                 ? [`${turn.at ? `[${clock(turn.at)}] ` : ""}사용자: ${both(clean(turn.ask), ask)}`]
                 : []),
+              ...(turn.more || []).map((said) => `사용자 (일하는 중에): ${both(clean(said), ask)}`),
               ...(turn.answer ? [`AI: ${both(clean(turn.answer), answer)}`] : []),
             ]),
             ...chat.record.map((line) => `기록: ${clean(line)}`),

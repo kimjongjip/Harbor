@@ -25,7 +25,7 @@ Object.defineProperty(document,"visibilityState",{get:()=>"visible"});
 const info={id:"fixture",hostId:"test",cwd:"/fixture",title:"Orion",agentKind:"antigravity",agentSessionId:"agy-native",nativeAgySessionId:"agy-native",exited:false};
 const table="| Method | Score |\\n|---|---|\\n| Native model | 42 |";
 window.nativeWrites=[];window.fetch=async(url)=>{if(!String(url).includes("/history/agy-native?")||!String(url).includes("provider=antigravity"))throw Error("wrong history binding");
-return new Response(JSON.stringify({thread:{id:"agy-native",hostId:"test",title:"Fixture",cwd:"/fixture"},items:[{id:"q",kind:"user",text:"Compare values"},{id:"a",kind:"assistant",text:table,phase:"final_answer",turnStatus:"completed"},...(window.work?[{id:"q2",kind:"user",text:"run the fixture"},...(window.finished?[{id:"a2",kind:"assistant",text:"Finished fixture",phase:"final_answer",turnStatus:"completed"}]:[])]:[]),...(window.third?[{id:"q3",kind:"user",text:"third turn"},...(window.steps?Array.from({length:5},(_,i)=>({id:"s"+i,kind:"command",text:"npm run part-"+i,status:"completed"})):[]),...(window.done3?[{id:"a3",kind:"assistant",text:"Stable final",phase:"final_answer",turnStatus:"completed"}]:[])]:[])],nextCursor:null}));};
+return new Response(JSON.stringify({thread:{id:"agy-native",hostId:"test",title:"Fixture",cwd:"/fixture"},items:[{id:"q",kind:"user",text:"Compare values"},{id:"a",kind:"assistant",text:table,phase:"final_answer",turnStatus:"completed"},...(window.work?[{id:"q2",kind:"user",text:"run the fixture"},...(window.finished?[{id:"a2",kind:"assistant",text:"Finished fixture",phase:"final_answer",turnStatus:"completed"}]:[])]:[]),...(window.third?[{id:"q3",kind:"user",text:"third turn"},...(window.steps?Array.from({length:5},(_,i)=>({id:"s"+i,kind:"command",text:"npm run part-"+i,status:"completed"})):[]),...(window.asked?[{id:"q4",kind:"user",text:"also check the logs",midTurn:true}]:[]),...(window.done3?[{id:"a3",kind:"assistant",text:"Stable final",phase:"final_answer",turnStatus:"completed"}]:[])]:[])],nextCursor:null}));};
 function Fixture(){const [nativeWork,setNativeWork]=useState(false),[agentState,setAgentState]=useState("idle");window.nativeWork=setNativeWork;window.agentState=setAgentState;const [term,setTerm]=useState(null),[roster,setRoster]=useState();useEffect(()=>{const t=new Terminal({cols:80,rows:18});t.open(document.getElementById("pty"));window.repaint=(s)=>new Promise(done=>t.write(s,done));t.write("Method   Score\\r\\nNative model  42\\r\\n────────────────────────\\r\\n> \\r\\n────────────────────────\\r\\n? for shortcuts   auto · Gemini 4",()=>setTerm(t));t.onData(data=>{window.nativeWrites.push(data);t.write(data);});return()=>t.dispose();},[]);
 return <><div style={{height:560,width:850,position:"relative"}}><div id="pty"/></div>{term&&<><TerminalUsageBar terminal={term} terminalId="fixture" provider="antigravity" active working onRosterShown={setRoster}/><TerminalConversation term={term} info={{...info,agentState}} nativeWhileWorking={nativeWork} active mirroredCrew={roster}/></>}</>;}
 createRoot(document.getElementById("root")).render(<Fixture/>);`,
@@ -219,6 +219,16 @@ createRoot(document.getElementById("root")).render(<Fixture/>);`,
       }
       assert.equal(await agyFooter.getByText("Press up to edit queued messages",{exact:true}).count(),1);
       assert.equal(await table.isVisible(), true);
+      // AgY takes it and its record has it a moment later. Until then the row
+      // stays: nothing else on the page says what the user said.
+      const waitingRow = page.locator(".terminal-native-flow").getByText(/also check the logs/);
+      await page.evaluate(()=>(window as any).repaint("\x1b[2J\x1b[H> third turn\r\n● Read(sample.py)\r\n> also check the logs\r\n⣟  Working...\r\n"+
+        "────────────────────────\r\n> \r\n────────────────────────\r\n  esc to cancel    auto · Gemini 4 Carbon · high\x1b[6;3H"));
+      await page.waitForTimeout(700);
+      assert.equal(await waitingRow.count(), 1);
+      await page.evaluate(()=>{(window as any).asked=true;}); // disk update only
+      await page.locator(".conversation-question").getByText("also check the logs",{exact:true}).waitFor();
+      await waitingRow.waitFor({state:"detached"});
       // AgY's ask-first mode shows no mode label. Keep its footer styled, and
       // when a command permission replaces the editor, hand the screen to the
       // original terminal until the editor returns: the reader used to keep

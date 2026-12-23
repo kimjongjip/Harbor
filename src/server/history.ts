@@ -491,10 +491,15 @@ export class History {
         ].includes(turn.status)
           ? turn.status
           : "unknown";
+        let begun = false;
         for (const raw of turn.items || []) {
           const item = historyItem(raw, turn.id);
           if (!item) continue;
           item.turnStatus = turnStatus;
+          if (item.kind === "user") {
+            if (begun) item.midTurn = true;
+            begun = true;
+          }
           if (options.times) {
             // Codex keeps the time of the turn, not of its items.
             const at = Number(
@@ -525,7 +530,7 @@ export class History {
         ...(summaryOnly
           ? {
               notice:
-                "작업 출력이 매우 큰 구간은 질문과 답변을 먼저 표시합니다. 전체 작업 원문은 Codex 기록에 보존되어 있습니다.",
+                "작업 출력이 매우 큰 구간은 질문과 답변을 먼저 표시합니다. 일하는 중에 보낸 말은 이 구간에 나오지 않을 수 있습니다. 전체 작업 원문은 Codex 기록에 보존되어 있습니다.",
             }
           : {}),
         ...(options.includeActivity ? { timeline: previews } : {}),

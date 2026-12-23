@@ -185,6 +185,7 @@ test("rich reservations align by exact answer content and preserve subsequent ou
   const blocks = [
     {
       id: "abcdef0123456789abcd",
+      requestId: "another",
       text: "This is the complete final answer.",
       marker: "~HBR:abcdef0123456789abcd~",
     },
@@ -1006,6 +1007,8 @@ test("a question after a turn the user stopped is known before it is saved", () 
   const ask = (lines: string[], from: number) =>
     unsavedQuestion(stopped(false), asking(lines, from), [], { ...state, provider: "claude" });
   assert.equal(ask(claude, 4), "Another question");
+  // Below a text the note has a sign of its own.
+  assert.equal(ask(claude.map((row, at) => (at === 2 ? "∷ Interrupted · What should Claude do instead?" : row)), 4), "Another question");
   // Only the stopped turn's own question: nothing new was asked.
   assert.equal(ask([...claude.slice(0, 4), ...claude.slice(6)], 0), undefined);
   const codex = [
@@ -1277,4 +1280,174 @@ test("a running Codex turn after a stopped one shows its question once", () => {
   const both = conversationTurns([...first, ...turn("2", "두 번째 질문입니다", "두 번째 일을 시작합니다.")]);
   assert.equal(unsavedQuestion(both, frame, [], state), undefined);
   assert.equal(unsavedQuestion(both, frame, [], { ...state, known: "두 번째 질문입니다" }), undefined);
+});
+
+test("a message that waits below a command stands above the status, without empty rows", () => {
+  const items: MessageItem[] = [
+    ...records(false).slice(0, 2),
+    { id: "q2", kind: "user", turnId: "2", text: "Run the simulation", turnStatus: "inProgress" },
+    { id: "c2", kind: "assistant", turnId: "2", text: "Starting the simulation now.", phase: "commentary", turnStatus: "inProgress" },
+  ];
+  const message = "Use the blue colour, please";
+  const screen = (offer: string[]) => [
+    "● Starting the simulation now.",
+    "",
+    "● Run synthetic simulation · 13s",
+    "  ⎿  $ python simulator.py",
+    ...offer,
+    "",
+    `❯ ${message}`,
+    "  ⎿  Queued · ctrl+x ctrl+s to send now",
+    ...Array.from({ length: 7 }, () => ""),
+    "✻ Simulating… (13s · ↓ 40 tokens)",
+    "",
+    rule,
+    "❯ Press up to edit queued messages",
+    rule,
+    "  ⏸ manual mode on · esc to interrupt",
+  ];
+  // Claude offers to send the command to the background a moment later.
+  for (const offer of [[], ["     (ctrl+b to run in background)"]]) {
+    const lines = screen(offer),
+      at = lines.indexOf(`❯ ${message}`),
+      marks = filled(lines, at, at + 1);
+    const layout = liveTranscriptLayout(conversationTurns(items), { ...liveFrame(lines), marks }, [], {
+      waiting: false,
+      provider: "claude",
+    });
+    assert.deepEqual(
+      layout.questions,
+      [{ start: at, end: at + 2, body: at + 1, waiting: true, hint: "ctrl+x ctrl+s to send now" }],
+      String(offer.length),
+    );
+    assert.equal(layout.tools?.length, 1);
+    assert.equal(layout.chromeStart, lines.findIndex((line) => line.startsWith("✻")));
+    // One empty row stays between the message and the status.
+    const blank = Array.from({ length: 7 }, (_, index) => at + 2 + index);
+    assert.equal(blank.filter((row) => !layout.hidden?.has(row)).length, 1);
+    // It is not taken for a question that begins a turn.
+    assert.equal(
+      unsavedQuestion(conversationTurns(items), { ...liveFrame(lines), marks }, [], { provider: "claude", columns: 80 }),
+      undefined,
+    );
+  }
+});
+
+test("a message that waits is told from the rest in a narrow window and above a dialog", () => {
+  const items: MessageItem[] = [
+    { id: "q", kind: "user", turnId: "1", text: "Run the simulation", turnStatus: "inProgress" },
+    { id: "c", kind: "assistant", turnId: "1", text: "Starting the simulation now.", phase: "commentary", turnStatus: "inProgress" },
+  ];
+  const layout = (lines: string[], at: number) =>
+    liveTranscriptLayout(conversationTurns(items), { ...liveFrame(lines), marks: filled(lines, at, at + 1) }, [], {
+      waiting: false,
+      provider: "claude",
+    });
+  const above = ["● Starting the simulation now.", "", "● Running 1 shell command…", "  ⎿  $ python simulator.py", "", "❯ Use blue"];
+  // The note is only the shortcut. Older versions print that below a message
+  // in the input, which is another place.
+  const narrow = layout([...above, "  ctrl+x ctrl+s to send now", "", "✻ Simulating… (13s)", "", ...composer], 5);
+  assert.deepEqual(narrow.questions?.map(({ start, waiting, hint }) => [start, waiting, hint]), [[5, true, "ctrl+x ctrl+s to send now"]]);
+  assert.equal(narrow.chromeStart, 8);
+  assert.equal(narrow.tools?.length, 1);
+  // Claude leaves the note out while it asks.
+  const asks = layout([...above, "", "─".repeat(30), " Bash command", "", "   curl example.test", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"], 5);
+  assert.deepEqual(asks.questions?.map(({ start, waiting }) => [start, waiting]), [[5, true]]);
+});
+
+test("an answer given in a dialog is looked for nowhere on the screen", () => {
+  // The picture that began the turn cannot be read back from its row.
+  const items: MessageItem[] = [
+    { id: "q", kind: "user", turnId: "1", text: "[Image #1]", imageCount: 1, turnStatus: "inProgress" },
+    { id: "a:tool:0", kind: "tool", turnId: "1", text: "AskUserQuestion", toolUseId: "a", status: "started", turnStatus: "inProgress" },
+    { id: "r:result:0", kind: "tool", turnId: "1", text: "도구 결과", toolUseId: "a", status: "completed", turnStatus: "inProgress" },
+    { id: "r:said", kind: "user", turnId: "1", text: "Re: Which colour?\n\nBlue", midTurn: true, dialog: true, turnStatus: "inProgress" },
+  ];
+  const lines = ["❯ [Image #1]", "", "  Answered Claude's question", "", "✻ Simulating… (13s)", "", ...composer];
+  const layout = liveTranscriptLayout(
+    conversationTurns(items),
+    { ...liveFrame(lines), marks: lines.map((_, row) => (row === 0 ? { tone: "text", filled: true } : row === 2 ? { tone: "muted" } : undefined)) },
+    [],
+    { waiting: false, provider: "claude" },
+  );
+  assert.deepEqual([layout.questions ?? [], layout.tools ?? []], [[], []]);
+});
+
+test("a message can wait while no turn runs", () => {
+  // Claude sums up the conversation, and the message begins a turn after it.
+  const lines = [
+    "● This is the complete final answer.",
+    "",
+    "✻ Churned for 8s · done",
+    "",
+    "❯ /compact",
+    "",
+    "❯ Now run the second pass",
+    "  ⎿  Queued · ctrl+x ctrl+s to send now",
+    "",
+    "✢ Compacting conversation… (2s)",
+    "",
+    ...composer,
+  ];
+  const marks = lines.map((_, row) => (row === 4 || row === 6 ? { tone: "text" as const, filled: true } : undefined)),
+    turns = conversationTurns(records()),
+    state = { provider: "claude" as const, columns: 80 };
+  const at = (rows: string[], colours = marks) => ({ ...liveFrame(rows), marks: colours });
+  assert.equal(unsavedQuestion(turns, at(lines), [], state), undefined);
+  const layout = liveTranscriptLayout(turns, at(lines), [], { waiting: false, provider: "claude" });
+  // The command above it is what runs.
+  assert.deepEqual(layout.questions?.map(({ start, waiting }) => [start, waiting]), [[6, true]]);
+  assert.equal(layout.nativeStart, 2);
+  // Taken, it is the question of the next turn, and waits no more.
+  const taken = [...lines.slice(0, 7), "", "✢ Working… (1s)", "", ...composer];
+  assert.equal(unsavedQuestion(turns, at(taken), [], state), "Now run the second pass");
+  assert.equal(liveTranscriptLayout(turns, at(taken), [], { waiting: false, provider: "claude" }).questions, undefined);
+  // It stays that, even if the next message waits right below it.
+  const next = [...lines.slice(0, 7), "", "❯ And then the third", "  ⎿  Queued · ctrl+x ctrl+s to send now", "", "✢ Working… (1s)", "", ...composer],
+    colours = next.map((_, row) => ([4, 6, 8].includes(row) ? { tone: "text" as const, filled: true } : undefined));
+  assert.equal(unsavedQuestion(turns, at(next, colours), [], { ...state, known: "Now run the second pass" }), "Now run the second pass");
+});
+
+test("a turn that a command begins is found below it like any other", () => {
+  const items: MessageItem[] = [
+    ...records(false).slice(0, 2),
+    // Claude stores a command with its tags, as typed by the user.
+    {
+      id: "q2",
+      kind: "user",
+      turnId: "2",
+      text: "<command-message>probe</command-message>\n<command-name>/probe</command-name>\n<command-args>the blue one</command-args>",
+      turnStatus: "inProgress",
+    },
+    { id: "c2", kind: "command", turnId: "2", text: "npm test", status: "started", toolUseId: "t2", turnStatus: "inProgress" },
+  ];
+  const lines = [
+    " ▐▛███▛█   Claude Code v2.1.355",
+    "",
+    "❯ /probe the blue one",
+    "",
+    "● Running 1 shell command…",
+    "  ⎿  $ npm test",
+    "",
+    "❯ Name it as well, please",
+    "  ⎿  Queued · ctrl+x ctrl+s to send now",
+    "",
+    "✻ Simulating… (3s · ↓ 40 tokens)",
+    "",
+    rule,
+    "❯ Press up to edit queued messages",
+    rule,
+    "  ⏸ manual mode on · esc to interrupt",
+  ];
+  const later = filled(lines, 7, 8),
+    marks = filled(lines, 2, 3).map((mark, row) => mark ?? later[row]);
+  const layout = liveTranscriptLayout(conversationTurns(items), { ...liveFrame(lines), marks }, [], {
+    waiting: false,
+    provider: "claude",
+    toolOnDisplay: true,
+  });
+  // Neither the command nor what stands above it is shown a second time.
+  assert.ok(layout.nativeStart >= 4, String(layout.nativeStart));
+  assert.deepEqual(layout.questions?.map(({ start, waiting }) => [start, waiting]), [[7, true]]);
+  assert.equal(layout.texts, undefined);
 });

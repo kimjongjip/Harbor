@@ -331,16 +331,17 @@ export class AgentBridge {
   }
 
   /** Neither does the record of the day. */
-  private withDay(call: (day: DayLog) => void) {
+  private withDay<T>(call: (day: DayLog) => T): T | undefined {
     try {
       const day = this.options.day?.();
-      if (day) call(day);
+      return day && call(day);
     } catch (error) {
       const now = Date.now();
       if (now - this.dayFailedAt >= 60_000) {
         this.dayFailedAt = now;
         console.warn("The day's record failed in a hook:", error);
       }
+      return undefined;
     }
   }
   private dayFailedAt = 0;
@@ -359,6 +360,7 @@ export class AgentBridge {
             : undefined;
         const known = !input?.run_in_background && !event.is_interrupt;
         day.tool(terminalId, sessionId, {
+          ...(event.agent_id ? {} : { turn: event.prompt_id }),
           ...(file ? { file } : {}),
           ...(input?.command
             ? { checks: checksIn(input.command, known ? done : undefined) }
@@ -611,23 +613,23 @@ export class AgentBridge {
         })
         .strict()
         .safeParse(req.body);
-      const text = this.withNotes((notes) =>
-        !input.success
-          ? undefined
-          : input.data.event === "prompt"
-            ? notes.prompt(terminalId, input.data.sessionId, input.data.cwd)
-            : notes.remind(terminalId, input.data.sessionId, {
-                tools: input.data.tools,
-              }),
-      );
-      if (input.success) {
-        const { sessionId, event, cwd } = input.data;
-        this.withDay((day) => {
-          if (event === "prompt")
-            day.prompt(terminalId, { sessionId, provider: "antigravity", cwd });
-          else if (!text) day.end(terminalId, sessionId);
-        });
+      if (!input.success) {
+        res.json({});
+        return;
       }
+      const { sessionId, event, cwd, tools } = input.data;
+      const during =
+        event === "prompt" &&
+        this.withDay((day) =>
+          day.prompt(terminalId, { sessionId, provider: "antigravity", cwd }),
+        );
+      const text = this.withNotes((notes) =>
+        event === "prompt"
+          ? notes.prompt(terminalId, sessionId, cwd, undefined, during)
+          : notes.remind(terminalId, sessionId, { tools }),
+      );
+      if (event === "stop" && !text)
+        this.withDay((day) => day.end(terminalId, sessionId));
       res.json(text ? { text } : {});
     });
     this.peerHandle.post("/ack", (req, res) => {
@@ -772,12 +774,13 @@ export class AgentBridge {
             event.data.prompt || "",
             event.data.session_id,
           );
-          this.withDay((day) =>
+          const during = this.withDay((day) =>
             day.prompt(credential.terminalId, {
               sessionId: event.data.session_id,
               provider: "claude",
               text: event.data.prompt || "",
               cwd: event.data.cwd,
+              turn: event.data.prompt_id,
             }),
           );
           this.claudeBoundaryContext(
@@ -785,6 +788,7 @@ export class AgentBridge {
             credential.terminalId,
             event.data,
             context ? JSON.stringify(context) : "",
+            during,
           );
         } catch (error) {
           res.json({ decision: "block", reason: (error as Error).message });
@@ -820,6 +824,7 @@ export class AgentBridge {
           prompt: z.string().max(128_000).optional(),
           cwd: z.string().max(4096).optional().catch(undefined),
           source: z.string().max(40).optional().catch(undefined),
+          turn_id: z.string().max(200).optional().catch(undefined),
         })
         .safeParse(req.body);
       if (!event.success) {
@@ -873,11 +878,13 @@ export class AgentBridge {
       }
       if (event.data.hook_event_name === "Stop") {
         const reason = this.withNotes((notes) =>
-          notes.remind(credential.terminalId, event.data.session_id),
+          notes.remind(credential.terminalId, event.data.session_id, {
+            turn: event.data.turn_id,
+          }),
         );
         if (!reason)
           this.withDay((day) =>
-            day.end(credential.terminalId, event.data.session_id),
+            day.end(credential.terminalId, event.data.session_id, { turn: event.data.turn_id }),
           );
         res.json(reason ? { decision: "block", reason } : {});
         return;
@@ -888,6 +895,7 @@ export class AgentBridge {
         event.data.prompt || "",
         event.data.session_id,
         event.data.cwd,
+        event.data.turn_id,
       );
     });
     this.annotationHandle.use(errors);
@@ -1084,6 +1092,17 @@ export class AgentBridge {
     this.options.onChange?.();
   }
 
+  /** Esc ends Claude's turn without a hook. Its screen told instead. */
+  claudeRests(terminalId: string, sessionId?: string): void {
+    const runtime = this.peers.runtime(terminalId);
+    if (
+      runtime?.kind === "claude" &&
+      runtime.state === "working" &&
+      runtime.sessionId === sessionId
+    )
+      this.setPeerRuntime(terminalId, { ...runtime, state: "idle" });
+  }
+
   setPeerRuntime(terminalId: string, input: PeerRuntime): void {
     const parsed = peerRuntimeSchema.parse(input);
     if (
@@ -1148,6 +1167,8 @@ export class AgentBridge {
     terminalId: string,
     event: ClaudeHookEvent,
     annotation = "",
+    /** The turn was going on when the user said this. */
+    during = false,
   ): void {
     const research = this.options.research?.();
     // The Stop hook must see work deferred during the current Claude turn,
@@ -1169,9 +1190,9 @@ export class AgentBridge {
     const room = CLAUDE_HOOK_TEXT_LIMIT - (given ? given.length + 2 : 0);
     const noted = this.withNotes((notes) =>
       event.hook_event_name === "UserPromptSubmit"
-        ? notes.prompt(terminalId, event.session_id, event.cwd, room)
+        ? notes.prompt(terminalId, event.session_id, event.cwd, room, during, event.prompt_id)
         : event.hook_event_name === "PostToolUse" && !event.agent_id
-          ? notes.tool(terminalId, event.session_id, event.tool_name, room)
+          ? notes.tool(terminalId, event.session_id, event.tool_name, room, event.prompt_id)
           : "",
     );
     const context = [given, noted].filter(Boolean).join("\n\n");
@@ -1180,7 +1201,9 @@ export class AgentBridge {
     // which is no reason to skip it: the notes ask once in a turn anyway.
     const reminder =
       event.hook_event_name === "Stop" && !batch.messages.length
-        ? this.withNotes((notes) => notes.remind(terminalId, event.session_id))
+        ? this.withNotes((notes) =>
+            notes.remind(terminalId, event.session_id, { turn: event.prompt_id }),
+          )
         : undefined;
     if (reminder) {
       const runtime = this.peers.runtime(terminalId);
@@ -1191,7 +1214,7 @@ export class AgentBridge {
       return;
     }
     if (event.hook_event_name === "Stop" && !batch.messages.length)
-      this.withDay((day) => day.end(terminalId, event.session_id));
+      this.withDay((day) => day.end(terminalId, event.session_id, { turn: event.prompt_id }));
     if (!context) {
       res.json({});
       return;
@@ -1238,15 +1261,18 @@ export class AgentBridge {
     prompt: string,
     sessionId: string,
     cwd?: string,
+    turn?: string,
   ): void {
     try {
       const annotated = this.annotations.resolve(terminalId, prompt, sessionId);
-      this.withDay((day) =>
-        day.prompt(terminalId, { sessionId, provider: "codex", text: prompt, cwd }),
+      const during = this.withDay((day) =>
+        day.prompt(terminalId, { sessionId, provider: "codex", text: prompt, cwd, turn }),
       );
       const context = [
         annotated ? JSON.stringify(annotated) : "",
-        this.withNotes((notes) => notes.prompt(terminalId, sessionId, cwd)),
+        this.withNotes((notes) =>
+          notes.prompt(terminalId, sessionId, cwd, undefined, during, turn),
+        ),
       ]
         .filter(Boolean)
         .join("\n\n");
@@ -1823,13 +1849,13 @@ export class AgentBridge {
         case "harbor_lab_control": {
           const manager = this.options.manager?.();
           if (!manager)
-            throw new Error("연구실 관리 기능이 연결되지 않았습니다.");
+            throw new Error("공동 작업 관리 기능이 연결되지 않았습니다.");
           result = await manager.call(credential.terminalId, call.name, args);
           break;
         }
         case "harbor_lab_plan": {
           const lab = this.options.research?.();
-          if (!lab) throw new Error("연구실이 연결되지 않았습니다.");
+          if (!lab) throw new Error("공동 작업이 연결되지 않았습니다.");
           const { labId, ...proposal } = researchProposalSchema
             .extend({ labId: referenceSchema })
             .parse(args);
@@ -1843,7 +1869,7 @@ export class AgentBridge {
         }
         case "harbor_lab_context": {
           const lab = this.options.research?.();
-          if (!lab) throw new Error("연구실이 연결되지 않았습니다.");
+          if (!lab) throw new Error("공동 작업이 연결되지 않았습니다.");
           const input = z
             .object({ labId: referenceSchema.optional() })
             .strict()
@@ -1857,7 +1883,7 @@ export class AgentBridge {
         }
         case "harbor_lab_report": {
           const lab = this.options.research?.();
-          if (!lab) throw new Error("연구실이 연결되지 않았습니다.");
+          if (!lab) throw new Error("공동 작업이 연결되지 않았습니다.");
           const { labId, assignmentId, ...report } = researchReportSchema
             .extend({ labId: referenceSchema, assignmentId: referenceSchema })
             .parse(args);
@@ -1872,7 +1898,7 @@ export class AgentBridge {
         }
         case "harbor_lab_work": {
           const lab = this.options.research?.();
-          if (!lab) throw new Error("연구실이 연결되지 않았습니다.");
+          if (!lab) throw new Error("공동 작업이 연결되지 않았습니다.");
           result = lab.work(
             credential.terminalId,
             this.peers.runtime(credential.terminalId)?.sessionId,
@@ -1882,7 +1908,7 @@ export class AgentBridge {
         }
         case "harbor_lab_artifact": {
           const lab = this.options.research?.();
-          if (!lab) throw new Error("연구실이 연결되지 않았습니다.");
+          if (!lab) throw new Error("공동 작업이 연결되지 않았습니다.");
           result = await lab.artifact(
             credential.terminalId,
             this.peers.runtime(credential.terminalId)?.sessionId,

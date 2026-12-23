@@ -1,3 +1,5 @@
+import { belowQuestion } from "../terminal-live-tail";
+
 const ruleRow = (line: string) => /^\s*[─━═╌┄-]{6,}\s*$/u.test(line);
 // Box-drawn tables and frames are laid out for the PC's width; on a phone
 // they only read as broken lines, and the answer shows them typeset anyway.
@@ -38,7 +40,16 @@ export function liveActivityLines(
   lines: readonly string[],
   max = 6,
   answers?: ReadonlyMap<string, string>,
+  /** The user's own messages that wait on this screen. The chat shows them. */
+  sent: readonly string[] = [],
 ): string[] {
+  const own = (line: string) => {
+    const said = line
+      .replace(/^[❯›▸↳>]\s*/u, "")
+      .replace(/\(alt\+m to send immediately\)$/i, "")
+      .replace(/\s+/g, "");
+    return said.length > 1 && sent.some((text) => text.replace(/\s+/g, "").includes(said));
+  };
   let end = lines.length;
   while (end > 0 && !lines[end - 1].trim()) end--;
   // The input box is the last prompt row near the bottom (Codex ›, Claude ❯,
@@ -55,7 +66,10 @@ export function liveActivityLines(
     if (reserved && reserved === answer) continue;
     answer = reserved ?? "";
     const text = reserved ? opening(answers?.get(reserved)) : steady(lines, row);
-    if (text && !ruleRow(text) && !drawingRow(text)) picked.unshift(text);
+    if (!text || ruleRow(text) || drawingRow(text)) continue;
+    if (!own(text)) picked.unshift(text);
+    // Claude's notes below a waiting message go with it.
+    else while (belowQuestion(picked[0] ?? "")) picked.shift();
   }
   return picked;
 }

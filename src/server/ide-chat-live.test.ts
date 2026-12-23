@@ -405,6 +405,32 @@ test("normalized Claude IDE user records correlate by request ID, not an unrelat
   );
 });
 
+test("a message Claude took in while it worked settles, also below newer answers", async () => {
+  const h = harness("claude");
+  const view = await h.open();
+  await h.chats.send(
+    view.id,
+    { runtimeId: view.runtimeId, requestId: randomUUID(), text: "색은 빼줘" },
+    "desktop",
+    noop,
+  );
+  const id = `harbor-ide-user:${h.sent[0].requestId}`;
+  h.page.items.push(
+    { id, kind: "user", text: "색은 빼줘", midTurn: true },
+    { id: "newer", kind: "assistant", text: "색 없이 다시 그렸습니다" },
+  );
+  h.tick();
+  const { items } = await h.chats.read(view.id, noop);
+  assert.deepEqual(
+    items.slice(-2).map((item) => [item.id, item.status]),
+    [
+      [id, undefined],
+      ["newer", undefined],
+    ],
+  );
+  assert.equal(items.filter((item) => item.text === "색은 빼줘").length, 1);
+});
+
 test("runtime, lease, and native identity are rechecked just before live delivery", async () => {
   const h = harness();
   const view = await h.open();

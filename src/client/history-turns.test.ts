@@ -33,6 +33,20 @@ test("recent history reverses whole turns while retaining question and all answe
   assert.equal(recentHistoryQuestion([]), "");
 });
 
+test("what was said while the AI worked stays in its turn and is the newest question", () => {
+  const items = [
+    message("q1", "user"),
+    message("a1", "assistant"),
+    { ...message("q2", "user"), midTurn: true },
+    message("a2", "assistant"),
+  ];
+  assert.deepEqual(
+    newestHistoryTurns(items).map((turn) => turn.items.map((item) => item.id)),
+    [["q1", "a1", "q2", "a2"]],
+  );
+  assert.equal(recentHistoryQuestion(items), "q2");
+});
+
 test("native turn identity keeps multimodal question parts together and separates partial turns", () => {
   const items = [
     message("q1", "user", "one"),

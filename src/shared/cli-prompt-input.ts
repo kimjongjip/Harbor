@@ -9,15 +9,30 @@ interface Line {
   translateToString(trimRight: boolean): string;
   getCell(x: number): Cell | undefined;
 }
-interface Rows {
+interface Rows<L = Line> {
   baseY: number;
-  getLine(index: number): Line | undefined;
+  getLine(index: number): L | undefined;
 }
 
 // Codex "›", Claude Code "❯", agy and older Claude ">", each right below
 // the rule that tops the input box.
 const prompt = /^(\s*[│┃]?\s*)[›❯>](?=\s|$)/u;
 const rule = /^\s*[╭╰]?─{8,}/;
+
+/** The first row of the input box, -1 for none. The box ends what the CLI has
+ * written, which need not fill the screen. */
+export function promptRow(
+  b: Rows<Pick<Line, "translateToString">>,
+  rows: number,
+) {
+  const text = (row: number) =>
+    b.getLine(b.baseY + row)?.translateToString(true) ?? "";
+  let last = rows - 1;
+  while (last > 0 && !text(last).trim()) last--;
+  for (let row = last; row >= Math.max(1, last - 23); row--)
+    if (prompt.test(text(row)) && rule.test(text(row - 1))) return row;
+  return -1;
+}
 
 export interface PromptView {
   state: "empty" | "draft" | "unknown";
@@ -27,7 +42,7 @@ export interface PromptView {
 }
 
 /**
- * Reads a CLI's input box at the bottom of the screen.
+ * Reads a CLI's input box, the last thing on the screen.
  * - "empty": the box shows no typed text, a dim placeholder at most.
  * - "draft": text the user typed and has not sent.
  * - "unknown": no input box (a dialog, an approval, another program).
@@ -37,33 +52,31 @@ export interface PromptView {
 export function promptView(b: Rows, rows: number, cols: number): PromptView {
   const text = (row: number) =>
     b.getLine(b.baseY + row)?.translateToString(true) ?? "";
-  for (let row = rows - 1; row >= Math.max(1, rows - 24); row--) {
-    const match = prompt.exec(text(row));
-    if (!match || !rule.test(text(row - 1))) continue;
-    const line = b.getLine(b.baseY + row)!;
-    // What precedes the glyph, and the glyph itself, are one cell each.
-    const glyph = line.getCell(match[1].length)!;
-    // Claude Code writes its own hints ("Press up to edit queued messages")
-    // in the glyph's grey instead of dim, with the cursor drawn on the first
-    // letter. Typed text has the default colour.
-    const hint = (cell: Cell) =>
-      !!cell.isDim() ||
-      (glyph.getChars() === "❯" &&
-        !glyph.isFgDefault() &&
-        !cell.isFgDefault() &&
-        cell.getFgColor() === glyph.getFgColor());
-    const cells: Cell[] = [];
-    for (let x = match[1].length + 1; x < cols; x++) {
-      const cell = line.getCell(x);
-      if (cell && /\S/u.test(cell.getChars())) cells.push(cell);
-    }
-    if (cells.length > 1 && cells[0].isInverse() && hint(cells[1]))
-      cells.shift();
-    return cells.every(hint)
-      ? { state: "empty", text: "" }
-      : { state: "draft", text: draftText(row, match[0].length) };
+  const row = promptRow(b, rows);
+  if (row < 0) return { state: "unknown", text: "" };
+  const match = prompt.exec(text(row))!;
+  const line = b.getLine(b.baseY + row)!;
+  // What precedes the glyph, and the glyph itself, are one cell each.
+  const glyph = line.getCell(match[1].length)!;
+  // Claude Code writes its own hints ("Press up to edit queued messages")
+  // in the glyph's grey instead of dim, with the cursor drawn on the first
+  // letter. Typed text has the default colour.
+  const hint = (cell: Cell) =>
+    !!cell.isDim() ||
+    (glyph.getChars() === "❯" &&
+      !glyph.isFgDefault() &&
+      !cell.isFgDefault() &&
+      cell.getFgColor() === glyph.getFgColor());
+  const cells: Cell[] = [];
+  for (let x = match[1].length + 1; x < cols; x++) {
+    const cell = line.getCell(x);
+    if (cell && /\S/u.test(cell.getChars())) cells.push(cell);
   }
-  return { state: "unknown", text: "" };
+  if (cells.length > 1 && cells[0].isInverse() && hint(cells[1]))
+    cells.shift();
+  return cells.every(hint)
+    ? { state: "empty", text: "" }
+    : { state: "draft", text: draftText(row, match[0].length) };
 
   function draftText(first: number, glyph: number) {
     const lines = [text(first).slice(glyph)];

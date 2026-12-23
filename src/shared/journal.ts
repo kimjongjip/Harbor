@@ -147,11 +147,27 @@ export interface JournalProblem {
   at: number;
   text: string;
 }
+/** A day in the list beside the page. */
+export interface JournalListDay {
+  date: string;
+  /** An AI wrote its page; until then there is only Harbor's own record. */
+  written: boolean;
+  /** What came out of it, in a few words. */
+  line: string;
+  /** Time in which at least one AI worked. */
+  worked: number;
+}
+export interface JournalListWeek {
+  monday: string;
+  days: JournalListDay[];
+  /** The first line of its page, once that is written. */
+  line?: string;
+}
 export interface JournalIndex {
   revision: number;
   today: string;
-  /** Newest first. */
-  weeks: { monday: string; days: string[]; written: boolean }[];
+  /** Every week and day there is something of, the newest first. */
+  weeks: JournalListWeek[];
   projects: JournalPlace[];
   /** What is being written now, named like a problem's key. */
   writing?: string;

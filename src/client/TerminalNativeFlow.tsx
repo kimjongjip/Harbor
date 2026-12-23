@@ -1,4 +1,5 @@
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -40,9 +41,11 @@ import { NativeRow } from "./TerminalNativeRow";
 import { useNativeRowSpacing } from "./native-row-spacing";
 import { nativeComposerFill } from "./terminal-native-composer";
 import { projectNativeComposition } from "./terminal-native-ime";
-import { letters, type LiveTail, type LiveTextRange, type LiveTool } from "./terminal-live-tail";
-import { LiveTexts, type LiveText } from "./terminal-live-text";
+import { answerKey } from "./conversation-turns";
+import { letters, waitingAbove, type LiveQuestion, type LiveTail, type LiveTextRange, type LiveTool } from "./terminal-live-tail";
+import { LiveTexts, questionText, type LiveText } from "./terminal-live-text";
 import { useTheme } from "./Theme";
+import { generatedPrompt } from "../shared/user-message-origin";
 import {
   projectNativeRow,
   type NativePanelRectangle,
@@ -59,6 +62,10 @@ export interface NativeFlowRange {
   texts?: readonly LiveTextRange[];
   /** Rows after `start` that are a tool to draw like a saved step. */
   tools?: readonly LiveTool[];
+  /** Rows after `start` that are a message of the user to draw like a saved one. */
+  questions?: readonly LiveQuestion[];
+  /** The CLI has just taken a question. Rows of the turn before it leave. */
+  asked?: boolean;
   /** What the newest of them follow. */
   place?: LiveTail["place"];
   promptHistory?: boolean;
@@ -88,6 +95,7 @@ interface View {
   hidden?: ReadonlySet<number>;
   texts?: (LiveText & LiveTextRange)[];
   tools?: readonly LiveTool[];
+  questions?: readonly (LiveQuestion & { text: string })[];
   /** A running one the screen lacks for a moment; it stays the last. */
   heldTool?: LiveTool;
   /** Rows to leave empty above the composer. */
@@ -113,6 +121,8 @@ const incompleteFrameGraceMs = 160;
 const typesetGraceMs = 150;
 /** Claude takes a tool it is about to run off the screen for a moment. */
 const missingToolMs = 600;
+/** And a message of the user, when it gives it to the AI. */
+const missingQuestionMs = 150;
 /** Codex takes its status off the screen while it types a text. */
 const missingStatusMs = 2000;
 const samePlace = (a: LiveTail["place"], b: LiveTail["place"]) =>
@@ -249,7 +259,11 @@ const NativeTools = memo(
     }),
 );
 
-type ViewPart = FlowPart | { kind: "text"; text: LiveText } | { kind: "tool"; tool: LiveTool };
+type ViewPart =
+  | FlowPart
+  | { kind: "text"; text: LiveText }
+  | { kind: "tool"; tool: LiveTool }
+  | { kind: "question"; question: LiveQuestion & { text: string } };
 
 /** A selectable native buffer projection. It never writes, resizes or replays PTY input. */
 export function TerminalNativeFlow({
@@ -273,6 +287,8 @@ export function TerminalNativeFlow({
   renderAnswer,
   renderText,
   renderTools,
+  renderQuestion,
+  queued,
   onLink,
 }: {
   term: Terminal;
@@ -306,6 +322,11 @@ export function TerminalNativeFlow({
   /** Draws tools the transcript does not show yet the way it will.
    * `reported`: a newer text follows them. */
   renderTools?(tools: readonly LiveTool[], reported: boolean): ReactNode;
+  /** Draws a message of the user the transcript does not have yet as it will.
+   * `waiting`: the AI has not been given it; `hint`: how to send it at once. */
+  renderQuestion?(text: string, waiting: boolean, hint?: string): ReactNode;
+  /** All that waits for the AI by the CLI's own record, oldest first. */
+  queued?: readonly string[];
   onLink?(text: string): void;
 }) {
   const { theme } = useTheme();
@@ -334,6 +355,7 @@ export function TerminalNativeFlow({
     workTarget,
     typeset: !!renderText,
     typesetTools: !!renderTools,
+    typesetQuestions: !!renderQuestion,
   });
   latest.current = {
     shownTexts,
@@ -351,6 +373,7 @@ export function TerminalNativeFlow({
     workTarget,
     typeset: !!renderText,
     typesetTools: !!renderTools,
+    typesetQuestions: !!renderQuestion,
   };
   const previous = useRef<View | null>(null);
   const refresh = useRef(() => {});
@@ -516,6 +539,15 @@ export function TerminalNativeFlow({
       let hidden = range.hidden,
         texts: View["texts"],
         tools = latest.current.typesetTools ? range.tools : undefined,
+        questions: View["questions"] = latest.current.typesetQuestions
+          ? range.questions?.flatMap((question) => {
+              const text = questionText(frame.lines.slice(question.start, question.body), {
+                codex: latest.current.codexComposer,
+                columns: frame.columns,
+              });
+              return text && !generatedPrompt(text) ? [{ ...question, text: question.more ? `${text}\n${question.more}` : text }] : [];
+            })
+          : undefined,
         heldTool: LiveTool | undefined,
         again = Infinity;
       if (latest.current.typeset && range.texts) {
@@ -534,8 +566,10 @@ export function TerminalNativeFlow({
         again = texts.find((text) => text.retry)?.retry ?? again;
         const young = latest.current.codexComposer ? -1 : texts.findIndex(({ since }) => now - since < typesetGraceMs);
         if (young >= 0) {
+          // A message of the user below it was on display before the text was.
           const held = new Set(hidden);
-          for (let row = texts[young].start; row < split; row++) held.add(row);
+          for (let row = texts[young].start; row < split; row++)
+            if (!questions?.some((question) => row >= question.start && row < question.end)) held.add(row);
           hidden = held;
           again = Math.min(again, texts[young].since + typesetGraceMs - now);
           tools = tools?.filter((tool) => tool.start < texts![young].start);
@@ -611,6 +645,7 @@ export function TerminalNativeFlow({
         hidden,
         texts,
         tools,
+        questions,
         heldTool,
         room,
         rows,
@@ -640,7 +675,12 @@ export function TerminalNativeFlow({
       // advances, the CLI exits the composer, or replacement text arrives.
       const streamingErase = range.streamingOutput && next.outputSize === 0;
       // Nor is it one when a text begins: its CLI then takes the status away.
-      const begins = (texts?.length ?? 0) > (committed?.texts?.length ?? 0);
+      // The same goes for a message of the user, also when the AI is given it.
+      const begins = !!range.asked || (texts?.length ?? 0) > (committed?.texts?.length ?? 0) ||
+        !!questions?.some(({ text, waiting }) =>
+          !committed?.questions?.some((old) => old.text === text && old.waiting === waiting));
+      const shrinks = !!committed && committed.outputSize > 0 && next.outputSize < committed.outputSize * 0.7,
+        missing = !!committed?.questions?.some((old) => old.waiting && !questions?.some(({ text }) => text === old.text));
       // A dialog takes the place of the activity: nothing of that follows. It
       // is one when its input does not begin with a prompt.
       const input = nativeSeparator(frame.lines[outputEnd] || "") ? outputEnd + 1 : outputEnd;
@@ -648,13 +688,13 @@ export function TerminalNativeFlow({
         !/^\s{0,2}[❯›»>](?:\s|$)/u.test(frame.lines[input] || "");
       if(committed && !begins && !asks && !next.promptHistory && !committed.promptHistory &&
           committed.historyIdentity===next.historyIdentity && committed.frame.bufferType===frame.bufferType &&
-          outputEnd<next.frame.end && committed.outputSize>0 && next.outputSize<committed.outputSize*0.7) {
+          outputEnd<next.frame.end && (shrinks || missing)) {
         if (streamingErase) {
           next.outputBase = committed;
           partialOutputSince = undefined;
         } else {
           partialOutputSince ??= now;
-          const remaining = 350 - (now - partialOutputSince);
+          const remaining = (shrinks ? 350 : missingQuestionMs) - (now - partialOutputSince);
           if (remaining > 0) {
             next.outputBase = committed;
             timer = setTimeout(capture, remaining);
@@ -668,7 +708,8 @@ export function TerminalNativeFlow({
       latest.current.onFrame?.(
         frame,
         (!!next.outputBase && !streamingErase) || !!heldTool,
-        !!(next.historyBase ?? next.outputBase ?? next).texts?.some((text) => text.blocks.length),
+        !!(next.historyBase ?? next.outputBase ?? next).texts?.some((text) => text.blocks.length) ||
+          !!(next.historyBase ?? next.outputBase ?? next).questions?.some((question) => !question.waiting),
       );
     };
     function schedule() {
@@ -812,9 +853,11 @@ export function TerminalNativeFlow({
       view.texts?.find((text) => row + from >= text.start && row + from < text.end);
     const toolAt = (row: number) =>
       view.tools?.find((tool) => row + from >= tool.start && row + from < tool.end);
+    const questionAt = (row: number) =>
+      view.questions?.find((question) => row + from >= question.start && row + from < question.end);
     const lines = view.frame.lines
       .slice(from, to)
-      .map((line, row) => (hidden(row) || textAt(row) || toolAt(row) ? "" : line));
+      .map((line, row) => (hidden(row) || textAt(row) || toolAt(row) || questionAt(row) ? "" : line));
     const parts = (
       mobileFlowParts(lines, view.blocks) ||
       lines.map((_, row) => ({ kind: "row" as const, row, start: 0 }))
@@ -823,13 +866,15 @@ export function TerminalNativeFlow({
       const tool = toolAt(part.row);
       if (tool) return part.row + from === tool.start ? [{ kind: "tool", tool }] : [];
       if (hidden(part.row)) return [];
+      const question = questionAt(part.row);
+      if (question) return part.row + from === question.start ? [{ kind: "question", question }] : [];
       const text = textAt(part.row);
       if (text) return part.row + from === text.start ? [{ kind: "text", text }] : [];
       return [{ ...part, row: part.row + from - view.start }];
     });
     // Texts and tools bring their own space; an empty row next to one would
     // be gone as soon as the transcript has it.
-    if (!parts.some((part) => part.kind === "text" || part.kind === "tool")) return parts;
+    if (!parts.some((part) => part.kind === "text" || part.kind === "tool" || part.kind === "question")) return parts;
     const result: ViewPart[] = [];
     let empty: ViewPart[] = [];
     for (const part of parts) {
@@ -844,6 +889,10 @@ export function TerminalNativeFlow({
     return result;
   };
   const emitted = new Set<string>();
+  const onDisplay = view.historyBase ?? view.outputBase ?? view;
+  let unseen = queued?.length
+    ? waitingAbove(onDisplay.questions ?? [], queued, onDisplay.frame.lines.slice(onDisplay.start))
+    : [];
   const renderParts = (view: View, parts: ViewPart[], showCursor = true, origin?:number, output=false) => {
     const first = Math.max(view.frame.baseY, view.frame.end - 64);
     const footer = mirroredCrew && nativeCrewFooter(agyComposer ? "antigravity" : "claude", view.frame.lines.slice(first, view.frame.end));
@@ -864,11 +913,23 @@ export function TerminalNativeFlow({
         tools.push(part.tool);
         continue;
       }
+      const saved = (words: string) => {
+        const begins = letters(words).slice(0, 24);
+        return !!begins && shownTexts?.some((text) => !view.shownTexts?.includes(text) && letters(text).startsWith(begins));
+      };
+      if (part.kind === "question") {
+        const { text, waiting, hint, start } = part.question;
+        flush(!waiting);
+        if (waiting) {
+          for (const [index, one] of unseen.entries())
+            if (!saved(one)) nodes.push(<Fragment key={`unseen:${index}`}>{renderQuestion!(one, true)}</Fragment>);
+          unseen = [];
+        }
+        if (!saved(text)) nodes.push(<Fragment key={`question:${start}`}>{renderQuestion!(text, waiting, hint)}</Fragment>);
+        continue;
+      }
       if (part.kind === "text") {
-        const begins = letters(part.text.blocks.join("\n")).slice(0, 24),
-          known =
-            !!begins &&
-            shownTexts?.some((text) => !view.shownTexts?.includes(text) && letters(text).startsWith(begins));
+        const known = saved(part.text.blocks.join("\n"));
         flush(part.text.blocks.length > 0);
         if (part.text.blocks.length && !known)
           nodes.push(
@@ -887,7 +948,7 @@ export function TerminalNativeFlow({
           block &&
           renderedAnswers &&
           block.sessionId === renderedAnswers.sessionId &&
-          renderedAnswers.messages.get(block.requestId) === block.text
+          renderedAnswers.messages.get(answerKey(block.requestId)) === block.text
         )
           continue;
         // Work, activity and composer are projected separately. A reservation
@@ -988,7 +1049,7 @@ export function TerminalNativeFlow({
     }
     term.focus();
   };
-  const transcript = view.historyBase ?? view.outputBase ?? view;
+  const transcript = onDisplay;
   const workParts =
     transcript.split > transcript.start
       ? partsFor(transcript, transcript.start, transcript.split)

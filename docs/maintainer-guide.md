@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.3.0)
+## 현재 기준 (2.4.0)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -14,58 +14,58 @@
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
 
-### 오늘 화면 (2.2.0)
+### 일지 (2.4.0)
 
-**구성**
+2.2.0의 "오늘"과 2.3.0의 "일지"를 탭 하나로 합쳤다. **날짜 하나가 한 장이다.** 재료는 둘이고 따로 저장한다. 훅과 화면에서 저절로 쌓이는 **기록**과, 밤에 AI가 쓰는 **글**이다. 오늘은 기록만 있다가 밤에 같은 장에 글이 붙는다.
+
+**기록** (`<데이터 폴더>/day/YYYY-MM-DD.json`, 하루에 파일 하나)
 
 - `src/shared/day.ts`: 타입, 길이 제한, 날짜·시간 계산. PC와 휴대폰이 함께 쓴다.
-- `src/server/day-log.ts`: 기록. 하루에 파일 하나(`<데이터 폴더>/day/YYYY-MM-DD.json`). 지우지 않는다(2.3.0부터). 훅의 신호를 받고, 5초마다 그리고 터미널이 바뀔 때 `watch()`가 열린 차례를 화면 상태와 맞춘다. 듣기만 한다. 실패해도 CLI의 훅은 그대로 답한다(`AgentBridge.withDay`).
+- `src/server/day-log.ts`: 훅의 신호를 받고, 5초마다 그리고 터미널이 바뀔 때 `watch()`가 열린 차례를 화면 상태와 맞춘다. 듣기만 한다. 실패해도 CLI의 훅은 그대로 답한다(`AgentBridge.withDay`).
 - `src/server/day-work.ts`: 명령에서 검사(test·build·lint 등)를 찾고, 저장된 대화에서 바뀐 파일과 검사를 읽는다.
 - `src/server/day-router.ts`: `GET /api/day?date=`. 휴대폰은 `GET /mobile-api/day`. 앱 상태에는 `day: {revision, questions, working}`만 싣고, 화면은 `revision`이 바뀔 때 다시 읽는다.
-- `src/client/DayView.tsx`·`day.css`: PC와 휴대폰이 같은 화면을 쓴다. 휴대폰에는 테마 변수가 없어 기본값을 함께 둔다.
-- `src/shared/harbor-scene.ts`·`src/client/Scene.tsx`: 항구 그림(2.3.0). 앞의 것이 SVG 요소를 계산하고 뒤의 것이 그린다. 일지, 일지의 Word 파일, 저장한 웹 페이지도 같은 계산을 쓴다. 좁은 화면은 그림을 줄이지 않고 따로 계산한다. 글자가 겹치지 않는지는 `harbor-scene.test.ts`가 본다.
-- `src/client/DayWindow.tsx`: "오늘"과 "일지"만 있는 창(`/?preview=1&page=today|journal`). `/today`와 `/journal`은 여기로 넘긴다. 새 창 단추와 브라우저가 같은 주소를 쓴다. `preview` 창에서는 `Notifications.tsx`가 창 제목을 바꾸지 않는다.
-- 제목 글꼴은 마루 부리 Bold다(`public/fonts/maruburi`, OFL). 읽을 글은 Pretendard로 둔다.
+
+**글** (`<데이터 폴더>/journal/`)
+
+- `src/server/night.ts`: 밤의 일정. 1분마다 일지를 보고, 그다음 노트 정리(`notes-tidy.ts`)를 10분에 한 번 이하로 돌린다. 시각은 `NoteSettings.nightAt`(자정부터 분, 기본 1430)이다. 2.2.0까지의 `tidyHour`는 읽을 때 옮긴다: 기본값이던 3은 1430으로, 다른 시각은 그대로.
+- `src/server/journal.ts`: 저장, 쓸 차례 판단, 다시 쓰기, 날 목록(`index`). 하루의 경계는 자정이 아니라 `journalCut(날짜, nightAt)`이다. 시각을 바꿔도 빈틈이 없도록 한 장은 앞 장이 끝난 곳에서 시작한다. 밀린 날은 14일 전까지 쓰고, 하룻밤에 세 번까지 10분 간격으로 다시 해 본다.
+- `src/server/journal-source.ts`: 재료 모으기. 기록과 CLI에 저장된 대화를 합친다. Harbor가 하루를 처음부터 기록하지 못한 첫날(`recorded`가 거짓)에는 CLI의 대화 목록까지 보고, 시간·검사·파일도 대화에서 채운다.
+- `src/server/journal-write.ts`: AI에게 주는 글과 답 검사. 재료는 9만 자까지이고 넘으면 고르게 줄인다. `Review`가 글자 수, 기록에 없는 숫자, 기록에 없는 근거 파일을 찾는다. 문제가 있으면 `askTwice`가 한 번 다시 묻고, 남은 문제는 줄이거나 뺀다. AI는 도구 없이 빈 폴더에서 한 번 답한다.
+- `src/shared/journal-text.ts`: 하루나 한 주를 순서가 있는 칸(`journalBlocks`)으로 바꾼다. 글 복사와 Word가 함께 쓴다. `src/server/journal-docx.ts`·`zip.ts`: Word 파일. 의존성을 늘리지 않으려고 직접 만든다. `src/shared/journal-file.ts`: Harbor 없이 여는 웹 페이지. 모양을 바꾸면 `JOURNAL_LOOK`을 올린다. 다음에 켤 때 이미 있는 파일을 한 번 다시 만든다.
+- `src/shared/journal-figure.ts`: 막대그래프, 흐름도, 시간 그림. 받은 폭에 맞춰 그린다.
+- `src/server/journal-router.ts`: `/api/journal`(읽기, 쓰기, Word, 폴더·브라우저 열기)과 `/api/journal-files`(그림과 Word 내려받기). 폴더와 브라우저는 이 PC의 화면에서만 연다. 휴대폰은 `GET /mobile-api/journal`로 읽기만 한다.
+
+저장하는 파일: `days/YYYY-MM-DD.json`과 `weeks/<월요일>.json`이 원본이고, 다시 쓰면 앞의 것은 `old/`로 옮긴다. `images/`는 그날 만든 그래프의 사본, `state.json`은 시작한 날, 일이 없던 날, 쓰지 못한 이유다. `Harbor 일지/`는 사람이 여는 웹 페이지다. 원본에서 다시 만들 수 있고 Harbor는 이 폴더를 읽지 않는다.
+
+**화면** (PC와 휴대폰이 같은 부품을 쓴다)
+
+- `src/client/Journal.tsx`: `useJournal`(목록과 고른 날), `JournalPage`(한 장), `JournalList`(왼쪽 목록). `DayRecord.tsx`: 답할 것, 시간표, 시킨 일. `Figure.tsx`: 그림. `Act.tsx`: 누르면 일하고 결과를 그 자리에서 알리는 단추. `journal-client.ts`: 서버와 주고받기.
+- `src/client/JournalWindow.tsx`: 일지만 있는 창(`/?preview=1&page=journal`). `/journal`과 `/today`는 여기로 넘긴다. `preview` 창에서는 `Notifications.tsx`가 창 제목을 바꾸지 않는다.
+- **모든 줄은 `Row` 하나로 놓는다:** 상태, 이름, 글, 시간의 네 칸(`journal.css`의 `--journal-side`·`--journal-name`·`--journal-end`). 장의 폭이 900px 이하면 이름이 글 위로 가고, 640px 이하면 모두 아래로 쌓인다. 새 내용도 이 칸에 넣는다. 저장되는 웹 페이지(`journal-file.ts`)도 같은 칸을 쓴다. 테마의 색 변수만 쓰고, 눈에 띄는 색은 "답 기다림"과 "안 됨"뿐이다. 그림 장식, 카드, 색 배지를 넣지 않는다. 사용자가 2.3.0의 항구 그림을 "색이 쨍하고 AI 티가 난다"고 물렸다.
+- 프로젝트는 id가 아니라 **이름으로** 고른다. 폴더가 나중에 프로젝트가 되면 id가 바뀌기 때문이다. 글 복사와 Word도 같은 선택을 쓴다.
+- 저장된 화면 이름 `day`는 `journal`로, `research`는 `debates`로 읽는다(`currentWorkspaceName`, `src/shared/desktop-workspace.ts`).
 
 **CLI마다 아는 것이 다르다**
 
-- Claude Code: HTTP 훅이 시킨 말, 도구, 파일, 명령의 성공 여부, 끝을 알린다. Esc로 멈추면 `Stop`이 오지 않으므로 화면이 20초 조용하면 끝난 것으로 본다.
+- Claude Code: HTTP 훅이 시킨 말, 도구, 파일, 명령의 성공 여부, 끝을 알린다. Esc로 멈추면 `Stop`이 오지 않으므로 창 제목과 화면으로 안다. 쉬는 상태로 20초가 지나면 끝난 것으로 본다. 그 전에 다음 말이 오면 차례 이름으로 안다(아래). 상태는 "작업 중"인데 화면에 일하는 줄이 없으면(사용자가 위로 올려 읽는 중) 10분까지 기다린다(`UNSEEN_MS`). 끝난 것으로 본 뒤에 같은 차례의 `Stop`이 오면 그것을 따른다.
 - Codex: 훅은 시킨 말과 끝만 알린다. 파일과 검사는 저장된 대화에서 읽는다.
 - agy: 차례의 시작과 끝만 안다. 시킨 말은 저장된 대화에서 읽고, 60초 동안 출력이 없으면 끝난 것으로 본다. 이 PC의 agy는 기록에 도구 이름만 남아 바뀐 파일을 알 수 없다. 읽지 못한 칸은 비워 둔다.
 - 이 PC가 잠든 동안은 이 PC의 대화가 일한 시간으로 세지 않는다. 서버의 대화는 센다.
+
+**차례 이름 (2.4.0).** Claude는 모든 훅에 `prompt_id`를, Codex는 `turn_id`를 보낸다. 일하는 중에 덧붙인 말은 이름이 같고, Esc 뒤의 새 말은 다르다. `DayLog.prompt`와 노트의 끝내기 전 확인(`Notes.turn`)이 이 이름으로 차례를 가린다. 일하는 중에 적어 둔 말을 Esc 뒤에 Claude가 스스로 시작할 때는 새 이름이 `PostToolUse`·`Stop`에만 있다. 끝에 덧붙인 말로 다음 차례를 시작할 때도 그렇다. 그래서 `DayLog.end`는 제 `Stop`으로 끝난 차례의 이름을 지운다. 이름을 보내지 않는 CLI는 차례가 열려 있는지(`during`)로 판단한다.
 
 **결과 한 줄**은 노트 도구 `harbor_notes_result`나 서버의 `notes.py result`로 온다. 형식과 길이는 `resultSchema`가 검사하고, 너무 길면 잘라 넣지 않고 거절해 다시 쓰게 한다. 적지 않고 끝내려 하면 노트의 끝내기 전 확인이 한 번 묻는다. 노트에는 남지 않는다.
 
 **Claude의 질문(`AskUserQuestion`)**은 `PermissionRequest` 훅으로 온다. `claudeQuestion()`이 질문마다 Harbor 요청(`native: true`)을 만들고, 답을 `updatedInput.answers`로 돌려준다. 터미널의 질문 창도 동시에 떠 있다. 터미널에서 답하면 Claude는 훅 연결을 닫지 않고 `PostToolUse`만 보내므로 `claudeAnswered()`가 그 요청을 닫는다. 훅 시간 제한은 12시간이다(`CLAUDE_ANSWER_SECONDS`). `ExitPlanMode`는 터미널에 맡긴다.
 
-### 일지 (2.3.0)
-
-밤마다 그날 한 일을 한 장으로 쓰고 지우지 않는다. "오늘" 화면과 따로 저장한다.
-
-**구성**
-
-- `src/server/night.ts`: 밤의 일정. 1분마다 일지를 보고, 그다음 노트 정리(`notes-tidy.ts`)를 10분에 한 번 이하로 돌린다. 시각은 `NoteSettings.nightAt`(자정부터 분, 기본 1430)이다. 2.2.0까지의 `tidyHour`는 읽을 때 옮긴다: 기본값이던 3은 1430으로, 다른 시각은 그대로.
-- `src/server/journal.ts`: 저장, 쓸 차례 판단, 다시 쓰기. 하루의 경계는 자정이 아니라 `journalCut(날짜, nightAt)`이다. 시각을 바꿔도 빈틈이 없도록 한 장은 앞 장이 끝난 곳에서 시작한다. 밀린 날은 14일 전까지 쓰고, 하룻밤에 세 번까지 10분 간격으로 다시 해 본다.
-- `src/server/journal-source.ts`: 재료 모으기. "오늘"의 기록과 CLI에 저장된 대화를 합친다. Harbor가 하루를 처음부터 기록하지 못한 첫날(`recorded`가 거짓)에는 CLI의 대화 목록까지 보고, 시간·검사·파일도 대화에서 채운다.
-- `src/server/journal-write.ts`: AI에게 주는 글과 답 검사. 재료는 9만 자까지이고 넘으면 고르게 줄인다. `Review`가 글자 수, 기록에 없는 숫자, 기록에 없는 근거 파일을 찾는다. 문제가 있으면 `askTwice`가 한 번 다시 묻고, 남은 문제는 줄이거나 뺀다. AI는 도구 없이 빈 폴더에서 한 번 답한다.
-- `src/server/journal-docx.ts`·`zip.ts`: Word 파일. 의존성을 늘리지 않으려고 직접 만든다. `src/shared/journal-file.ts`: Harbor 없이 여는 웹 페이지. `src/shared/journal-figure.ts`: 막대그래프와 흐름도.
-- `src/server/journal-router.ts`: `/api/journal`(읽기, 쓰기, Word, 폴더·브라우저 열기)과 `/api/journal-files`(그림과 Word 내려받기). 폴더와 브라우저는 이 PC의 화면에서만 연다. 휴대폰은 `GET /mobile-api/journal`로 읽기만 한다.
-- 화면: `src/client/Journal.tsx`, `journal-client.ts`, `journal.css`.
-
-**파일** (`<데이터 폴더>/journal/`)
-
-- `days/YYYY-MM-DD.json`, `weeks/<월요일>.json`: 원본. 다시 쓰면 앞의 것은 `old/`로 옮긴다.
-- `images/`: 그날 만든 그래프의 사본. `state.json`: 시작한 날, 일이 없던 날, 쓰지 못한 이유.
-- `Harbor 일지/`: 사람이 여는 웹 페이지. 원본에서 다시 만들 수 있고 Harbor는 이 폴더를 읽지 않는다.
-
 **지킬 것**
 
-- 일지와 "오늘"의 기록을 지우는 코드를 넣지 않는다. 사용자가 계속 쌓이기를 원한다.
+- 기록과 일지를 지우는 코드를 넣지 않는다. 사용자가 계속 쌓이기를 원한다.
 - 기록에 없는 숫자나 파일을 싣지 않는다. 모르는 칸은 비운다.
 - 대화 내용은 AI에게 주는 글에서 명령으로 읽히지 않게 표시하고, 비밀번호나 키로 보이는 글은 가린다(`maskNoteSecrets`).
 - 일정은 데스크톱 앱이 기본 데이터 폴더로 실행될 때만 돈다(`HARBOR_CLI_UPDATES=1`). 시험용 Harbor가 사용자의 사용량을 쓰지 않게 하려는 것이다.
 
-**확인:** 화면은 `journal.browser.test.ts`가 지어낸 일지(`src/test/journal-fixture.ts`)로 본다.
+**확인:** 화면은 `journal.browser.test.ts`(지어낸 일지 `src/test/journal-fixture.ts`), `day.browser.test.ts`(실제 `DayLog`), `mobile-day.browser.test.ts`(휴대폰)로 본다.
 
 ### 프로젝트 노트 (2.1.0)
 
@@ -94,7 +94,7 @@
 
 **지킬 것**
 
-- 프로젝트가 없는 폴더의 대화에는 아무것도 전하지 않는다. 서버 노트와 공통 노트도 프로젝트가 있는 대화만 읽는다. 노트가 실패해도 훅·토론·연구실·앱 상태는 그대로 동작해야 한다.
+- 프로젝트가 없는 폴더의 대화에는 아무것도 전하지 않는다. 서버 노트와 공통 노트도 프로젝트가 있는 대화만 읽는다. 노트가 실패해도 훅·토론·공동 작업·앱 상태는 그대로 동작해야 한다.
 - 원본은 이 PC만 고친다. 서버 사본은 읽기 전용(0400)이고, 서버의 AI는 `inbox/*.json`에만 쓴다. 여러 Harbor가 같은 홈 폴더를 쓸 수 있으므로 목록 파일은 호스트마다 따로 둔다(`index-<키>.json`). 마지막 교환 번호는 `index-<키>.last`에 두며, 서버가 늦게 처리한 예전 교환은 이 번호로 걸러 아무것도 되살리지 않는다. 같은 홈의 다른 목록 파일이 아직 가리키는 프로젝트 사본은 지우지 않는다. `notes.py`에는 Harbor 버전이 들어 있어, 두 PC의 버전이 다르면 새 버전이 쓴 것을 남긴다. 계정이 읽을 수 없는 `inbox` 파일은 그대로 두며, 아직 화면에 알리지 않는다.
 - Harbor에서 지운 서버의 사본과 남은 줄은 주소·포트·계정이 같은 서버, 또는 그 목록 파일이 자기 홈 폴더에 있다고 답한 서버만 이어받는다. 다른 서버에는 그 프로젝트의 번호도 보내지 않는다.
 - 서버에서 온 줄은 한 줄씩 합치고 사이마다 화면에 차례를 준다. 근거 파일은 모두 합친 뒤 하나씩 찾아본다. 서버가 한꺼번에 받는 명령 수가 적기 때문이다.
@@ -116,11 +116,28 @@
   - Codex는 글자 단위로 쓰고 화면에 스크롤백이 없다. 위로 밀려난 줄은 이전 프레임에서 이어 붙인다.
   - Codex는 가끔 줄 하나가 빠진 프레임을 그린다. 글이 줄어들면 120ms(`incompleteMs`) 동안 앞의 모습을 유지한다.
 - **Claude의 완성된 글:** `runningTurns`·`unsavedAnswers`(`conversation-turns.ts`)가 `harbor-rich`에서 받은 조판 블록을 기록보다 먼저 차례에 넣는다. 블록의 `requestId`는 저장 기록의 `id`와 같으므로 나중에 바뀌는 것이 없다.
+  - 그림과 글처럼 여러 부분으로 된 말을 보낸 뒤에는 다르다. Claude의 화면이 그 뒤에 나오는 모든 글의 id 끝 12자리를 부분 번호(`000000000000`)로 바꾼다. 그래서 두 id는 `answerKey`로 비교한다(2.4.0).
   - 크기를 바꾸거나 다시 그리면 옛 답변의 블록도 다시 온다. 처음 받은 순서(`receivedAt`)로 새 답변만 고른다. 30초 안에 저장되지 않으면 뺀다.
   - Claude는 글을 한 번에 그린 직후 블록을 보낸다. 그 사이 원문 줄을 150ms(`typesetGraceMs`)까지 보여 주지 않는다.
 - **질문:** `unsavedQuestion`이 마지막 답 아래의 제출된 질문 상자를 읽고 `askedTurn`으로 차례를 만든다. 저장된 질문이 오면 그것으로 바뀐다. Esc로 되돌린 질문은 화면에서 없어지면 5초 안에 지운다.
   - 사용자가 중단한 차례(`stoppedTurn`)는 끝나지 않은 채 남는다. 그 뒤에 받은 글은 이 차례에 넣지 않는다. 다음 질문은 CLI의 중단 안내 줄 아래에서 찾는다.
   - 질문에는 사용자가 쓴 `•`나 붙여넣은 도구 줄이 있을 수 있다. `plainQuestions`가 색이 채워진 질문 줄의 기호를 보통 목록 기호로 바꿔 읽는다. 그러지 않으면 새 답변으로 보고 한 번 더 그린다.
+- **일하는 중에 보낸 말 (2.4.0):** 저장되는 모양이 CLI마다 다르다.
+  - Claude는 `user`가 아니라 `attachment`(`queued_command`)로 저장한다. `claudeUserRow`(`claude-history-items.ts`)가 보통 말의 모양으로 바꾸고 `midTurn`을 단다. 백그라운드 작업의 알림과 다른 AI의 말도 같은 형식이라 `origin`과 `commandMode`로 가린다. Codex는 같은 차례의 둘째부터의 `userMessage`가 여기에 해당한다(`history.ts`).
+  - 질문 창에서 한 답(`toolUseResult.answers`)과 거절하면서 적은 말(`… the user said:`)은 그 도구의 결과에만 저장된다. `dialogReply`가 꺼내서 `dialog`를 단다. 화면에는 질문 줄로 나오지 않으므로 `turnOutline`이 화면과 비교할 때 뺀다. 자리를 비워 저절로 넘어간 창(`afkTimeoutMs`)과 건너뛴 질문(`unanswered`)은 사용자의 말이 아니다. 허락하면서 적은 말은 도구 결과 옆에 글로 저장되고 화면에도 질문 줄로 나온다.
+  - `midTurn`인 말은 새 차례를 시작하지 않는다. `transcriptSections`가 그 앞에서 작업 묶음을 나눈다. Esc로 멈춘 차례의 말은 Claude가 한 번 더 저장하므로 `mergeTimeline`이 앞의 것을 뺀다.
+  - 저장되기 전에는 `liveTail`이 화면에서 찾는다(`LiveQuestion`). Claude는 기다리는 말을 실행 중인 도구 아래에 그리고 마지막 말 아래에 `⎿  Queued · …`를 단다. 색이 채워진 줄만 말로 본다. 선택지(`❯ 1. Yes`)도 같은 기호로 시작한다. `UnsavedQuestion`이 저장된 말과 같은 모양으로 그린다. CLI가 스스로 넣은 말(`generatedPrompt`)은 내 말로 그리지 않는다.
+  - 이 표시(`queuedNote`)는 창이 39칸보다 좁으면 `ctrl+x ctrl+s to send now`만 남고 더 좁으면 `…`로 잘린다. Claude가 묻는 창을 띄우면 아예 없으므로 그때는 도구 아래의 말을 모두 기다리는 것으로 본다(`dialog`). 마지막에 기다리는 것이 `!` 명령이면 표시는 그 아래에 있다.
+  - 기다리는 말이 저장된 말과 똑같을 수 있다("계속해 줘"를 두 번). `saidAgain`이 바로 아래에 기다리는 말이 있는 줄만 살펴본다. 저장된 말 뒤에 이미 글이 있거나, 같은 말이 화면 더 위에도 있으면 새로 보낸 말이다. 그 밖에는 저장된 말이다.
+  - 작은 창에는 기다리는 말 가운데 마지막 몇 개만 들어간다. 그 위의 말은 기록의 목록(`HistoryDetail.waiting`)에서 읽어 그린다(`waitingAbove`). 화면에 기다리는 말이 하나도 없으면 목록이 오래된 것일 수 있으므로 그리지 않는다. 기다리는 `!` 명령은 목록에 `!` 없이 남으므로 화면의 `!` 줄과 비교해 뺀다. 새로 기다리는 말이 보이면 `noteUnsaved`가 기록을 다시 읽는다.
+  - 차례가 없을 때도 말이 기다린다(`/compact`, 훅). `waitingQuestions`가 찾는다. `unsavedQuestion`은 그 말로 차례를 만들지 않는다.
+  - AI가 말을 읽으면 표시가 사라진다. `noteUnsaved`가 그때 바로 기록을 읽고, `takenAt` 뒤에 받은 답은 기록이 올 때까지 말 아래의 터미널 줄에 둔다. Claude는 이 순간 말을 잠깐 지웠다 그리므로 150ms(`missingQuestionMs`) 동안 앞의 모습을 유지한다.
+  - 화면에서 읽을 수 있는데 기록에 없는 질문 줄은 이 차례의 질문이 아니라 새 말이다. 그림이나 붙여넣기 표시만 있는 줄은 비교할 수 없으므로 차례의 질문으로 본다(`unreadable`).
+  - 긴 말은 10줄 뒤에 `… +20 lines`로 잘린다(`cutRows`). 백그라운드로 보낼 수 있는 명령이 실행 중이면 기다리는 말은 그 아래, 상태 줄 위에 있다(`liveTranscriptLayout`).
+  - 새 질문이나 새 말이 보이면 앞 화면을 350ms 붙잡아 두지 않는다(`asked`, `begins`).
+  - 슬래시 명령으로 시작한 차례는 `turnOutline`이 명령 줄을 질문으로 찾는다. 그러지 않으면 첫 글까지 차례 전체가 두 번 보인다.
+  - Claude의 시작 화면(로고 줄)은 어느 답에도 속하지 않는다(`firstRow`). 새 대화의 첫 질문을 답이 나오기 전에 Esc로 멈추면 말은 입력칸으로 돌아가고 화면에는 그것만 남는다. 셸 명령이나 다른 AI의 말로 시작한 대화에는 질문 줄이 없으므로, 로고 아래 첫 글이나 도구 줄부터 읽는다. 멈춘 글 아래의 `∷ Interrupted` 줄도 답의 일부가 아니다(`turnEnd`).
+  - Codex의 대기 목록과 agy의 `▸` 줄은 CLI 영역에 그대로 둔다. agy는 넘긴 말을 늦게 저장하므로, 입력칸이 비어 있으면 기록이 바뀔 때까지 그 줄을 유지한다(`streamingOutput`).
 - **CLI가 물을 때:** 답하는 창이 항상 온전히 보여야 한다. 창을 놓치면 사용자는 보이지 않는 곳에 답을 적게 된다.
   - Codex의 창(질문, 실행 승인)은 `codexPanelStart`(`terminal-native-chrome.ts`)가 찾는다. 화면 끝의 색칠된 한 덩어리이고 마지막 줄이 키 이름으로 시작한다(`panelKeyRow`). `›`로 찾지 않는다. 화살표를 누를 때마다 자리가 바뀌고 입력칸에는 없다. 색이 없는 테마에서는 `Queued follow-up inputs` 제목 아래를 창으로 본다.
   - Claude의 창은 위쪽 구분선으로 찾는다. 선택지(`selectedChoiceRow`)가 있으면 화면 높이만큼, 없으면 30줄까지만 올라간다. 창에 밀려 질문과 앞 글이 화면에서 사라져도 진행 중인 차례는 기록에서 그린다.
@@ -180,8 +197,8 @@
   - `resumeLocal`은 `localSessionRecord`(Harbor 재시작 복원과 같은 계획)로 `spawnTerminal`을 다시 부르고, 마지막 크기로 띄운다. `create()`도 같은 `spawnTerminal`을 쓴다.
   - 닫는 사이에 사용자가 탭을 닫았으면 다시 열지 않는다. 다시 열기에 실패하면 탭은 종료 상태로 남는다.
   - 닫을 때 대체 화면·마우스·괄호 붙여넣기·kitty 키보드 모드를 끄는 시퀀스와 안내 한 줄을 화면에 넣는다.
-- **쉬는 대화 판단(`ready`):** `agentState`와 `screenWorking`, 연구실 사용 여부, `lastInput`(15분)·`lastOutput`(10분), `promptInput`을 본다.
-  - `promptInput`은 화면 아래 24줄에서 가로줄 바로 아래의 `›`(Codex)·`❯`(Claude)·`>`(agy) 줄을 찾는다.
+- **쉬는 대화 판단(`ready`):** `agentState`와 `screenWorking`, `jobs`(Claude의 백그라운드 명령·모니터, 스스로 다시 시작할 시각, 2.4.0), 공동 작업 사용 여부, `lastInput`(15분)·`lastOutput`(10분), `promptInput`을 본다.
+  - `promptInput`은 글이 있는 마지막 줄부터 위로 24줄 안에서(`promptRow`) 가로줄 바로 아래의 `›`(Codex)·`❯`(Claude)·`>`(agy) 줄을 찾는다.
   - 기호 뒤에 흐린 글씨(SGR 2)가 아닌 글자가 있으면 draft로 본다. 그런 줄이 없으면 unknown이다.
   - Codex 0.179와 Claude Code 2.1.353은 안내 문구를 흐린 글씨로 그린다(격리 실행으로 확인). agy의 안내 문구 모양은 확인하지 못했다. 흐린 글씨가 아니면 다시 열지 않는다.
 - **알림:**
@@ -256,7 +273,7 @@
 
 - `DELETE /api/hosts/:id`는 다른 변경 요청처럼 UI 토큰이 필요하다. `terminals.list()`에 그 서버의 터미널이 하나라도 있으면(끝난 탭 포함) 거절한다. 그다음 `hub.removeHost`, 기록 읽기·파일 연결 캐시 정리, `credentials.remove` 순서로 처리한다.
 - `Hub.removeHost`는 `local`과 마지막 서버를 거절한다. 앱 연결이 있으면 `disconnect`를 거쳐서, 실행 중인 작업이 있으면 그 오류로 멈춘다. `state.json`의 `hosts`와 그 서버의 `sessions`를 함께 빼고, 저장에 실패하면 둘 다 되돌린다. 원격 서버에는 접속하지 않는다.
-- 활동·전송·토론 기록은 지난 기록으로 남긴다. 연구실·IDE 대화가 지운 서버를 다시 찾으면 기존 `서버를 찾을 수 없습니다` 오류가 난다.
+- 활동·전송·토론 기록은 지난 기록으로 남긴다. 공동 작업·IDE 대화가 지운 서버를 다시 찾으면 기존 `서버를 찾을 수 없습니다` 오류가 난다.
 - 화면은 `HostEditor`의 `.host-delete` 영역이다. 두 번 눌러야 요청하며 `local`과 하나 남은 서버에는 버튼이 없다.
 
 ### 휴대폰 터미널 보기의 스크롤과 기록 (2.0.95)
@@ -352,6 +369,7 @@
 ### 작업 중 차례의 보고와 접힘 (2.0.85)
 
 - `TerminalConversation`은 차례마다 `transcriptSections`를 한 번 계산하고, 뒤에서부터 훑어 각 작업 묶음 뒤에 보고가 있는지(`reported`) 정한다. 보고는 `final_answer`가 아닌 assistant 항목이다. 차례 상태가 `live`이고 보고가 뒤따르는 묶음은 기본으로 접히고, `WorkGroup`이 이름을 "작업 과정"으로 바꾸고 작업 중 표시를 뺀다.
+- 일하는 중에 보낸 말(`midTurn`)도 보고처럼 앞의 묶음을 접는다(2.4.0).
 - `workViews` 키는 `차례:상태:묶음`이다. 사용자가 고른 열림 상태는 보고가 와도 유지된다.
 - 진행 중 묶음은 최근 단계만 한 줄씩 보여 준다(2.0.103, 위 "실행 중 차례의 화면"). `WorkStep`은 묶음의 기본값을 따르고, 사용자가 누른 뒤에는 그 선택(`chosen`)을 따른다.
 - Claude 기록은 차례가 끝나야 중간 글에 `commentary`를 붙인다(`claude-history-items.ts`). 그래서 작업 중에는 phase 없는 assistant 항목도 보고로 본다. 최종 답도 차례가 끝났다고 알려지기 전까지는 앞의 묶음을 접는다(2.0.103).
@@ -387,18 +405,26 @@
 - 터미널에 `agentKind`가 없으면 `watchScreenAgent`가 `TerminalScreen.codexScreen()`을 쓴다. 이 함수는 대체 화면 여부, 상태 줄 여부, 작업 표시 여부를 돌려준다.
   - 상태 줄이 보이면 `screenAgent = "codex"`가 된다. 대체 화면을 떠나면 지운다.
   - 작업 중이면 `workingConversation = ""`가 된다. 연결되지 않은 터미널은 대화 ID가 없기 때문이다.
-- `activityList()`는 `agentKind`가 없을 때만 `screenAgent`를 넣는다. `mobileList()`는 연결된 Codex에만 화면 작업 상태를 쓴다. Claude는 훅 상태를 그대로 둔다. 휴대폰 답변 완료 알림(`MobileCompletions`)이 `Stop` 뒤 상태가 `idle`인지 보기 때문이다.
+- `activityList()`는 `agentKind`가 없을 때만 `screenAgent`를 넣는다. `mobileList()`는 연결된 Codex에만 화면 작업 상태를 `agentState`에 쓴다. Claude는 훅 상태를 그대로 두고 `screenWorking`을 따로 보낸다(2.4.0). 휴대폰 답변 완료 알림(`MobileCompletions`)이 `Stop` 뒤 상태가 `idle`인지 보기 때문이다. 휴대폰 화면은 둘을 함께 보는 `agentWorks`·`agentWaits`(`session-activity.ts`)로 판단한다.
+- Claude는 답한 뒤 1분 동안 입력이 없으면 `Notification`(`notification_type: "idle_prompt"`)을 보낸다. 승인 요청이 아니므로 `idle`로 둔다(2.4.0). 그전에는 이때 PC에 "승인 대기", 휴대폰에 "입력이나 승인을 기다리고 있습니다."가 나왔고 IDE 대화가 보내기를 거절했다.
 - `GET /api/terminals/:id/usage`는 `agentKind ?? screenAgent`로 판단한다. 대화 ID는 브라우저가 화면에서 찾은 값(`useTerminalHistorySession`)이다.
 - 상태 줄 규칙(`codexStatusTitle`, `codexFooterRow`)은 `src/shared/codex-status-line.ts`에 있다. Codex 상태 줄 형식이 바뀌면 이 파일만 고친다.
 - Claude 터미널도 `checkScreen`이 `TerminalScreen.claudeWorking()`(`claudeWorkingFooter`)으로 화면을 읽는다.
   - 읽는 범위는 커서 14행 위부터 화면 끝까지다. 결과는 `working`(스피너 타이머 또는 안내 줄)과 `prompt`(입력칸 아래 안내 줄의 `esc to interrupt`)다.
   - `screenWorking`은 Claude에 대해 `prompt`이거나 훅 상태가 `waiting`이 아니면 참이다. 승인 창이 열려 있는 동안 빨간색이 되지 않게 하기 위해서다.
+  - **Esc (2.4.0).** Claude는 Esc로 멈추거나 질문 창을 닫을 때 훅을 보내지 않는다(2.1.355에서 확인). 그전에는 다음 말을 보낼 때까지 "작업 중"이나 "승인 대기"가 남았다. `rest`는 입력칸이 화면에 있고 도는 차례가 없다는 뜻이다. `Terminals.watchRest`가 2초 뒤에도 그대로면 `idle`로 바꾼다. 훅이 오면 다시 센다.
+    - 창 제목을 먼저 본다(`TerminalScreen.title`). `✳ 주제`는 쉬거나 물어보는 중이고, `◐ 주제`(예전 버전은 `⠂ 주제`)는 차례나 백그라운드 에이전트가 도는 중이다. `… claude agents`는 에이전트 목록 화면이라 판단하지 않는다. Esc를 누르면 0.1초 안에 `✳`가 된다.
+    - 줄만 보면 틀리는 때가 있다. 입력칸에 초안이 있으면 `esc to interrupt` 안내가 없어지고, 위로 올려 읽거나 창이 좁거나 API를 다시 시도하는 중이면 회전 줄도 안 보인다.
+    - 제목이 없으면(`CLAUDE_CODE_DISABLE_TERMINAL_TITLE`, Harbor를 다시 켠 직후) 확실한 것만 믿는다. 입력칸이 비어 있고 일하는 표시가 없거나, 바로 위 줄이 `Interrupted`일 때다.
+    - 백그라운드 에이전트의 도구 훅(`agent_id`)은 Claude가 이미 쉬고 있으면 제목이 도는 동안에만 `working`으로 바꾼다. 제목이 없으면 에이전트가 끝난 것을 알 수 없다.
+    - `idle`로 바꾸면서 `rest` 이벤트를 보낸다. `AgentBridge.claudeRests`가 AI 사이의 상태(`peers.runtime`)도 `idle`로 맞춘다. 공동 작업은 그 상태를 보고 다음 일을 보낸다.
+  - `jobs`는 입력칸 아래 줄의 `1 shell`, `2 monitors` 같은 표시다(2.4.0). Claude는 쉬지만 그 일은 돌고 있고, CLI를 닫으면 함께 끝난다. 밤 업데이트만 이것을 본다. `/loop`가 쓰는 `ScheduleWakeup`은 화면에 표시가 없으므로 훅의 `delaySeconds`로 안다(`wakesAt`). `CronCreate`의 예약은 대화를 다시 열어도 남아서 보지 않는다(2.1.355에서 확인).
 - `SessionStart`의 `source: "compact"`는 `Terminals.markClaudeEvent`와 `AgentBridge`의 피어 상태 모두에서 이전 상태를 유지한다. 훅 스키마의 `source`는 선택 값이며, 형식이 맞지 않으면 버리고 훅 자체는 거절하지 않는다.
 
 ### 터미널 탭의 작업 상태 점 (2.0.81)
 
 - `tabActivity(info)`(`terminal-activity.ts`): 종료·연결 끊김 → `offline`, `agentState === "working"` 또는 `screenWorking` → `working`(빨강, `--red`), `agentKind`가 있으면 `ready`(초록, `--success`; 승인 대기 포함), 그 밖에는 `shell`(빈 원). 탭의 `.tab-activity-dot[data-activity]`로 그린다.
-- `screenWorking`은 데스크톱 상태에만 있다. `Terminals.activityList()`가 Codex 화면의 작업 표시줄이 지금 열린 대화(`agentSessionId` 또는 `resumeThreadId`)에 대한 것일 때만 붙인다. 승인 대기 중에는 붙이지 않는다. 휴대폰의 `mobileList()`는 같은 조건으로 `agentState`를 `working`으로 바꿔 보낸다. 데스크톱은 `agentState`를 그대로 두어 대화 화면의 판단에 영향을 주지 않는다.
+- `screenWorking`은 저장하지 않고 상태를 보낼 때만 붙인다. `Terminals.activityList()`가 Codex 화면의 작업 표시줄이 지금 열린 대화(`agentSessionId` 또는 `resumeThreadId`)에 대한 것일 때만 붙인다. 승인 대기 중에는 붙이지 않는다. 휴대폰의 `mobileList()`는 같은 조건으로 `agentState`를 `working`으로 바꿔 보낸다. 데스크톱은 `agentState`를 그대로 두어 대화 화면의 판단에 영향을 주지 않는다.
 - Codex 화면 검사(`codexWorking`, 출력 후 200ms)가 바뀌면 `mobileActivity`가 나고, 데스크톱도 `broadcastState`로 상태를 다시 보낸다.
 
 ### 크기 제한 없는 업로드와 이어받는 다운로드 (2.0.80)
@@ -469,7 +495,7 @@ AI 터미널 옆 Harbor 패널의 **셸** 보기는 같은 서버·폴더의 일
 
 ### 로컬 세션 복구와 휴대폰 대화 보기 (2.0.52)
 
-**로컬 세션 복구.** `LocalSessions`(`local-sessions.ts`)가 터미널 변경마다(400ms 지연) 열린 로컬 터미널을 데이터 폴더의 `local-terminals.json`에 기록한다. 항목은 id·hostId·제목·cwd·복구 program·대화 ID다. program은 Claude 대화가 있으면 `claude-resume`, Codex는 `resume`, agy는 `antigravity-cli`/`antigravity`이고, 그 밖에는 `shell`이다. 종료한 것, 연구실, 미사용 시작 터미널은 제외한다.
+**로컬 세션 복구.** `LocalSessions`(`local-sessions.ts`)가 터미널 변경마다(400ms 지연) 열린 로컬 터미널을 데이터 폴더의 `local-terminals.json`에 기록한다. 항목은 id·hostId·제목·cwd·복구 program·대화 ID다. program은 Claude 대화가 있으면 `claude-resume`, Codex는 `resume`, agy는 `antigravity-cli`/`antigravity`이고, 그 밖에는 `shell`이다. 종료한 것, 공동 작업, 미사용 시작 터미널은 제외한다.
 - `shutdown()`이 먼저 `stop()`을 불러 백엔드와 함께 끝나는 터미널이 목록에서 지워지지 않게 한다. 비정상 종료는 마지막 기록이 남는다. 사용자가 닫으면 다음 기록에서 빠진다.
 - 백엔드 시작 시 `terminals.restore()` 다음, listen 전에 같은 id(`TerminalOptions.id`, 로컬 전용·서버 내부 전용)로 `create`한다. 그래서 창 탭(`window-tabs.json`)이 그대로 붙고 클라이언트는 시작 터미널을 따로 만들지 않는다.
 - 로컬 `create`는 `resumeCwd`가 존재하는 절대 폴더면 그 폴더에서 PTY를 시작한다. 로컬 `antigravity-cli`는 `resumeThreadId`를 `--conversation`으로 넘긴다.
@@ -489,6 +515,10 @@ AI 터미널 옆 Harbor 패널의 **셸** 보기는 같은 서버·폴더의 일
   - 아래가 자랄 때의 보정은 `MobileConversation`의 `onRendered`(layout effect)와 작업 카드의 layout effect에서 같은 단계로 한다. ResizeObserver만 쓰면 WebKit이 밀린 프레임을 한 번 그린다(측정 484px → 1px).
   - 휴대폰 `Markdown`은 표를 `.table-scroll`로 감싼다. 표는 `width: max-content`이고 칸 내용(`.cell`)은 최대 16em에서 단어 사이로만 줄을 바꾼다. WebKit은 좁은 칸에서 keep-all이어도 "1,024개"의 쉼표 뒤에서 줄을 바꾸므로, 칸을 좁히지 않고 옆으로 민다.
   - iPhone 엔진 측정 도구는 `.cache/iphone-probe/`(공개 안 함)에 있다. Playwright WebKit과 iPhone 13 설정을 쓰며, 프레임마다 맨 아래까지 거리와 첫 보이는 메시지 위치를 기록한다.
+- **보낸 말 (2.4.0).** CLI는 일하는 중에 받은 말을 읽을 때에야 기록에 적는다. 그때까지는 휴대폰이 스스로 보여 준다.
+  - `sent-messages.ts`가 이 휴대폰에서 보낸 말을 기억한다. 기록에 같은 말이 나타나면 지운다(`stillWaiting`). 그림 경로는 기록에서 `[Image #1]`이 되므로 빼고 비교한다.
+  - Claude는 기다리는 말을 `queue-operation` 줄에 남긴다. `claudeWaiting`(`claude-history-items.ts`)이 읽고, 최근 쪽을 읽을 때 `HistoryDetail.waiting`으로 준다. PC에서 보낸 말, 새로 연 화면, 다른 휴대폰에서도 보이는 까닭이다. AI가 쉰 지 12초가 지나면 감춘다. Claude를 닫아 잃은 말도 이 줄에 남기 때문이다.
+  - 최근 쪽에 아는 말이 하나도 없으면 앞쪽을 세 쪽까지 더 읽어 잇는다(`JOIN_PAGES`). 그래도 없으면 새로 시작한다. 빈 최근 쪽은 화면을 비우지 않는다.
 - **휴대폰 앱 버전 (2.0.53).** `src/shared/version.ts`의 `HARBOR_VERSION`(set-version이 갱신)을 휴대폰 번들과 `MobileState.version`에 함께 싣는다.
   - `sw.js`는 activate 때 이전 `harbor-mobile-shell-*` 캐시가 있었으면 열린 `/mobile/` 창을 `client.navigate()`로 다시 연다. 이 경로는 버전 검사가 없는 예전 화면에도 통한다.
   - 휴대폰은 버전이 다르면 초안이 비었을 때 `registration.update()`를 하고, 다른 버전의 셸 캐시를 지운 뒤 한 번 새로고침한다. 그 표시는 sessionStorage `harbor.mobile.reloadedFor`에 남긴다.
@@ -1012,11 +1042,11 @@ $env:PATH = "$(Join-Path $PWD '.runtime\node-v24.22.3-win-x64');$env:PATH"
 2. `git switch main`, `git pull --ff-only` 후 필요하면 작업 브랜치를 만든다. 기존 사용자 변경을 버리지 않는다.
 3. 수정 후 작업 규모에 맞는 테스트와 빌드를 수행한다. 실제 사용자 SSH·대화 기록 대신 합성 fixture를 사용한다.
 
-## 연구실 구현과 검증
+## 공동 작업 구현과 검증
 
 1.7.4의 기존 Claude 수신은 채널 시작 옵션을 사후에 주입하거나 CLI를 재시작하지 않는다. 서명된 `SessionStart`를 받은 일반 Claude에 `PeerRuntime.delivery=hook`을 부여하고 나중의 ordinary MCP `poll` 등록이 이를 덮어쓰지 않도록 한다. 채널 `automatic`은 별도 경로이며 훅과 중복 전달하지 않는다. UI에는 `connection=boundary`로 표시하고 입력 대기 중 받은 과제 확인 요청을 기존 `terminalDraft`로 추가한다. 네이티브 ID·bracketed paste·연결·작업 상태 검증, 입력 보존·Enter 미전송·복사 대체를 유지한다.
 
-`UserPromptSubmit`·`PostToolUse`는 `additionalContext`, `Stop`은 새 메시지가 있을 때만 `decision=block`과 reason을 반환한다. Stop의 idle 갱신 후 scheduler를 동기 tick하여 현재 턴 동안 보류한 배정을 같은 훅 응답에 담는다. 현재 터미널·대화·연구실·지시 revision·단계·미제출 배정을 검사하고 일시정지·완료·삭제·변경된 대화는 제외한다. 최대 4개·JSON 본문 32,000자, HTTP 응답 finish에서 offered를 기록하며 실제 MCP read만 consumed이다. 동시 훅은 응답 중인 ID를 예약하고 offered 메시지를 반복하지 않는다. 네이티브 Stop 계속 진행 제한을 바꾸거나 영구적인 빈 inbox polling을 만들지 않는다. PermissionRequest·StopFailure·Notification·SessionEnd에 작업을 주입하지 않는다. annotation 실패 시 다른 메시지도 전달하지 않는다. 기존 실행에 훅이 없다면 사후 연결을 주장하지 않는다.
+`UserPromptSubmit`·`PostToolUse`는 `additionalContext`, `Stop`은 새 메시지가 있을 때만 `decision=block`과 reason을 반환한다. Stop의 idle 갱신 후 scheduler를 동기 tick하여 현재 턴 동안 보류한 배정을 같은 훅 응답에 담는다. 현재 터미널·대화·공동 작업·지시 revision·단계·미제출 배정을 검사하고 일시정지·완료·삭제·변경된 대화는 제외한다. 최대 4개·JSON 본문 32,000자, HTTP 응답 finish에서 offered를 기록하며 실제 MCP read만 consumed이다. 동시 훅은 응답 중인 ID를 예약하고 offered 메시지를 반복하지 않는다. 네이티브 Stop 계속 진행 제한을 바꾸거나 영구적인 빈 inbox polling을 만들지 않는다. PermissionRequest·StopFailure·Notification·SessionEnd에 작업을 주입하지 않는다. annotation 실패 시 다른 메시지도 전달하지 않는다. 기존 실행에 훅이 없다면 사후 연결을 주장하지 않는다.
 
 격리한 로컬 signed HTTP/MCP 테스트로 대화 경계·채널 중복·준비 단계·계획·일시정지·stale revision·실제 읽기/답장·인용 실패를 검증한다. 네이티브 Claude의 별도 CLI home·임시 프로젝트·loopback 모의 Anthropic 서버에서도 채널 플래그 없이 동일 PID·native session의 Stop 계속 진행과 다음 사용자 입력 수신, 기존 맥락·입력 초안 보존을 확인한다. 모의 응답 검증은 실제 모델의 자율적인 판단 품질이나 실제 SSH 계정 검증과 구분한다.
 
@@ -1024,9 +1054,9 @@ $env:PATH = "$(Join-Path $PWD '.runtime\node-v24.22.3-win-x64');$env:PATH"
 
 서버 목록과 터미널 탭의 종료 버튼은 `App`의 같은 `CloseTerminalDialog`를 사용한다. 목록의 선택 버튼과 종료 버튼은 별도 요소이며 X 클릭으로 대상 터미널을 선택하지 않는다. 확인 후 기존 `/terminals/:id/close`로 프로세스를 종료하고 상태 갱신으로 분할을 합친다. 확인 창은 숨겨진 워크스페이스 바깥에 렌더링하여 서버 관리 화면에서도 목록 종료를 사용할 수 있다. UI 확인과 실제 로컬 셸 검증은 전용 포트·데이터를 사용한다.
 
-1.5.1의 사용자 인증 API `DELETE /research/:id`, `DELETE /research`의 `{ids: string[]}`는 연구실 기록을 개별·일괄 삭제한다. 일괄 요청은 명시한 최대 100개 ID만 처리하고 이미 삭제된 ID의 재시도는 허용한다. 삭제 전에 모든 대상의 등록된 실행 작업을 검사하여 소유 터미널이 살아 있으면 전체 요청을 거부한다. 종료된 소유 터미널의 오래된 작업은 정리할 수 있다. 연구실 상태를 먼저 저장한 뒤 `research.labId` 또는 `labId`가 일치하는 받은함 메시지를 일괄 제거하여 변경 이벤트가 다음 배정을 만들지 못하게 한다. 연구실 저장 실패는 메모리 상태도 되돌린다. 받은함 저장 실패 후에는 같은 ID로 재시도하여 남은 메시지를 정리할 수 있다. 네이티브 CLI 기록·터미널·프로젝트·worktree·내보낸 문서는 삭제하지 않는다. 이미 전달된 native 알림이나 명령은 취소되지 않는다. UI 확인 창은 대상 ID를 고정하고 실행 중 등록 작업을 안내한다. 삭제·재시작 복구·동일 대화 재참여·관련 메시지 제거·자원 예약·일괄 실패 시 보존을 회귀 테스트로 유지한다.
+1.5.1의 사용자 인증 API `DELETE /research/:id`, `DELETE /research`의 `{ids: string[]}`는 공동 작업 기록을 개별·일괄 삭제한다. 일괄 요청은 명시한 최대 100개 ID만 처리하고 이미 삭제된 ID의 재시도는 허용한다. 삭제 전에 모든 대상의 등록된 실행 작업을 검사하여 소유 터미널이 살아 있으면 전체 요청을 거부한다. 종료된 소유 터미널의 오래된 작업은 정리할 수 있다. 공동 작업 상태를 먼저 저장한 뒤 `research.labId` 또는 `labId`가 일치하는 받은함 메시지를 일괄 제거하여 변경 이벤트가 다음 배정을 만들지 못하게 한다. 공동 작업 저장 실패는 메모리 상태도 되돌린다. 받은함 저장 실패 후에는 같은 ID로 재시도하여 남은 메시지를 정리할 수 있다. 네이티브 CLI 기록·터미널·프로젝트·worktree·내보낸 문서는 삭제하지 않는다. 이미 전달된 native 알림이나 명령은 취소되지 않는다. UI 확인 창은 대상 ID를 고정하고 실행 중 등록 작업을 안내한다. 삭제·재시작 복구·동일 대화 재참여·관련 메시지 제거·자원 예약·일괄 실패 시 보존을 회귀 테스트로 유지한다.
 
-1.5부터 기본 흐름은 `/research/prepare`로 참여자 한 명의 `status=preparing`, `phase=preparation` 연구실을 만든다. 목표·기준은 비어 있어도 되고 준비 단계에는 scheduler 배정이 없다. 주 대화는 새 CLI 또는 선택한 기존 CLI 그대로다. `harbor_lab_plan`은 실제 주 대화 ID에 인증된 AI만 제안할 수 있고 저장만 한다. 사용자 UI의 `/proposal`은 revision을 검사한다. `/plan-request`는 기존 FIFO·Claude 채널로 계획 정리 요청만 전달하며 `assignmentId=preparation:<labId>`를 정식 배정과 구분한다.
+1.5부터 기본 흐름은 `/research/prepare`로 참여자 한 명의 `status=preparing`, `phase=preparation` 공동 작업을 만든다. 목표·기준은 비어 있어도 되고 준비 단계에는 scheduler 배정이 없다. 주 대화는 새 CLI 또는 선택한 기존 CLI 그대로다. `harbor_lab_plan`은 실제 주 대화 ID에 인증된 AI만 제안할 수 있고 저장만 한다. 사용자 UI의 `/proposal`은 revision을 검사한다. `/plan-request`는 기존 FIFO·Claude 채널로 계획 정리 요청만 전달하며 `assignmentId=preparation:<labId>`를 정식 배정과 구분한다.
 
 1.7.1의 `ResearchLabView.planRequest`는 현재 주 대화 ID에 맞는 마지막 preparation 메시지에서 queued·offered·consumed를 읽고 실제 agent 제안이 해당 요청 이후 저장돼야 saved로 표시한다. UI 상태만으로 읽기나 저장을 조작하지 않는다. API의 반복 요청은 미확인된 같은 메시지 ID를 반환한다. Claude working 상태에서는 `PeerDelivery.events`가 preparation 메시지를 Stop까지 보류하여 도구 응답 안의 텍스트로 섞이지 않게 한다.
 
@@ -1036,7 +1066,7 @@ manual 연결의 계획 버튼은 요청 저장 후 사용자 동작으로 `term
 
 `/research/:id/start`만 공동 작업을 시작한다. 원래 주 대화 ID·서버·작업 완료 상태·계획 revision을 확인하고 `History` 또는 `ClaudeHistory`에서 최신 사용자·AI 텍스트를 읽는다. `researchConversation`은 도구·notice·숨겨진 추론을 제외하고 32,000자로 제한하며 페이지 생략을 표시한다. 읽기 실패·빈 맥락은 자동 무시하지 않는다. 사용자가 `manualContext=true`를 명시하고 직접 배경을 입력한 경우만 대체한다. 전달하는 기록은 reference context이고 새 권한이 아니다. start에는 중복 시작 잠금을 적용하고 실패 시 이번 요청이 만든 터미널만 닫는다. 주 대화는 교체하지 않고 추가 참여자 하나만 만든다. 코드 신규 추가 참여자는 단일 worktree를 준비하고 주 대화는 사용자가 선택한 현재 폴더를 유지한다. UI에서 이를 표시하고 완료 결과에서 변경 위치를 구분한다.
 
-저장 스키마는 구버전 연구실과 준비 중 한 명의 연구실을 함께 읽는다. 준비 상태는 재시작 후 그대로 복구하고 공동 작업 상태만 일시정지한다. 준비 중 재연결은 원래 대화 한 개를 검증하고 삭제는 연구실 연결만 제거하며 터미널·CLI 기록은 보존한다. 실제 대화 공유, 제안 권한, 오래된 revision, 명시적 시작, 원격 참여자 서버 경계, 재시작·단일 재연결을 회귀 테스트로 유지한다. UI 검증은 격리된 포트·데이터·합성 기록을 사용하고 실제 사용자 터미널·SSH에 입력하지 않는다.
+저장 스키마는 구버전 공동 작업과 준비 중 한 명의 공동 작업을 함께 읽는다. 준비 상태는 재시작 후 그대로 복구하고 공동 작업 상태만 일시정지한다. 준비 중 재연결은 원래 대화 한 개를 검증하고 삭제는 공동 작업 연결만 제거하며 터미널·CLI 기록은 보존한다. 실제 대화 공유, 제안 권한, 오래된 revision, 명시적 시작, 원격 참여자 서버 경계, 재시작·단일 재연결을 회귀 테스트로 유지한다. UI 검증은 격리된 포트·데이터·합성 기록을 사용하고 실제 사용자 터미널·SSH에 입력하지 않는다.
 
 `ResearchLabs`는 `.data/research.json`에 과제·배정 ID·참여자별 서버 ID·네이티브 대화 ID·보고서·실험 기록·중간 결과를 원자적으로 저장한다. `AppState.researchLabs`로 모든 창에 현재 상태를 전달한다. 생성·재연결은 로컬과 관리형 SSH를 지원한다. 신규 쌍은 선택한 서버에서 만들고 기존 세션은 서로 다른 서버도 연결한다. 서버 경로에 Windows `resolve`를 적용하지 않으며 산출물·Markdown 링크·재연결·자원 예약은 참여자의 서버 기준으로 처리한다.
 
@@ -1046,15 +1076,15 @@ manual 연결의 계획 버튼은 요청 저장 후 사용자 동작으로 `term
 
 인증된 MCP `harbor_lab_context`, `harbor_lab_report`, `harbor_lab_work`, `harbor_lab_artifact`가 실제 보고를 받는다. 보고서의 모든 완료 기준을 검증하고 중복 제출은 같은 결과만 허용한다. ready=true와 추가 작업·질문·사용자 결정을 동시에 제출하면 수정 요청을 반환한다. context에 현재 지시 버전의 실제 peerQuestions·답변·전달 상태와 userAnswers를 공유한다. 양측 검토가 준비되면 한 명에게 종합, 상대에게 최종 검토를 배정한다. 상대의 승인·모든 기준 충족·미완료 작업 및 미답변 질문 없음·결과 문서가 모두 있어야 completed가 된다. 토론 횟수로 완료시키지 않는다. 정체·실제 사용자 결정·연결 종료는 중간 결과를 보존하는 확인 요청 또는 일시정지다.
 
-`userDecision={kind,question,reason,peerMessageId}`만 사용자 확인 요청을 만든다. kind는 scope-change·missing-information·external-approval이며 초기 분석에는 허용하지 않는다. 해당 보고자의 현재 원래 대화가 같은 연구실·지시 버전에서 상대에게 보낸 질문과 인증된 agent 답장 연결을 실제 Mailbox에서 검증한 뒤 `pendingDecision`을 저장한다. 직접 MCP 질문에는 labRevision을 저장하며 시각만 같은 예전 질문을 현재 지시의 검토로 인정하지 않는다. 전달·읽기 알림, UI 작성 답장, 다른 과제·대화의 답장은 증거가 아니다. 분류의 의미는 모델 지시로 정하며 서버가 자연어 내용까지 판정하지는 않는다. 일반 질문을 userQuestion으로 제출해도 중단하지 않는다.
+`userDecision={kind,question,reason,peerMessageId}`만 사용자 확인 요청을 만든다. kind는 scope-change·missing-information·external-approval이며 초기 분석에는 허용하지 않는다. 해당 보고자의 현재 원래 대화가 같은 공동 작업·지시 버전에서 상대에게 보낸 질문과 인증된 agent 답장 연결을 실제 Mailbox에서 검증한 뒤 `pendingDecision`을 저장한다. 직접 MCP 질문에는 labRevision을 저장하며 시각만 같은 예전 질문을 현재 지시의 검토로 인정하지 않는다. 전달·읽기 알림, UI 작성 답장, 다른 과제·대화의 답장은 증거가 아니다. 분류의 의미는 모델 지시로 정하며 서버가 자연어 내용까지 판정하지는 않는다. 일반 질문을 userQuestion으로 제출해도 중단하지 않는다.
 
 Codex 입력 봉투와 Windows Node·SSH Python Claude 채널 봉투에는 일반 질문의 labId·지시 버전과 replyToId를 함께 전달한다. 받은 AI가 현재 과제 문맥을 읽어 질문에 답하고, 답장을 또 질문으로 취급해 회신 반복을 만들지 않도록 안내한다. 양쪽 Claude adapter의 실제 프로세스는 합성 루프백 서버로 검증하며 실제 SSH 계정을 사용하지 않는다.
 
 UI의 답변은 `/research/:id/control`의 `action=answer`, directive, decisionAssignmentId로 전달한다. 오래된 질문 ID를 거부하고 `decisionAnswer`와 공유 지시에 저장한 뒤 revision·기존 보고서를 보존하여 현재 체크포인트에서 이어간다. pendingDecision을 답변 없이 resume으로 넘길 수 없다. 방향 변경 `resume+directive`는 여전히 새 revision의 분석이며 답변과 구분한다. 구버전의 userQuestion 중단은 재시작 때 일시정지로 이관하고 자동 재개하지 않는다.
 
-작업은 각 CLI의 네이티브 도구에서 실행한다. `harbor_lab_work`는 실행 기능이 아니라 AI 보고 기록과 공유 자원 예약이다. 코드 신규 추가 세션은 깨끗한 Git HEAD를 기준으로 별도 worktree를 만들고 주 대화는 사용자가 선택한 폴더를 유지한다. 구버전 신규 쌍은 기존의 두 worktree를 유지한다. 원래 프로젝트 병합은 연구실 완료 조건과 구분한다. `harbor_lab_artifact`는 실제 작업에 등록된 텍스트 파일만 참여자의 작업 폴더 경계·realpath·네이티브 대화 ID를 확인한 뒤 제한된 페이지와 SHA-256으로 읽는다. 실행 성공을 증명하는 도구로 설명하지 않는다.
+작업은 각 CLI의 네이티브 도구에서 실행한다. `harbor_lab_work`는 실행 기능이 아니라 AI 보고 기록과 공유 자원 예약이다. 코드 신규 추가 세션은 깨끗한 Git HEAD를 기준으로 별도 worktree를 만들고 주 대화는 사용자가 선택한 폴더를 유지한다. 구버전 신규 쌍은 기존의 두 worktree를 유지한다. 원래 프로젝트 병합은 공동 작업 완료 조건과 구분한다. `harbor_lab_artifact`는 실제 작업에 등록된 텍스트 파일만 참여자의 작업 폴더 경계·realpath·네이티브 대화 ID를 확인한 뒤 제한된 페이지와 SHA-256으로 읽는다. 실행 성공을 증명하는 도구로 설명하지 않는다.
 
-해당 사용자가 시작한 활성 연구실의 데이터 도구·참여자 사이의 질문·답장만 PermissionRequest 훅의 과제 범위로 처리한다. 다른 MCP, 네이티브 명령·파일·보안 승인은 자동 승인하지 않는다. 새 연구 세션의 낮은 effort는 실행 옵션으로만 전달하며 기존 세션과 전역 설정을 변경하지 않는다. 앱 재시작은 자동 재개하지 않고 동일한 대화 ID 재연결 후 사용자가 계속한다.
+해당 사용자가 시작한 활성 공동 작업의 데이터 도구·참여자 사이의 질문·답장만 PermissionRequest 훅의 과제 범위로 처리한다. 다른 MCP, 네이티브 명령·파일·보안 승인은 자동 승인하지 않는다. 새 연구 세션의 낮은 effort는 실행 옵션으로만 전달하며 기존 세션과 전역 설정을 변경하지 않는다. 앱 재시작은 자동 재개하지 않고 동일한 대화 ID 재연결 후 사용자가 계속한다.
 
 Codex 0.162.0의 새 대화는 첫 turn 전까지 rollout이 없을 수 있다. `thread/resume`의 특정 no-rollout 거절에서만 `thread/loaded/list`로 같은 ID가 실제로 로드됐는지 확인하고 최초 요청을 FIFO에 넣는다. 다른 거절은 이 경로로 우회하지 않는다. 저장이 생기면 재구독하며 불명확한 enqueue 결과를 중복 전송하지 않는다.
 
@@ -1064,11 +1094,11 @@ SSH 기능 회귀 검증도 사용자 서버에 접속하지 않고 합성 SFTP�
 
 ## 장기 SSH 세션과 연결 진단
 
-**1.9.0 변경:** (1.18.32부터 새 SSH 터미널과 기록 재개는 tmux가 기본이다. 연구실 UI가 만드는 참여자 터미널은 direct, 관리자 AI 도구는 tmux가 기본이다.) 새 터미널은 `ephemeralRemote`로 직접 SSH를 사용하는 것이 기본이다. 새 터미널 창에서 SSH 서버를 고르면 `sshSessionMode`를 `direct`(기본) 또는 `tmux`로 선택할 수 있으며 `/terminals`가 enum으로 검증해 `Terminals.create`에 전달한다. 선택은 해당 생성에만 적용하고 다이얼로그를 다시 열거나 서버를 바꾸면 direct로 초기화한다. 로컬의 tmux 요청은 서버에서도 거부한다. 기록 재개·연구실은 기존대로 direct이며 tmux 요청은 새로운 선택 UI에서만 명시한다. 기존 `durable-terminals.json`의 복구·종료를 보존하고 실행 중 프로세스를 전환하지 않는다. durable 회귀 테스트도 tmux를 명시적으로 요청한다.
+**1.9.0 변경:** (1.18.32부터 새 SSH 터미널과 기록 재개는 tmux가 기본이다. 공동 작업 UI가 만드는 참여자 터미널은 direct, 관리자 AI 도구는 tmux가 기본이다.) 새 터미널은 `ephemeralRemote`로 직접 SSH를 사용하는 것이 기본이다. 새 터미널 창에서 SSH 서버를 고르면 `sshSessionMode`를 `direct`(기본) 또는 `tmux`로 선택할 수 있으며 `/terminals`가 enum으로 검증해 `Terminals.create`에 전달한다. 선택은 해당 생성에만 적용하고 다이얼로그를 다시 열거나 서버를 바꾸면 direct로 초기화한다. 로컬의 tmux 요청은 서버에서도 거부한다. 기록 재개·공동 작업은 기존대로 direct이며 tmux 요청은 새로운 선택 UI에서만 명시한다. 기존 `durable-terminals.json`의 복구·종료를 보존하고 실행 중 프로세스를 전환하지 않는다. durable 회귀 테스트도 tmux를 명시적으로 요청한다.
 
 직접 SSH는 원격 `exit` 상태와 전송 오류를 분리한다. exit를 받지 않은 close/error는 성공 코드 0으로 만들지 않고 -1·종료 상태 미확인으로 표시한다. 채널 오류와 connection 오류·close는 idempotent하게 정리하고 X는 원격 상태 조회를 기다리지 않고 해당 직접 연결을 닫는다. 진단에는 허용된 `code`·`level`과 `source`만 기록하며 원문 메시지는 저장하지 않는다. `direct-ssh.test.ts`에서 실제 loopback SSH 전송, 일반 연결의 tmux 미사용, 정상 종료와 단절의 구분, 한 번의 종료 이벤트, 닫기, Harbor 훅 유지, forwarding 없는 연구 거부, 비밀값 미기록을 검사한다. 15초·3회 keepalive 설정은 기존대로 두며 PC 절전이나 과거 밤샘 끊김의 원인을 검증 없이 확정하지 않는다. 아래 tmux 설명은 기존 유지 세션의 호환 경로에 해당한다.
 
-`terminals.ts`는 tmux를 명시한 새 SSH 터미널에서만 `tmux`·`bash`를 검사하고 `durable-ssh.ts`의 전용 tmux 소켓·세션으로 셸을 한 번 시작한다. 사용자의 기본 tmux 서버·설정을 바꾸지 않으며 상태 표시줄·tmux 접두키를 끄고 마우스 전달을 설정한다. 유지 기능은 기존 일반 SSH 프로세스를 옮기지 않는다. tmux·bash가 없거나 관리형 SSH 연결이 실패하면 생성 실패를 표시하며 일반 OpenSSH·비유지 셸로 조용히 대체하지 않는다. 사용자가 일반 SSH를 다시 선택할 수 있다. 원격 연구실의 관리형 SSH·TCP forwarding 조건은 그대로 유지한다.
+`terminals.ts`는 tmux를 명시한 새 SSH 터미널에서만 `tmux`·`bash`를 검사하고 `durable-ssh.ts`의 전용 tmux 소켓·세션으로 셸을 한 번 시작한다. 사용자의 기본 tmux 서버·설정을 바꾸지 않으며 상태 표시줄·tmux 접두키를 끄고 마우스 전달을 설정한다. 유지 기능은 기존 일반 SSH 프로세스를 옮기지 않는다. tmux·bash가 없거나 관리형 SSH 연결이 실패하면 생성 실패를 표시하며 일반 OpenSSH·비유지 셸로 조용히 대체하지 않는다. 사용자가 일반 SSH를 다시 선택할 수 있다. 원격 공동 작업의 관리형 SSH·TCP forwarding 조건은 그대로 유지한다.
 
 `TerminalInfo.connectionState`는 connecting/connected/reconnecting/disconnected/exited를 구분한다. 전송 연결의 오류·close는 유지 세션의 exit로 바꾸지 않는다. 재연결은 1초부터 최대 30초 간격으로 기존 tmux 세션에만 attach하고 입력을 대기열에 저장하거나 자동 재전송하지 않는다. 원격 pane의 실제 종료 상태를 15초 간격으로 확인하여 exit code를 별도로 전달한다. 인증 실패·원격 세션 누락·서버 대상 변경은 자동 새 CLI 실행으로 우회하지 않는다. `POST /terminals/:id/reconnect`는 이번 연결의 비밀번호를 선택적으로 받으며 저장된 인증·SSH 키도 사용할 수 있다. 마지막으로 성공한 비밀번호는 해당 터미널 수명 동안만 메모리에 보관한다.
 
@@ -1076,7 +1106,7 @@ SSH 기능 회귀 검증도 사용자 서버에 접속하지 않고 합성 SFTP�
 
 Harbor MCP·훅의 역방향 포트는 재연결 때 처음 포트를 다시 바인딩한다. 같은 프로세스 환경의 URL을 바꿀 수 없으므로 포트 충돌·forwarding 거절에서 다른 포트로 조용히 바꾸지 않는다. bridge 토큰·훅 토큰과 Codex app-server endpoint는 원격의 사용자 전용 tmux 세션 환경에 보관한다. 초기 Bash 스크립트와 tmux 환경 설정은 인증된 SSH stdin으로 보내며, 토큰을 프로세스 argv에 넣지 않도록 mode 600 임시 설정 파일을 읽고 삭제한다. 재시작 시 같은 세션 환경에서 인증 정보를 읽어 `AgentBridge.restore()`로 기존 capability hash를 복구한다. 기존 토큰이 있으면 교체를 거부하며, `peer-runtime-restored`는 기존 Codex endpoint 또는 저장된 Claude 네이티브 연결 정보를 다시 등록한다. 전송 단절만으로 `bridge.revoke()`를 호출하지 않는다.
 
-앱 shutdown은 유지 SSH에서 detach하고 기록을 남긴다. 터미널 X의 `close()`는 정확한 tmux 세션을 kill한 뒤 목록·capability·인용을 제거한다. 시작 중 X를 누르면 하나의 launch가 끝난 뒤 종료하여 늦게 생긴 작업이 숨지 않게 한다. 종료를 확인하지 못하면 오류와 목록을 보존한다. `close()`는 Promise이므로 API와 오류 정리 경로에서 await/catch해야 한다. 서버 재부팅·외부 kill 뒤 같은 PID 복구를 약속하지 않으며 다른 컴퓨터의 공통 세션 서비스도 제공하지 않는다. 연구실 스케줄러는 앱 재시작 후 기존처럼 일시정지하며, 살아 있는 참여자 프로세스 복구와 자동 과제 재개를 구분한다.
+앱 shutdown은 유지 SSH에서 detach하고 기록을 남긴다. 터미널 X의 `close()`는 정확한 tmux 세션을 kill한 뒤 목록·capability·인용을 제거한다. 시작 중 X를 누르면 하나의 launch가 끝난 뒤 종료하여 늦게 생긴 작업이 숨지 않게 한다. 종료를 확인하지 못하면 오류와 목록을 보존한다. `close()`는 Promise이므로 API와 오류 정리 경로에서 await/catch해야 한다. 서버 재부팅·외부 kill 뒤 같은 PID 복구를 약속하지 않으며 다른 컴퓨터의 공통 세션 서비스도 제공하지 않는다. 공동 작업 스케줄러는 앱 재시작 후 기존처럼 일시정지하며, 살아 있는 참여자 프로세스 복구와 자동 과제 재개를 구분한다.
 
 `TerminalAnnotations(directory)`의 `terminal-annotations.json`에는 인용 원문·주석·출처, 네이티브 대화 ID, submitted 상태와 전역 번호 상한을 별도로 보관한다. 진단 로그와 구분되는 개인 데이터이며 Git·배포물에서 제외한다. 종료된 터미널은 revoke/retain으로 정리하되 번호를 재사용하지 않는다. 잘못된 snapshot을 자동 초기화해 이전 `[#1 annotation]`을 새 선택문에 연결하지 않는다. `AgentBridge`에 이 저장소를 주입하고 터미널 restore 후 현재 ID만 retain한다. 복구한 AI의 연결 상태와 인용 준비를 원래 네이티브 ID에 다시 연결한다.
 
@@ -1088,7 +1118,7 @@ Harbor MCP·훅의 역방향 포트는 재연결 때 처음 포트를 다시 바
 
 ## 터미널 분할과 시작용 셸
 
-1.9.1의 `CodexHistory`는 Codex·Claude 공통 `sshSessionMode` 선택을 제공한다. 버튼과 `application/x-harbor-history` 드래그 데이터, `harbor-history-drop` 이벤트에 모두 전달하며 `/history/:threadId/resume`이 enum을 검증한다. `HistoryResumer`는 host·provider·native thread ID로 이미 열린 터미널과 진행 중 생성 요청을 재사용한다. mode를 중복 방지 키에 넣지 않아 같은 대화의 두 writer를 만들지 않으며 열린 프로세스를 전환하지 않는다. 미지원 tmux는 실패를 표시하고 재시도 시 pending 항목을 해제한다. 연구실의 기본 연결은 계속 일반 SSH다. `history-resume.test.ts`에서 선택 전달, 원래 대화 ID·Claude 작업 폴더, 동시 요청·기존 연결 유지·실패 후 재시도를 검증한다.
+1.9.1의 `CodexHistory`는 Codex·Claude 공통 `sshSessionMode` 선택을 제공한다. 버튼과 `application/x-harbor-history` 드래그 데이터, `harbor-history-drop` 이벤트에 모두 전달하며 `/history/:threadId/resume`이 enum을 검증한다. `HistoryResumer`는 host·provider·native thread ID로 이미 열린 터미널과 진행 중 생성 요청을 재사용한다. mode를 중복 방지 키에 넣지 않아 같은 대화의 두 writer를 만들지 않으며 열린 프로세스를 전환하지 않는다. 미지원 tmux는 실패를 표시하고 재시도 시 pending 항목을 해제한다. 공동 작업의 기본 연결은 계속 일반 SSH다. `history-resume.test.ts`에서 선택 전달, 원래 대화 ID·Claude 작업 폴더, 동시 요청·기존 연결 유지·실패 후 재시도를 검증한다.
 
 `terminal-tree.ts`는 leaf(세션 ID)와 split(축·비율·두 하위 창)으로 배치를 저장한다. 중심 드롭은 교체·자리 교환, 가장자리 드롭은 해당 창 또는 전체 트리의 분할이다. 숨겨진 탭을 자동으로 빈 창에 채우지 않는다. 닫힌 창은 트리에서 제거하고 단일 가지를 합친다. `harbor.terminalTree`에 저장하며 예전 `harbor.terminalPanes`를 한 번 읽어 전환한다.
 
@@ -1193,7 +1223,7 @@ agy는 Harbor로 PermissionRequest를 보내지 않는다(2.0.49). 그래서 관
 
 `npx.cmd tsx --test src/server/auto-approval.test.ts src/server/requests.test.ts src/server/claude-hooks.test.ts src/server/codex-peer-runtime.test.ts src/client/terminal-auto-approval.browser.test.ts src/client/cli-approval.browser.test.ts`로 양쪽 CLI의 인증된 HTTP 훅에 allow가 실제 반환되는지, 대기 요청·35회 연속 요청·켜기/끄기·옆 세션·질문·실패·대화 전환·브라우저 조작을 검증한다. 실제 사용자 작업이나 계정 호출 대신 합성 네이티브 훅 이벤트를 사용한다.
 
-1.11.0의 `HostConfig.cliApprovalMode`는 선택적 `native | full-access`이며 없으면 기존 CLI 설정을 유지한다. UI 인증이 필요한 PATCH `/api/hosts/:id/cli-approval`만 명시적으로 값을 저장한다. 이 경로는 연결 설정 변경과 분리해 열린 터미널을 닫거나 자격 증명을 지우지 않는다. 에이전트 MCP·메시지·연구실 보고서에 이 설정을 변경하거나 승인 요청에 대신 답하는 도구를 추가하지 않는다.
+1.11.0의 `HostConfig.cliApprovalMode`는 선택적 `native | full-access`이며 없으면 기존 CLI 설정을 유지한다. UI 인증이 필요한 PATCH `/api/hosts/:id/cli-approval`만 명시적으로 값을 저장한다. 이 경로는 연결 설정 변경과 분리해 열린 터미널을 닫거나 자격 증명을 지우지 않는다. 에이전트 MCP·메시지·공동 작업 보고서에 이 설정을 변경하거나 승인 요청에 대신 답하는 도구를 추가하지 않는다.
 
 `Terminals.create`는 호스트 설정을 복사하고 `TerminalInfo.cliApprovalMode`에 실행 당시 값을 보존한다. Windows PowerShell 및 관리형 SSH Bash의 Codex 래퍼는 `-c approval_policy="never" -c sandbox_mode="danger-full-access"`를 CLI와 관리형 app-server 양쪽에 전달한다. Claude 래퍼는 `--permission-mode bypassPermissions`를 전달한다. 명시적인 사용자의 CLI 옵션은 뒤에 유지한다. 전역 CLI 파일 변경, 승인 화면 키 입력, 이미 열린 세션·tmux의 모드 변경은 수행하지 않는다. 자동 설정을 적용할 수 없는 대체 셸 경로는 오류를 표시한다. 터미널 배지는 시작 설정이며 런타임 권한 관측값으로 해석하지 않는다.
 
@@ -1301,9 +1331,9 @@ git push origin v1.0.1
 
 ## 실행 파일 배포와 완료 보고
 
-관리자 AI의 연구실 실행은 `research-manager.ts`의 별도 MCP 도구로 제공한다. `harbor_lab_hosts`, `harbor_lab_launch`, `harbor_lab_status`, `harbor_lab_control`은 인증된 터미널의 네이티브 host/provider/session으로 소유권을 판별한다. launch는 항상 새 Claude·Codex를 만들며 기존 대화 연결 기능과 구분한다. `requestId`와 입력 지문을 연구실에 저장하여 같은 요청의 병렬 호출·재시도·앱 재시작으로 중복 실행하지 않는다. 새 요청 ID는 새 작업이다. 두 설정의 사전 검증을 마친 뒤 작업 공간과 CLI를 만들고, 일부 생성 실패 시 생성한 터미널만 정리한다. 정리 실패는 터미널 ID와 함께 보고한다.
+관리자 AI의 공동 작업 실행은 `research-manager.ts`의 별도 MCP 도구로 제공한다. `harbor_lab_hosts`, `harbor_lab_launch`, `harbor_lab_status`, `harbor_lab_control`은 인증된 터미널의 네이티브 host/provider/session으로 소유권을 판별한다. launch는 항상 새 Claude·Codex를 만들며 기존 대화 연결 기능과 구분한다. `requestId`와 입력 지문을 공동 작업에 저장하여 같은 요청의 병렬 호출·재시도·앱 재시작으로 중복 실행하지 않는다. 새 요청 ID는 새 작업이다. 두 설정의 사전 검증을 마친 뒤 작업 공간과 CLI를 만들고, 일부 생성 실패 시 생성한 터미널만 정리한다. 정리 실패는 터미널 ID와 함께 보고한다.
 
-관리자는 참여자가 아니므로 참여자 전용 context/report 권한을 부여하지 않는다. 자신의 연구실만 조회·제어하고, 참여자는 하위 연구실을 재귀 생성할 수 없다. 종료는 scheduler 일시정지 후 소유한 동일 네이티브 대화의 터미널만 닫는다. 사용자 전용 pendingDecision을 관리자 directive로 지우거나 answer로 처리할 수 없다. 새 실행·종료 도구를 기존 데이터 교환용 자동 승인 allowlist에 추가하지 않는다. 종료는 미완료를 완료로 바꾸지 않으며 모델 보고와 실제 검증을 구분한다. `harbor_lab_status(waitMs)`는 최대 25초의 진행 조회이며 관리자 턴을 영구 실행하거나 자동 재개하지 않는다.
+관리자는 참여자가 아니므로 참여자 전용 context/report 권한을 부여하지 않는다. 자신의 공동 작업만 조회·제어하고, 참여자는 하위 공동 작업을 재귀 생성할 수 없다. 종료는 scheduler 일시정지 후 소유한 동일 네이티브 대화의 터미널만 닫는다. 사용자 전용 pendingDecision을 관리자 directive로 지우거나 answer로 처리할 수 없다. 새 실행·종료 도구를 기존 데이터 교환용 자동 승인 allowlist에 추가하지 않는다. 종료는 미완료를 완료로 바꾸지 않으며 모델 보고와 실제 검증을 구분한다. `harbor_lab_status(waitMs)`는 최대 25초의 진행 조회이며 관리자 턴을 영구 실행하거나 자동 재개하지 않는다.
 
 관리자 기능 검증은 `npx.cmd tsx --test src/server/research-manager.test.ts src/server/research-lab.test.ts src/server/research-settings.test.ts`로 수행한다. 합성 네이티브 연결과 실제 MCP HTTP, 연구 배정·최종 검토 경로를 사용하므로 유료 모델 호출이나 사용자 SSH 세션 접속이 없다. 도구 실행 경로 검증을 실제 모델의 지시 이행·연구 품질 검증으로 보고하지 않는다.
 
@@ -1319,15 +1349,15 @@ Claude의 `rows-v2` 표식은 답변 위치를 위한 내부 예약이다. `rich
 
 클라이언트만 바뀐 긴급 수정은 실행 중 백엔드와의 호환성을 격리한 구버전 설치본에서 먼저 확인할 수 있다. 적용할 때 실제 실행 EXE 경로와 서버가 반환하는 index의 해시를 확인하고, 기존 index를 `.cache`에 백업한다. 새 해시 자산을 추가하되 기존 자산은 지우지 않고 index만 원자적으로 교체한다. 사용자가 Ctrl+R로 화면을 갱신하기 전에는 실행 중 화면이 바뀌지 않는다. 이 방식은 SSH·백엔드를 재시작하지 않으며 백엔드 버전 표시는 유지된다. 다음 앱 시작용 정식 설치본·바로가기도 별도로 갱신하고 화면 패치, 설치 버전, 실행 버전을 구분해 보고한다.
 
-연구실의 기본 결정 정책은 AI 위임이다. 후보 목록은 고정 하드웨어·예산·보호 자원과 구분하며 후보 전환·확대·실험 선택·허용된 계획 수행에 일반 사용자 승인을 다시 요구하지 않는다. `ResearchLabs.delegateDecision`은 구체적인 고정 제약 변경 없는 `scope-change`를 지속 가능한 `researchDecision`과 동료 질문으로 바꾼다. 실제 고정 제약 변경은 `constraintChange.category`, 사용자 목표·완료 기준·지시·검토한 배경에 있는 제약의 원문, 변경 내용을 요구하며 기존의 실제 동료 답변 검증을 유지한다. 의미 해석은 모델의 판단이므로 이 검증을 완전한 자연어 제약 판별기로 설명하지 않는다.
+공동 작업의 기본 결정 정책은 AI 위임이다. 후보 목록은 고정 하드웨어·예산·보호 자원과 구분하며 후보 전환·확대·실험 선택·허용된 계획 수행에 일반 사용자 승인을 다시 요구하지 않는다. `ResearchLabs.delegateDecision`은 구체적인 고정 제약 변경 없는 `scope-change`를 지속 가능한 `researchDecision`과 동료 질문으로 바꾼다. 실제 고정 제약 변경은 `constraintChange.category`, 사용자 목표·완료 기준·지시·검토한 배경에 있는 제약의 원문, 변경 내용을 요구하며 기존의 실제 동료 답변 검증을 유지한다. 의미 해석은 모델의 판단이므로 이 검증을 완전한 자연어 제약 판별기로 설명하지 않는다.
 
-연구실의 `harbor_request`는 `routeQuestion`으로 원래 네이티브 동료에게 전달한다. 사용자 `Requests` 레코드를 만들거나 가짜 사용자 답변을 반환하지 않는다. 답장은 기존 `PeerDelivery.result`로 조회하며 질문의 실제 작성자·대화 ID·지시 버전을 확인한다. 준비·연구실 밖 질문과 네이티브 승인 훅은 기존 경로다. 같은 검토의 반복은 새 근거·접근을 고르는 작업 배정으로 이어지며 기준 충족·실제 최종 검토 없이 완료 처리하지 않는다. 구버전의 일반 범위 변경 대기 기록은 재시작 후 일시정지로 복구하여 기존 대화와 보고서를 보존하고 연결·계속 진행으로 이어간다.
+공동 작업의 `harbor_request`는 `routeQuestion`으로 원래 네이티브 동료에게 전달한다. 사용자 `Requests` 레코드를 만들거나 가짜 사용자 답변을 반환하지 않는다. 답장은 기존 `PeerDelivery.result`로 조회하며 질문의 실제 작성자·대화 ID·지시 버전을 확인한다. 준비·공동 작업 밖 질문과 네이티브 승인 훅은 기존 경로다. 같은 검토의 반복은 새 근거·접근을 고르는 작업 배정으로 이어지며 기준 충족·실제 최종 검토 없이 완료 처리하지 않는다. 구버전의 일반 범위 변경 대기 기록은 재시작 후 일시정지로 복구하여 기존 대화와 보고서를 보존하고 연결·계속 진행으로 이어간다.
 
 회귀 검증에는 후보 전환의 사용자 중단 방지, 방향 선택 질문의 실제 동료 전달·답장 조회·중복 방지, 고정 제약 변경과 외부 허가의 실제 사용자 대기, 과거 기록 복구, 반복 검토, 네이티브 승인 유지가 포함된다. 격리한 합성 두 제공자 대화·MCP·브라우저·설치본을 사용하고 실제 사용자 연구나 SSH 서버에 테스트 요청을 보내지 않는다. 도구 경로 검증과 실제 모델의 자율적인 연구 품질을 구분한다.
 
 작업표시줄 고정은 버전별 release 폴더의 EXE를 직접 가리킬 수 있다. `create-desktop-shortcut.ps1`는 같은 설치의 `release/.../Harbor.exe` 대상만 최신 선택 실행기로 갱신한다. Windows shell-item 바로가기는 TargetPath가 비어 있을 수 있으므로 System.Link.TargetParsingPath도 확인한다. 다른 설치의 고정은 수정하지 않는다. 격리한 DesktopDirectory를 전달한 테스트는 PinnedDirectory도 명시해야 실제 작업표시줄을 건드리지 않는다. 새 창은 AppUserModelID와 relaunchCommand로 해당 설치의 고정 실행기를 제공한다.
 
-실행기는 선택된 실제 resources/app/package.json 또는 소스 설치의 package.json과 서버 health 버전을 비교한다. `-CheckOnly`는 창을 띄우지 않고 진단 JSON을 출력한다. 데스크톱도 단일 인스턴스 잠금 전에 버전을 확인하여 새 EXE가 예전 프로세스로 조용히 흡수되지 않게 한다. 불일치에서 안내만 표시하고 기존 서버·터미널은 종료하지 않는다. 연구실 탭 누락 사례처럼 새 설치본과 실제 실행 버전이 다르면 앱 종료·재실행 여부와 작업표시줄 대상을 함께 확인한다.
+실행기는 선택된 실제 resources/app/package.json 또는 소스 설치의 package.json과 서버 health 버전을 비교한다. `-CheckOnly`는 창을 띄우지 않고 진단 JSON을 출력한다. 데스크톱도 단일 인스턴스 잠금 전에 버전을 확인하여 새 EXE가 예전 프로세스로 조용히 흡수되지 않게 한다. 불일치에서 안내만 표시하고 기존 서버·터미널은 종료하지 않는다. 토론 탭의 공동 작업 누락 사례처럼 새 설치본과 실제 실행 버전이 다르면 앱 종료·재실행 여부와 작업표시줄 대상을 함께 확인한다.
 
 `npm.cmd run build:desktop`은 release 아래에 전체 앱 폴더를 만든다. EXE 하나만 전달하지 않는다. 빌드 산출물은 Git 소스에 넣지 않고 필요하면 별도로 ZIP/Release 자산으로 제공한다. 사용자 데이터가 포함되지 않았는지 패키지 내용을 검사한다.
 

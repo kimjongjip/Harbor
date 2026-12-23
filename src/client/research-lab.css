@@ -29,11 +29,7 @@
   margin-top: 4px;
 }
 .research-sidebar {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
+  margin-top: 16px;
   font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
 }
 .research-agent-settings {
@@ -154,10 +150,9 @@
 }
 .research-list {
   padding: 0 8px 10px;
-  max-height: 180px;
-  overflow: auto;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--border);
+}
+.research-summary {
+  border-top: 1px solid var(--border);
 }
 .research-room {
   display: flex;
@@ -233,15 +228,6 @@
 .research-room small {
   color: var(--muted);
   font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
-}
-.research-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 30px 10px;
-  width: 100%;
-  color: var(--muted);
 }
 .research-status {
   font-size: calc(var(--ui-font-size, 14px) * 10 / 12);

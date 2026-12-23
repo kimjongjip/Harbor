@@ -991,12 +991,25 @@
   gap: 6px;
   justify-content: flex-end;
 }
+/* The debates and, below them, the work two AIs share. When that waits for the
+   user it comes first, so that a long list does not hide it. */
+.debate-side {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.debate-side > * {
+  flex: none;
+}
+.debate-side[data-waiting] > .research-sidebar {
+  order: -1;
+  margin: 0 0 16px;
+}
 .debate-sidebar {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
 }
 .debate-sidebar-hint {
   margin: 0 17px 8px;

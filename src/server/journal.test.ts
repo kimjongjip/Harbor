@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -8,7 +17,6 @@ import type { DayTaskView } from "../shared/day.js";
 import {
   journalCut,
   mondayOf,
-  placeKey,
   spanLabel,
   weekLabel,
   weekRange,
@@ -128,7 +136,8 @@ function fixture(t: TestContext, more: Partial<JournalDependencies> = {}) {
     tasks: [] as DayTaskView[],
     chats: [] as JournalConversation[],
     items: new Map<string, MessageItem[]>(),
-    first: "2026-12-22" as string | undefined,
+    /** The days Harbor kept a record of, the newest first. */
+    recorded: ["2026-12-22"],
     prompts: [] as string[],
     answers: [] as (string | Error)[],
     asked: [] as { from: number; to: number; all: boolean }[],
@@ -137,8 +146,9 @@ function fixture(t: TestContext, more: Partial<JournalDependencies> = {}) {
   };
   f.deps = {
     settings: () => f.settings,
-    firstDay: () => f.first,
-    recorded: (date) => !!f.first && f.first < date,
+    recordedDays: () => f.recorded,
+    brief: (date) => (f.recorded.includes(date) ? { line: "시킨 일 1개", worked: 40 * MINUTE } : undefined),
+    recorded: (date) => f.recorded.some((day) => day < date),
     tasks: (from, to) =>
       f.tasks.flatMap((one) => {
         const spans = one.spans.flatMap(([a, b, kind]): DayTaskView["spans"] =>
@@ -246,7 +256,7 @@ test("a night writes the day's page from the record, with its numbers, drawings 
   const folder = join(journal.readable()!, "2026-12-21 12월 넷째 주");
   assert.deepEqual(readdirSync(folder), ["2026-12-22 화요일.html"]);
   const html = readFileSync(join(folder, "2026-12-22 화요일.html"), "utf8");
-  assert.match(html, /<h1>12월 22일 화요일<\/h1>/);
+  assert.match(html, /<h1>12월 22일 화요일<\/h1><p class="lead">/);
   assert.match(html, /data:image\/png;base64/);
   assert.match(html, /<svg/);
   assert.doesNotMatch(html, /NaN|undefined/);
@@ -317,7 +327,15 @@ test("a failure is told, tried again later, and does not go on all night", async
   f.now = at("2026-12-23", "23:51");
   await journal.tick();
   assert.deepEqual(journal.index().weeks, [
-    { monday: "2026-12-21", days: ["2026-12-23", "2026-12-22"], written: false },
+    {
+      monday: "2026-12-21",
+      days: ["2026-12-23", "2026-12-22"].map((date) => ({
+        date,
+        written: true,
+        line: goodDay.headline[0],
+        worked: 90 * MINUTE,
+      })),
+    },
   ]);
   assert.deepEqual(journal.index().problems, []);
 });
@@ -329,7 +347,7 @@ test("days Harbor was off are made up for, and days without work are skipped", a
   f.now = at("2026-12-25", "09:00");
   const journal = f.open();
   await journal.tick();
-  assert.deepEqual(journal.index().weeks[0].days, ["2026-12-24", "2026-12-22"]);
+  assert.deepEqual(journal.index().weeks[0].days.map((day) => day.date), ["2026-12-24", "2026-12-22"]);
   assert.equal(f.prompts.length, 2);
   // The first day Harbor recorded only partly: there the CLIs' own lists help.
   assert.deepEqual(f.asked.map((one) => one.all), [true, false, false]);
@@ -388,13 +406,104 @@ test("Sunday night adds the page of the week, made from its days", async (t) => 
   assert.equal(f.prompts.length, asked);
 });
 
+test("the list has every day with a page or a record, and says which is which", async (t) => {
+  const f = fixture(t);
+  work(f);
+  f.recorded = ["2026-12-23", "2026-12-22", "2026-12-20"];
+  const journal = f.open();
+  await journal.write("2026-12-22");
+  // A day on which no AI worked has a record too, but nothing to show.
+  f.deps.brief = (date) => (date === "2026-12-20" ? undefined : { line: "상품 검색 속도", worked: HOUR });
+  assert.deepEqual(journal.index().weeks, [
+    {
+      monday: "2026-12-21",
+      days: [
+        { date: "2026-12-23", written: false, line: "상품 검색 속도", worked: HOUR },
+        { date: "2026-12-22", written: true, line: goodDay.headline[0], worked: 90 * MINUTE },
+      ],
+    },
+  ]);
+});
+
+test("the readable pages of an older Harbor get the new look once, and only its own font goes", async (t) => {
+  const f = fixture(t);
+  work(f);
+  const journal = f.open();
+  await journal.tick();
+  const folder = journal.readable()!,
+    day = join(folder, "2026-12-21 12월 넷째 주", "2026-12-22 화요일.html"),
+    font = join(folder, "글꼴"),
+    state = join(f.directory, "journal", "state.json");
+  const now = readFileSync(day, "utf8");
+  const older = () => {
+    writeFileSync(day, "an older look");
+    mkdirSync(font, { recursive: true });
+    writeFileSync(join(font, "MaruBuri-Bold.woff2"), "font");
+    writeFileSync(join(font, "OFL.txt"), "license");
+    const { look: _look, ...rest } = JSON.parse(readFileSync(state, "utf8"));
+    writeFileSync(state, JSON.stringify(rest));
+  };
+  older();
+  writeFileSync(join(folder, "내 메모.txt"), "mine");
+  await f.open().tick();
+  assert.equal(readFileSync(day, "utf8"), now);
+  assert.equal(existsSync(font), false);
+  assert.equal(readFileSync(join(folder, "내 메모.txt"), "utf8"), "mine");
+  // What someone put beside the font stays.
+  older();
+  writeFileSync(join(font, "other.woff2"), "mine");
+  await f.open().tick();
+  assert.deepEqual(readdirSync(font), ["other.woff2"]);
+  // Once: a page the user changed after that is left alone.
+  writeFileSync(day, "changed by hand");
+  await f.open().tick();
+  assert.equal(readFileSync(day, "utf8"), "changed by hand");
+  assert.equal(f.prompts.length, 1, "no AI is asked for it");
+});
+
+test("a readable page that is in use holds up neither the others nor the writing", async (t) => {
+  const f = fixture(t);
+  work(f);
+  await f.open().tick();
+  const folder = f.open().readable()!,
+    list = join(folder, "일지 목록.html"),
+    monday = join(folder, "2026-12-21 12월 넷째 주"),
+    day = join(monday, "2026-12-22 화요일.html"),
+    state = join(f.directory, "journal", "state.json");
+  const now = readFileSync(day, "utf8");
+  const { look: _look, ...rest } = JSON.parse(readFileSync(state, "utf8"));
+  writeFileSync(state, JSON.stringify(rest));
+  writeFileSync(list, "an older look");
+  // Nothing can take the place of a folder, as of a file that Word holds.
+  rmSync(day);
+  mkdirSync(day);
+  f.now = at("2026-12-23", "23:55");
+  work(f, "2026-12-23");
+  const journal = f.open();
+  await journal.tick();
+  assert.equal(f.prompts.length, 2, "the next day is written all the same");
+  assert.ok(existsSync(join(monday, "2026-12-23 수요일.html")));
+  assert.match(readFileSync(list, "utf8"), /<html/);
+  writeFileSync(list, "changed by hand");
+  assert.deepEqual(readdirSync(monday).filter((name) => name.endsWith(".tmp")), []);
+  rmdirSync(day);
+  f.now += MINUTE;
+  await journal.tick();
+  assert.equal(existsSync(day), false, "not every minute");
+  assert.equal(readFileSync(list, "utf8"), "changed by hand");
+  assert.equal(JSON.parse(readFileSync(state, "utf8")).look, undefined, "after a restart it is tried again");
+  f.now += 10 * MINUTE;
+  await journal.tick();
+  assert.equal(readFileSync(day, "utf8"), now);
+  assert.equal(JSON.parse(readFileSync(state, "utf8")).look, 2);
+});
+
 test("nothing is ever deleted, however old", async (t) => {
   const f = fixture(t);
   work(f);
   const journal = f.open();
   await journal.tick();
   f.now = at("2028-12-22", "23:55");
-  f.first = "2026-12-22";
   const later = f.open();
   await later.tick();
   assert.equal(later.week("2026-12-21").days.length, 1);
@@ -413,6 +522,7 @@ test("switched off it owes no day, and a damaged page is left alone", async (t) 
   assert.equal(f.prompts.length, 0);
   writeFileSync(join(f.directory, "journal", "days", "2026-12-20.json"), "{");
   t.mock.method(console, "warn", () => {});
+  f.recorded = [];
   assert.deepEqual(f.open().index().weeks, []);
   assert.equal(readFileSync(join(f.directory, "journal", "days", "2026-12-20.json"), "utf8"), "{");
 });
@@ -458,6 +568,49 @@ test("a conversation gives the part of its turns that lies in the time", () => {
     ["밤새 돌려줘", "다음 날"],
   );
   assert.deepEqual(chatDay(untimed, 0, 1, "").turns, []);
+});
+
+test("a command of the project is what the user typed, not its tags", () => {
+  const day = chatDay(
+    [
+      says("1", "user", "<command-message>check</command-message>\n<command-name>/check</command-name>\n<command-args>검색</command-args>", at("2026-12-22", "10:00")),
+      says("2", "assistant", "검색을 확인했습니다", at("2026-12-22", "10:10")),
+    ],
+    at("2026-12-22", "00:00"),
+    at("2026-12-22", "23:50"),
+    "/work/demo",
+  );
+  assert.deepEqual(day.turns.map(({ ask, answer }) => [ask, answer]), [["/check 검색", "검색을 확인했습니다"]]);
+});
+
+test("what the user added while the AI worked belongs to that turn", () => {
+  const added = (id: string, text: string, when: string, more: Partial<MessageItem> = {}): MessageItem => ({
+    ...says(id, "user", text, at("2026-12-22", when)),
+    midTurn: true,
+    ...more,
+  });
+  const day = chatDay(
+    [
+      says("1", "user", "검색을 고쳐줘", at("2026-12-22", "10:00")),
+      { ...says("2", "assistant", "찾는 중", at("2026-12-22", "10:01")), phase: "commentary" },
+      added("3", "정렬도 같이", "10:02"),
+      added("4", "다른 AI의 말", "10:03", { origin: "channel" }),
+      says("5", "assistant", "검색과 정렬을 고쳤습니다", at("2026-12-22", "10:10")),
+      // A notice began this turn, and nothing has come out yet.
+      { ...says("6", "user", "작업이 끝났습니다", at("2026-12-22", "11:00")), origin: "notification" },
+      added("7", "결과를 표로 보여줘", "11:01"),
+    ],
+    at("2026-12-22", "00:00"),
+    at("2026-12-22", "23:50"),
+    "/work/demo",
+  );
+  assert.deepEqual(
+    day.turns.map(({ ask, more, answer }) => ({ ask, more, answer })),
+    [
+      { ask: "검색을 고쳐줘", more: ["정렬도 같이"], answer: "검색과 정렬을 고쳤습니다" },
+      { ask: "", more: ["결과를 표로 보여줘"], answer: "" },
+    ],
+  );
 });
 
 test("a day Harbor recorded only partly is filled in from the conversation", async () => {
@@ -600,9 +753,8 @@ test("a week leaves as text and as a Word document, whole or one project of it",
   assert.equal((xml.match(/<w:drawing>/g) || []).length, keys.length + 2);
   assert.equal([...files.keys()].filter((file) => file.startsWith("word/media/")).length, keys.length + 2);
   assert.match(xml, /cx="5760000"/, "a wide drawing fits the page");
-  const place = placeKey(view.days[0].projects[0]);
   assert.equal(
-    journal.document("2026-12-21", { date: "2026-12-22", place }, {}).name,
+    journal.document("2026-12-21", { date: "2026-12-22", place: view.days[0].projects[0].name }, {}).name,
     "2026-12-22 일지 데모.docx",
   );
   assert.throws(() => journal.document("2026-12-21", { place: "nothing" }, {}), /저장할 일지가 없습니다/);

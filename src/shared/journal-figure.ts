@@ -16,23 +16,12 @@ export const paperColors: FigureColors = {
   text: "#191919",
   muted: "#5c6370",
   line: "#d5dae3",
-  fill: "#12607c",
-  soft: "#eef4f6",
+  fill: "#858b96",
+  soft: "#f6f7f9",
   bg: "#ffffff",
 };
 export interface Shape {
-  tag:
-    | "rect"
-    | "path"
-    | "text"
-    | "g"
-    | "title"
-    | "line"
-    | "circle"
-    | "defs"
-    | "linearGradient"
-    | "stop"
-    | "mask";
+  tag: "rect" | "path" | "text" | "title" | "line";
   at: Record<string, string | number>;
   in?: (Shape | string)[];
 }
@@ -44,7 +33,8 @@ export interface Drawing {
   shapes: Shape[];
 }
 
-const WIDTH = 720;
+export const FIGURE_WIDTH = 720;
+const WIDTH = FIGURE_WIDTH;
 const FONT = 13;
 const round = (n: number) => Math.round(n * 10) / 10;
 /** Close enough to lay out a line: Hangul is as wide as it is high. */
@@ -97,44 +87,49 @@ const text = (
   in: [value],
 });
 
-
 /** One bar per value, from zero, with the value at its end. */
-export function drawBars(bars: Pick<JournalBars, "title" | "unit" | "items">, c: FigureColors): Drawing {
-  const row = 32,
-    thick = 18;
-  const names = Math.min(220, Math.max(...bars.items.map((i) => textWidth(i.label)))) + 14;
+export function drawBars(
+  bars: Pick<JournalBars, "title" | "unit" | "items">,
+  c: FigureColors,
+  width = WIDTH,
+): Drawing {
+  const row = 28,
+    thick = 12;
+  const names = Math.min(220, width * 0.4, Math.max(...bars.items.map((i) => textWidth(i.label)))) + 14;
   const labels = bars.items.map((i) => dayAmount(i.value, bars.unit));
-  const room = WIDTH - names - Math.max(...labels.map((l) => textWidth(l))) - 12;
+  const room = width - names - Math.max(...labels.map((l) => textWidth(l))) - 12;
   const low = Math.min(0, ...bars.items.map((i) => i.value)),
     high = Math.max(0, ...bars.items.map((i) => i.value));
   const place = (value: number) => names + (room * (value - low)) / (high - low || 1);
   const zero = place(0);
-  const height = bars.items.length * row + 4;
+  const height = bars.items.length * row;
   const shapes: Shape[] = bars.items.flatMap((item, index): Shape[] => {
-    const y = index * row + (row - thick) / 2 + 2,
-      end = place(item.value),
-      long = Math.abs(end - zero),
-      r = Math.min(4, long),
-      way = end < zero ? -1 : 1;
+    const y = index * row + (row - thick) / 2,
+      end = place(item.value);
     return [
-      text(names - 10, y + 13.5, fit(item.label, names - 14), c.text, { "text-anchor": "end" }),
+      text(0, y + 10.5, fit(item.label, names - 14), c.text),
       {
-        tag: "path",
+        tag: "rect",
         at: {
-          d: `M${round(zero)} ${y}H${round(end - way * r)}Q${round(end)} ${y} ${round(end)} ${y + r}V${y + thick - r}Q${round(end)} ${y + thick} ${round(end - way * r)} ${y + thick}H${round(zero)}Z`,
+          x: round(Math.min(zero, end)),
+          y,
+          width: round(Math.max(1.5, Math.abs(end - zero))),
+          height: thick,
           fill: c.fill,
         },
         in: [{ tag: "title", at: {}, in: [`${item.label}: ${labels[index]}`] }],
       },
-      text(Math.max(end, zero) + 7, y + 13.5, labels[index], c.text, { "font-weight": 600 }),
+      text(Math.max(end, zero) + 8, y + 10.5, labels[index], c.text, { "font-weight": 600 }),
     ];
   });
-  shapes.push({
-    tag: "line",
-    at: { x1: round(zero), y1: 2, x2: round(zero), y2: height - 2, stroke: c.line, "stroke-width": 1 },
-  });
+  // Only where something goes below it.
+  if (low < 0)
+    shapes.push({
+      tag: "line",
+      at: { x1: round(zero), y1: 0, x2: round(zero), y2: height, stroke: c.muted, "stroke-width": 1 },
+    });
   return {
-    width: WIDTH,
+    width,
     height,
     label: `${bars.title}. ${bars.items.map((i, n) => `${i.label} ${labels[n]}`).join(", ")}`,
     shapes,
@@ -147,8 +142,8 @@ export function drawTime(
   c: FigureColors,
 ): Drawing {
   const HOUR = 3_600_000,
-    row = 30,
-    thick = 16;
+    row = 28,
+    thick = 8;
   const all = lanes.flatMap((lane) => lane.spans);
   const start = new Date(Math.min(...all.map(([from]) => from)));
   start.setMinutes(0, 0, 0);
@@ -177,7 +172,7 @@ export function drawTime(
     );
   for (const [index, lane] of lanes.entries()) {
     const y = index * row + (row - thick) / 2;
-    shapes.push(text(0, y + 12.5, fit(lane.name, names - 14), c.text));
+    shapes.push(text(0, y + 8.5, fit(lane.name, names - 14), c.text));
     for (const [a, b] of lane.spans)
       shapes.push({
         tag: "rect",
@@ -186,7 +181,6 @@ export function drawTime(
           y,
           width: round(Math.max(3, place(b) - place(a))),
           height: thick,
-          rx: 3,
           fill: c.fill,
         },
         in: [{ tag: "title", at: {}, in: [`${lane.name}: ${clock(a)}~${clock(b)}`] }],
@@ -203,7 +197,11 @@ export function drawTime(
 }
 
 /** Boxes in the order the arrows give them. An arrow back goes around. */
-export function drawFlow(flow: Pick<JournalFlow, "title" | "nodes" | "edges">, c: FigureColors): Drawing {
+export function drawFlow(
+  flow: Pick<JournalFlow, "title" | "nodes" | "edges">,
+  c: FigureColors,
+  room = WIDTH,
+): Drawing {
   const index = new Map(flow.nodes.map((node, n) => [node.id, n]));
   const edges = flow.edges.flatMap((edge) => {
     const a = index.get(edge.from),
@@ -225,19 +223,19 @@ export function drawFlow(flow: Pick<JournalFlow, "title" | "nodes" | "edges">, c
     flow.nodes.flatMap((_node, n) => (layer[n] === l ? [n] : [])),
   );
   const long = Math.max(0, ...edges.map((edge) => textWidth(edge.label || "", 12)));
-  const beside = layers.length <= 4;
+  const across = (room - (layers.length - 1) * Math.max(44, long + 24)) / layers.length;
+  const beside = layers.length <= 4 && across >= 88;
   const boxWidth = beside
-    ? Math.min(170, (WIDTH - (layers.length - 1) * Math.max(44, long + 24)) / layers.length)
-    : Math.min(200, (WIDTH - 40) / Math.max(...layers.map((l) => l.length)) - 16);
+    ? Math.min(170, across)
+    : Math.min(200, (room - 40) / Math.max(...layers.map((l) => l.length)) - 16);
   const lines = flow.nodes.map((node) => wrap(node.label, boxWidth - 20, 3));
   const boxHeight = Math.max(...lines.map((l) => l.length)) * 18 + 18;
   const most = Math.max(...layers.map((l) => l.length));
   const goesBack = back.size ? 26 : 0;
-  let width = WIDTH,
-    height: number;
+  let width: number, height: number;
   const boxes: { x: number; y: number }[] = [];
   if (beside) {
-    const gap = layers.length > 1 ? (WIDTH - layers.length * boxWidth) / (layers.length - 1) : 0;
+    const gap = layers.length > 1 ? (room - layers.length * boxWidth) / (layers.length - 1) : 0;
     const tight = Math.min(gap, Math.max(60, long + 30));
     const used = layers.length * boxWidth + (layers.length - 1) * tight;
     width = Math.max(used, 200);
@@ -252,8 +250,7 @@ export function drawFlow(flow: Pick<JournalFlow, "title" | "nodes" | "edges">, c
     width = Math.max(200, most * (boxWidth + 16) - 16) + (goesBack ? 40 : 0);
     height = layers.length * boxHeight + (layers.length - 1) * gap + 4;
     for (const [l, members] of layers.entries()) {
-      const across = width - (goesBack ? 40 : 0);
-      const left = (across - members.length * (boxWidth + 16) + 16) / 2;
+      const left = (width - (goesBack ? 40 : 0) - members.length * (boxWidth + 16) + 16) / 2;
       for (const [m, n] of members.entries())
         boxes[n] = { x: left + m * (boxWidth + 16), y: l * (boxHeight + gap) + 2 };
     }
@@ -322,7 +319,7 @@ export function drawFlow(flow: Pick<JournalFlow, "title" | "nodes" | "edges">, c
     return [
       {
         tag: "rect",
-        at: { x: round(x + 0.75), y: round(y), width: round(boxWidth - 1.5), height: boxHeight, rx: 8, fill: c.soft, stroke: c.line, "stroke-width": 1.5 },
+        at: { x: round(x + 0.75), y: round(y), width: round(boxWidth - 1.5), height: boxHeight, rx: 5, fill: c.soft, stroke: c.line, "stroke-width": 1 },
       },
       ...lines[n].map((line, row) =>
         text(x + boxWidth / 2, first + row * 18, line, c.text, { "text-anchor": "middle" }),

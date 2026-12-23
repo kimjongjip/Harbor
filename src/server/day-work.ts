@@ -165,14 +165,14 @@ const field = (detail: string | undefined, name: string) =>
 const plain = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 120);
 
 /** Reads the newest turn from a page of a saved conversation. `ask` is what
- * the turn began with, when Harbor heard it: the user can have added messages
- * since. */
+ * the turn began with, when Harbor heard it: the user can have sent a go-ahead
+ * since, which begins a turn of the CLI but no new work. */
 export function turnWork(items: MessageItem[], ask?: string): TurnWork {
   let start = -1;
   const wanted = ask && plain(ask);
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];
-    if (item.kind !== "user") continue;
+    if (item.kind !== "user" || item.midTurn) continue;
     if (["command", "command-output", "interrupt"].includes(item.origin || ""))
       continue;
     if (start < 0) start = i;
@@ -182,7 +182,8 @@ export function turnWork(items: MessageItem[], ask?: string): TurnWork {
       break;
     }
   }
-  const first = items[start];
+  // A long turn can have begun before this page.
+  const first = items[start] ?? items.find((item) => item.midTurn && !item.origin);
   const turn = items.slice(start + 1);
   const results = new Map<string, string | undefined>();
   for (const item of turn)

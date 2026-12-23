@@ -3,7 +3,6 @@ import {
   joinSpans,
   journalDateLabel,
   journalOutcomeLabel,
-  placeKey,
   spanLabel,
   spanTime,
   weekLabel,
@@ -18,7 +17,6 @@ import {
 import {
   drawBars,
   drawFlow,
-  drawingSvg,
   drawTime,
   escapeXml,
   paperColors,
@@ -40,8 +38,11 @@ export type JournalBlock =
 export const numberNote = (evidence: string, missing?: boolean) =>
   `근거: ${evidence}${missing ? " (지금은 이 파일이 없음)" : ""}`;
 export const flowNote = "AI가 대화를 읽고 그린 그림";
-export const drawFigure = (figure: Exclude<JournalFigure, JournalImage>, colors: FigureColors) =>
-  figure.kind === "bars" ? drawBars(figure, colors) : drawFlow(figure, colors);
+export const drawFigure = (
+  figure: Exclude<JournalFigure, JournalImage>,
+  colors: FigureColors,
+  width?: number,
+) => (figure.kind === "bars" ? drawBars(figure, colors, width) : drawFlow(figure, colors, width));
 
 export function dayCounts(day: Pick<JournalDay, "counts" | "projects">) {
   const { conversations, files, checks, failed } = day.counts;
@@ -69,14 +70,14 @@ const figureBlocks = (key: string, figures: JournalFigure[], colors: FigureColor
 const listed = (text: string, items: string[]): JournalBlock[] =>
   items.length ? [{ kind: "label", text }, { kind: "list", items }] : [];
 
-/** A week in the order of its days, or one day, or one project of them. */
+/** A week in the order of its days, or one day, or one project of them by its
+ * name: it can have become a project only later. */
 export function journalBlocks(
   view: JournalWeekView,
   { date, place }: { date?: string; place?: string } = {},
   colors = paperColors,
 ): JournalBlock[] {
-  const wanted = (project: { name: string; projectId?: string }) =>
-    !place || placeKey(project) === place;
+  const wanted = (project: { name: string }) => !place || project.name === place;
   const blocks: JournalBlock[] = [];
   const week = !date && view.week;
   if (!date)
@@ -131,7 +132,7 @@ export function journalBlocks(
         ...figureBlocks(`${day.date}:${n}`, project.figures, colors),
         ...listed("남은 일", project.left),
       );
-    if (!place) blocks.push(...listed("내가 정하거나 답할 것", day.decide));
+    if (!place) blocks.push(...listed("내가 정할 것", day.decide));
     if (day.missed) blocks.push({ kind: "small", text: day.missed });
   }
   return blocks;
@@ -179,11 +180,8 @@ export function journalPlain(blocks: JournalBlock[]) {
   return blocks.flatMap(line).join("\n").trim();
 }
 
-/** `picture` gives an image's address; without it, pictures are left out. */
-export function journalHtml(
-  blocks: JournalBlock[],
-  picture?: (image: JournalImage) => string | undefined,
-): string {
+/** For the clipboard. Pictures are copied one by one. */
+export function journalHtml(blocks: JournalBlock[]): string {
   const e = escapeXml;
   return blocks
     .map((block) => {
@@ -199,14 +197,14 @@ export function journalHtml(
         case "text":
           return `<p>${e(block.text)}</p>`;
         case "small":
-          return `<p class="small">${e(block.text)}</p>`;
+          return `<p><small>${e(block.text)}</small></p>`;
         case "list":
           return `<ul>${block.items.map((item) => `<li>${e(item)}</li>`).join("")}</ul>`;
         case "works":
-          return `<ul class="works">${block.items
+          return `<ul>${block.items
             .map(
               (work) =>
-                `<li><b class="${work.outcome}">${journalOutcomeLabel[work.outcome]}</b> <strong>${e(work.title)}</strong>${work.result ? `<br>${e(work.result)}` : ""}${work.did ? `<br><small>한 방법: ${e(work.did)}</small>` : ""}${work.why ? `<br><small>이유: ${e(work.why)}</small>` : ""}</li>`,
+                `<li><b>${journalOutcomeLabel[work.outcome]}</b> <strong>${e(work.title)}</strong>${work.result ? `<br>${e(work.result)}` : ""}${work.did ? `<br><small>한 방법: ${e(work.did)}</small>` : ""}${work.why ? `<br><small>이유: ${e(work.why)}</small>` : ""}</li>`,
             )
             .join("")}</ul>`;
         case "numbers":
@@ -214,16 +212,10 @@ export function journalHtml(
             .map((number) => `<tr>${numberCells(number).map((cell) => `<td>${e(cell)}</td>`).join("")}</tr>`)
             .join("")}</table>`;
         case "drawing":
-          return picture
-            ? `<figure><figcaption>${e(block.title)}</figcaption>${drawingSvg(block.drawing)}${block.note ? `<small>${e(block.note)}</small>` : ""}</figure>`
-            : "";
-        case "image": {
-          const source = picture?.(block.image);
-          return source
-            ? `<figure><figcaption>${e(block.title)}</figcaption><img src="${e(source)}" alt="${e(block.title)}"><small>${e(block.note)}</small></figure>`
-            : "";
-        }
+        case "image":
+          return "";
       }
     })
+    .filter(Boolean)
     .join("\n");
 }

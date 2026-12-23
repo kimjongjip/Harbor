@@ -11,7 +11,7 @@ import { dayBounds, dayKey, type DayTaskView, type DayView } from "../shared/day
 import { Journal, type JournalDependencies } from "../server/journal";
 
 test(
-  "the phone shows the day's work and the journal, answers a question from there and opens its conversation",
+  "the phone shows today and the journal on one page, answers a question from there and opens its conversation",
   { skip: process.platform !== "win32", timeout: 90000 },
   async () => {
     const f = await mobileFixture();
@@ -53,6 +53,8 @@ test(
     const pages = new Journal(join(f.directory, "journal"), {
       settings: () => ({ remind: true, journal: true, tidy: true, nightAt: 1430, tidyProvider: "claude" }),
       projectName: () => undefined,
+      recordedDays: () => [today],
+      brief: () => ({ line: "긴 문장 잘림", worked: 90 * MIN }),
     } as unknown as JournalDependencies);
     f.operations.journal = () => pages;
     f.state.journal = pages.summary();
@@ -116,59 +118,70 @@ test(
           await page.screenshot({ path: join(process.env.HARBOR_DAY_SHOTS, `phone-${name}.png`) });
       };
       await page.getByRole("button", { name: "이 기기 연결", exact: true }).click();
-      const tab = page.locator("nav button").filter({ hasText: "오늘" });
+      const tab = page.locator("nav button").filter({ hasText: "일지" });
       await tab.locator(".nav-count").getByText("1").waitFor();
       // The day is read only while it is on screen.
       assert.deepEqual(asked, []);
       await tab.click();
-      const band = page.getByRole("region", { name: "내가 답해야 하는 것" });
+      const band = page.getByRole("region", { name: "내가 답할 것" }),
+        sheet = page.locator("main.journal-tab");
       await band.getByText("어느 항목을 먼저 확인할까요?").waitFor();
-      await page.locator(".day-task").first().locator("summary").click();
+      await page.locator(".journal-task").first().locator("summary").click();
       await shot("day");
       for (const width of [390, 320]) {
         await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 844), width);
         await page.waitForFunction((w) => innerWidth === w, width);
-        const seen = await page.locator("main.day-tab").evaluate((e) => ({
+        const seen = await sheet.evaluate((e) => ({
           spill: e.scrollWidth - e.clientWidth,
-          small: [...e.querySelectorAll<HTMLElement>("button")].filter((b) => b.offsetHeight && b.offsetHeight < 40).map((b) => b.textContent),
+          // The names in the table and in the filter reach further than they look.
+          small: [...e.querySelectorAll<HTMLElement>("button, summary")]
+            .filter((b) => b.offsetHeight && b.offsetHeight + 2 * -parseFloat(getComputedStyle(b, "::before").top || "0") < 40)
+            .map((b) => b.textContent),
         }));
         assert.ok(seen.spill <= 0, `${width}: ${seen.spill}`);
         assert.deepEqual(seen.small, [], "every button is big enough for a finger");
       }
-      // The journal is one press away, and is only read here.
-      await page.getByRole("button", { name: "일지", exact: true }).click();
-      await page.getByRole("heading", { name: "12월 넷째 주" }).waitFor();
+      // The other days are one press away, and are only read here.
+      await sheet.getByRole("button", { name: "다른 날" }).click();
+      await shot("list");
+      await sheet.getByRole("button", { name: "상품 검색을 0.14초로" }).click();
+      await sheet.getByRole("heading", { name: "12월 넷째 주" }).waitFor();
+      await shot("week");
+      await sheet.getByRole("button", { name: "22일 화" }).click();
+      await page.getByRole("heading", { name: "12월 22일 화요일" }).waitFor();
       const picture = page.locator(".journal-image img");
       await picture.scrollIntoViewIfNeeded();
       await page.waitForFunction(() => document.querySelector<HTMLImageElement>(".journal-image img")?.naturalWidth === 640);
       for (const name of ["다시 쓰기", "Word로 저장", "글 복사", "설정", "파일 폴더"])
-        assert.equal(await page.locator("main.day-tab").getByRole("button", { name }).count(), 0, name);
+        assert.equal(await sheet.getByRole("button", { name }).count(), 0, name);
       for (const width of [390, 320]) {
         await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 844), width);
         await page.waitForFunction((w) => innerWidth === w, width);
-        await page.locator("main.day-tab").evaluate((e) => e.scrollTo(0, 0));
+        await sheet.evaluate((e) => e.scrollTo(0, 0));
         await shot(`journal-${width}`);
-        const spill = await page.locator("main.day-tab").evaluate((e) => e.scrollWidth - e.clientWidth);
+        const spill = await sheet.evaluate((e) => e.scrollWidth - e.clientWidth);
         assert.ok(spill <= 0, `${width}: ${spill}`);
       }
-      await page.getByRole("button", { name: "오늘", exact: true }).first().click();
+      await sheet.getByRole("button", { name: "다른 날" }).click();
+      await sheet.getByRole("button", { name: "오늘" }).first().click();
       await band.waitFor();
       // Answered from here: input is borrowed for a moment and given back.
       await band.getByRole("button", { name: "첫 항목" }).click();
-      await page.waitForFunction(() => !document.querySelector(".day-question form"));
+      await page.waitForFunction(() => !document.querySelector(".journal-question form"));
       assert.equal(waiting.status, "answered");
       assert.equal(waiting.answer?.optionId, "first");
       assert.deepEqual(f.writes, [], "nothing was typed into the terminal");
       // A closed terminal cannot be opened, a running one can.
-      const closed = page.locator(".day-task").filter({ hasText: "용어집을" });
+      const closed = page.locator(".journal-task").filter({ hasText: "용어집을" });
       await closed.locator("summary").click();
-      await closed.getByText("이 대화의 터미널은 닫혔습니다.").waitFor();
+      await closed.getByText("시킨 말").waitFor();
+      assert.equal(await closed.getByRole("button", { name: "이 대화 열기" }).count(), 0);
       await shot("closed");
-      const running = page.locator(".day-task").filter({ hasText: "긴 문장 잘림" });
+      const running = page.locator(".journal-task").filter({ hasText: "긴 문장 잘림" });
       await running.locator("summary").click();
       await running.getByRole("button", { name: "이 대화 열기" }).click();
       await page.locator(".terminal-page").waitFor();
-      assert.equal(await page.locator("main.day-tab").isVisible(), false);
+      assert.equal(await sheet.isVisible(), false);
       assert.deepEqual(errors, []);
     } finally {
       await app?.close().catch(() => undefined);

@@ -55,7 +55,7 @@ export function conversationTurns(
     if (
       !current ||
       (item.turnId && item.turnId !== current.id) ||
-      (!item.turnId && item.kind === "user")
+      (!item.turnId && item.kind === "user" && !item.midTurn)
     ) {
       current = {
         id: item.turnId || item.id,
@@ -149,6 +149,10 @@ export function askedTurn(text: string): ConversationTurn {
   };
 }
 
+/** Once a message had several parts, such as a picture and words, Claude's
+ * screen counts the parts in the last group of all later ids. */
+export const answerKey = (id: string) => id.replace(/-[0-9a-f]{12}$/i, "");
+
 /** Received answers that follow everything saved. When none of the saved ones
  * was received, their place in the conversation is unknown. A repainted or
  * resized terminal asks for its answers once more, so only the order in which
@@ -161,12 +165,12 @@ export function unsavedAnswers(
 ): RichTerminalBlock[] {
   const saved = new Set(
     turns.flatMap((turn) =>
-      turn.items.flatMap((item) => (item.kind === "assistant" ? item.id : [])),
+      turn.items.flatMap((item) => (item.kind === "assistant" ? answerKey(item.id) : [])),
     ),
   );
   const order = [...new Set(arrived)];
   let newest = order.length - 1;
-  while (newest >= 0 && !saved.has(order[newest])) newest--;
+  while (newest >= 0 && !saved.has(answerKey(order[newest]))) newest--;
   if (newest < 0 && saved.size) return [];
   const answers = new Map<string, RichTerminalBlock>();
   for (const block of blocks)
@@ -194,6 +198,13 @@ export function mergeTimeline(
     Object.keys(a).every(
       (name) => a[name as keyof MessageItem] === b[name as keyof MessageItem],
     );
+  // Stopped while Claude took it in, a message is asked again below the stop:
+  // its place there counts.
+  const moved = (item: MessageItem) => {
+    const next = item.midTurn && byId.get(key(item));
+    return !!next && !next.midTurn;
+  };
+  if (current.some(moved)) current = current.filter((item) => !moved(item));
   if (!current.length) return [...byId.values()];
   const known = new Set(current.map(key));
   const before = new Map<string, MessageItem[]>();

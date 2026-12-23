@@ -208,7 +208,7 @@ export class Mailbox extends EventEmitter {
   ): MailboxMessage {
     const parsed = sendSchema.parse({ toTerminalId, text });
     return this.create(
-      { kind: "user", title: "Harbor 연구실" },
+      { kind: "user", title: "Harbor 공동 작업" },
       this.scopedParticipant(toTerminalId, sessionId),
       parsed.text,
       undefined,

@@ -230,6 +230,48 @@ test("history spans all projects, keeps cursor/source filters and never resumes 
   }
   assert.equal(stops, 1);
 });
+test("what the user sent while Codex worked is marked, and only that", async () => {
+  const said = (id: string, text: string) => ({ id, type: "userMessage", content: [{ type: "text", text }] });
+  const history = new History(async () => ({
+    alive: true,
+    stop() {},
+    async call(method) {
+      if (method === "thread/read") return { thread: { id: threadId, cwd: "/project" } };
+      if (method !== "thread/turns/list") throw Error("Unexpected method");
+      return {
+        data: [
+          { id: "two", items: [said("u3", "다음 질문"), { id: "a2", type: "agentMessage", text: "다음 답" }] },
+          {
+            id: "one",
+            items: [
+              said("u1", "표를 만들어줘"),
+              { id: "c1", type: "commandExecution", command: "make table", status: "completed" },
+              said("u2", "색은 빼줘"),
+              { id: "a1", type: "agentMessage", text: "색 없이 만들었습니다" },
+            ],
+          },
+        ],
+        nextCursor: null,
+      };
+    },
+  }));
+  try {
+    const detail = await history.read(host, undefined, threadId, undefined, { includeActivity: true });
+    assert.deepEqual(
+      detail.timeline!.map((item) => [item.id, item.turnId, !!item.midTurn]),
+      [
+        ["u1", "one", false],
+        ["c1", "one", false],
+        ["u2", "one", true],
+        ["a1", "one", false],
+        ["u3", "two", false],
+        ["a2", "two", false],
+      ],
+    );
+  } finally {
+    history.shutdown();
+  }
+});
 test("history supports old Codex read methods and disposes only its own reader after idle", async () => {
   let stops = 0,
     starts = 0;

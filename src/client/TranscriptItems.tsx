@@ -65,6 +65,29 @@ const TranscriptMessage = memo(function TranscriptMessage({
   );
 });
 
+/** A message of the user that only the CLI's screen has yet, drawn as the saved
+ * one will be. */
+export function UnsavedQuestion({ text, waiting, hint }: { text: string; waiting: boolean; hint?: string }) {
+  const key = hint && /^(.+?) to send(?: now|…)$/i.exec(hint)?.[1];
+  return (
+    <div className="transcript-items conversation-unsaved-question" data-waiting={waiting || undefined}>
+      <article className="history-message transcript-message user">
+        <b>
+          나
+          {waiting && (
+            <small>
+              보냄, AI가 아직 읽지 않음{key ? ` · 바로 보내기 ${key}` : hint ? ` · ${hint}` : ""}
+            </small>
+          )}
+        </b>
+        <div className="conversation-message-content">
+          <div className="conversation-question">{text}</div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
 /** Display existing records only. Folding changes DOM visibility, never the data or AI context. */
 export const TranscriptItems = memo(
   function TranscriptItems({

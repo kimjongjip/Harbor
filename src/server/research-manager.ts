@@ -126,7 +126,7 @@ export class ResearchLabManager {
     const actor = this.actor(terminalId);
     const lab = this.options.labs.get(labId);
     if (!this.sameOwner(lab.manager, actor))
-      throw new Error("이 관리자 대화가 만든 연구실만 관리할 수 있습니다.");
+      throw new Error("이 관리자 대화가 만든 공동 작업만 관리할 수 있습니다.");
     return lab;
   }
 
@@ -167,7 +167,7 @@ export class ResearchLabManager {
           return this.view(labId);
         }
         if (waitMs)
-          throw new Error("진행을 기다릴 연구실의 labId를 지정하세요.");
+          throw new Error("진행을 기다릴 공동 작업의 labId를 지정하세요.");
         return {
           labs: this.options.labs
             .list()
@@ -192,7 +192,7 @@ export class ResearchLabManager {
 
   private view(labId: string) {
     const lab = this.options.labs.list().find((l) => l.id === labId);
-    if (!lab) throw new Error("연구실이 삭제되었습니다.");
+    if (!lab) throw new Error("공동 작업이 삭제되었습니다.");
     return {
       ...lab,
       assignments: lab.assignments.slice(-12),
@@ -254,7 +254,7 @@ export class ResearchLabManager {
         )
     )
       throw new Error(
-        "연구 참여자는 추가 연구실을 만들 수 없습니다. 별도 관리자 대화에서 요청하세요.",
+        "연구 참여자는 추가 공동 작업을 만들 수 없습니다. 별도 관리자 대화에서 요청하세요.",
       );
     const fingerprint = createHash("sha256")
       .update(JSON.stringify(input))
@@ -269,7 +269,7 @@ export class ResearchLabManager {
     if (existing) {
       if (existing.manager!.fingerprint !== fingerprint)
         throw new Error(
-          "같은 requestId의 요청 내용이 달라졌습니다. 기존 연구실을 확인하세요.",
+          "같은 requestId의 요청 내용이 달라졌습니다. 기존 공동 작업을 확인하세요.",
         );
       return Promise.resolve(this.view(existing.id));
     }
@@ -291,7 +291,7 @@ export class ResearchLabManager {
       ",";
     if ([...this.pending.keys()].some((k) => k.startsWith(ownerPrefix)))
       throw new Error(
-        "이 관리자 대화의 새 연구실을 만드는 중입니다. 기존 requestId로 결과를 확인하세요.",
+        "이 관리자 대화의 새 공동 작업을 만드는 중입니다. 기존 requestId로 결과를 확인하세요.",
       );
     const promise = (async () => {
       const participants: ResearchParticipant[] = [];
@@ -350,7 +350,7 @@ export class ResearchLabManager {
         "사용자만 결정할 수 있는 질문이 대기 중입니다. 관리자가 대신 승인할 수 없습니다.",
       );
     if (this.controls.has(labId))
-      throw new Error("이 연구실의 관리 동작을 처리 중입니다.");
+      throw new Error("이 공동 작업의 관리 동작을 처리 중입니다.");
     this.controls.add(labId);
     try {
       if (action !== "stop") {

@@ -2,7 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import PreviewWindow from "./PreviewWindow";
-import DayWindow, { dayWindowPage } from "./DayWindow";
+import JournalWindow, { isJournalWindow } from "./JournalWindow";
 import "./styles.css";
 import "./rich-content.css";
 import "./workspace.css";
@@ -22,10 +22,9 @@ import { setToken, setConnectionMonitoring } from "./api";
 
 const query = new URLSearchParams(location.search);
 function mount(startup?: WorkspaceStartup) {
-  const page = dayWindowPage(query.get("page"));
   const view =
-    query.get("preview") === "1" && page ? (
-      <DayWindow first={page} />
+    query.get("preview") === "1" && isJournalWindow(query.get("page")) ? (
+      <JournalWindow />
     ) : query.get("preview") === "1" ? (
       <PreviewWindow />
     ) : (

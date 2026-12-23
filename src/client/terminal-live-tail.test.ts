@@ -5,6 +5,7 @@ import {
   liveTail,
   toolWords,
   questionEnd,
+  waitingAbove,
   type LiveTailInput,
   type LiveTool,
   type RowMark,
@@ -710,4 +711,244 @@ test("time and output of a running command do not make it another one", () => {
   assert.equal(words("Running", "$ npm test (4s)"), words("Running", "$ npm test (5s)"));
   assert.notEqual(words("Running 1 shell command…", "$ npm test"), words("Running 1 shell command…", "$ npm start"));
   assert.notEqual(words("Bash(npm test)", ""), words("Bash(npm start)", ""));
+});
+
+// Claude 2.1.355 prints a message that waits below its running tool, looking
+// like one it was given, with a note below the last one.
+const note = "m|  ⎿  Queued · ctrl+x ctrl+s to send now";
+const running = ["M|● Running 1 shell command…", "m|  ⎿  $ npm test", "  "];
+
+test("what the user says while Claude works is new until it is saved, waiting or not", () => {
+  const first = "먼저 단위 시험을 돌리겠습니다.",
+    second = "색을 파란색으로 바꾸었습니다.";
+  const shown = [askText, said("a", first, 1)],
+    above = [ask, "  ", `t|● ${first}`, "  "];
+  const waiting = tail(
+    [...above, ...running, "f|❯ 색은 파란색으로", "f|  해 줘", "  ", "f|❯ 이름도 바꿔 줘", note, "  "],
+    { shown, calls: 1, pending: 1, toolOnDisplay: true },
+  );
+  assert.deepEqual(waiting.questions, [
+    { start: 7, end: 9, body: 9, waiting: true },
+    { start: 10, end: 12, body: 11, waiting: true, hint: "ctrl+x ctrl+s to send now" },
+  ]);
+  assert.deepEqual(waiting.texts, []);
+  const rows = [...above, "m|  Ran 1 shell command", "  ", "f|❯ 색은 파란색으로", "f|  해 줘", "  ", `t|● ${second}`, "  ", ...running];
+  const taken = tail(rows, { shown, calls: 1 });
+  assert.deepEqual(taken.questions, [{ start: 6, end: 8, body: 8, waiting: false }]);
+  assert.deepEqual(taken.texts.map(({ start }) => start), [9]);
+  // The tool below it does not go on with the group above.
+  assert.deepEqual(taken.tools.map(({ start, joins }) => [start, joins]), [[11, false]]);
+  // Its record takes its place: nothing is shown twice.
+  const saved = tail(rows, {
+    shown: [...shown, { ...question("색은 파란색으로 해 줘"), id: "m" }, said("b", second)],
+    calls: 1,
+  });
+  assert.deepEqual(saved.questions, []);
+  assert.equal(saved.start, 11);
+});
+
+test("what waits above the window is known from the record", () => {
+  const on = (...texts: string[]) => texts.map((text) => ({ text, waiting: true }));
+  const all = ["색을 바꿔 줘", "이름도 바꿔 줘", "시험을 더해 줘", "끝나면 알려 줘"];
+  assert.deepEqual(waitingAbove(on(...all), all), []);
+  assert.deepEqual(waitingAbove(on("시험을 더해  줘", all[3]), all), all.slice(0, 2));
+  // The screen has only the beginning of a long one, and the newest message
+  // before the record does.
+  assert.deepEqual(waitingAbove(on("시험을 더", all[3], "하나 더"), all), all.slice(0, 2));
+  assert.deepEqual(waitingAbove(on("시험을 더\n… +2 lines", `${all[3]}\n… +1 line`), all), all.slice(0, 2));
+  // Nothing is guessed: neither from an older record, nor when none is seen to wait.
+  assert.deepEqual(waitingAbove(on("하나 더"), all), []);
+  assert.deepEqual(waitingAbove(on("???"), all), []);
+  assert.deepEqual(waitingAbove([{ text: all[2], waiting: false }], all), []);
+  assert.deepEqual(waitingAbove([], all), []);
+  // One that the AI has just been given stands above the next that waits.
+  assert.deepEqual(waitingAbove([{ text: all[0], waiting: false }, ...on(all[2])], all), [all[1]]);
+  // A shell command waits in a row of its own. The record has it without its mark.
+  const shell = ["npm run first-fixture -- --watch", ...all];
+  assert.deepEqual(waitingAbove(on(...all), shell, ["● 돌리겠습니다.", "! npm run first-fixture --", "  --watch"]), []);
+  assert.deepEqual(waitingAbove(on(...all), shell, ["● 돌리겠습니다."]), [shell[0]]);
+});
+
+test("of several that wait, one can repeat the question of the turn", () => {
+  const rows = [ask, "  ", ...running, ask, "  ", "f|❯ 이름도 바꿔 줘", note, "  "];
+  const layout = tail(rows, { shown: [askText], calls: 1, pending: 1 });
+  assert.deepEqual(layout.questions.map(({ start, waiting }) => [start, waiting]), [[5, true], [7, true]]);
+  // Also if the CLI has gone on, and the question itself has left the screen.
+  const later = tail(rows.slice(2), { shown: [askText, said("a", "먼저 단위 시험을 돌리겠습니다.", 1)], calls: 2, pending: 1 });
+  assert.deepEqual(later.questions.map(({ start, waiting }) => [start, waiting]), [[3, true], [5, true]]);
+  const read = tail(["t|● 먼저 단위 시험을 돌리겠습니다.", "  ", ...rows.slice(2)], {
+    shown: [askText, said("a", "먼저 단위 시험을 돌리겠습니다.", 1)],
+    calls: 2,
+    pending: 1,
+  });
+  assert.deepEqual(read.questions.map(({ start, waiting }) => [start, waiting]), [[5, true], [7, true]]);
+  // Nothing has followed the question yet: the upper one is the question.
+  const begun = tail([ask, "  ", "f|❯ 이름도 바꿔 줘", note], { shown: [question("두 가지 시험을 차례로 돌려 줘")] });
+  assert.deepEqual(begun.questions.map(({ start }) => start), [2]);
+  // Nor has anything the CLI prints, though the record knows a call.
+  const silent = tail(["m|✻ Worked for 3s · done", "  ", ask, "  ", "f|❯ 이름도 바꿔 줘", note], { shown: [askText], calls: 1 });
+  assert.deepEqual(silent.questions.map(({ start }) => start), [4]);
+  const stopped = tail(["m|  ⎿  Interrupted · What should Claude do instead?", "  ", ask, "  ", "f|❯ 이름도 바꿔 줘", note], { shown: [askText], calls: 1 });
+  assert.deepEqual(stopped.questions.map(({ start }) => start), [4]);
+});
+
+test("a saved message stays the saved one above another that waits", () => {
+  const first = "f|❯ 색은 파란색으로 해 줘",
+    second = "f|❯ 이름도 바꿔 줘",
+    above = [ask, "  ", "t|● 먼저 단위 시험을 돌리겠습니다.", "  ", "m|  Ran 1 shell command", "  "],
+    shown = [question("두 가지 시험을 차례로 돌려 줘", 2), said("a", "먼저 단위 시험을 돌리겠습니다.", 2)],
+    saved = { ...question("색은 파란색으로 해 줘", 1), id: "m" };
+  // Claude has called a tool since, such as its own list of tasks, that prints
+  // no row.
+  const silent = tail([...above, first, "  ", second, note], { shown: [...shown, saved], calls: 2, pending: 1 });
+  assert.deepEqual(silent.questions.map(({ start, waiting }) => [start, waiting]), [[8, true]]);
+  // Said twice, and both taken: neither is the question of the turn.
+  const twice = tail([...above, ask, "  ", second, "  "], { shown, calls: 2 });
+  assert.deepEqual(twice.questions.map(({ start, waiting }) => [start, waiting]), [[6, false], [8, false]]);
+});
+
+test("a message waits, however its note reads, and in a dialog without one", () => {
+  const shown = [askText, said("a", "먼저 단위 시험을 돌리겠습니다.", 1)],
+    rows = [ask, "  ", "t|● 먼저 단위 시험을 돌리겠습니다.", "  ", ...running, "f|❯ 색은 파란색으로 해 줘"],
+    options = { shown, calls: 1, pending: 1 };
+  const told = (more: string[], given = {}) =>
+    tail([...rows, ...more, "  "], { ...options, ...given }).questions.map(({ start, end, waiting, hint }) => [start, end, waiting, hint]);
+  assert.deepEqual(told([note]), [[7, 9, true, "ctrl+x ctrl+s to send now"]]);
+  // A window of fewer than 39 columns, and of fewer than 25.
+  assert.deepEqual(told(["m|  ctrl+x ctrl+s to send now"]), [[7, 9, true, "ctrl+x ctrl+s to send now"]]);
+  assert.deepEqual(told(["m|  ctrl+x ctrl+s to send…"]), [[7, 9, true, "ctrl+x ctrl+s to send…"]]);
+  assert.deepEqual(told(["m|  ⎿  Queued · held"]), [[7, 9, true, "held"]]);
+  assert.deepEqual(told([]), [[7, 8, false, undefined]]);
+  assert.deepEqual(told([], { dialog: true }), [[7, 8, true, undefined]]);
+  // What the CLI has taken stands above what it did next.
+  const taken = tail([...rows, "  ", "t|● 색을 바꾸겠습니다.", "  "], { ...options, dialog: true });
+  assert.deepEqual(taken.questions.map(({ waiting }) => waiting), [false]);
+});
+
+test("a shell command can be the last one that waits", () => {
+  const layout = tail([ask, "  ", ...running, "f|❯ 색은 파란색으로 해 줘", "  ", "f|! npm test", note, "  "], {
+    shown: [askText],
+    calls: 1,
+    pending: 1,
+  });
+  assert.deepEqual(layout.questions.map(({ start, waiting }) => [start, waiting]), [[5, true]]);
+  // It stays as the CLI shows it.
+  assert.ok(![7, 8].some((row) => layout.hidden.has(row)));
+});
+
+test("a message above the only text to be read is kept with it", () => {
+  // What the turn shows has left the screen, and a long file fills it.
+  const rows = ["m|      58 합성 줄 58", "m|      59 합성 줄 59", "  ", "f|❯ 색은 파란색으로 해 줘", "  ", "t|● 색을 바꾸겠습니다.", "  "],
+    shown = [question("합성 파일을 만들어 줘", 3), said("a", "파일을 만들겠습니다.", 2)];
+  const layout = tail(rows, { shown, calls: 3 });
+  assert.deepEqual(layout.questions.map(({ start }) => start), [3]);
+  assert.deepEqual(layout.texts.map(({ start }) => start), [5]);
+});
+
+test("a long message that waits is cut, and that is part of it", () => {
+  const layout = tail([ask, "  ", ...running, "f|❯ 첫 줄", "f|  둘째 줄", "m|  … +20 lines", note], {
+    shown: [askText],
+    calls: 1,
+    pending: 1,
+  });
+  assert.deepEqual(layout.questions, [
+    { start: 5, end: 9, body: 7, waiting: true, more: "… +20 lines", hint: "ctrl+x ctrl+s to send now" },
+  ]);
+});
+
+test("a message is not taken for the question that has left the screen", () => {
+  const output = ["m|      58 합성 줄 58", "m|      59 합성 줄 59", "  "],
+    options = { shown: [question("합성 파일을 만들어 줘", 3)], calls: 3 };
+  for (const more of [[], [note]]) {
+    const layout = tail([...output, ...running, "f|❯ 색은 파란색으로 해 줘", ...more], options);
+    assert.deepEqual(layout.questions.map(({ start, waiting }) => [start, waiting]), [[6, !!more.length]]);
+    assert.equal(layout.tools.at(-1)?.start, 3);
+  }
+  // An image says nothing to compare. Without a note it is still the question.
+  const image = [...output, "f|❯ [Image #1]", "  ", ...running];
+  assert.deepEqual(tail(image, options).questions, []);
+  assert.equal(tail([...output, ...running, "f|❯ [Image #1]", note], options).questions.length, 1);
+});
+
+test("a choice of a dialog is no message of the user", () => {
+  const layout = tail(
+    [ask, "  ", ...running, "t|Do you want to proceed?", "a|❯ 1. Yes", "t|  2. No", "  "],
+    { shown: [askText], calls: 1, pending: 1 },
+  );
+  assert.deepEqual(layout.questions, []);
+});
+
+test("Claude's start screen is no answer to a question that Esc took back", () => {
+  const start = [
+    "a  ▐▛███▛█   Claude Code v2.1.355",
+    "a ▝▜██████▀  Synthetic 4.5",
+    "a  ▝▝   ▝▝   C:\\work",
+    "  ",
+    "m ⚠ Synthetic 4.5 retired · /model to switch",
+    "  ",
+  ];
+  const shown = [question("합성 글을 하나 써 줘")];
+  const back = tail(start, { shown });
+  assert.equal(back.start, start.length);
+  assert.deepEqual(back.texts, []);
+  // Asked again, the turn begins with the prompt below it.
+  const again = tail([...start, "f ❯ 합성 글을 하나 써 줘", "  ", "t ● 새 대답입니다."], { shown });
+  assert.deepEqual(again.texts.map(({ start }) => start), [start.length + 2]);
+  // A screen quoted in an answer stands further in.
+  const quoted = tail(["f ❯ 합성 글을 하나 써 줘", "  ", "t ● 화면은 이렇습니다.", "  ", ...start.map((row) => `t   ${row.slice(2)}`)], { shown });
+  assert.deepEqual(quoted.texts.map(({ start }) => start), [2]);
+});
+
+test("below Claude's start screen a turn shows its work, also without a typed question", () => {
+  const start = [
+    "a  ▐▛███▛█   Claude Code v2.1.355",
+    "a ▝▜██████▀  Synthetic 4.5",
+    "a   ▝▝   ▝▝   C:\\work",
+    "m   ⎿  SessionStart:startup says: 합성",
+    "m ⚠ Synthetic 4.5 retired · /model to switch",
+  ];
+  const works = ["  ", "m   Waiting for alpha", "m   ⎿  $ node alpha.js", "  "],
+    writes = ["  ", "t ● 표식일 문장을 씁니다."];
+  const turns: [name: string, begins: string[], shown: ShownText[]][] = [
+    ["a shell command", ["f ! node bang.js", "t   ⎿  bang"], [question("! node bang.js")]],
+    ["an event", ['m ← harbor: {"id":"합성"}'], []],
+  ];
+  for (const [name, begins, shown] of turns) {
+    const at = start.length + begins.length;
+    const working = tail([...start, ...begins, ...works], { shown });
+    assert.deepEqual([working.start, working.tools.map(({ title }) => title), working.texts], [at + 1, ["Waiting for alpha"], []], name);
+    const both = tail([...start, ...begins, ...writes, ...works], { shown });
+    assert.deepEqual([both.texts.map(({ start }) => start), both.tools.length], [[at + 1], 1], name);
+    // Nor does a message that waits further down hide it.
+    const waits = tail([...start, ...begins, ...works, "f ❯ 색은 빼 줘", "m   ⎿  Queued · ctrl+x ctrl+s to send now"], { shown });
+    assert.deepEqual([waits.tools.length, waits.questions.length], [1, 1], name);
+  }
+  // Once saved, its text is where the rows on the screen are compared.
+  const saved = tail([...start, "f ! node bang.js", "t   ⎿  bang", ...writes, ...works], {
+    shown: [question("! node bang.js"), said("a", "표식일 문장을 씁니다.")],
+  });
+  assert.deepEqual([saved.texts, saved.tools.length, saved.anchored], [[], 1, true]);
+});
+
+test("a message that waits is new even if it repeats the question", () => {
+  const layout = tail([ask, "  ", ...running, ask, note], { shown: [askText], calls: 1, pending: 1 });
+  assert.deepEqual(layout.questions.map(({ start, waiting }) => [start, waiting]), [[5, true]]);
+  assert.equal(layout.tools[0].start, 2);
+});
+
+test("the row that ends a turn of Claude is no part of its last text", () => {
+  // What waited begins the next turn at once, before the record has either.
+  const layout = tail(
+    [ask, "  ", "t|● 두 시험이 모두 통과했습니다.", "  ", "m|✻ Cooked for 1m 16s · done 오후 12:03", "  ", "f|❯ 색은 파란색으로 해 줘", "  "],
+    { shown: [askText], calls: 0 },
+  );
+  assert.deepEqual(layout.texts.map(({ start, end }) => [start, end]), [[2, 3]]);
+  assert.deepEqual(layout.questions.map(({ start, waiting }) => [start, waiting]), [[6, false]]);
+  // Nor is the one that says that Esc stopped it.
+  const stopped = tail([ask, "  ", "t|● 두 시험이 모두", "  ", "m|∷ Interrupted · What should Claude do instead?"], { shown: [askText], calls: 0 });
+  assert.deepEqual(stopped.texts.map(({ start, end }) => [start, end]), [[2, 3]]);
+  assert.equal(stopped.hidden.has(4), false);
+  // Without a text, too, and at the start of a conversation.
+  const none = tail(["a  ▐▛███▛█   Claude Code v2.1.355", "  ", ask, "  ", "m|∷ Interrupted · What should Claude do instead?"], { shown: [askText], calls: 0 });
+  assert.deepEqual([none.start, none.texts], [4, []]);
 });

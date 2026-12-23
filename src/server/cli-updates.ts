@@ -66,6 +66,8 @@ export interface AgentSession {
   pid?: number;
   state?: "working" | "idle" | "waiting";
   working: boolean;
+  /** The CLI's own jobs run in the background: closing it would end them. */
+  jobs?: boolean;
   lastInput: number;
   lastOutput: number;
 }
@@ -453,8 +455,9 @@ export class CliUpdates {
       : install.installedAt;
   }
 
-  /** A conversation is reopened only when nobody uses it: no turn, no
-   * approval, nothing typed and unsent, and quiet for a while. */
+  /** A conversation is reopened only when nobody uses it: no turn, no job in
+   * the background, no approval, nothing typed and unsent, and quiet for a
+   * while. */
   private async ready(session: AgentSession) {
     const now = Date.now();
     if (this.host.busy(session.id)) return "다른 작업에 쓰이는 중";
@@ -464,6 +467,7 @@ export class CliUpdates {
       session.state === "waiting"
     )
       return "작업 중";
+    if (session.jobs) return "백그라운드 작업 중";
     if (now - session.lastInput < INPUT_QUIET) return "최근 입력";
     if (now - session.lastOutput < OUTPUT_QUIET) return "최근 출력";
     const input = await this.host.promptInput(session.id);

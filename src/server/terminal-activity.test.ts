@@ -297,7 +297,7 @@ test("a Claude turn on screen stays red when a hook state lags: after a compacti
 });
 
 test("Claude's working signs across versions, and what is not one", () => {
-  const read = (lines: string[], cursorY: number) =>
+  const signs = (lines: string[], cursorY: number, title = "") =>
     claudeWorkingFooter(
       {
         baseY: 0,
@@ -306,7 +306,12 @@ test("Claude's working signs across versions, and what is not one", () => {
           i < lines.length ? { translateToString: () => lines[i] } : undefined,
       },
       Math.max(lines.length, 30),
+      title,
     );
+  const read = (lines: string[], cursorY: number) => {
+    const { working, prompt } = signs(lines, cursorY);
+    return { working, prompt };
+  };
   const rule = "─".repeat(40);
   // Current: the timer on the spinner and the hint under the prompt box.
   assert.deepEqual(
@@ -322,6 +327,8 @@ test("Claude's working signs across versions, and what is not one", () => {
   // A Mods pane docked on the right shares the rows.
   const pane = (row: string) => row.padEnd(48) + "│ 합성 패널 │";
   assert.deepEqual(read([pane("✻ Working… (3s)"), pane(rule), pane("❯ "), pane(rule), pane("  esc to interrupt")], 2), { working: true, prompt: true });
+  // A narrow window cuts the hint row.
+  assert.deepEqual(read(["* Working on the", "synthetic step", "", rule, "❯ ", rule, "  ⏸ manual mode on · esc to interrupt…"], 0), { working: true, prompt: true });
   // Not working: the summary after a turn, a quoted hint, a dialog.
   assert.deepEqual(read(["✻ Worked for 1m 41s", rule, "❯ ", rule, "  ? for shortcuts"], 2), { working: false, prompt: false });
   assert.deepEqual(read(["⏺ Press esc to interrupt a turn · esc to interrupt", "", rule, "❯ ", rule, "  ? for shortcuts"], 3), { working: false, prompt: false });
@@ -329,6 +336,211 @@ test("Claude's working signs across versions, and what is not one", () => {
     read(["╭" + "─".repeat(38) + "╮", "│ Do you want to proceed?             │", "│ ❯ 1. Yes                             │", "╰" + "─".repeat(38) + "╯", "  Esc to cancel"], 2),
     { working: false, prompt: false },
   );
+  // At rest: the prompt box is there, and nothing says that a turn runs.
+  const box = (input: string, edge = rule) => [edge, input, rule, "  ⏸ manual mode on · ? for shortcuts"];
+  const stopped = "  ⎿  Interrupted · What should Claude do instead?";
+  const rests = (...lines: string[]) => signs(lines, lines.length - 3).rest;
+  assert.equal(rests(stopped, "", ...box("❯ ")), true);
+  assert.equal(rests(stopped, "", ...box("❯ 다시 해 줘")), true);
+  assert.equal(rests("✻ Worked for 1m 41s", "", ...box("❯ ", `${"─".repeat(30)} synthetic ──`)), true, "a named session");
+  assert.equal(rests("✻ Thinking…", "", ...box("❯ ")), false, "too narrow for the timer");
+  assert.equal(rests("✻ Thinking… (3s)", "", ...box("❯ ")), false);
+  assert.equal(rests("⏺ 합성", "", rule, "❯ ", rule, "  ⏸ manual mode on · esc to interrupt"), false);
+  assert.equal(rests("⏺ 합성", "", ...box("❯ 1. Yes")), false, "a choice");
+  assert.equal(rests("⏺ 합성", "", "  Showing detailed transcript · ctrl+o to toggle"), false, "another view");
+  assert.equal(rests("⏺ 합성", "", rule, "❯ ", rule, "  ⏸ manual mode on · esc to in…"), false, "a cut hint");
+  // A draft takes the hint's place, so without a title only the note counts.
+  const draft = box("❯ 쓰다 만 글");
+  assert.equal(rests("∷ Interrupted · What should Claude do instead?", "", ...draft), true);
+  assert.equal(rests("✻ 529 synthetic failure · retrying in 7s · attempt 5/10", "", ...draft), false);
+
+  // The window title tells, whatever the rows show.
+  const titled = (title: string, ...lines: string[]) => signs(lines, lines.length - 3, title).rest;
+  for (const busy of ["◐ 합성", "◑ 합성", "⠂ 합성"]) {
+    assert.equal(titled(busy, "  - fact 54        Jump to bottom (ctrl+end) ↓", "", ...draft), false, "read further up");
+    assert.equal(titled(busy, "● Honking… (6s · ↓ 59 tokens)", "", ...draft), false, "reduced motion");
+    assert.equal(titled(busy, stopped, "", ...draft), false);
+  }
+  assert.equal(titled("✳ 합성", "✻ Cooked for 3s", "", ...draft), true, "Esc before an answer puts the message back in the box");
+  assert.equal(titled("✳ 합성", "❯ 1. 파랑", "  2. 빨강", "Enter to select · Esc to cancel"), false, "a question");
+  assert.equal(titled("1 awaiting input · claude agents", ...box("❯ describe a task for a new session")), false, "the list of agents");
+});
+
+test("the row under Claude's prompt box counts the jobs that would end with it", () => {
+  const rule = "─".repeat(60);
+  const jobs = (...lines: string[]) =>
+    claudeWorkingFooter(
+      { baseY: 0, cursorY: lines.length - 3, getLine: (i) => ({ translateToString: () => lines[i] ?? "" }) },
+      lines.length,
+      "✳ 합성",
+    );
+  const box = (hint: string, input = "❯ ") => jobs("⏺ 합성", "", rule, input, rule, `  ⏸ manual mode on${hint}`);
+  assert.deepEqual(box(" · 1 shell · ↓ to manage"), { working: false, prompt: false, rest: true, jobs: true });
+  assert.equal(box(" · 1 shell · esc to interrupt · ↓ to manage").jobs, true);
+  for (const hint of [" · 2 shells · ↓ to manage", " · 1 monitor · ↓ to man…", " · 1 shell, 1 monitor · ↓ to manage", " · 1 sh…"])
+    assert.equal(box(hint).jobs, true, hint);
+  for (const hint of ["", " · ← for agents", " · /tasks to see subagents", " · esc to interrupt"])
+    assert.equal(box(hint).jobs, false, hint);
+  assert.equal(jobs("- 순서 · 1 shell", "", rule, "❯ ", rule, "  ⏸ manual mode on").jobs, false, "said in an answer");
+});
+
+test("a Claude that waits to go on by itself is not closed for an update", () => {
+  const terminals = new Terminals();
+  const entry = {
+    info: info("claude", { agentKind: "claude", agentSessionId: "s1" }),
+    buffer: {},
+    process: {},
+    local: true,
+  };
+  (terminals as any).entries.set("claude", entry);
+  const waits = () => terminals.agentSessions()[0].jobs;
+  const schedule = (tool_input: Record<string, unknown>) => {
+    terminals.markClaudeEvent(
+      "claude",
+      claudeHookSchema.parse({ hook_event_name: "PostToolUse", session_id: "s1", tool_name: "ScheduleWakeup", tool_input }),
+    );
+    terminals.markClaudeEvent("claude", claudeHookSchema.parse({ hook_event_name: "Stop", session_id: "s1" }));
+  };
+  const clock = Date.now;
+  try {
+    let now = clock();
+    Date.now = () => now;
+    assert.equal(waits(), false);
+    schedule({ delaySeconds: 1200, prompt: "빌드를 본다" });
+    assert.equal(waits(), true);
+    now += 1250_000;
+    assert.equal(waits(), true, "it goes on a moment late");
+    now += 60_000;
+    assert.equal(waits(), false);
+    schedule({ delaySeconds: 1200 });
+    schedule({ stop: true });
+    assert.equal(waits(), false, "the loop is over");
+  } finally {
+    Date.now = clock;
+  }
+});
+
+test("a background agent keeps Claude's tab working only as long as its title says so", async () => {
+  const terminals = new Terminals();
+  const screen = new TerminalScreen();
+  const claude = info("claude", { agentKind: "claude", agentSessionId: "s1", agentState: "idle" });
+  const entry: any = {
+    info: claude,
+    buffer: screen,
+    process: { write() {}, resize() {}, kill() {} },
+    colors: { consume: (output: string) => ({ output, replies: [] }) },
+    cwdObserver: { consume: () => [] },
+  };
+  Object.assign(terminals as any, { claudeRestMs: 200, persist() {} });
+  (terminals as any).entries.set("claude", entry);
+  const rested: unknown[] = [];
+  terminals.on("rest", (...from: unknown[]) => rested.push(from));
+  const rule = "─".repeat(60);
+  const show = async (title: string) => {
+    if (title) (terminals as any).receive(entry, `\x1b]0;${title}\x07`);
+    (terminals as any).receive(entry, `\x1b[2J\x1b[26;1H${rule}\x1b[27;1H❯ \x1b[28;1H${rule}\x1b[29;1H  ⏸ manual mode on\x1b[27;3H`);
+    await wait(50);
+  };
+  const hook = (hook_event_name: string, more = {}) =>
+    terminals.markClaudeEvent("claude", claudeHookSchema.parse({ hook_event_name, session_id: "s1", ...more }));
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  const tool = { tool_name: "Bash", tool_input: { command: "sleep 6" }, agent_id: "agent-1" };
+
+  // No title: Claude has answered, and its agents' tools change nothing.
+  await show("");
+  hook("UserPromptSubmit");
+  hook("Stop");
+  hook("PostToolUse", tool);
+  assert.equal(claude.agentState, "idle");
+  // One that waited for a permission goes on, and Claude is at rest again.
+  hook("PermissionRequest", tool);
+  hook("PostToolUse", tool);
+  assert.equal(claude.agentState, "working");
+  await wait(900);
+  assert.equal(claude.agentState, "idle");
+  assert.deepEqual(rested, [["claude", "s1"]]);
+
+  // The title turns until the last agent is done.
+  await show("◐ 합성");
+  hook("PostToolUse", tool);
+  assert.equal(claude.agentState, "working");
+  await wait(900);
+  assert.equal(claude.agentState, "working");
+  await show("✳ 합성");
+  await wait(900);
+  assert.equal(claude.agentState, "idle");
+  assert.equal(rested.length, 2);
+  screen.dispose();
+});
+
+test("Esc ends Claude's turn and closes its question, though no hook tells", async () => {
+  const terminals = new Terminals();
+  const screen = new TerminalScreen();
+  const claude = info("claude", { agentKind: "claude", agentSessionId: "s1", agentState: "idle" });
+  const entry: any = {
+    info: claude,
+    buffer: screen,
+    process: { write() {}, resize() {}, kill() {} },
+    colors: { consume: (output: string) => ({ output, replies: [] }) },
+    cwdObserver: { consume: () => [] },
+  };
+  Object.assign(terminals as any, { claudeRestMs: 400, persist() {} });
+  (terminals as any).entries.set("claude", entry);
+  const rule = "─".repeat(60);
+  const show = (...rows: string[]) =>
+    (terminals as any).receive(
+      entry,
+      "\x1b[2J" + rows.map((row, i) => `\x1b[${30 - rows.length + i + 1};1H${row}`).join("") + "\x1b[28;3H",
+    );
+  const box = (hint: string) => [rule, "❯ ", rule, `  ⏸ manual mode on · ${hint}`];
+  const hook = (hook_event_name: string, more = {}) =>
+    terminals.markClaudeEvent("claude", claudeHookSchema.parse({ hook_event_name, session_id: "s1", ...more }));
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  const until = async (state: string) => {
+    for (let i = 0; i < 60 && claude.agentState !== state; i++) await wait(50);
+    assert.equal(claude.agentState, state);
+  };
+
+  // The prompt is still at rest when the hook comes, just before the work.
+  show(...box("? for shortcuts"));
+  hook("UserPromptSubmit");
+  await wait(150);
+  show("✢ Razzmatazzing… (1s)", "", ...box("esc to interrupt"));
+  await wait(900);
+  assert.equal(claude.agentState, "working");
+  let changes = 0;
+  terminals.on("change", () => changes++);
+  show("  ⎿  Interrupted · What should Claude do instead?", "", ...box("? for shortcuts"));
+  await until("idle");
+  assert.equal(changes, 1);
+
+  // While the user reads further up with a draft in the box, no row tells
+  // that Claude works; its window title does.
+  hook("UserPromptSubmit");
+  (terminals as any).receive(entry, "\x1b]0;◐ 합성\x07");
+  const draft = [rule, "❯ 쓰다 만 글", rule, "  ⏸ manual mode on"];
+  show("  - 합성 줄        Jump to bottom (ctrl+end) ↓", "", ...draft);
+  await wait(900);
+  assert.equal(claude.agentState, "working");
+  // Esc before an answer leaves no note: the message is back in the box.
+  (terminals as any).receive(entry, "\x1b]0;✳ 합성\x07");
+  show("✻ Cooked for 3s", "", ...draft);
+  await until("idle");
+
+  // A question stays open for as long as the user needs.
+  hook("PermissionRequest", { tool_name: "AskUserQuestion" });
+  show(rule, " ☐ 색", "", "어느 색으로 할까요?", "", "❯ 1. 파랑", "  2. 빨강", "", "Enter to select · Esc to cancel");
+  await wait(900);
+  assert.equal(claude.agentState, "waiting");
+  show("  ⎿  Interrupted · What should Claude do instead?", "", ...box("? for shortcuts"));
+  await until("idle");
+
+  // What a hook says counts anew, whatever the screen showed before.
+  hook("PostToolUse", { tool_name: "Bash" });
+  await wait(100);
+  assert.equal(claude.agentState, "working");
+  await until("idle");
+  screen.dispose();
 });
 
 test("the phone keeps Claude's hook state, which its answer notice waits on", () => {
@@ -337,6 +549,21 @@ test("the phone keeps Claude's hook state, which its answer notice waits on", ()
   (terminals as any).entries.set("claude", { info: claude, workingConversation: "s1", workingPrompt: true });
   assert.equal(terminals.activityList()[0].screenWorking, true);
   assert.equal(terminals.mobileList()[0].agentState, "idle");
+  assert.equal(terminals.mobileList()[0].screenWorking, true, "its screen is told beside it");
+});
+
+test("Claude's reminder that it is at rest asks for nothing", () => {
+  const terminals = new Terminals();
+  (terminals as any).persist = () => {};
+  (terminals as any).entries.set("claude", { info: info("claude", { agentKind: "claude", agentSessionId: "s1" }) });
+  const after = (hook_event_name: string, more = {}) => {
+    terminals.markClaudeEvent("claude", { hook_event_name, session_id: "s1", ...more } as any);
+    return terminals.list()[0].agentState;
+  };
+  assert.equal(after("Stop"), "idle");
+  assert.equal(after("Notification", { notification_type: "idle_prompt" }), "idle");
+  assert.equal(after("Notification", { notification_type: "permission_prompt" }), "waiting");
+  assert.equal(after("Notification"), "waiting");
 });
 
 test("Codex's working line counts with hints after its timer, as newer versions draw it", () => {

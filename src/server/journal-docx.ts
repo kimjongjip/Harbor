@@ -19,7 +19,8 @@ const run = (text: string, style = "") =>
 const bold = "<w:b/>",
   gray = '<w:color w:val="5C6370"/>',
   small = `${gray}<w:sz w:val="18"/>`;
-const colors = { done: "1B7F52", partial: "B25E00", failed: "B3323A", ongoing: "5C6370" };
+/** Only what did not work stands out, as on the page. */
+const colors = { done: "5C6370", partial: "191919", failed: "B3323A", ongoing: "191919" };
 const paragraph = (content: string, style = "") =>
   `<w:p>${style ? `<w:pPr>${style}</w:pPr>` : ""}${content}</w:p>`;
 const named = (id: string) => `<w:pStyle w:val="${id}"/>`;

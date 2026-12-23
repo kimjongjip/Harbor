@@ -6,6 +6,8 @@ import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { agyPickerPanel, nativeChoiceDialog } from "../terminal-native-chrome";
 import { MobileConversation } from "./MobileConversation";
 import { liveActivityLines } from "./live-activity";
+import type { SentMessage } from "./sent-messages";
+import { agentWaits, agentWorks, turnOver } from "./session-activity";
 
 function screenLines(term: Terminal) {
   const buffer = term.buffer.active;
@@ -26,6 +28,8 @@ export function MobileChatView({
   blocks,
   revision,
   latest,
+  sent,
+  onSaved,
   renderText,
   onOpenTerminal,
 }: {
@@ -37,6 +41,9 @@ export function MobileChatView({
   revision: number;
   /** Bumped to jump to the newest message. */
   latest: number;
+  /** Sent from this phone, and perhaps not saved yet. */
+  sent: SentMessage[];
+  onSaved(ids: string[]): void;
   renderText(text: string): ReactNode;
   onOpenTerminal(): void;
 }) {
@@ -46,15 +53,23 @@ export function MobileChatView({
   const [atBottom, setAtBottom] = useState(true);
   const [live, setLive] = useState<string[]>([]);
   const [choice, setChoice] = useState(false);
-  const working = terminal.agentState === "working";
-  const waiting = terminal.agentState === "waiting";
+  // The newest saved message, and what the AI has not read yet.
+  const [last, setLast] = useState<{ origin?: string; turnStatus?: string }>();
+  const [unread, setUnread] = useState<string[]>([]);
+  // Claude's hooks say nothing of Esc, but its record does.
+  const stopped = last?.origin === "interrupt" && !terminal.screenWorking;
+  const working = agentWorks(terminal) && !stopped;
+  const waiting = agentWaits(terminal);
   // The last answer is saved just after the turn ends. The card stays until
   // it is here, so the chat does not drop by a card and jump back up.
   const [before, setBefore] = useState(working);
+  const [begun, setBegun] = useState(last);
   const [ending, setEnding] = useState(false);
   if (before !== working) {
     setBefore(working);
-    setEnding(before);
+    if (working) setBegun(last);
+    // The CLI's screen says so after its hook: the answer can be here already.
+    setEnding(before && (last === begun || !turnOver(last)));
   }
   useEffect(() => {
     if (!ending) return;
@@ -75,7 +90,7 @@ export function MobileChatView({
       const lines = screenLines(term);
       setChoice(nativeChoiceDialog(lines) || agyPickerPanel(lines));
       setLive((old) => {
-        const next = liveActivityLines(lines, undefined, answers);
+        const next = liveActivityLines(lines, undefined, answers, unread);
         return old.length === next.length && old.every((line, i) => line === next[i])
           ? old
           : next;
@@ -89,7 +104,7 @@ export function MobileChatView({
       listener.dispose();
       clearTimeout(timer);
     };
-  }, [term, active, answers]);
+  }, [term, active, answers, unread]);
   // The scroller is column-reverse: scrollTop 0 is the newest line and older
   // pages grow above without moving anything, so following the bottom and
   // loading history need no script (iOS Safari has no scroll anchoring, and
@@ -160,7 +175,7 @@ export function MobileChatView({
         <TerminalSquare size={16} /> 터미널에서 보기
       </button>
     </div>
-  ) : working || (ending && !waiting) ? (
+  ) : working || (ending && !waiting && !stopped) ? (
     <div className="chat-live" role="status" aria-label="작업 중">
       <header>
         <span className="chat-live-dots" aria-hidden="true">
@@ -198,10 +213,22 @@ export function MobileChatView({
             scroller={scroller}
             following={following}
             renderText={renderText}
-            pollMs={working ? 3000 : 10000}
-            onRendered={(ended) => {
+            pollMs={agentWorks(terminal) ? 3000 : 10000}
+            sent={sent}
+            // A record tells of the end late, so a CLI without a state gets longer.
+            sentFor={
+              working || waiting || (!terminal.agentState && !turnOver(last))
+                ? undefined
+                : terminal.agentState ? 12_000 : 120_000
+            }
+            onSaved={onSaved}
+            onRendered={(chat) => {
               // Not without need: React would apply it after the card's start.
-              if (ending && ended) setEnding(false);
+              if (ending && chat.ended) setEnding(false);
+              setLast(chat.last);
+              setUnread((old) =>
+                old.length === chat.unread.length && old.every((text, i) => text === chat.unread[i]) ? old : chat.unread,
+              );
               keepPlace.current();
             }}
           />

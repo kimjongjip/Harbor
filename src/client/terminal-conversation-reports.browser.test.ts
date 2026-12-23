@@ -34,6 +34,8 @@ const stages=[
  // Codex marks its progress messages as commentary.
  [m('report2','assistant','둘째 보고: 큰 입력에서는 차이가 4%로 줄었습니다.',{phase:'commentary',turnStatus:'inProgress'}),...tool(5,'free -m')],
  [m('report3','assistant','셋째 보고: 메모리도 충분합니다.',{turnStatus:'unknown'}),...tool(8,'df -h')],
+ // What the user says meanwhile belongs to the same turn.
+ [m('added','user','B안의 메모리 사용량도 함께 적어 주세요',{midTurn:true}),...tool(9,'cat synthetic_memory.json')],
 ];
 window.stage=0;
 window.fetch=async()=>{const timeline=stages.slice(0,window.stage+1).flat();
@@ -174,6 +176,22 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       );
       assert.match(await summary(3), /^작업 중 · 1개/);
       await page.screenshot({ path: join(directory, "reports.png") });
+
+      // Words of the user in the middle of the work are not a step of it: they
+      // stay in view, between the run they ended and the one that goes on.
+      await advance(5, '.transcript-step[data-work-item="r9"]');
+      assert.equal(await groups.count(), 5);
+      assert.match(await summary(3), /^작업 과정 · 1개/);
+      assert.equal(await groups.nth(3).evaluate((node) => (node as HTMLDetailsElement).open), false);
+      assert.match(await summary(4), /^작업 중 · 1개/);
+      const added = page.locator('[data-history-message="added"]');
+      assert.match(await added.innerText(), /B안의 메모리 사용량도 함께 적어 주세요/);
+      assert.equal(await added.evaluate((node) => !!node.closest(".conversation-work")), false);
+      assert.equal(await page.locator('[data-history-message="q"]').getAttribute("class"), await added.getAttribute("class"));
+      await body.evaluate((node) => (node.scrollTop = node.scrollHeight));
+      await page.waitForTimeout(150);
+      assert.equal(await inView("added"), true);
+      await page.screenshot({ path: join(directory, "added.png") });
       assert.deepEqual(errors, []);
     } finally {
       await desktop?.close();

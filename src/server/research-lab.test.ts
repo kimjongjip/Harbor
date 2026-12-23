@@ -758,7 +758,7 @@ test("a failed record write leaves lab membership and all mailbox records intact
   assert.throws(() => f.labs.remove([lab.id]));
   assert.deepEqual(f.labs.list(), records);
   assert.deepEqual(f.mailbox.list(), messages);
-  assert.throws(() => prepare(f), /이미 다른 연구실/);
+  assert.throws(() => prepare(f), /이미 다른 공동 작업/);
 });
 
 test("abandoned work can be removed once its owner terminal is closed; unrelated live participants are preserved", (t) => {

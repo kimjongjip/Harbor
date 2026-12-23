@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import {
-  FlaskConical,
   Plus,
   Play,
   Pause,
@@ -111,32 +110,36 @@ export function ResearchSidebar({
     }
   }
   return (
-    <section className="research-sidebar" aria-label="연구실">
-      <div className="research-heading">
-        <b>
-          <FlaskConical size={16} /> 연구실
-        </b>
-        <div className="research-heading-actions">
+    <section className="research-sidebar" aria-label="공동 작업">
+      <div className="harbor-side-label">
+        <span>공동 작업</span>
+        <span className="research-heading-actions">
+          {labs.length > 1 && (
+            <button
+              className="icon-button compact"
+              aria-label="공동 작업 기록 모두 삭제"
+              title="공동 작업 기록 모두 삭제"
+              onClick={() => setRemoving(labs.map((item) => item.id))}
+            >
+              <Trash2 size={14} />
+            </button>
+          )}
           <button
-            className="icon-button"
-            aria-label="연구실 기록 모두 삭제"
-            title="연구실 기록 모두 삭제"
-            disabled={!labs.length}
-            onClick={() => setRemoving(labs.map((item) => item.id))}
-          >
-            <Trash2 size={16} />
-          </button>
-          <button
-            className="icon-button"
-            aria-label="새 연구실"
-            title="새 연구실"
+            className="icon-button compact"
+            aria-label="새 공동 작업"
+            title="새 공동 작업"
             onClick={() => setCreating(true)}
           >
-            <Plus size={17} />
+            <Plus size={14} />
           </button>
-        </div>
+        </span>
       </div>
-      <div className="research-list" aria-label="연구 과제 목록">
+      {!labs.length && (
+        <p className="debate-sidebar-hint">
+          AI 둘이 각자 터미널에서 일하고 서로의 결과를 검토합니다.
+        </p>
+      )}
+      <div className="research-list" aria-label="공동 작업 목록">
         {labs.map((item) => (
           <div className="research-room-row" key={item.id}>
             <button
@@ -151,20 +154,14 @@ export function ResearchSidebar({
             </button>
             <button
               className="icon-button"
-              aria-label={`연구실 기록 삭제: ${item.title}`}
-              title="이 연구실 기록 삭제"
+              aria-label={`공동 작업 기록 삭제: ${item.title}`}
+              title="이 공동 작업 기록 삭제"
               onClick={() => setRemoving([item.id])}
             >
               <Trash2 size={14} />
             </button>
           </div>
         ))}
-        {!labs.length && (
-          <button className="research-empty" onClick={() => setCreating(true)}>
-            <Plus size={22} />
-            <span>첫 연구실 만들기</span>
-          </button>
-        )}
       </div>
       {lab && (
         <div className="research-summary">

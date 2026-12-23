@@ -29,7 +29,7 @@ export function ResearchReceive({
     .map((m) => m.id)
     .sort()
     .join(",");
-  const prompt = `Harbor 연구실 ${JSON.stringify(lab.id)}의 harbor_lab_context와 harbor_inbox를 확인하고 현재 배정과 받은 질문을 처리해줘. 같은 대화에서 이어가고 네이티브 실행 승인은 유지해줘.`;
+  const prompt = `Harbor 공동 작업 ${JSON.stringify(lab.id)}의 harbor_lab_context와 harbor_inbox를 확인하고 현재 배정과 받은 질문을 처리해줘. 같은 대화에서 이어가고 네이티브 실행 승인은 유지해줘.`;
   useEffect(() => {
     setNotice("");
     setInserted("");

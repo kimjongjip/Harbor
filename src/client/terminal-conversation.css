@@ -153,8 +153,10 @@
   vertical-align: middle;
   animation: transcript-step-pulse 1.2s ease-in-out infinite;
 }
-/* Steps that only the CLI's screen has yet go on with the group above. */
-.terminal-native-tools {
+/* Steps that only the CLI's screen has yet go on with the group above. A
+   message that only the screen has looks like a saved one. */
+.terminal-native-tools,
+.conversation-unsaved-question {
   font-family: var(--font-ui, sans-serif);
   font-size: var(--document-font-size, 16px);
   line-height: var(--document-line-height, 1.7);
@@ -179,6 +181,12 @@
   > .conversation-work
   > summary {
   display: none;
+}
+.conversation-unsaved-question small {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: inherit;
+  font-weight: normal;
 }
 .conversation-live-work:empty {
   display: none;

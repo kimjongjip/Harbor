@@ -186,6 +186,36 @@ test(
       f.state.terminals[0].agentState = "working";
       f.gateway.changed();
       await live.getByText("작업 중").waitFor();
+      // Another answer is saved while the screen still shows the turn. The
+      // card has nothing to wait for when that ends too.
+      const before = f.operations.conversation!;
+      f.operations.conversation = async (...args) => {
+        const saved = await before(...args);
+        return args[2]
+          ? saved
+          : { ...saved, items: [...saved.items, { id: "reply-12", turnId: "12", kind: "assistant" as const, text: "질문 12의 답변", turnStatus: "completed" as const }] };
+      };
+      Object.assign(f.state.terminals[0], { agentState: "idle", screenWorking: true });
+      f.gateway.changed();
+      await chat.locator(".message-assistant").getByText("질문 12의 답변").waitFor();
+      assert.equal(await live.count(), 1);
+      await page.evaluate(`
+        window.gone = new Promise((done) => {
+          const from = performance.now();
+          (function look() {
+            if (document.querySelector(".chat-live") && performance.now() - from < 5000) requestAnimationFrame(look);
+            else done(performance.now() - from);
+          })();
+        });
+        0;
+      `);
+      f.state.terminals[0].screenWorking = false;
+      f.gateway.changed();
+      const late = await page.evaluate(() => (window as any).gone as Promise<number>);
+      assert.ok(late < 1500, `the card left ${Math.round(late)} ms after the end`);
+      f.state.terminals[0].agentState = "working";
+      f.gateway.changed();
+      await live.getByText("작업 중").waitFor();
       // A choice the CLI asks for is handed to the terminal view.
       const choice = "\x1b[2J\x1b[HAllow command?\r\n› 1. Yes, proceed\r\n  2. No\r\n\r\n  Press enter to confirm · esc to cancel\r\n";
       f.screen.append(choice);

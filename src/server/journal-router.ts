@@ -17,6 +17,8 @@ const exported = z
   })
   .strict();
 const KEEP_MS = 10 * 60_000;
+/** A server that does not answer keeps nobody waiting longer. */
+const SEARCH_MS = 30_000;
 
 /** Sends one of the journal's own pictures. */
 export function sendJournalImage(journal: Journal, name: string, res: express.Response) {
@@ -43,8 +45,8 @@ export function createJournalRouter(
     /** The page is shown on another computer. */
     remote?(req: express.Request): boolean;
     open?(target: string): void;
-    /** Where this PC's browser finds a page. */
-    address?(page: "today" | "journal"): string | undefined;
+    /** Where this PC's browser finds the journal. */
+    address?(): string | undefined;
   } = {},
 ) {
   const router = express.Router();
@@ -68,10 +70,9 @@ export function createJournalRouter(
         status: 409,
       });
     return new Promise<void>((resolve, reject) => {
-      const settled = journal.write(what);
-      // What is refused at once is told at once.
-      settled.catch(reject);
-      setTimeout(resolve, 1_000);
+      // Whether there is anything to write from is known after the search.
+      journal.write(what, false, resolve).then(resolve, reject);
+      setTimeout(resolve, SEARCH_MS).unref();
     });
   };
   router.post("/days/:key", route((req) => write(req, key(req))));
@@ -88,8 +89,7 @@ export function createJournalRouter(
   router.post(
     "/browser",
     route((req) => {
-      const { page } = z.object({ page: z.enum(["today", "journal"]) }).strict().parse(req.body);
-      const target = address(page);
+      const target = address();
       if (!target || remote(req))
         throw Object.assign(new Error("브라우저는 Harbor가 있는 컴퓨터에서 엽니다."), { status: 409 });
       open(target);

@@ -380,4 +380,10 @@ test("a compaction mid-turn keeps the peer state; a new start or clear waits for
   assert.equal(f.bridge.peers.runtime("terminal-0")!.state, "working");
   await f.hook("SessionStart", { source: "clear" });
   assert.equal(f.bridge.peers.runtime("terminal-0")!.state, "idle");
+  // After Esc no hook tells the other AIs that Claude is free, its screen does.
+  await f.hook("UserPromptSubmit", { prompt: "synthetic prompt" });
+  f.bridge.claudeRests("terminal-0", "stale-native");
+  assert.equal(f.bridge.peers.runtime("terminal-0")!.state, "working");
+  f.bridge.claudeRests("terminal-0", f.bridge.peers.runtime("terminal-0")!.sessionId);
+  assert.equal(f.bridge.peers.runtime("terminal-0")!.state, "idle");
 });

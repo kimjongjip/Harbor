@@ -573,7 +573,7 @@ async function run(
                 : (m.research?.assignmentId?.startsWith("preparation:")
                     ? "연구 계획 준비 요청입니다. harbor_lab_context를 확인하고 사용자와 논의하거나 harbor_lab_plan으로 제안하세요. 공동 작업은 사용자 시작을 기다리세요."
                     : m.research
-                      ? "사용자가 시작한 연구실 메시지입니다. harbor_lab_context로 배정과 현재 단계를 확인하세요."
+                      ? "사용자가 시작한 공동 작업 메시지입니다. harbor_lab_context로 배정과 현재 단계를 확인하세요."
                       : "Harbor 세션에서 온 " +
                         (m.replyToId
                           ? "답장입니다. 원래 작업에 참고하세요."

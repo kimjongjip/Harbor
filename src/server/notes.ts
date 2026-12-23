@@ -441,6 +441,8 @@ export const noteTools = [
 ];
 
 interface Turn {
+  /** The CLI's own name for it. */
+  id?: string;
   sessionId: string;
   startedAt: number;
   tools: number;
@@ -1180,16 +1182,22 @@ export class Notes {
   }
 
   /** Added to the user's message, outside what they typed. `room` is how many
-   * characters other texts leave for the notes. */
-  prompt(terminalId: string, sessionId: string, cwd?: string, room?: number): string {
+   * characters other texts leave for the notes. `during`: the AI was working,
+   * so it belongs to the turn that goes on. The day's record knows that; a turn
+   * the user stopped or that failed does not report its end here. */
+  prompt(
+    terminalId: string,
+    sessionId: string,
+    cwd?: string,
+    room?: number,
+    during = false,
+    id?: string,
+  ): string {
     const terminal = this.terminal(terminalId);
     if (!terminal) return "";
-    this.turns.set(terminalId, {
-      sessionId,
-      startedAt: this.clock(),
-      tools: 0,
-      noted: false,
-    });
+    const running = this.turn(terminalId, sessionId, id);
+    if (!(id ? running?.id === id : during) || !running || running.ended || running.asked)
+      this.begin(terminalId, sessionId, id);
     this.told.delete(sessionId);
     this.told.set(sessionId, this.clock());
     while (this.told.size > 500) this.told.delete(this.told.keys().next().value!);
@@ -1211,17 +1219,31 @@ export class Notes {
     if (state) state.again = true;
   }
 
-  /** Counts a tool without adding anything to the conversation. */
-  used(terminalId: string, sessionId: string, name: string) {
+  private begin(terminalId: string, sessionId: string, id?: string) {
+    const turn: Turn = { id, sessionId, startedAt: this.clock(), tools: 0, noted: false };
+    this.turns.set(terminalId, turn);
+    return turn;
+  }
+  /** The conversation's turn. Every hook names its own: one that was stopped
+   * ends without a word, and what the user typed during it can begin the next
+   * without a hook of its own. */
+  private turn(terminalId: string, sessionId: string, id?: string) {
     const turn = this.turns.get(terminalId);
-    if (turn?.sessionId === sessionId && workTool.test(name)) turn.tools++;
+    if (turn?.sessionId !== sessionId) return;
+    return id && turn.id && turn.id !== id ? this.begin(terminalId, sessionId, id) : turn;
+  }
+
+  /** Counts a tool without adding anything to the conversation. */
+  used(terminalId: string, sessionId: string, name: string, id?: string) {
+    const turn = this.turn(terminalId, sessionId, id);
+    if (turn && workTool.test(name)) turn.tools++;
   }
 
   /** Between a working Claude's tools: only news, and not often. */
-  tool(terminalId: string, sessionId: string, name = "", room = Infinity): string {
+  tool(terminalId: string, sessionId: string, name = "", room = Infinity, id?: string): string {
     const terminal = this.terminal(terminalId);
     if (!terminal) return "";
-    this.used(terminalId, sessionId, name);
+    this.used(terminalId, sessionId, name, id);
     const state = this.session(sessionId);
     const now = this.clock();
     if (
@@ -1241,16 +1263,16 @@ export class Notes {
   remind(
     terminalId: string,
     sessionId: string,
-    options: { continued?: boolean; tools?: number } = {},
+    options: { continued?: boolean; tools?: number; turn?: string } = {},
   ): string | undefined {
     const session = this.session(sessionId);
     if (session) {
       session.said = this.clock();
       this.later();
     }
-    const turn = this.turns.get(terminalId);
+    const turn = this.turn(terminalId, sessionId, options.turn);
     const terminal = this.terminal(terminalId);
-    if (!terminal || !turn || turn.sessionId !== sessionId) return;
+    if (!terminal || !turn) return;
     if (options.tools) turn.tools = options.tools;
     turn.ended = true;
     if (
@@ -1367,9 +1389,9 @@ export class Notes {
     if ((this.resting.get(id) ?? 0) > now) return false;
     try {
       this.conclude(hostId, cwd, {
-        title: `연구실 결과: ${title}`,
+        title: `공동 작업 결과: ${title}`,
         text,
-        source: "연구실",
+        source: "공동 작업",
       });
       return true;
     } catch {

@@ -1,12 +1,15 @@
-import { stoppedTurn, type ConversationTurn } from "./conversation-turns";
+import { answerKey, stoppedTurn, type ConversationTurn } from "./conversation-turns";
 import type { RichTerminalBlock } from "../shared/rich-terminal";
-import { typedPrompt } from "./user-origin";
+import { typedPrompt, userMessageView } from "./user-origin";
 import { transcriptEntries } from "./transcript-steps";
 import { questionText } from "./terminal-live-text";
 import type { AgentProvider } from "../shared/agent-provider";
 import {
+  belowQuestion,
+  waitingNote,
   liveTail,
   questionEnd,
+  type LiveQuestion,
   type LiveTail,
   type LiveTextRange,
   type LiveTool,
@@ -60,9 +63,13 @@ function turnOutline(items: ConversationTurn["items"]): TurnOutline {
       if (entry.kind === "step" ? !entry.result : entry.item.status === "inProgress") pending++;
       continue;
     }
-    const { id, kind, text } = entry.item;
+    const { id, kind, dialog } = entry.item;
+    if (dialog) continue;
     if (kind === "assistant") pending = 0;
-    if (entry.kind !== "system" && text.trim())
+    // The CLI repeats a command as it was typed, like any other prompt.
+    const view = entry.kind === "system" ? userMessageView(entry.item) : undefined,
+      text = !view ? entry.item.text : view.origin === "command" ? view.text : "";
+    if (text.trim())
       shown.push({
         kind: kind === "user" ? "question" : "text",
         id,
@@ -110,7 +117,29 @@ function runningTail(
     ),
     toolOnDisplay: !!state.toolOnDisplay,
     toolBelow,
+    dialog:
+      state.provider === "claude" &&
+      /^\s*[─━]{12,}\s*$/.test(frame.lines[limit] ?? "") &&
+      !/^\s{0,2}❯(?:\s|$)/.test(frame.lines[limit + 1] ?? ""),
   });
+}
+
+/** Messages that wait below the last answer, while Claude sums up the
+ * conversation or a hook runs. */
+function waitingQuestions(frame: TranscriptFrame, floor: number, limit: number) {
+  return liveTail({
+    lines: frame.lines,
+    marks: frame.marks,
+    floor,
+    limit,
+    codex: false,
+    shown: [],
+    calls: 0,
+    answers: new Map(),
+    toolOnDisplay: false,
+    toolBelow: false,
+    // A command above them can be what runs.
+  }).questions.filter(({ start, waiting, hint }) => waiting && (hint || !/^\s*❯\s+[/!]/.test(frame.lines[start])));
 }
 
 /** Comparison only: terminal Markdown renders link labels, not their targets.
@@ -291,7 +320,7 @@ function answerEnd(
   const text = message.text;
   // Two messages can say the same: the rows belong to the one with this id.
   // It gets new rows, with a new number, after every resize.
-  const own = blocks.filter((item) => item.requestId === message.id),
+  const own = blocks.filter((item) => answerKey(item.requestId) === answerKey(message.id)),
     reserved = own.length ? own : blocks.filter((item) => item.text === text);
   if (reserved.length) {
     for (let row = lines.length - 1; row >= 0; row--)
@@ -340,7 +369,7 @@ export function transcriptBoundary(
   if (!last) return { historyCount: 0, nativeStart: 0 };
   const lookup = frameLookup(frame.lines);
   // Slash commands, notices and channel deliveries never appear as a typed prompt row.
-  const question = last.items.find(typedPrompt);
+  const question = last.items.find((item) => typedPrompt(item) && !item.dialog);
   const start = question ? questionRow(lookup, question.text) : -1;
   const completedEnd = (turn: ConversationTurn) => {
     if (!turn.complete) return -1;
@@ -397,6 +426,8 @@ export interface LiveTranscriptLayout {
   texts?: LiveTextRange[];
   /** Rows in between that are a tool the transcript does not show. */
   tools?: LiveTool[];
+  /** Rows in between that are a message of the user it does not have yet. */
+  questions?: LiveQuestion[];
   /** What the newest rows follow, to know a tool that is off the screen for a
    * moment from one that is over. */
   place?: LiveTail["place"];
@@ -414,7 +445,7 @@ function liveArea(frame: TranscriptFrame, provider?: AgentProvider) {
     if (start !== undefined) chrome = { start, framed: true };
   }
   if (provider === "claude") {
-    const activity = claudeActivityStart(frame.lines, frame.end, frame.baseY);
+    const activity = claudeActivityStart(frame.lines, frame.end, frame.baseY, frame.marks);
     if (activity !== undefined) {
       chrome = {
         start: Math.min(activity, chrome?.start ?? activity),
@@ -474,7 +505,7 @@ function findFinalAnswer(
 /** The row after the CLI's note that the user stopped the turn. */
 function stopNotice(lines: readonly string[], limit: number) {
   for (let row = limit - 1; row >= Math.max(0, limit - tailRows); row--)
-    if (/^\s{0,6}(?:[⎿└]\s*)?(?:Interrupted|■ Conversation interrupted)\b/.test(lines[row])) return row + 1;
+    if (/^\s{0,6}(?:[⎿└∷]\s*)?(?:Interrupted|■ Conversation interrupted)\b/.test(lines[row])) return row + 1;
   return -1;
 }
 
@@ -509,15 +540,21 @@ export function unsavedQuestion(
       : 0;
   // Unless it stands below the last answer it can be an earlier question.
   if (answered < 0) return;
-  const questions: string[] = [];
+  const questions: string[] = [],
+    queued: string[] = [];
+  // What waits below the last answer has begun no turn yet.
+  let waits = false;
   for (let row = limit - 1; row >= Math.max(answered, limit - tailRows); row--) {
-    const end = questionEnd(frame.lines, row, limit, frame.marks);
+    const line = frame.lines[row],
+      end = questionEnd(frame.lines, row, limit, frame.marks);
+    if (waitingNote(line)) waits = true;
+    else if (line.trim() && !frame.marks?.[row]?.filled && !belowQuestion(line)) waits = false;
     if (end === undefined) continue;
     const text = questionText(frame.lines.slice(row, end), { codex, columns: state.columns });
     // A command does not always start a turn.
-    if (text && !/^[/!#]/.test(text)) questions.push(text);
+    if (text && !/^[/!#]/.test(text)) (waits ? queued : questions).push(text);
   }
-  const seen = (known: string) => questions.some((text) => unspaced(text) === unspaced(known));
+  const seen = (known: string) => [...questions, ...queued].some((text) => unspaced(text) === unspaced(known));
   // A Codex turn that still runs is read as interrupted as well. Then the
   // notice belongs to an earlier turn, and this one's question is below it.
   if (stopped && last!.items.some((item) => typedPrompt(item) && seen(item.text))) return;
@@ -589,13 +626,15 @@ export function liveTranscriptLayout(
         end >= 0
           ? skipBlankRows(frame.lines, Math.min(end, limit), limit)
           : limit,
-      hidden = spareRows(frame, start, limit);
+      hidden = spareRows(frame, start, limit),
+      questions = state.provider === "claude" ? waitingQuestions(frame, start, limit) : [];
     return {
       historyCount: turns.length,
       nativeStart: start,
       chromeStart: limit,
       live: true,
       ...(hidden.size ? { hidden } : {}),
+      ...(questions.length ? { questions } : {}),
     };
   }
   // The saved part of the running turn is drawn above. Of the CLI's screen
@@ -608,7 +647,17 @@ export function liveTranscriptLayout(
   let split = limit;
   if (task?.start === limit) {
     split = task.end;
-    while (split < frame.end && !frame.lines[split]?.trim()) split++;
+    // Messages that wait stand below the task; the status is below them.
+    while (split < frame.end) {
+      const line = frame.lines[split] ?? "";
+      const end = !line.trim() || belowQuestion(line)
+        ? split + 1
+        : frame.marks?.[split]?.filled
+          ? (questionEnd(frame.lines, split, frame.end, frame.marks) ?? split + 1)
+          : undefined;
+      if (end === undefined) break;
+      split = end;
+    }
   }
   const tail = runningTail(turns, frame, blocks, split, state, !!task && split === limit),
     hidden = new Set([...tail.hidden, ...spareRows(frame, tail.start, split)]);
@@ -620,6 +669,7 @@ export function liveTranscriptLayout(
     ...(hidden.size ? { hidden } : {}),
     ...(tail.texts.length ? { texts: tail.texts } : {}),
     ...(tail.tools.length ? { tools: tail.tools } : {}),
+    ...(tail.questions.length ? { questions: tail.questions } : {}),
     ...(tail.runningTool ? { running: true } : {}),
     ...(tail.place ? { place: tail.place } : {}),
   };

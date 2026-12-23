@@ -33,8 +33,8 @@ export function DeleteResearchDialog({
   );
   return (
     <Modal
-      title="연구실 기록 삭제"
-      subtitle={`${ids.length}개 연구실의 기록을 정리합니다.`}
+      title="공동 작업 기록 삭제"
+      subtitle={`${ids.length}개 공동 작업의 기록을 정리합니다.`}
       onClose={() => !busy && onClose()}
     >
       <div className="research-records-dialog">
@@ -47,12 +47,12 @@ export function DeleteResearchDialog({
           ))}
         </ul>
         <p>
-          선택한 연구실의 계획·토론·실험 기록과 관련 Harbor 메시지를 삭제합니다.
+          선택한 공동 작업의 계획·토론·실험 기록과 관련 Harbor 메시지를 삭제합니다.
           삭제한 기록은 복구할 수 없습니다.
         </p>
         <p>
           열려 있는 터미널, Codex·Claude 자체 대화 기록, 프로젝트 파일과 내보낸
-          결과 문서는 보존합니다. 같은 대화를 새 연구실에 참여시킬 수 있습니다.
+          결과 문서는 보존합니다. 같은 대화를 새 공동 작업에 참여시킬 수 있습니다.
         </p>
         {labs.some(
           (lab) => lab.status !== "completed" && lab.status !== "preparing",

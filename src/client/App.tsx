@@ -9,8 +9,7 @@ import {
 } from "react";
 import {
   ArrowLeft,
-  BookOpenText,
-  CalendarCheck2,
+  CalendarDays,
   Folder,
   PanelLeftClose,
   PanelLeftOpen,
@@ -23,7 +22,6 @@ import {
   X,
   Bell,
   Inbox,
-  FlaskConical,
   MessagesSquare,
   NotebookText,
   Type,
@@ -42,7 +40,7 @@ import { version } from "../../package.json";
 import { api } from "./api";
 import { remoteDesktop } from "./desktop-session";
 import { useDesktopWorkspace } from "./desktop-workspace";
-import type { DayView } from "../shared/day";
+import type { WorkspacePage, WorkspaceSidebar } from "../shared/desktop-workspace";
 import type { HostView, TerminalInfo } from "../shared/types";
 import TerminalWorkspace, { NewTerminalDialog } from "./TerminalWorkspace";
 import { TerminalControlToolbar } from "./TerminalControlBanner";
@@ -64,12 +62,9 @@ import {
   createDebate,
   useDebateSummaries,
 } from "./DebateRoom";
-import { DayPage, DaySidebar, useDay } from "./DayView";
-import { DayTools } from "./DayWindow";
-import { NightSettings } from "./Notes";
-import { JournalPage, JournalSidebar, useJournal } from "./Journal";
+import { JournalList, JournalPage, useJournal } from "./Journal";
 import { journalActions, journalLoad } from "./journal-client";
-import { NotesPage, NotesSidebar } from "./Notes";
+import { NightSettings, NotesPage, NotesSidebar } from "./Notes";
 import { NotesContext } from "./notes-context";
 import { useServerOrder } from "./server-order";
 import {
@@ -157,9 +152,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
   const [terminalControlTarget, setTerminalControlTarget] =
     useState<HTMLDivElement | null>(null);
   const { notices, push, read, sync } = useNotifications();
-  const [page, setPage] = useState<
-    "hosts" | "terminals" | "files" | "debates" | "notes" | "day" | "journal"
-  >("terminals");
+  const [page, setPage] = useState<WorkspacePage>("terminals");
   const [activeId, setActiveId] = useState(() => {
     if (popoutId || initialFocusId) return popoutId || initialFocusId || "";
     try {
@@ -181,25 +174,12 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
   const hostTerminals = useRef(new Map<string, string>());
   const pendingSelection = useRef<string | null>(null);
   const [hostId, setHostId] = useState("");
-  const [sidebar, setSidebar] = useState<
-    | "servers"
-    | "files"
-    | "activity"
-    | "research"
-    | "debates"
-    | "notes"
-    | "day"
-    | "journal"
-  >("servers");
-  /** Empty is today, also after midnight. */
-  const [dayDate, setDayDate] = useState("");
-  const day = useDay(
-    (date) => api<DayView>(`/day${date ? `?date=${date}` : ""}`, undefined, "GET"),
-    dayDate,
-    state.day?.revision,
-    page === "day",
+  const [sidebar, setSidebar] = useState<WorkspaceSidebar>("servers");
+  const journal = useJournal(
+    journalLoad,
+    { journal: state.journal?.revision, day: state.day?.revision, live: state.day },
+    page === "journal",
   );
-  const journal = useJournal(journalLoad, state.journal?.revision, page === "journal");
   const [nightSettings, setNightSettings] = useState(false);
   const [notesId, setNotesId] = useState(() => {
     try {
@@ -469,9 +449,8 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
       if (
         !seenRequests.current.has(request.id) &&
         request.status === "pending" &&
-        // Its terminal shows the question too, and the page of the day.
+        // Its terminal shows the question too, and so does the journal.
         !request.native &&
-        page !== "day" &&
         page !== "journal" &&
         (!popoutId || request.terminal.terminalId === popoutId)
       ) {
@@ -498,7 +477,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
           title: `${lab.title} · ${lab.status === "completed" ? "검토 완료" : "확인 필요"}`,
           body:
             lab.attention ||
-            "최종 결과가 상대 AI의 검토를 통과했습니다. 연구실에서 확인하세요.",
+            "최종 결과가 상대 AI의 검토를 통과했습니다. 토론 탭의 공동 작업에서 확인하세요.",
         });
       seenResearch.current.set(lab.id, lab.status);
     }
@@ -908,7 +887,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 className={sidebar === "servers" ? "active" : ""}
                 onClick={() => {
                   setSidebar("servers");
-                  if (["debates", "notes", "day", "journal"].includes(page))
+                  if (["debates", "notes", "journal"].includes(page))
                     setPage("terminals");
                 }}
               >
@@ -919,7 +898,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 className={sidebar === "files" ? "active" : ""}
                 onClick={() => {
                   setSidebar("files");
-                  if (["debates", "notes", "day", "journal"].includes(page))
+                  if (["debates", "notes", "journal"].includes(page))
                     setPage("terminals");
                 }}
               >
@@ -938,25 +917,15 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 )}
               </button>
               <button
-                className={sidebar === "research" ? "active" : ""}
-                onClick={() => {
-                  setSidebar("research");
-                  setPage("terminals");
-                }}
-              >
-                <FlaskConical size={15} />
-                연구실
-                {researchAttention > 0 && (
-                  <b className="harbor-count">{researchAttention}</b>
-                )}
-              </button>
-              <button
                 className={sidebar === "debates" ? "active" : ""}
-                title="여러 AI 토론방"
+                title="여러 AI의 토론방과 공동 작업"
                 onClick={showDebates}
               >
                 <MessagesSquare size={15} />
                 토론
+                {researchAttention > 0 && (
+                  <b className="harbor-count">{researchAttention}</b>
+                )}
               </button>
               <button
                 className={sidebar === "notes" ? "active" : ""}
@@ -967,30 +936,19 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 노트
               </button>
               <button
-                className={sidebar === "day" ? "active" : ""}
-                title="오늘 AI들이 한 일"
-                onClick={() => {
-                  setDayDate("");
-                  setSidebar("day");
-                  setPage("day");
-                }}
-              >
-                <CalendarCheck2 size={15} />
-                오늘
-                {!!state.day?.questions && (
-                  <b className="harbor-count">{state.day.questions}</b>
-                )}
-              </button>
-              <button
                 className={sidebar === "journal" ? "active" : ""}
-                title="날마다 쌓이는 작업 일지"
+                title="오늘 AI들이 한 일과 날마다 쌓이는 일지"
                 onClick={() => {
+                  journal.go("");
                   setSidebar("journal");
                   setPage("journal");
                 }}
               >
-                <BookOpenText size={15} />
+                <CalendarDays size={15} />
                 일지
+                {!!state.day?.questions && (
+                  <b className="harbor-count">{state.day.questions}</b>
+                )}
               </button>
             </div>
             {sidebar === "servers" && (
@@ -1160,35 +1118,36 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                   }}
                 />
               </>
-            ) : sidebar === "research" ? (
-              <ResearchSidebar
-                state={state}
-                selectedId={researchId}
-                onSelect={selectResearch}
-                onOpen={focus}
-                onPair={showResearchPair}
-                onDetails={() => setResearchDetails(true)}
-                initialHostId={host?.id || ""}
-                initialTerminalId={active?.id}
-                initialCwd={
-                  (active?.hostId === host?.id ? active?.cwd : "") ||
-                  host?.defaultCwd ||
-                  "~"
-                }
-                onError={onError}
-                onCreated={(lab) => {
-                  selectResearch(lab.id);
-                  showResearchPair(lab);
-                  setResearchDetails(false);
-                }}
-              />
             ) : sidebar === "debates" ? (
-              <DebateSidebar
-                selectedId={debatePane || debateId}
-                creating={creatingDebate}
-                onNew={() => void newDebate()}
-                onSelect={openDebate}
-              />
+              <div className="debate-side" data-waiting={researchAttention > 0 || undefined}>
+                <DebateSidebar
+                  selectedId={debatePane || debateId}
+                  creating={creatingDebate}
+                  onNew={() => void newDebate()}
+                  onSelect={openDebate}
+                />
+                <ResearchSidebar
+                  state={state}
+                  selectedId={researchId}
+                  onSelect={(id) => selectResearch(id === researchId ? "" : id)}
+                  onOpen={focus}
+                  onPair={showResearchPair}
+                  onDetails={() => setResearchDetails(true)}
+                  initialHostId={host?.id || ""}
+                  initialTerminalId={active?.id}
+                  initialCwd={
+                    (active?.hostId === host?.id ? active?.cwd : "") ||
+                    host?.defaultCwd ||
+                    "~"
+                  }
+                  onError={onError}
+                  onCreated={(lab) => {
+                    selectResearch(lab.id);
+                    showResearchPair(lab);
+                    setResearchDetails(false);
+                  }}
+                />
+              </div>
             ) : sidebar === "notes" ? (
               <NotesSidebar
                 state={state.notes}
@@ -1196,16 +1155,8 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 onSelect={openNotes}
                 onError={onError}
               />
-            ) : sidebar === "day" ? (
-              <DaySidebar
-                day={day.day}
-                onDate={(date) => {
-                  setDayDate(date);
-                  setPage("day");
-                }}
-              />
             ) : sidebar === "journal" ? (
-              <JournalSidebar journal={journal} />
+              <JournalList journal={journal} onPick={() => setPage("journal")} />
             ) : (
               <WorkspaceInbox
                 state={state}
@@ -1318,8 +1269,6 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                         ? "내 서버"
                         : page === "notes"
                         ? "프로젝트 노트"
-                        : page === "day"
-                        ? "오늘"
                         : page === "journal"
                         ? "일지"
                         : (page === "terminals"
@@ -1329,7 +1278,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                           host?.name ||
                           "워크스페이스"}
                     </span>
-                    {!["hosts", "notes", "day", "journal"].includes(page) && (
+                    {!["hosts", "notes", "journal"].includes(page) && (
                       <>
                         <span>/</span>
                         <b>
@@ -1812,13 +1761,12 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                   onDeleted={() => selectDebate("")}
                 />
               )}
-              {page === "day" && (
-                <div className="day-scroll">
-                  <DayPage
-                    day={day.day}
-                    error={day.error}
-                    now={day.now}
-                    onDate={setDayDate}
+              {page === "journal" && (
+                <div className="journal-scroll">
+                  <JournalPage
+                    journal={journal}
+                    image={journalLoad.image}
+                    listed={sidebarVisible && sidebar === "journal"}
                     answer={(question, answer) =>
                       api(`/requests/${question.requestId}/respond`, answer)
                     }
@@ -1826,15 +1774,6 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                       setSidebar("servers");
                       void focus(id);
                     }}
-                    {...(remoteDesktop ? {} : { tools: <DayTools onError={onError} /> })}
-                  />
-                </div>
-              )}
-              {page === "journal" && (
-                <div className="day-scroll">
-                  <JournalPage
-                    journal={journal}
-                    image={journalLoad.image}
                     actions={{
                       ...journalActions,
                       // The folder is on the PC Harbor runs on.

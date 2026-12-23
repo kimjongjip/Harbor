@@ -30,7 +30,7 @@ export function newestHistoryTurns(items: MessageItem[]): HistoryTurn[] {
     if (
       !current ||
       (item.turnId && currentTurnId && !sameTurn) ||
-      (item.kind === "user" && !sameTurn)
+      (item.kind === "user" && !item.midTurn && !sameTurn)
     ) {
       turns.push([item]);
     } else {
@@ -46,7 +46,7 @@ export function newestHistoryTurns(items: MessageItem[]): HistoryTurn[] {
 }
 
 export function recentHistoryQuestion(items: MessageItem[]): string {
-  return [...items].reverse().find(typedPrompt)?.text || "";
+  return [...items].reverse().find((item) => typedPrompt(item) && !item.dialog)?.text || "";
 }
 
 export function historySnippet(text: string, limit = 180): string {

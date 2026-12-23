@@ -18,6 +18,8 @@ interface Step {
   block?: { id: string; requestId: string; text: string };
   /** The conversation as it is saved from now on. */
   saved?: MessageItem[];
+  /** What waits for the AI by the record from now on. */
+  waiting?: string[];
   state?: "working" | "idle";
 }
 interface Script {
@@ -222,6 +224,85 @@ function codex(): Script {
   return { provider: "codex", question, texts, commands, steps };
 }
 
+const message = "색은 파란색으로 해 주고 이름도 함께 바꿔 줘";
+/** The user says something while a command runs. It waits until the command has
+ * ended, is in the turn from then on, and is read from the record much later. */
+function meanwhile(provider: "claude" | "codex"): Script {
+  const base = provider === "claude" ? claude() : codex();
+  const steps: Step[] = [];
+  const rows = (at: number, above: string[], status = true) =>
+    steps.push({
+      at,
+      rows: screen(
+        above,
+        provider === "claude"
+          ? [
+              ...(status
+                ? [`✻ Working… (${Math.floor(at / 1000)}s · ↓ 47 tokens)`, dim("  ⎿  Tip: Use /btw to ask a quick side question without interrupting the work")]
+                : ["✻ Churned for 7s · done"]),
+              "",
+              "─".repeat(width),
+              "❯ ",
+              "─".repeat(width),
+              "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt",
+            ]
+          : [
+              ...(status ? [`• Working (${Math.floor(at / 1000)}s • esc to interrupt)`, ""] : [""]),
+              box(""),
+              box("› Ask Codex to do anything"),
+              box(""),
+              "  gpt-5.4 default · /fixture",
+              "  ? for shortcuts",
+            ],
+      ),
+    });
+  const ask = (text: string) => (provider === "claude" ? [box(`❯ ${text}`), ""] : [box(""), box(`› ${text}`), box(""), ""]);
+  const line = (n: number) => [`${provider === "claude" ? "●" : "•"} ${texts[n - 1]}`, ""];
+  const tool = (n: number, on: boolean, offer = false) =>
+    provider === "claude"
+      ? on
+        ? [
+            `${dim("●")} \x1b[1mRunning 1 shell command…\x1b[0m`,
+            dim(`  ⎿  $ ${commands[n - 1]}`),
+            ...(offer ? [dim("     (ctrl+b to run in background)")] : []),
+            "",
+          ]
+        : [dim("  Ran 1 shell command"), ""]
+      : [`    ▸ \x1b[1m${on ? "Running" : "Ran"}\x1b[0m ${commands[n - 1]}`, ""];
+  const begin = [...ask(question), ...line(1)],
+    waits = provider === "claude" ? [...ask(message).slice(0, 1), dim("  ⎿  Queued · ctrl+x ctrl+s to send now"), ""] : [];
+  const one = [item("q", "user", question), item("a1", "assistant", texts[0], { phase: "commentary" })];
+  const first = provider === "claude" ? [call(1, commands[0])] : [];
+  const ran = (n: number) =>
+    provider === "claude"
+      ? [call(n, commands[n - 1]), result(n)]
+      : [item(`c${n}`, "command", commands[n - 1], { status: "completed", detail: `synthetic output ${n}` })];
+  steps.push({ at: 0, state: "working", saved: one.slice(0, 1) });
+  rows(100, ask(question));
+  rows(500, [...begin, ...tool(1, true)]);
+  steps.push({ at: 900, saved: [...one, ...first] });
+  if (waits.length) {
+    rows(3000, [...begin, ...tool(1, true), ...waits]);
+    rows(3400, [...begin, ...tool(1, true, true), ...waits]);
+  }
+  const taken = [...begin, ...tool(1, false), ...ask(message)];
+  // Claude takes it off its screen for a moment before it stands there again.
+  if (waits.length) rows(4340, [...begin, ...tool(1, true, true)]);
+  rows(4400, taken);
+  rows(5200, [...taken, ...line(2)]);
+  // Harbor typesets a text of Claude before the record of either is read.
+  if (provider === "claude") {
+    steps.push({ at: 5260, block: { id: "2".repeat(20), requestId: "a2", text: texts[1] } });
+    rows(5300, [...taken, ...Array.from({ length: 3 }, (_, row) => `  ~HBR:${"2".repeat(20)}:${row}~`), ""]);
+  }
+  const all = [...one, ...ran(1), item("m", "user", message, { midTurn: true }), item("a2", "assistant", texts[1], { phase: "commentary" }), ...ran(2)];
+  steps.push({ at: 7600, saved: all });
+  rows(8200, [...ask(message), ...line(2), ...tool(2, false), ...line(3)], false);
+  steps.push({ at: 8200, state: "idle" });
+  steps.push({ at: 9000, saved: ended([...all, item("a3", "assistant", texts[2])]) });
+  return { ...base, question: message, texts, commands: commands.slice(0, 1), steps };
+}
+
 const fixture = `
 import React,{useEffect,useState}from'react';import{createRoot}from'react-dom/client';
 import{Terminal}from'@xterm/xterm';import{TerminalReader}from'./src/client/TerminalReader';
@@ -231,13 +312,13 @@ import'./src/client/typography.css';
 Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'visible'});
 window.harborDesktop={workspaceTabs:()=>({})};
 const provider=new URLSearchParams(location.search).get('provider');
-let saved=[];window.failing=location.search.includes('failing');window.requests=0;
+let saved=[],waiting=[];window.failing=location.search.includes('failing');window.requests=0;
 window.fetch=async url=>{
   if(!String(url).includes('/history/'))return new Response('{"blocks":[]}',{headers:{'Content-Type':'application/json'}});
   window.requests++;await new Promise(resolve=>setTimeout(resolve,40));
   if(window.failing)return new Response('{"error":"The conversation cannot be read."}',{status:404,headers:{'Content-Type':'application/json'}});
   return new Response(JSON.stringify({thread:{id:'session',hostId:'local',title:'Synthetic',preview:'',cwd:'/fixture'},
-    items:saved.filter(entry=>entry.kind==='user'||entry.kind==='assistant'),timeline:saved,nextCursor:null}),{headers:{'Content-Type':'application/json'}});
+    items:saved.filter(entry=>entry.kind==='user'||entry.kind==='assistant'),timeline:saved,...(waiting.length?{waiting}:{}),nextCursor:null}),{headers:{'Content-Type':'application/json'}});
 };
 const letters=text=>text.normalize('NFC').replace(/[^\\p{L}\\p{N}]+/gu,'');
 const shown=node=>node.checkVisibility()&&node.getBoundingClientRect().height>0;
@@ -249,6 +330,7 @@ function Fixture(){
     native.open(document.getElementById('native'));setTerm(native);window.native=native;
     const apply=step=>{
       if(step.saved)saved=step.saved;
+      if(step.waiting)waiting=step.waiting;
       if(step.block)setBlocks(list=>[...list,{terminalId:'terminal',sessionId:'session',...step.block}]);
       if(step.rows)native.write('\\x1b[?2026h\\x1b[H\\x1b[2J'+step.rows.join('\\r\\n')+'\\x1b['+(step.rows.findLastIndex(row=>/[❯›] /.test(row))+1)+';3H\\x1b[?2026l');
       if(step.state)setInfo(value=>({...value,agentState:step.state}));
@@ -382,6 +464,120 @@ for (const script of [claude(), codex()])
           assert.ok(sample.height > highest - 45, `the page fell back at ${about(sample)}`);
           highest = Math.max(highest, sample.height);
         }
+        assert.deepEqual(errors, []);
+      }),
+  );
+
+for (const script of [meanwhile("claude"), meanwhile("codex")])
+  test(
+    `what the user says while ${script.provider} works stays a question of its own in its place`,
+    { skip: process.platform !== "win32", timeout: 90000 },
+    () =>
+      open(script.provider, "", async (page, _directory, errors) => {
+        await page.evaluate((value) => (window as any).play(value), script);
+        // Codex lists what waits above its input. Claude's stands in its transcript.
+        if (script.provider === "claude")
+          await page
+            .locator(".conversation-unsaved-question")
+            .getByText("보냄, AI가 아직 읽지 않음 · 바로 보내기 ctrl+x ctrl+s", { exact: true })
+            .waitFor({ timeout: 15000 });
+        await page.waitForFunction(() => (window as any).finished, null, { timeout: 45000 });
+        assert.equal(await page.locator(".conversation-unsaved-question").count(), 0);
+        const samples: Sample[] = await page.evaluate(() => (window as any).samples);
+        const from = samples.findIndex((sample) => sample.question.some(Boolean));
+        assert.ok(from >= 0, "it never appeared");
+        for (const sample of samples.slice(from))
+          assert.deepEqual(sample.question, [1, 0], `${sample.t} ms: ${JSON.stringify(sample)}`);
+        // The work above it folds when the AI is given the message, not only
+        // when the next text begins.
+        const folded = samples.findIndex((sample, at) => at > from && !sample.commands[0]),
+          answered = samples.findIndex((sample) => sample.texts[1].some(Boolean));
+        assert.ok(folded > 0 && folded < answered, `folded at ${folded}, answered at ${answered}`);
+        assert.deepEqual(
+          await page.evaluate(() =>
+            [...document.querySelectorAll(".terminal-conversation :is(.transcript-message, .transcript-commentary, .conversation-work)")].map((node) =>
+              node.matches(".conversation-work")
+                ? `work ${(node as HTMLDetailsElement).open ? "open" : "folded"}`
+                : node.matches(".user") ? "user" : "text",
+            ),
+          ),
+          ["user", "text", "work folded", "user", "text", "work folded", "text"],
+        );
+        assert.deepEqual(errors, []);
+      }),
+  );
+
+test(
+  "a message that waits stays on display when a small window has no room for it",
+  { skip: process.platform !== "win32", timeout: 60000 },
+  () =>
+    open("claude", "", async (page, _directory, errors) => {
+      const messages = ["첫째로 색을 파란색으로 바꿔 줘", "둘째로 이름도 함께 바꿔 줘", "셋째로 시험을 하나 더해 줘"];
+      const apply = (step: Omit<Step, "at">) => page.evaluate((value) => (window as any).apply(value), step);
+      const footer = ["✻ Working… (3s · ↓ 47 tokens)", "", "─".repeat(width), "❯ ", "─".repeat(width), "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"];
+      const work = [`● ${texts[0]}`, "", `${dim("●")} \x1b[1mRunning 1 shell command…\x1b[0m`, dim(`  ⎿  $ ${commands[0]}`), ""];
+      const waits = (...list: string[]) => [...list.map((text) => box(`❯ ${text}`)), dim("  ⎿  Queued · ctrl+x ctrl+s to send now"), ""];
+      const saved = [item("q", "user", question), item("a1", "assistant", texts[0], { phase: "commentary" }), call(1, commands[0])];
+      const shown = page.locator(".conversation-unsaved-question");
+      const said = (selector: string) => page.locator(selector).allTextContents().then((all) => all.map((text) => messages.findIndex((message) => text.includes(message))));
+      await apply({ state: "working", saved, rows: screen([box(`❯ ${question}`), "", ...work, ...waits(...messages.slice(0, 2))], footer), waiting: messages.slice(0, 2) });
+      await shown.nth(1).waitFor({ timeout: 15000 });
+      // The third takes the first one's place in the window.
+      await apply({ rows: screen([...work, ...waits(...messages.slice(1))], footer), waiting: messages });
+      await shown.nth(2).waitFor({ timeout: 5000 });
+      assert.deepEqual(await said(".conversation-unsaved-question"), [0, 1, 2]);
+      // Read by the AI, each is a saved message and none of them waits.
+      await apply({
+        rows: screen([dim("  Ran 1 shell command"), "", ...messages.slice(1).flatMap((text) => [box(`❯ ${text}`), ""]), `● ${texts[1]}`, ""], footer),
+        saved: [...saved, result(1), ...messages.map((text, n) => item(`m${n}`, "user", text, { midTurn: true })), item("a2", "assistant", texts[1], { phase: "commentary" })],
+        waiting: [],
+      });
+      await shown.first().waitFor({ state: "detached", timeout: 10000 });
+      assert.deepEqual(await said(".terminal-conversation .transcript-message.user"), [-1, 0, 1, 2]);
+      assert.deepEqual(errors, []);
+    }),
+);
+
+for (const provider of ["claude", "codex"] as const)
+  test(
+    `the first question to ${provider} is on display as soon as it is taken`,
+    { skip: process.platform !== "win32", timeout: 60000 },
+    () =>
+      open(provider, "", async (page, _directory, errors) => {
+        const banner = [
+          "  Synthetic CLI v1.2.3",
+          "  A model of the fixture · a plan of the fixture",
+          "  /fixture/with/a/name/that/fills/the/row",
+          "",
+          "  Tip: these rows leave when the question takes their place.",
+          "",
+        ];
+        const footer =
+          provider === "claude"
+            ? ["─".repeat(width), "❯ ", "─".repeat(width), "  ⏵⏵ auto mode on (shift+tab to cycle)"]
+            : [box(""), box("› Ask Codex to do anything"), box(""), "  gpt-5.4 default · /fixture", "  ? for shortcuts"];
+        const asked =
+          provider === "claude"
+            ? [box(`❯ ${question}`), "", "✻ Working… (0s)", ""]
+            : [box(""), box(`› ${question}`), box(""), "", "• Working (0s • esc to interrupt)", ""];
+        await page.evaluate((rows) => (window as any).apply({ rows, saved: [] }), screen(banner, footer));
+        await page.locator(".terminal-native-flow").getByText(/Synthetic CLI v1\.2\.3/).waitFor();
+        await page.waitForTimeout(500);
+        const waited = await page.evaluate(
+          async ({ rows, question }) => {
+            const started = performance.now();
+            (window as any).apply({ rows, state: "working" });
+            while (
+              performance.now() - started < 3000 &&
+              ![...document.querySelectorAll(".transcript-message.user")].some((node) => node.textContent!.includes(question))
+            )
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            return Math.round(performance.now() - started);
+          },
+          { rows: screen([...banner, ...asked], footer), question },
+        );
+        // The rows of an earlier screen are kept for 350 ms when most of them leave.
+        assert.ok(waited < 200, `${waited} ms`);
         assert.deepEqual(errors, []);
       }),
   );

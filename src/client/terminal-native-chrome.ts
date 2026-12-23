@@ -421,6 +421,7 @@ export function claudeActivityStart(
   lines: readonly string[],
   end: number,
   floor: number,
+  marks?: NativeChromeFrame["marks"],
 ) {
   let start = foregroundTask(lines, end - 1, floor)?.start;
   // An SSH repaint may contain the elapsed status before the composer rules.
@@ -439,6 +440,9 @@ export function claudeActivityStart(
         line,
       )
     ) {
+      // Below a filled message it is only the note that it waits.
+      const cut = /^\s*…\s*\+\d+ lines?\s*$/.test(lines[row - 1] ?? "");
+      if (marks?.[row - (cut ? 2 : 1)]?.filled) continue;
       let first = row;
       while (first > floor) {
         const above = lines[first - 1];

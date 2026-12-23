@@ -71,7 +71,7 @@ export class MobileConversations {
           items: detail.items
             .filter((item) => item.kind === "user" || item.kind === "assistant")
             .map(
-              ({ id, turnId, kind, text, imageCount, phase, turnStatus }) => ({
+              ({ id, turnId, kind, text, imageCount, phase, turnStatus, midTurn, origin, detail }) => ({
                 id,
                 turnId,
                 kind,
@@ -79,12 +79,18 @@ export class MobileConversations {
                 imageCount,
                 phase,
                 turnStatus,
+                ...(midTurn ? { midTurn } : {}),
+                // Without it a notice reads as something the user said.
+                ...(origin ? { origin } : {}),
+                // Only a sender's name is shown; a summary can be very long.
+                ...(origin === "channel" && detail ? { detail } : {}),
               }),
             ),
           ...(options.includeActivity && detail.timeline
             ? { timeline: detail.timeline }
             : {}),
           nextCursor: detail.nextCursor,
+          ...(detail.waiting?.length ? { waiting: detail.waiting } : {}),
           ...(detail.notice ? { notice: detail.notice } : {}),
         });
       })

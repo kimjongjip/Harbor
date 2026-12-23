@@ -75,7 +75,7 @@ export function CliApprovalSettings({ host }: { host: HostView }) {
               </p>
               <p>
                 저장 후 새로 여는 터미널에 적용됩니다. 대화 기록 이어가기와
-                연구실에서 새로 띄우는 AI도 포함합니다. 실행 중인 AI와 기존 tmux
+                공동 작업에서 새로 띄우는 AI도 포함합니다. 실행 중인 AI와 기존 tmux
                 세션은 바뀌지 않습니다.
               </p>
               <p>

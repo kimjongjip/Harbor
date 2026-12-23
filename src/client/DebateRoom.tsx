@@ -286,9 +286,11 @@ export function DebateSidebar({
           <Plus size={14} />
         </button>
       </div>
-      <p className="debate-sidebar-hint">
-        질문 하나에 여러 AI가 각자 답한 뒤 서로의 답을 읽고 토론합니다.
-      </p>
+      {list && !list.length && (
+        <p className="debate-sidebar-hint">
+          질문 하나에 여러 AI가 각자 답한 뒤 서로의 답을 읽고 토론합니다.
+        </p>
+      )}
       {list && !list.length && (
         <button className="debate-sidebar-empty" onClick={onNew} disabled={creating}>
           <Plus size={14} /> 첫 토론방 만들기

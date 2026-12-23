@@ -16,9 +16,8 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import type { MobileState } from "../../shared/mobile";
 import { HARBOR_VERSION } from "../../shared/version";
-import type { DayQuestion, DayView } from "../../shared/day";
+import type { DayQuestion } from "../../shared/day";
 import type { HarborAnswer, HarborRequest } from "../../shared/requests";
-import { DayPage, useDay } from "../DayView";
 import { JournalPage, useJournal, type JournalLoad } from "../Journal";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { restoreTerminalReplay, writeTerminal } from "../terminalReplay";
@@ -27,8 +26,10 @@ import { uploadInChunks } from "../chunked-upload";
 import { useMobileHistoryAnswers } from "./useMobileHistoryAnswers";
 import { MobileTerminalRich } from "./MobileTerminalRich";
 import { MobileChatView } from "./MobileChatView";
+import { newestMessage } from "./MobileConversation";
+import type { SentMessage } from "./sent-messages";
 import { MobileScreenCache } from "./screen-cache";
-import { activityLabel, mobileActivity } from "./session-activity";
+import { activityLabel, agentWaits, agentWorks, mobileActivity } from "./session-activity";
 import { codexWorkingFooter } from "../../shared/codex-working-footer";
 import { MobileNotifications } from "./MobileNotifications";
 import { MobileQuota } from "./MobileQuota";
@@ -51,7 +52,7 @@ import {
   Search,
   Settings,
   Terminal as TerminalIcon,
-  CalendarCheck2,
+  CalendarDays,
   Layers,
   X,
 } from "lucide-react";
@@ -59,10 +60,11 @@ import "@xterm/xterm/css/xterm.css";
 import "katex/dist/katex.min.css";
 import "./mobile.css";
 
-/** On the phone the journal is only read. */
+/** On the phone the journal is read, and its questions answered. */
 const journalLoad: JournalLoad = {
   index: () => api("/journal"),
   week: (monday) => api(`/journal/weeks/${monday}`),
+  day: (date) => api(`/day${date ? `?date=${date}` : ""}`),
   image: (file) => `/mobile-api/journal/images/${file}`,
 };
 async function api<T = any>(
@@ -251,7 +253,7 @@ function RequestCard({
 function App() {
   const [state, setState] = useState<MobileState>(),
     [selected, setSelected] = useState(initialTerminal);
-  const [tab, setTab] = useState<"sessions" | "day" | "terminal" | "settings">(
+  const [tab, setTab] = useState<"sessions" | "journal" | "terminal" | "settings">(
     selected ? "terminal" : "sessions",
   );
   const [status, setStatus] = useState("연결 확인 중"),
@@ -320,6 +322,15 @@ function App() {
   };
   const [chatRevision, setChatRevision] = useState(0);
   const [chatLatest, setChatLatest] = useState(0);
+  // The CLI saves a message only when it takes it into its work. Until then the
+  // chat shows what was sent from here.
+  const [sent, setSent] = useState<SentMessage[]>([]);
+  // It is in the CLI's input box, and waits for Enter.
+  const leftOver = useRef<SentMessage | undefined>(undefined);
+  const forgetSent = useCallback(
+    (ids: string[]) => setSent((old) => old.filter((message) => !ids.includes(message.id))),
+    [],
+  );
   const [hideClaudeMods, setHideClaudeMods] = useState(() => {
     try {
       return localStorage.getItem("harbor.mobile.hideClaudeMods") !== "false";
@@ -362,6 +373,11 @@ function App() {
     !!(terminal.agentSessionId || terminal.resumeThreadId);
   const showChat =
     chatAvailable && view === "chat" && terminalPeek !== selected;
+  const chatSession = terminal?.agentSessionId || terminal?.resumeThreadId;
+  const chatSent = useMemo(
+    () => sent.filter((message) => message.terminalId === selected && message.sessionId === chatSession),
+    [sent, selected, chatSession],
+  );
   // A finished or waiting turn has a reply to show; read it at once.
   const agentState = terminal?.agentState;
   useEffect(() => {
@@ -599,21 +615,13 @@ function App() {
     viewportRef.current?.latest();
     setError("");
   }
-  const [dayDate, setDayDate] = useState("");
-  const [dayView, setDayView] = useState<"day" | "journal">("day");
   const journal = useJournal(
     journalLoad,
-    state?.journal?.revision,
-    paired && tab === "day" && dayView === "journal",
-  );
-  const day = useDay(
-    (date) => api<DayView>(`/day${date ? `?date=${date}` : ""}`),
-    dayDate,
-    state?.day?.revision,
-    paired && tab === "day" && dayView === "day",
+    { journal: state?.journal?.revision, day: state?.day?.revision, live: state?.day },
+    paired && tab === "journal",
   );
   /** Answering needs a terminal's input for a moment, and gives it back. */
-  async function answerFromDay(question: DayQuestion, answer: HarborAnswer) {
+  async function answerFromJournal(question: DayQuestion, answer: HarborAnswer) {
     const target = state?.terminals.find((t) => t.id === question.terminalId);
     if (!state || !target) throw new Error("이 대화의 터미널이 닫혔습니다.");
     const clientId = crypto.randomUUID();
@@ -1134,6 +1142,21 @@ function App() {
     const text = draft,
       target = selected,
       draftSession = draftSessions.current.get(selected);
+    // Noted before sending: the CLI can save it before the answer is here. A
+    // command such as /model, or a choice in a dialog, is no message. Only an
+    // open chat can tell later whether it was read.
+    const session = terminal.agentSessionId || terminal.resumeThreadId;
+    const message: SentMessage | undefined =
+      !key && submit && showChat && terminal.agentKind && session && !agentWaits(terminal) && /^\s*[^\s/!#]/.test(text)
+        ? {
+            id: crypto.randomUUID(),
+            terminalId: target,
+            sessionId: session,
+            text: text.trim(),
+            during: agentWorks(terminal),
+            after: newestMessage(target, session),
+          }
+        : undefined;
     try {
       const credentials = await control.authorize();
       const result = await api<{ left?: boolean }>("/input", {
@@ -1162,6 +1185,10 @@ function App() {
           setChatRevision((value) => value + 1);
         }
       }
+      const gone =
+        key === "Enter" && leftOver.current?.terminalId === target ? leftOver.current : result.left ? undefined : message;
+      if (gone) setSent((old) => [...old.slice(-19), gone]);
+      leftOver.current = result.left ? message : undefined;
       if (result.left) {
         setUnsent(target);
         setError(
@@ -1344,6 +1371,7 @@ function App() {
             onClick={() => {
               setError("");
               setUnsent("");
+              leftOver.current = undefined;
             }}
           >
             ×
@@ -1509,29 +1537,13 @@ function App() {
               </div>
             )}
           </main>
-          <main className="page day-tab" hidden={tab !== "day"}>
-            {!!state?.journal && (
-              <div className="view-switch day-switch" role="group" aria-label="볼 것">
-                <button aria-pressed={dayView === "day"} onClick={() => setDayView("day")}>
-                  오늘
-                </button>
-                <button aria-pressed={dayView === "journal"} onClick={() => setDayView("journal")}>
-                  일지
-                </button>
-              </div>
-            )}
-            {dayView === "journal" ? (
-              <JournalPage journal={journal} image={journalLoad.image} />
-            ) : (
-              <DayPage
-                day={day.day}
-                error={day.error}
-                now={day.now}
-                onDate={setDayDate}
-                answer={answerFromDay}
-                open={choose}
-              />
-            )}
+          <main className="page journal-tab" hidden={tab !== "journal"}>
+            <JournalPage
+              journal={journal}
+              image={journalLoad.image}
+              answer={answerFromJournal}
+              open={choose}
+            />
           </main>
           <div
             className="terminal-page"
@@ -1683,6 +1695,8 @@ function App() {
                   blocks={currentAnswers}
                   revision={chatRevision}
                   latest={chatLatest}
+                  sent={chatSent}
+                  onSaved={forgetSent}
                   renderText={(text) => <Markdown text={text} />}
                   onOpenTerminal={() => setTerminalPeek(selected)}
                 />
@@ -1877,14 +1891,14 @@ function App() {
             {(
               [
                 ["sessions", "세션"],
-                ["day", "오늘"],
+                ["journal", "일지"],
                 ["terminal", "터미널"],
                 ["settings", "설정"],
               ] as const
             ).map(([id, label]) => {
               const Icon = {
                 sessions: Layers,
-                day: CalendarCheck2,
+                journal: CalendarDays,
                 terminal: TerminalIcon,
                 settings: Settings,
               }[id];
@@ -1901,7 +1915,7 @@ function App() {
                 >
                   <Icon size={20} />
                   <span>{label}</span>
-                  {id === "day" && !!state?.day?.questions && (
+                  {id === "journal" && !!state?.day?.questions && (
                     <b className="nav-count" aria-label={`답할 것 ${state.day.questions}개`}>
                       {state.day.questions}
                     </b>

@@ -2,16 +2,15 @@
 import path from 'node:path';
 import { homedir } from 'node:os';
 import type { SFTPWrapper, Client } from 'ssh2';
-import { claudeProgressUpdates } from './claude-history-items.js';
 import type { HostConfig } from '../shared/types.js';
 import type { HistoryThread, HistoryPage, HistoryDetail, HistoryReadOptions } from '../shared/history.js';
 import { passwordConnection } from './ssh-connect.js';
 import { claudeHistoryFingerprint, decodeClaudePageCursor, encodeClaudePageCursor, readClaudeRecordsBackwards } from './claude-history-pages.js';
-import { assembleClaudeHistory, belongsToClaudeSession, projectClaudeRecord, type ClaudeHistoryRecord } from './claude-history-items.js';
+import { assembleClaudeHistory, belongsToClaudeSession, claudeProgressUpdates, claudeUserRow, claudeWaiting, projectClaudeRecord, type ClaudeHistoryRecord } from './claude-history-items.js';
 import { historyActivities } from './history-activity.js';
 import { readSftpRange } from './sftp-range.js';
 import { claudeUsageTail } from './terminal-usage.js';
-import { withoutPasteMarks } from '../shared/user-message-origin.js';
+import { classifyUserMessage, withoutPasteMarks } from '../shared/user-message-origin.js';
 
 const SAMPLE = 64 * 1024;
 const validId = (id: string) => /^[a-zA-Z0-9_-]{1,150}$/.test(id);
@@ -93,11 +92,13 @@ function titlePrompt(row: any): { text: string; command: boolean } {
   return { text: withoutPasteMarks(text), command: false };
 }
 export function parseClaudeHistory(hostId: string, id: string, text: string, modified: number, options: HistoryReadOptions = {}): HistoryDetail {
-  const rows = records(text).filter(r => belongsToClaudeSession(r, id));
+  const rows = records(text).filter(r => belongsToClaudeSession(r, id)).map(claudeUserRow);
   const deduplicated = new Map<string, any>();
+  const asked = new Set(rows.flatMap(r => r.type === 'user' && !r.midTurn && r.uuid ? [r.uuid] : []));
   let anonymous = 0;
   for (const row of rows) {
-    const key = typeof row.uuid === 'string' ? row.uuid : `anonymous-${anonymous++}`;
+    if (row.midTurn && asked.has(row.queuedId)) continue;
+    const key = row.queuedId || (typeof row.uuid === 'string' ? row.uuid : `anonymous-${anonymous++}`);
     deduplicated.delete(key); deduplicated.set(key, row);
   }
   const visible = [...deduplicated.values()].filter(r => !r.isSidechain && (!r.isMeta || ideUserInput(r)) && ['user', 'assistant'].includes(r.type) && messageText(r));
@@ -105,7 +106,7 @@ export function parseClaudeHistory(hostId: string, id: string, text: string, mod
     const value = rows.filter(r => !r.isSidechain && r.type === type && typeof r[field] === 'string').at(-1)?.[field];
     return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
   };
-  const prompts = visible.filter(r => r.type === 'user').map(titlePrompt);
+  const prompts = visible.filter(r => r.type === 'user' && !(r.midTurn && classifyUserMessage(messageText(r), r.origin?.kind).origin)).map(titlePrompt);
   const preview = (prompts.find(p => p.text && !p.command)?.text || prompts.find(p => p.text)?.text || '').slice(0, 300);
   // Claude 2.1.258's resume picker prefers agent name, custom name, AI title, summary, then a prompt.
   const title = metadata('agent-name', 'agentName') || metadata('custom-title', 'customTitle') || metadata('ai-title', 'aiTitle') || metadata('summary', 'summary') || preview || 'Claude 대화';
@@ -348,7 +349,7 @@ export class ClaudeHistory {
         titles = titleValues(sample, id);
         this.remember(sessionKey(host.id, id), { file: entry.file, size: current.size, thread, titles });
       }
-      const projected: ClaudeHistoryRecord[] = [], seen = new Set<string>(), latestTitles: Titles = {};
+      const projected: ClaudeHistoryRecord[] = [], seen = new Set<string>(), latestTitles: Titles = {}, queue: any[] = [];
       let remaining = snapshot.remaining, fallbackCwd = '', visibleCount = 0, activityCount = 0;
       const scanned = await readClaudeRecordsBackwards(read, snapshot.at, snapshot.skip, alive, (line, start) => {
         let row: any; try { row = JSON.parse(line.toString('utf8')); } catch { return false; }
@@ -358,10 +359,18 @@ export class ClaudeHistory {
           if (field && latestTitles[row.type as keyof Titles] === undefined && typeof row[field] === 'string') latestTitles[row.type as keyof Titles] = row[field].replace(/\s+/g, ' ').trim().slice(0, 180);
           if (typeof row.cwd === 'string') fallbackCwd = row.cwd;
         }
+        if (row.type === 'queue-operation') { queue.unshift(row); return false; }
         if (typeof row.uuid === 'string') { if (seen.has(row.uuid)) return false; seen.add(row.uuid); }
+        row = claudeUserRow(row);
+        // Read backwards: a message stored again later has been seen by now.
+        if (row.midTurn && row.queuedId) {
+          if (seen.has(row.queuedId)) return false;
+          seen.add(row.queuedId);
+        }
         const input = ideUserInput(row);
         const record = projectClaudeRecord(row, typeof row.uuid === 'string' ? row.uuid : `${id}-byte-${start}`, messageText(row), input, !!options.includeActivity);
         if (!record) return false;
+        if (record.prompt && !record.items[0]?.origin) queue.unshift(row);
         const at = options.times ? Date.parse(row.timestamp) : NaN;
         if (at) for (const item of record.items) item.at = at;
         const visible = record.items.some(item => item.kind === 'user' || item.kind === 'assistant');
@@ -379,6 +388,7 @@ export class ClaudeHistory {
         // The newest work (often a running turn) gets the preview budget first.
         messages.timeline = historyActivities.previewAll(host, 'claude', id, messages.timeline, item => item.kind !== 'user' && item.kind !== 'assistant');
       }
+      const waiting = cursor ? [] : claudeWaiting(queue);
       const notice = [
         scanned.oversized ? '8 MB를 넘는 개별 기록 항목은 표시하지 않았습니다. 원본 파일은 유지되며 이전 대화를 계속 불러올 수 있습니다.' : '',
         activityOmitted ? '개별 기록 하나의 작업 항목이 2,048개를 넘어 일부를 표시하지 않았습니다. 원본 기록은 유지됩니다.' : '',
@@ -386,6 +396,7 @@ export class ClaudeHistory {
       return {
         thread: { ...thread, updatedAt: current.modified, cwd: thread.cwd || fallbackCwd, title: Object.keys(titleFields).map(type => combined[type as keyof Titles]).find(Boolean) || thread.title },
         ...messages,
+        ...(waiting.length ? { waiting } : {}),
         nextCursor: scanned.at > 0 ? encodeClaudePageCursor({ at: scanned.at, size: snapshot.size, modified: snapshot.modified, fingerprint, skip: scanned.skip, remaining }) : null,
         ...(notice ? { notice } : {}),
       };
