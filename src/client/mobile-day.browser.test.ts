@@ -53,6 +53,7 @@ test(
     const pages = new Journal(join(f.directory, "journal"), {
       settings: () => ({ remind: true, journal: true, tidy: true, nightAt: 1430, tidyProvider: "claude" }),
       projectName: () => undefined,
+      tasks: () => [],
       recordedDays: () => [today],
       brief: () => ({ line: "긴 문장 잘림", worked: 90 * MIN }),
     } as unknown as JournalDependencies);
@@ -126,6 +127,8 @@ test(
       const band = page.getByRole("region", { name: "내가 답할 것" }),
         sheet = page.locator("main.journal-tab");
       await band.getByText("어느 항목을 먼저 확인할까요?").waitFor();
+      const records = page.getByText("기록 2개");
+      await records.click();
       await page.locator(".journal-task").first().locator("summary").click();
       await shot("day");
       for (const width of [390, 320]) {
@@ -152,6 +155,7 @@ test(
       const picture = page.locator(".journal-image img");
       await picture.scrollIntoViewIfNeeded();
       await page.waitForFunction(() => document.querySelector<HTMLImageElement>(".journal-image img")?.naturalWidth === 640);
+      await sheet.getByText("상품이 많으면 검색이 왜 느린지 물었습니다").waitFor();
       for (const name of ["다시 쓰기", "Word로 저장", "글 복사", "설정", "파일 폴더"])
         assert.equal(await sheet.getByRole("button", { name }).count(), 0, name);
       for (const width of [390, 320]) {
@@ -162,6 +166,10 @@ test(
         const spill = await sheet.evaluate((e) => e.scrollWidth - e.clientWidth);
         assert.ok(spill <= 0, `${width}: ${spill}`);
       }
+      // A project with all its days.
+      await sheet.getByRole("region", { name: "번역 앱" }).getByRole("button", { name: "번역 앱" }).click();
+      await sheet.getByRole("heading", { name: "번역 앱", level: 1 }).waitFor();
+      await sheet.getByText("첫 화면이 열립니다").waitFor();
       await sheet.getByRole("button", { name: "다른 날" }).click();
       await sheet.getByRole("button", { name: "오늘" }).first().click();
       await band.waitFor();
@@ -172,6 +180,7 @@ test(
       assert.equal(waiting.answer?.optionId, "first");
       assert.deepEqual(f.writes, [], "nothing was typed into the terminal");
       // A closed terminal cannot be opened, a running one can.
+      await records.click();
       const closed = page.locator(".journal-task").filter({ hasText: "용어집을" });
       await closed.locator("summary").click();
       await closed.getByText("시킨 말").waitFor();

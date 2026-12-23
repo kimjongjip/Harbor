@@ -7,9 +7,11 @@ import type { Journal } from "./journal.js";
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const IMAGE = /^[\w-]+\.(?:png|jpg|gif)$/;
 export const journalWeek = DATE;
+export const journalPlace = z.string().min(1).max(400);
 const exported = z
   .object({
-    monday: DATE,
+    /** Without it, all days of the project. */
+    monday: DATE.optional(),
     date: DATE.optional(),
     place: z.string().max(400).optional(),
     /** PNG pictures of the drawings, by their key. */
@@ -61,7 +63,11 @@ export function createJournalRouter(
       }
     };
   const key = (req: express.Request) => DATE.parse(req.params.key);
-  router.get("/", route(() => journal.index()));
+  router.get("/", route(() => {
+    journal.seen();
+    return journal.index();
+  }));
+  router.get("/places", route((req) => journal.place(journalPlace.parse(req.query.name))));
   router.get("/weeks/:key", route((req) => journal.week(key(req))));
   // Writing takes minutes: the page follows it by the journal's revision.
   const write = (req: express.Request, what: string) => {
@@ -71,7 +77,7 @@ export function createJournalRouter(
       });
     return new Promise<void>((resolve, reject) => {
       // Whether there is anything to write from is known after the search.
-      journal.write(what, false, resolve).then(resolve, reject);
+      journal.write(what, false, resolve, true).then(resolve, reject);
       setTimeout(resolve, SEARCH_MS).unref();
     });
   };

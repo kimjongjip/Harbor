@@ -60,6 +60,8 @@ export interface DayDependencies {
   /** When a terminal last drew anything. */
   lastOutput(terminalId: string): number | undefined;
   requests(): HarborRequest[];
+  /** What the AI in a terminal says it is working on. */
+  doing?(terminalId: string): string | undefined;
   hostName(id: string): string | undefined;
   project(
     hostId: string,
@@ -1036,6 +1038,7 @@ export class DayLog {
         if (!spans.length) continue;
         const project = this.deps.project(task.hostId, task.cwd, task.sessionId);
         const terminal = terminals.get(task.terminalId);
+        const doing = live && this.deps.doing?.(task.terminalId);
         tasks.push({
           ...task,
           spans,
@@ -1053,6 +1056,7 @@ export class DayLog {
             !!terminal &&
             !terminal.exited &&
             (!terminal.agentSessionId || terminal.agentSessionId === task.sessionId),
+          ...(doing ? { doing } : {}),
         });
       }
     return tasks.sort((a, b) => a.spans[0][0] - b.spans[0][0]);

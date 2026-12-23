@@ -1,5 +1,5 @@
 import type { DayView } from "../shared/day";
-import type { JournalIndex, JournalWeekView } from "../shared/journal";
+import type { JournalIndex, JournalPlaceView, JournalWeekView } from "../shared/journal";
 import { api, getToken } from "./api";
 import { trackDownload } from "./downloads";
 import type { JournalActions, JournalLoad } from "./Journal";
@@ -8,6 +8,8 @@ import type { JournalActions, JournalLoad } from "./Journal";
 export const journalLoad: JournalLoad = {
   index: () => api<JournalIndex>("/journal", undefined, "GET"),
   week: (monday) => api<JournalWeekView>(`/journal/weeks/${monday}`, undefined, "GET"),
+  place: (name) =>
+    api<JournalPlaceView>(`/journal/places?name=${encodeURIComponent(name)}`, undefined, "GET"),
   day: (date) => api<DayView>(`/day${date ? `?date=${date}` : ""}`, undefined, "GET"),
   image: (file) => `/api/journal-files/images/${file}`,
 };

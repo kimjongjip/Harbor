@@ -1,6 +1,13 @@
 import type { AgentProvider } from "../shared/agent-provider.js";
 import { dayNumberLabel, type DayCheck, type DayTaskView } from "../shared/day.js";
-import { joinSpans, journalOutcomeLabel, placeKey, spanTime } from "../shared/journal.js";
+import {
+  joinSpans,
+  journalOutcomeLabel,
+  placeKey,
+  spanTime,
+  type JournalPlace,
+  type JournalProject,
+} from "../shared/journal.js";
 import type { MessageItem } from "../shared/types.js";
 import { classifyUserMessage } from "../shared/user-message-origin.js";
 import { addChecks, addFiles, turnWork } from "./day-work.js";
@@ -33,6 +40,8 @@ export interface JournalSourceDependencies {
   ): Promise<{ items: MessageItem[]; nextCursor: string | null }>;
   project(hostId: string, cwd: string, sessionId?: string): { id: string; name: string } | undefined;
   hostName(hostId: string): string;
+  /** What the user set as a project's goal, a line each. */
+  goal(projectId: string): string[];
   /** What was added to a project's notes in this time, a line each. */
   notes(projectId: string, from: number, to: number): string[];
   /** A picture file, or nothing when it is not there or too large. */
@@ -131,6 +140,7 @@ export function chatDay(
     if (group.ask || more.length || answer)
       day.turns.push({
         ...(group.at === undefined ? {} : { at: Math.max(from, group.at) }),
+        ...(group.end === undefined ? {} : { end: Math.min(to, group.end) }),
         ask: group.ask,
         ...(more.length ? { more } : {}),
         answer,
@@ -215,9 +225,17 @@ export async function collectDay(
   date: string,
   from: number,
   to: number,
-  before: (place: { name: string; projectId?: string }) => string[],
+  known: {
+    /** What the page before this one left open. */
+    before(place: JournalPlace): string[];
+    /** What this day's page already says. */
+    written?(place: JournalPlace): JournalProject | undefined;
+    /** When it was written: only what came after that is read. */
+    since?: number;
+  },
   signal: AbortSignal,
 ): Promise<JournalMaterial> {
+  const { since } = known;
   // A line written after this time belongs to the next page.
   const tasks = deps.tasks(from, to).map((task) => {
     if (!task.result || (task.result.at >= from && task.result.at < to)) return task;
@@ -267,8 +285,15 @@ export async function collectDay(
     // Harbor's own record says it all, unless it began in the middle of this
     // day: then the conversation itself fills in the rest.
     const whole = !!own.length && recorded;
+    const quiet =
+      whole &&
+      since !== undefined &&
+      !own.some(
+        (task) =>
+          (task.result && task.result.at >= since) || task.spans.some(([, end]) => end > since),
+      );
     let day: ChatDay | undefined;
-    if (chat.sessionId && !off.has(chat.hostId))
+    if (!quiet && chat.sessionId && !off.has(chat.hostId))
       try {
         const pages: MessageItem[][] = [];
         let cursor: string | undefined;
@@ -287,7 +312,7 @@ export async function collectDay(
         // This PC is never off: only that one conversation is unreadable.
         if (chat.hostId !== "local") off.add(chat.hostId);
       }
-    if (!day) missed++;
+    if (!day && !quiet) missed++;
     if (!own.length && !day?.turns.length) continue;
     const place = deps.project(chat.hostId, chat.cwd, chat.sessionId || undefined);
     const name = place?.name || folderName(chat.cwd);
@@ -300,16 +325,19 @@ export async function collectDay(
         name,
         ...(place ? { projectId: place.id } : {}),
         spans: [],
+        goal: place ? deps.goal(place.id) : [],
         notes: place ? deps.notes(place.id, from, to) : [],
-        before: [],
+        before: known.before({ name, ...(place ? { projectId: place.id } : {}) }),
+        news: false,
       };
-      project.before = before(project);
+      const written = known.written?.(project);
+      if (written) project.written = written;
       projects.push(project);
     }
     const { hostId, cwd } = chat;
-    const known = homes.get(project.key) || [];
-    if (known.length < 6 && !known.some((home) => home.hostId === hostId && home.cwd === cwd))
-      homes.set(project.key, [...known, { hostId, cwd }]);
+    const seen = homes.get(project.key) || [];
+    if (seen.length < 6 && !seen.some((home) => home.hostId === hostId && home.cwd === cwd))
+      homes.set(project.key, [...seen, { hostId, cwd }]);
     const ownFiles = [
       ...new Set([...own.flatMap((task) => task.files), ...(whole ? [] : day?.files || [])]),
     ];
@@ -324,19 +352,39 @@ export async function collectDay(
       ),
       ...(whole ? [] : day?.spans || []),
     );
-    const turns: JournalTurn[] = day?.turns.length
-      ? day.turns
-      : own.flatMap((task) =>
-          [task.ask, ...task.more].filter(Boolean).map((ask, n) => ({
-            ...(n ? {} : { at: task.spans[0][0] }),
-            ask,
-            answer: "",
-          })),
-        );
+    const turns: JournalTurn[] = quiet
+      ? []
+      : day?.turns.length
+        ? // Earlier ones are in the page already.
+          day.turns.filter((turn) => since === undefined || turn.end === undefined || turn.end >= since)
+        : own.flatMap((task) =>
+            [task.ask, ...task.more].filter(Boolean).map((ask, n) => ({
+              ...(n ? {} : { at: task.spans[0][0] }),
+              ask,
+              answer: "",
+            })),
+          );
+    const times = [
+      ...own.flatMap((task) => task.spans.flatMap(([a, b]) => [a, b])),
+      ...(day?.turns || []).flatMap((turn) => [turn.at, turn.end].filter((at) => at !== undefined)),
+    ];
+    const host = chat.hostId === "local" ? "" : deps.hostName(chat.hostId);
+    // Where the record is not whole, the conversation shows whether it went on.
+    const news = !quiet && (whole || since === undefined || !!turns.length);
+    if (news) project.news = true;
     read.push({
       key: "",
       project: project.key,
       label: [agents[chat.provider], deps.hostName(chat.hostId), chat.title].filter(Boolean).join(" · "),
+      place: {
+        provider: chat.provider,
+        tab: chat.title,
+        ...(host ? { host } : {}),
+        hostId: chat.hostId,
+        sessionId: chat.sessionId,
+        ...(times.length ? { from: Math.min(...times), to: Math.max(...times) } : {}),
+      },
+      ...(news ? {} : { quiet: true }),
       turns,
       record: recordLines(
         whole
@@ -357,7 +405,7 @@ export async function collectDay(
     project.key = keys.get(project.key)!;
     project.spans = joinSpans(project.spans);
   }
-  read.sort((a, b) => (a.turns[0]?.at ?? 0) - (b.turns[0]?.at ?? 0));
+  read.sort((a, b) => (a.place.from ?? 0) - (b.place.from ?? 0));
   for (const [n, chat] of read.entries()) {
     chat.key = `S${n + 1}`;
     chat.project = keys.get(chat.project)!;
@@ -373,7 +421,7 @@ export async function collectDay(
     looked.add(name);
     const file = await deps.picture(chat.hostId, path, chat.cwd).catch(() => undefined);
     // Only what was made in this time.
-    if (!file || file.modifiedAt < from || file.modifiedAt >= to) continue;
+    if (!file || file.modifiedAt < Math.max(from, since ?? from) || file.modifiedAt >= to) continue;
     const shape = pictureShape(file.bytes);
     if (!shape || pictures.some((one) => one.bytes.equals(file.bytes))) continue;
     pictures.push({

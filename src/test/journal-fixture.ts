@@ -54,6 +54,24 @@ const day = (date: string, headline: string[], projects: JournalProject[], decid
 export function sampleJournal(directory: string) {
   for (const name of ["days", "weeks", "images"]) mkdirSync(join(directory, name), { recursive: true });
   const shop = project("쇼핑몰", {
+    headline: "상품 검색이 0.82초에서 0.14초로 빨라졌습니다",
+    about: "옷을 파는 쇼핑몰을 더 빠르고 안전하게 고치는 일",
+    now: ["주문 버튼을 두 번 눌러도 한 번만 처리되게 고치고 있습니다"],
+    decide: ["주문 중복 안내 문구를 무엇으로 할지"],
+    talks: [
+      {
+        title: "검색이 느린 이유", tab: "주문 오류", provider: "codex", host: "GPU 서버", hostId: "gpu", sessionId: "shop-1",
+        from: at("2026-12-22", "09:10"), to: at("2026-12-22", "10:20"),
+        said: ["사용자: 상품이 많으면 검색이 왜 느린지 물었습니다", "AI: 상품 이름을 매번 처음부터 끝까지 읽고 있습니다", "AI: 색인을 만들면 읽을 양이 줄어듭니다"],
+        decided: ["상품 이름 색인을 새로 만들기로 했습니다"], open: ["상품이 열 배가 되어도 빠른지는 재지 않았습니다"],
+      },
+      {
+        title: "주문이 두 번 들어가는 문제", tab: "주문 오류", provider: "codex", host: "GPU 서버", hostId: "gpu", sessionId: "shop-1",
+        from: at("2026-12-22", "09:10"), to: at("2026-12-22", "11:40"),
+        said: ["사용자: 버튼을 두 번 누르면 주문이 두 개가 된다고 했습니다", "AI: 주문 번호를 먼저 만들어 같은 번호를 걸러 낼 수 있습니다"],
+        decided: [], open: [],
+      },
+    ],
     summary: "검색은 끝났고, 주문 중복은 안내 문구만 남았습니다",
     works: [
       { title: "상품 검색 속도", outcome: "done", result: "검색 시간이 820 ms에서 140 ms로 줄었습니다", did: "상품 이름 색인을 새로 만들었습니다" },

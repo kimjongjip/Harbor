@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -14,6 +14,7 @@ import { z } from "zod";
 import { dayKey, type DayNumber } from "../shared/day.js";
 import {
   dayAfter,
+  JOURNAL_COUNT,
   journalCut,
   journalOutcomes,
   mondayOf,
@@ -26,7 +27,9 @@ import {
   type JournalImage,
   type JournalIndex,
   type JournalListDay,
+  type JournalListPlace,
   type JournalPlace,
+  type JournalPlaceView,
   type JournalProblem,
   type JournalSummary,
   type JournalWeek,
@@ -42,18 +45,19 @@ import {
   weekFile,
   weekFolderName,
 } from "../shared/journal-file.js";
-import { journalBlocks } from "../shared/journal-text.js";
+import { journalBlocks, placeBlocks } from "../shared/journal-text.js";
 import type { NoteSettings } from "../shared/notes.js";
 import { journalDocx, type DocxPicture } from "./journal-docx.js";
 import { collectDay, pictureShape, type JournalSourceDependencies } from "./journal-source.js";
 import {
   askTwice,
   dayPrompt,
-  materialText,
+  materialTexts,
   readDay,
   readWeek,
   weekMaterial,
   weekPrompt,
+  type DayDraft,
   type JournalAsk,
 } from "./journal-write.js";
 import { readIfAny, replaceFile } from "./replace-file.js";
@@ -65,6 +69,15 @@ const TRIES = 3;
 /** How far back a day that was missed is still written by itself. */
 const CATCH_UP_DAYS = 14;
 const FIRST_DAYS = 7;
+/** Today's page is brought up to date this long after the last time: while
+ * nobody looks, while it is on a screen, and when someone opens it. */
+const LIVE_MS = 60 * MINUTE,
+  WATCHED_MS = 30 * MINUTE,
+  OPENED_MS = 10 * MINUTE;
+/** A page on a screen asks at least this often. */
+const LOOKING_MS = 2 * MINUTE;
+/** Questions to the AI at the same time. */
+const TOGETHER = 3;
 /** The folder for reading without Harbor. */
 export const READABLE = "Harbor 일지";
 
@@ -132,7 +145,29 @@ const daySchema = z.object({
   projects: z.array(
     z.object({
       ...place,
+      headline: optional(z.string()),
+      about: optional(z.string()),
       summary: z.string(),
+      now: optional(z.array(z.string())),
+      talks: optional(
+        z.array(
+          z.object({
+            title: z.string(),
+            said: z.array(z.string()),
+            decided: z.array(z.string()),
+            open: z.array(z.string()),
+            provider,
+            tab: z.string(),
+            host: optional(z.string()),
+            hostId: z.string(),
+            sessionId: z.string(),
+            from: optional(z.number()),
+            to: optional(z.number()),
+          }),
+        ),
+      ),
+      finished: optional(z.boolean()),
+      decide: optional(z.array(z.string())),
       works: z.array(
         z.object({
           title: z.string(),
@@ -156,6 +191,7 @@ const daySchema = z.object({
     failed: z.number(),
   }),
   missed: optional(z.string()),
+  draft: optional(z.boolean()),
 });
 const weekSchema = z.object({
   monday: z.string().regex(DATE),
@@ -166,6 +202,8 @@ const weekSchema = z.object({
   projects: z.array(
     z.object({
       ...place,
+      summary: optional(z.string()),
+      talked: optional(z.array(z.string())),
       did: z.array(z.string()),
       numbers: z.array(numberSchema),
       figures: z.array(figureSchema),
@@ -190,10 +228,11 @@ const refused = (text: string, status = 400) => Object.assign(new Error(text), {
 const isWeek = (key: string) => key.startsWith("week:");
 
 /** "일지": writes a page for every day with work, and one for every week, and
- * never deletes one. */
+ * never deletes one. Today's is brought up to date while the day goes on. */
 export class Journal {
   private readonly days = new Map<string, JournalDay>();
   private readonly weeks = new Map<string, JournalWeek>();
+  private scheduled = false;
   private state: z.infer<typeof stateSchema> = { empty: [], problems: [] };
   private readonly clock: () => number;
   private readonly abort = new AbortController();
@@ -203,6 +242,12 @@ export class Journal {
   private staleAt = 0;
   private revision = Date.now();
   private writing?: string;
+  /** Parts of a page that are done, for when another part failed. */
+  private readonly drafted = new Map<string, DayDraft>();
+  /** When today's page was last tried, looked at and opened. */
+  private triedAt = 0;
+  private seenAt = 0;
+  private openedAt = 0;
 
   constructor(
     /** Without a folder, nothing is written. */
@@ -243,10 +288,12 @@ export class Journal {
   private saveState() {
     if (this.directory) replaceFile(this.path("state.json"), JSON.stringify(this.state));
   }
-  /** Writes a page. The one it replaces is kept beside it. */
+  /** Writes a page. The one it replaces is kept beside it; of a day that is
+   * still going on only the last one before the night's. */
   private keep(folder: "days" | "weeks", key: string, page: JournalDay | JournalWeek) {
     const file = this.path(folder, `${key}.json`);
-    if (existsSync(file))
+    const grows = "draft" in page && page.draft && this.days.get(key)?.draft;
+    if (!grows && existsSync(file))
       renameSync(file, this.path("old", `${folder}-${key}-${this.clock()}.json`));
     replaceFile(file, `${JSON.stringify(page, null, 1)}\n`);
   }
@@ -332,7 +379,7 @@ export class Journal {
   private begin(date: string) {
     const before = this.days.get(dayAfter(date, -1));
     const cut = this.cut(dayAfter(date, -1));
-    return before ? Math.min(before.to, this.cut(date)) : cut;
+    return before && !before.draft ? Math.min(before.to, this.cut(date)) : cut;
   }
   /** Pages whose time has come and that are not there, the oldest first. */
   due(now = this.clock()): string[] {
@@ -358,6 +405,11 @@ export class Journal {
 
   /** Writes what is due. Never rejects: nobody waits for it. */
   async tick() {
+    this.scheduled = true;
+    await this.owed();
+    await this.live();
+  }
+  private async owed() {
     if (!this.directory || this.writing || this.abort.signal.aborted) return;
     try {
       this.refresh();
@@ -402,6 +454,55 @@ export class Journal {
       console.warn("The journal could not be written:", error);
     }
   }
+  /** Someone has the journal on a screen. A Harbor without a schedule, as in a
+   * test, asks no AI for that. */
+  seen() {
+    const now = this.clock();
+    if (now - this.seenAt > LOOKING_MS) this.openedAt = now;
+    this.seenAt = now;
+    if (this.scheduled) void this.live();
+  }
+  /** Brings today's page up to date when there is something new to tell.
+   * Never rejects either. */
+  private async live() {
+    try {
+      if (!this.directory || this.writing || this.abort.signal.aborted) return;
+      if (!this.deps.settings().journal) return;
+      const now = this.clock(),
+        today = dayKey(now);
+      // After midnight a page can still be yesterday's.
+      const date = [dayAfter(today, -1), today].find(
+        (day) => this.begin(day) <= now && now < this.cut(day),
+      );
+      // The night has the whole day soon enough.
+      if (!date || this.cut(date) - now < WATCHED_MS) return;
+      const page = this.days.get(date);
+      const since = page?.to ?? this.begin(date);
+      const tasks = this.deps.tasks(since, now);
+      if (!tasks.length) return;
+      // An answer came, not only a question.
+      const ended = tasks.some((task) =>
+        task.spans.some(([, to], n) => to > since && !(task.open && n === task.spans.length - 1)),
+      );
+      const last = Math.max(
+        page?.writtenAt ?? Math.min(...tasks.map((task) => task.spans[0][0])),
+        this.triedAt,
+      );
+      const wait = !ended
+        ? LIVE_MS
+        : this.openedAt > last
+          ? OPENED_MS
+          : now - this.seenAt < LOOKING_MS
+            ? WATCHED_MS
+            : LIVE_MS;
+      if (now - last < wait) return;
+      this.triedAt = now;
+      await this.write(date, true, undefined, true);
+    } catch (error) {
+      // The page tells what went wrong.
+      if (!this.abort.signal.aborted) console.warn("Today's journal could not be written:", error);
+    }
+  }
   private lastCut(now: number) {
     const today = dayKey(now);
     return [today, dayAfter(today, -1), dayAfter(today, -2)]
@@ -412,8 +513,9 @@ export class Journal {
   // -- Writing ------------------------------------------------------------------
 
   /** Writes one page now: "2026-12-22" or "week:2026-12-21". One at a time.
-   * `begun` is told when there is something to write and the AI gets it. */
-  async write(key: string, night = false, begun?: () => void): Promise<void> {
+   * `begun` is told when there is something to write and the AI gets it.
+   * `live` adds only what is new. */
+  async write(key: string, night = false, begun?: () => void, live = false): Promise<void> {
     if (!this.directory)
       throw refused("일지 폴더를 열지 못해 쓸 수 없습니다. Harbor를 다시 시작해 보세요.", 409);
     if (this.writing) throw refused("다른 일지를 쓰는 중입니다. 끝난 뒤 다시 누르세요.", 409);
@@ -424,7 +526,7 @@ export class Journal {
     this.touch();
     try {
       if (isWeek(key)) await this.writeWeek(date, begun);
-      else await this.writeDay(date, night, begun);
+      else await this.writeDay(date, night, begun, live);
       this.state.problems = this.state.problems.filter((problem) => problem.key !== key);
       this.saveState();
     } catch (error) {
@@ -458,20 +560,28 @@ export class Journal {
     };
   }
 
-  private async writeDay(date: string, night: boolean, begun?: () => void) {
+  private async writeDay(date: string, night: boolean, begun?: () => void, live = false) {
     const from = this.begin(date),
       to = Math.min(this.cut(date), this.clock());
     if (to <= from) throw refused("이날은 아직 기록된 일이 없습니다.", 409);
+    const old = this.days.get(date);
+    const of = (page: JournalDay | undefined, project: JournalPlace) =>
+      page?.projects.find((one) => placeKey(one) === placeKey(project));
     const material = await collectDay(
       this.deps,
       date,
       from,
       to,
-      (project) => {
+      {
         // What the last page left open, to say what became of it.
-        const last = [...this.days.keys()].filter((day) => day < date).sort().at(-1);
-        const page = last === undefined ? undefined : this.days.get(last);
-        return page?.projects.find((one) => placeKey(one) === placeKey(project))?.left || [];
+        before: (project) => {
+          const last = [...this.days.keys()].filter((day) => day < date).sort().at(-1);
+          return of(last === undefined ? undefined : this.days.get(last), project)?.left || [];
+        },
+        // Only a page that was still growing: one written as a whole is
+        // written anew.
+        written: (project) => (old?.draft ? of(old, project) : undefined),
+        ...(live && old?.draft ? { since: old.to } : {}),
       },
       this.abort.signal,
     );
@@ -480,28 +590,54 @@ export class Journal {
         throw refused(["이날은 기록된 일이 없습니다.", material.missed].filter(Boolean).join(" "), 409);
       // A server that is off now can still have it tomorrow.
       if (material.missed) throw new Error(material.missed);
+      // Only a day that is over is known to be empty.
+      if (to < this.cut(date)) return;
       this.state.empty = [...this.state.empty.filter((day) => day !== date), date].slice(-60);
       return;
     }
     begun?.();
-    const text = materialText(material);
+    const texts = materialTexts(material);
     const { provider, ask } = this.ask();
-    const draft = await askTwice(dayPrompt(material, text), ask, (answer) =>
-      readDay(answer, material, text),
-    );
-    const checked = await this.checked(material, draft.projects);
+    const write = async (text: string) => {
+      const known = this.drafted.get(text);
+      if (known) return known;
+      const draft = await askTwice(dayPrompt(date, text), ask, (answer) => readDay(answer, material, text));
+      this.drafted.set(text, draft);
+      return draft;
+    };
+    const drafts: DayDraft[] = [];
+    for (let n = 0; n < texts.length; n += TOGETHER) {
+      const done = await Promise.allSettled(texts.slice(n, n + TOGETHER).map(write));
+      for (const one of done) {
+        // The parts that did come out are used when it is tried again.
+        if (one.status === "rejected") throw one.reason;
+        drafts.push(one.value);
+      }
+    }
+    const checked = await this.checked(material, drafts.flatMap((draft) => draft.projects));
+    const has = (all: JournalPlace[], project: JournalPlace) =>
+      all.find((one) => placeKey(one) === placeKey(project));
+    // The project with the most work comes first. One without news keeps its
+    // part, with the time as it is now.
+    const projects = material.projects.flatMap((project): JournalDay["projects"] => {
+      const part = of({ projects: checked } as JournalDay, project) || (old?.draft && of(old, project));
+      return part ? [{ ...part, spans: project.spans }] : [];
+    });
+    if (old?.draft) projects.push(...old.projects.filter((project) => !has(material.projects, project)));
     const page: JournalDay = {
       date,
       from,
       to,
       writtenAt: this.clock(),
       provider,
-      headline: draft.headline,
-      projects: checked,
-      decide: draft.decide,
+      headline: projects.flatMap((one) => one.headline || []).slice(0, JOURNAL_COUNT.headline),
+      projects,
+      decide: projects.flatMap((one) => one.decide || []),
       counts: material.counts,
       ...(material.missed ? { missed: material.missed } : {}),
+      ...(to < this.cut(date) ? { draft: true } : {}),
     };
+    this.drafted.clear();
     this.keep("days", date, page);
     this.days.set(date, page);
     this.state.empty = this.state.empty.filter((day) => day !== date);
@@ -540,8 +676,10 @@ export class Journal {
             : figure,
         );
       for (const { picture, title } of pictures) {
-        const file = `${randomUUID()}.${picture.type}`;
-        writeFileSync(this.path("images", file), picture.bytes);
+        // The same picture has the same name, however often it is chosen.
+        const file = `${createHash("sha256").update(picture.bytes).digest("hex").slice(0, 32)}.${picture.type}`;
+        if (!existsSync(this.path("images", file)))
+          writeFileSync(this.path("images", file), picture.bytes);
         const { path, width, height } = picture;
         figures.push({ kind: "image", title, file, path, width, height });
       }
@@ -596,13 +734,21 @@ export class Journal {
         ]);
     }
     for (const monday of this.weeks.keys()) if (!mondays.has(monday)) mondays.set(monday, []);
-    const projects = new Map<string, JournalPlace>();
+    // By its name: a folder can have become a project only later.
+    const projects = new Map<string, JournalListPlace>();
     for (const date of [...this.days.keys()].sort().reverse())
-      for (const project of this.days.get(date)!.projects)
-        if (!projects.has(placeKey(project))) {
-          const { name, projectId } = this.named(project);
-          projects.set(placeKey(project), { name, ...(projectId ? { projectId } : {}) });
-        }
+      for (const project of this.days.get(date)!.projects) {
+        const { name, projectId, summary, left, finished } = this.named(project);
+        if (!projects.has(name))
+          projects.set(name, {
+            name,
+            ...(projectId ? { projectId } : {}),
+            date,
+            summary,
+            left,
+            ...(finished ? { finished } : {}),
+          });
+      }
     return {
       revision: this.revision,
       today: dayKey(this.clock()),
@@ -629,17 +775,32 @@ export class Journal {
         .map((day) => ({ ...day, projects: day.projects.map((one) => this.named(one)) })),
     };
   }
-  /** A week, a day or one project of them as a Word document. */
+  /** Every day on which something was done for one project. */
+  place(name: string): JournalPlaceView {
+    return {
+      name,
+      days: [...this.days.values()]
+        .sort((a, b) => (a.date < b.date ? 1 : -1))
+        .flatMap(({ date, projects }) => {
+          const project = projects.map((one) => this.named(one)).find((one) => one.name === name);
+          return project ? [{ date, project }] : [];
+        }),
+    };
+  }
+  /** A week, a day, one project of them, or without a week all days of one
+   * project, as a Word document. */
   document(
-    monday: string,
+    monday: string | undefined,
     wanted: { date?: string; place?: string },
     drawings: Record<string, Buffer>,
   ): { name: string; bytes: Buffer } {
-    const view = this.week(monday);
-    const blocks = journalBlocks(view, wanted);
-    if (!blocks.some((block) => block.kind === "project")) throw refused("저장할 일지가 없습니다.", 404);
+    const blocks = monday
+      ? journalBlocks(this.week(monday), wanted)
+      : placeBlocks(this.place(wanted.place || ""));
+    if (!blocks.some((block) => block.kind === (monday ? "project" : "day")))
+      throw refused("저장할 일지가 없습니다.", 404);
     const name = [
-      wanted.date ? `${wanted.date} 일지` : `${monday} ${weekLabel(monday)} 일지`,
+      !monday ? "일지" : wanted.date ? `${wanted.date} 일지` : `${monday} ${weekLabel(monday)} 일지`,
       ...(wanted.place ? [wanted.place] : []),
     ].join(" ");
     const bytes = journalDocx(

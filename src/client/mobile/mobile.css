@@ -433,7 +433,7 @@ nav button {
   --warning: #8b5d14;
   --shadow-color: #1c243818;
   padding: 0;
-  background: #fff;
+  background: var(--panel);
 }
 /* Safari enlarges the page for a field with smaller text. */
 :is(.journal-tab .journal-page, .journal-tab .journal-question input) {

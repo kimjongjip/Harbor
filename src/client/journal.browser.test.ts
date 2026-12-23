@@ -30,13 +30,18 @@ test(
     const answers = [
       "이 말은 형식에 맞지 않습니다",
       JSON.stringify({
-        headline: ["안내 문구를 넣었습니다"],
-        projects: [{ key: "P1", summary: "주문 중복이 끝났습니다", works: [{ title: "안내 문구", outcome: "done", result: "결제 창 안에 보입니다" }] }],
-        decide: [],
+        projects: [{
+          key: "P1", headline: "안내 문구를 넣었습니다", about: "옷을 파는 쇼핑몰", summary: "주문 중복이 끝났습니다", now: ["안내 문구를 확인하고 있습니다"],
+          talks: [{ chat: "S1", title: "안내 문구를 둘 곳", said: ["사용자: 안내 문구를 넣어 달라고 했습니다", "AI: 결제 창 안에 넣었습니다"], decided: ["결제 창 안에 두기로 했습니다"], open: ["영어 문구는 정하지 않았습니다"] }],
+          works: [{ title: "안내 문구", outcome: "done", result: "결제 창 안에 보입니다" }],
+          left: ["영어 문구 쓰기"], decide: ["영어 문구도 넣을지"],
+        }],
       }),
+      JSON.stringify({ headline: ["안내 문구까지 끝났습니다"], projects: [{ key: "P1", summary: "쇼핑몰이 끝났습니다", talked: ["안내 문구를 결제 창 안에 두기로 했습니다"], did: ["안내 문구를 넣었습니다"] }] }),
     ];
     const asked: string[] = [];
-    let gate = Promise.resolve(),
+    let release = () => {},
+      gate = new Promise<void>((done) => (release = done)),
       unread = "";
     const journal = new Journal(join(directory, "journal"), {
       settings: () => ({ remind: true, journal: true, tidy: true, nightAt: 1430, tidyProvider: "claude" }),
@@ -47,6 +52,7 @@ test(
       hostName: () => "이 컴퓨터",
       project: () => ({ id: "shop", name: "쇼핑몰" }),
       projectName: () => undefined,
+      goal: () => [],
       notes: () => [],
       conversations: async () => ({
         found: [{ hostId: "local", provider: "claude", sessionId: "s1", title: "주문 오류", cwd: "/work/shop" }],
@@ -69,6 +75,7 @@ test(
       },
       clock: () => now,
     } as unknown as JournalDependencies);
+    void journal.tick();
     const opened: string[] = [];
     const routes = createJournalRouter(journal, {
       open: (target) => void opened.push(target),
@@ -113,7 +120,7 @@ import'./src/client/styles.css';import'./src/client/workspace.css';import'./src/
 const page=isJournalWindow(new URLSearchParams(location.search).get('page'));
 function Fixture(){const[revision,setRevision]=useState();
 useEffect(()=>{const timer=setInterval(async()=>setRevision((await(await fetch('/api/journal')).json()).revision),150);return()=>clearInterval(timer)},[]);
-const journal=useJournal(journalLoad,{journal:revision});const[wide,setWide]=useState(innerWidth>900);useEffect(()=>{addEventListener('resize',()=>setWide(innerWidth>900))},[]);
+const journal=useJournal(journalLoad,{journal:revision});window.again=journal.again;const[wide,setWide]=useState(innerWidth>900);useEffect(()=>{addEventListener('resize',()=>setWide(innerWidth>900))},[]);
 return <div className="harbor-app" style={{height:'100vh',display:'flex'}}>{wide&&<aside className="harbor-sidebar" style={{width:240}}><JournalList journal={journal}/></aside>}
 <main className="harbor-content" style={{flex:1,minWidth:0,display:'flex'}}><div className="journal-scroll"><JournalPage journal={journal} image={journalLoad.image} listed={wide} open={()=>{}} answer={async()=>{}} actions={{...journalActions,settings:()=>{window.settings=true}}}/></div></main></div>}
 if(!page)setToken('fixture-token');
@@ -166,11 +173,15 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{page?<Journal
       // It opens on today; every day and week is in the list, older days only
       // when their week is open.
       await at_("12월 24일 목요일");
-      await sheet.getByText("오늘 일지는 밤 11시 50분에 Claude가 씁니다.").waitFor();
+      // Opened, it is brought up to date at once.
+      const busy = sheet.getByText("Claude가 정리하고 있습니다. 몇 분 걸립니다.");
+      await busy.waitFor();
       assert.deepEqual(
         (await list.getByRole("button").allInnerTexts()).map((text) => text.replace(/\s+/g, " ")),
         [
           "오늘 안내 문구 답할 것 1개",
+          "번역 앱 12/23",
+          "쇼핑몰 12/22",
           "주간 상품 검색을 0.14초로 줄였습니다",
           "23 수 새 모델이 기존보다 정확합니다",
           "22 화 상품 검색이 0.82초에서 0.14초로 빨라졌습니다",
@@ -179,6 +190,11 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{page?<Journal
           "12월 둘째 주 7~13일",
         ],
       );
+      // Until it is written: what was asked, and where the project stood.
+      const shop = page.getByRole("region", { name: "쇼핑몰" });
+      assert.match(await shop.innerText(), /어디까지 왔나\s+검색은 끝났고[^]*다음에 할 것\s+안내 문구 정하기[^]*12월 22일까지의 내용입니다\.[^]*나눈 얘기\s+주문 오류\s+Claude Code[^]*9:00\s+“안내 문구를 넣어줘”/);
+      const others = page.getByRole("region", { name: "그 밖에 진행 중인 일" });
+      assert.match(await others.innerText(), /^그 밖에 진행 중인 일\s+번역 앱\s+새 모델을 쓰기로 했습니다/);
       await shot("today");
 
       // A day as Claude wrote it.
@@ -186,8 +202,15 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{page?<Journal
       await at_("12월 22일 화요일");
       // Its first lines are known from the list; the rest is read then.
       await sheet.getByText("주문 중복 안내 문구를 무엇으로 할지").waitFor();
-      assert.match(await sheet.innerText(), /12월 22일 화요일[^]*\n상품 검색이 0\.82초에서 0\.14초로[^]*내가 정할 것\s+주문 중복 안내 문구를 무엇으로 할지/);
-      const shop = page.getByRole("region", { name: "쇼핑몰" });
+      assert.match(await sheet.innerText(), /12월 22일 화요일[^]*이날의 핵심\s+상품 검색이 0\.82초에서 0\.14초로[^]*내가 정할 것\s+주문 중복 안내 문구를 무엇으로 할지/);
+      // Each project in the same three columns, side by side in the whole width.
+      assert.deepEqual(await shop.getByRole("heading", { level: 3 }).allInnerTexts(), ["어디까지 왔나", "나눈 얘기", "한 일과 결과"]);
+      assert.match(await shop.innerText(), /주문 오류\s+Codex, GPU 서버\s+9:10~11:40\s+검색이 느린 이유\s+나\s+상품이 많으면 검색이[^]*AI\s+상품 이름을 매번[^]*정한 것\s+상품 이름 색인을[^]*안 풀린 것\s+상품이 열 배가/);
+      const fills = await shop.evaluate((e) => {
+        const page = e.closest(".journal-scroll")!;
+        return (e as HTMLElement).offsetWidth / page.clientWidth;
+      });
+      assert.ok(fills > 0.94, `the page is filled: ${fills}`);
       assert.match(await shop.innerText(), /안 됨[^]*검색 결과 미리 저장[^]*이유\s+저장해 둔 결과가/);
       assert.match(await shop.innerText(), /검색 시간\s+820 → 140 ms\s+근거: bench\/result\.json/);
       assert.equal(await shop.locator("figure svg").count(), 2);
@@ -200,15 +223,15 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{page?<Journal
       await at_("12월 넷째 주");
       await sheet.getByText("상품 검색을 0.14초로 줄였습니다").waitFor();
       assert.match(await shop.innerText(), /안 됨\s+검색 결과 미리 저장\s+재고 변경을 늦게 따라갔습니다/);
-      const daysOf = page.getByRole("region", { name: "이 주의 날들" });
-      assert.match((await daysOf.innerText()).replace(/\s+/g, " "), /^21일 월 기록 없음 일지 쓰기 22일 화 .*새 모델을 학습하고 있습니다.* 23일 수 .* 오늘 24일 목 안내 문구/);
+      const daysOf = page.getByRole("region", { name: "날마다" });
+      assert.match((await daysOf.innerText()).replace(/\s+/g, " "), /^날마다 21일 월 기록 없음 일지 쓰기 22일 화 .*새 모델을 학습하고 있습니다.* 23일 수 .* 24일 목 안내 문구/);
       await shot("week");
 
       // One project of all; the choice goes along to the day.
       const filter = page.getByRole("group", { name: "프로젝트 고르기" });
       await filter.getByRole("button", { name: "번역 앱" }).click();
       assert.equal(await shop.count(), 0);
-      assert.match((await daysOf.innerText()).replace(/\s+/g, " "), /^22일 화 새 모델 학습 3시간 40분 23일 수 새 모델 평가 1시간 30분$/);
+      assert.match((await daysOf.innerText()).replace(/\s+/g, " "), /^날마다 22일 화 새 모델 학습 3시간 40분 23일 수 새 모델 평가 1시간 30분$/);
       await daysOf.getByRole("button", { name: "22일 화" }).click();
       await at_("12월 22일 화요일");
       assert.equal(await shop.count(), 0);
@@ -229,9 +252,24 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{page?<Journal
       unread = "";
       await sheet.getByText("이 주의 정리는 아직 쓰지 않았습니다.").waitFor();
       assert.equal(await trouble.count(), 0);
+      // It has no text of its own, so its days are put together.
+      assert.match(await page.getByRole("region", { name: "번역 앱" }).innerText(), /첫 화면: 첫 화면이 열립니다/);
       await go("번역 앱을 시작했습니다");
       await sheet.getByText("첫 화면이 열립니다").waitFor();
       assert.equal(await page.getByTitle("앞선 날").count(), 0, "it is the oldest");
+
+      // A project with all its days, the newest first; its name leads there.
+      await page.getByRole("region", { name: "번역 앱" }).getByRole("button", { name: "번역 앱" }).click();
+      await at_("번역 앱");
+      await sheet.getByText("12월 8일부터 3일, AI가 일한 시간 7시간 10분").waitFor();
+      assert.match(await page.getByRole("region", { name: "지금 어디까지 왔나" }).innerText(), /새 모델을 쓰기로 했습니다/);
+      assert.deepEqual(await sheet.locator(".journal-project h2").allInnerTexts(), ["12월 23일 수", "12월 22일 화", "12월 8일 화"]);
+      await shot("place");
+      await sheet.getByRole("button", { name: "12월 22일 화" }).click();
+      await at_("12월 22일 화요일");
+      await go("쇼핑몰 12/22");
+      await at_("쇼핑몰");
+      await sheet.getByText("상품 이름 색인을 새로 만들기로 했습니다").waitFor();
 
       // Copied as text and as a picture; never the real clipboard in a test.
       await page.evaluate(() => {
@@ -286,41 +324,54 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{page?<Journal
       await page.keyboard.press("Escape");
       assert.equal(await more.evaluate((e) => (e as HTMLDetailsElement).open), false);
 
-      // Written now: what does not fit the form is asked for once more. An
-      // answer that is being typed stays, and so does a line that was opened.
+      // The text of today comes: what does not fit the form is asked for once
+      // more. An answer that is being typed stays, and so does a line that was
+      // opened.
       await list.getByRole("button").first().click();
       await at_("12월 24일 목요일");
       const typing = sheet.getByLabel("직접 답하기"),
+        records = sheet.locator(".journal-records"),
         line = sheet.locator(".journal-task");
+      assert.equal(await line.isVisible(), false, "the record is folded");
+      await records.getByText("기록 1개").click();
       await line.locator("summary").click();
       await typing.fill("두 줄로");
-      await sheet.getByRole("button", { name: "지금 쓰기" }).click();
-      await sheet.getByText("Claude가 쓰고 있습니다. 몇 분 걸립니다.").waitFor();
+      await busy.waitFor();
+      release();
       await sheet.getByText("안내 문구를 넣었습니다").first().waitFor();
       assert.equal(asked.length, 2);
-      await sheet.getByRole("button", { name: "다시 쓰기" }).waitFor();
-      await sheet.getByText(/에 썼습니다\. 밤 11시 50분에 하루 전체로 다시 씁니다\.$/).waitFor();
-      // The record it was made from is below it.
-      await sheet.getByText("기록 1개").waitFor();
+      await sheet.getByText("15:00까지 Claude가 정리했습니다.").waitFor();
+      assert.equal(await sheet.getByRole("button", { name: "지금 정리" }).count(), 0, "there is nothing newer");
+      assert.match(await shop.innerText(), /옷을 파는 쇼핑몰[^]*주문 중복이 끝났습니다\s+하는 중\s+안내 문구를 확인하고[^]*안내 문구를 둘 곳[^]*정한 것\s+결제 창 안에 두기로[^]*안 풀린 것\s+영어 문구는/);
+      assert.match(await page.getByRole("region", { name: "내가 정할 것" }).innerText(), /영어 문구도 넣을지/);
       assert.equal(await typing.inputValue(), "두 줄로");
       assert.equal(await line.evaluate((e) => (e as HTMLDetailsElement).open), true);
       await shot("written");
+      // What is asked after that is there at once, in its conversation.
+      spans.push([at("2026-12-24", "15:01"), at("2026-12-24", "15:02"), "work"]);
+      task.more = ["영어 문구도 넣어줘"];
+      now = at("2026-12-24", "15:03");
+      await page.evaluate(() => (window as any).again());
+      await shop.getByText("15:00 뒤에 시킨 말").waitFor();
+      assert.match(await shop.innerText(), /15:01\s+“영어 문구도 넣어줘”/);
+      await sheet.getByRole("button", { name: "지금 정리" }).waitFor();
 
       // Another page says which one is written, until it is.
-      let release = () => {};
       gate = new Promise((done) => (release = done));
+      await go("상품 검색을 0.14초로");
       await sheet.getByRole("button", { name: "다시 쓰기" }).click();
-      await sheet.getByText("Claude가 쓰고 있습니다. 몇 분 걸립니다.").waitFor();
+      await busy.waitFor();
       await go("새 모델이 기존보다 정확합니다");
-      const elsewhere = sheet.getByText("Claude가 12월 24일 목요일 일지를 쓰고 있습니다. 몇 분 걸립니다.");
+      const elsewhere = sheet.getByText("Claude가 12월 넷째 주 일지를 쓰고 있습니다. 몇 분 걸립니다.");
       await elsewhere.waitFor();
       release();
       await elsewhere.waitFor({ state: "detached" });
+      await list.getByText("안내 문구까지 끝났습니다").waitFor();
       await list.getByRole("button").first().click();
       await at_("12월 24일 목요일");
 
       // Nothing spills on a narrow window; there the list is behind a button.
-      for (const width of [360, 620, 780, 960, 1300]) {
+      for (const width of [360, 620, 780, 960, 1300, 1920, 2560]) {
         await desktop.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 900), width);
         await page.waitForFunction((w) => innerWidth === w, width);
         await sheet.getByRole("button", { name: "다른 날" }).waitFor({ state: width > 900 ? "detached" : "visible" });
@@ -367,7 +418,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{page?<Journal
           return null;
         };
       });
-      await page.getByRole("region", { name: "일한 시간" }).getByRole("button", { name: "주문 오류" }).click();
+      await shop.getByRole("button", { name: "주문 오류" }).click();
       assert.equal(await page.evaluate(() => (window as any).went), "/?focus=t1");
       await more.locator("summary").click();
       assert.deepEqual(await more.getByRole("button").allInnerTexts(), ["파일 폴더", "설정"], "it is a window already");

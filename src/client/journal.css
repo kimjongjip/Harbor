@@ -1,26 +1,26 @@
-/* The journal is one sheet with four edges: how a line stands, its name, the
-   text, and the time at its end. Order comes from those edges; the colours are
+/* The journal fills its window. Every project is one sheet with the same three
+   columns: where it stands, what was talked about, what came out. Order comes
+   from the columns, the spacing and the weight of the letters; the colours are
    the app's own, and only what waits and what failed stand out. */
 .journal-scroll {
   flex: 1;
   min-width: 0;
   height: 100%;
   overflow-y: auto;
-  background: var(--bg);
+  background: var(--panel);
 }
 .journal-page {
-  --journal-side: 5.4em;
-  --journal-name: 15.5em;
-  --journal-end: 6.6em;
-  --journal-gap: 1.6em;
   --journal-small: 0.8667em;
   --journal-soft: var(--text);
   --journal-bar: var(--muted);
   --journal-edge: var(--border);
+  --journal-pad: 22px;
   container: journal / inline-size;
+  min-height: 100%;
+  background: var(--panel);
   color: var(--text);
   font-size: calc(var(--ui-font-size, 14px) * 15 / 14);
-  line-height: 1.6;
+  line-height: 1.62;
   font-variant-numeric: tabular-nums;
   word-break: keep-all;
   overflow-wrap: anywhere;
@@ -28,26 +28,26 @@
 }
 @supports (color: color-mix(in srgb, red, blue)) {
   .journal-page {
-    --journal-soft: color-mix(in srgb, var(--text) 84%, var(--bg));
-    --journal-bar: color-mix(in srgb, var(--text) 54%, var(--bg));
+    --journal-soft: color-mix(in srgb, var(--text) 86%, var(--bg));
+    --journal-bar: color-mix(in srgb, var(--text) 58%, var(--bg));
     --journal-edge: color-mix(in srgb, var(--text) 24%, var(--bg));
   }
 }
 .journal-sheet {
-  max-width: 1120px;
-  padding: 8px 20px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 10px 20px 40px;
 }
-.journal-page :is(h1, h2, h3, p, dl, dd, figure) {
+.journal-page :where(h1, h2, h3, h4, p, dl, dt, dd, ul, figure) {
   margin: 0;
+  padding: 0;
   font-size: inherit;
   font-weight: inherit;
 }
-.journal-page :is(h2, h3) {
-  font-weight: 600;
-}
-.journal-page :is(small, figcaption, .journal-side, .journal-end) {
-  font-size: var(--journal-small);
+.journal-page :where(small, figcaption, time) {
   color: var(--muted);
+  font-size: var(--journal-small);
 }
 .journal-page :is(button, summary) {
   min-height: 0;
@@ -72,58 +72,20 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-
-.journal-row {
-  display: grid;
-  grid-template: "side name main end" / var(--journal-side) var(--journal-name) minmax(0, 1fr) var(--journal-end);
-  column-gap: var(--journal-gap);
-  align-items: baseline;
-}
-.journal-row.whole {
-  grid-template-areas: "side main main end";
-}
-.journal-side {
-  grid-area: side;
-  min-width: 0;
-}
-.journal-label {
-  grid-area: name;
-  min-width: 0;
-}
-.journal-main {
-  grid-area: main;
-  min-width: 0;
-  color: var(--journal-soft);
-  text-wrap: pretty;
-}
-.whole > .journal-main {
-  color: var(--text);
-}
-.journal-end {
-  grid-area: end;
-  /* The room of the mark that says a line opens. */
-  padding-right: 20px;
-  text-align: right;
-  white-space: nowrap;
-}
-.journal-side h2 {
-  color: var(--text);
-}
 .journal-page .bad {
   color: var(--red);
 }
-.journal-part {
-  padding: 1.1em 0 1.25em;
-  border-top: 1px solid var(--border);
+.journal-page .journal-none {
+  color: var(--muted);
 }
 
-/* The line above the sheet: other days, and what can be done with this one. */
+/* The line above everything: other days, and what can be done with this one. */
 .journal-head {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   align-items: center;
-  margin: 0 0 0.5em -9px;
+  margin: 0 0 -8px -9px;
   font-size: var(--journal-small);
 }
 .journal-head > span {
@@ -140,7 +102,7 @@
   white-space: nowrap;
 }
 .journal-head :is(button, summary):hover:not(:disabled) {
-  background: var(--panel);
+  background: var(--surface);
   color: var(--text);
 }
 .journal-head > div {
@@ -150,6 +112,7 @@
 }
 .journal-head > div button {
   border: 1px solid var(--border);
+  background: var(--bg);
   color: var(--text);
 }
 .act-more {
@@ -174,41 +137,63 @@
   color: var(--text);
 }
 
-/* The day or the week, what came out of it, and how much there was. */
+/* The day, the week or the project, and how much there was. */
 .journal-title {
-  padding-bottom: 1.35em;
-}
-.journal-title > div {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
   gap: 2px 14px;
   align-items: baseline;
 }
 .journal-title h1 {
-  font-size: 1.6em;
+  font-size: 1.75em;
   font-weight: 700;
-  line-height: 1.4;
-  letter-spacing: -0.02em;
+  line-height: 1.35;
+  letter-spacing: -0.022em;
 }
-.journal-title > div > span {
-  font-size: var(--journal-small);
+.journal-title > :is(button, span) {
   color: var(--muted);
 }
-.journal-title > div b {
-  margin-right: 8px;
-  font-weight: 600;
-  color: var(--text);
-}
-.journal-title span button:hover {
+.journal-title > button:hover {
   color: var(--text);
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+.journal-title > p {
+  grid-column: 1 / 4;
+  color: var(--muted);
+}
+.journal-title > p > b {
+  margin-right: 0.6em;
+  font-weight: 600;
+  color: var(--text);
+}
+.journal-title > .journal-by {
+  grid-column: 4;
+  justify-self: end;
+  font-size: var(--journal-small);
+  text-align: right;
+}
+.journal-by button {
+  min-height: 30px;
+  margin-left: 8px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+}
+.journal-by button:hover:not(:disabled) {
+  background: var(--surface);
+}
+.journal-by button:disabled {
+  color: var(--muted);
+}
 .journal-filter {
   display: flex;
+  grid-column: 3 / 5;
   flex-wrap: wrap;
   gap: 2px;
-  margin-left: auto;
+  justify-self: end;
   font-size: var(--journal-small);
 }
 .journal-filter button {
@@ -225,39 +210,8 @@
   color: var(--text);
   font-weight: 600;
 }
-.journal-page .journal-result {
-  font-size: 1.2em;
-  font-weight: 500;
-  line-height: 1.6;
-  letter-spacing: -0.012em;
-}
-div + .journal-result {
-  margin-top: 0.45em;
-}
-.journal-sum {
-  color: var(--muted);
-}
-div + .journal-sum {
-  margin-top: 0.15em;
-}
-.journal-result + .journal-sum {
-  margin-top: 0.6em;
-}
-.journal-sum b {
-  margin-right: 0.8em;
-  font-weight: 600;
-  color: var(--text);
-}
-
-/* Notices */
-.journal-page :is(.journal-notice, .journal-empty, .journal-hint) p {
-  color: var(--muted);
-}
-.journal-page .journal-notice.bad p {
-  color: var(--red);
-}
 .journal-notice {
-  padding-bottom: 1.1em;
+  color: var(--muted);
 }
 .journal-notice button {
   margin-left: 0.7em;
@@ -265,20 +219,80 @@ div + .journal-sum {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
-.journal-empty {
-  padding: 1.5em 0;
+
+/* A sheet */
+.journal-card {
+  min-width: 0;
+  padding: 16px var(--journal-pad) 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
 }
-.journal-sheet > .journal-empty:not(.first) {
-  border-top: 1px solid var(--border);
+.journal-card h2 {
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
-.journal-hint {
-  padding-bottom: 1.4em;
+.journal-card h4 {
+  font-weight: 600;
 }
-.journal-row:is(.journal-notice, .journal-empty, .journal-hint) {
-  grid-template: "main" / minmax(0, 1fr);
+.journal-card ul {
+  list-style: none;
 }
-:is(.journal-notice, .journal-empty, .journal-hint) > :is(.journal-side, .journal-end) {
-  display: none;
+.journal-card li {
+  position: relative;
+  padding-left: 0.95em;
+}
+.journal-card li + li {
+  margin-top: 0.2em;
+}
+.journal-card li::before {
+  position: absolute;
+  left: 0.1em;
+  color: var(--muted);
+  content: "·";
+  font-weight: 700;
+}
+
+/* A few short things beside each other */
+.journal-tops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.journal-tops > * {
+  flex: 1 1 23em;
+}
+.journal-tops h2 {
+  margin-bottom: 0.45em;
+}
+.journal-tops > .wide {
+  flex-grow: 2;
+}
+.journal-page .journal-now {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr) auto;
+  gap: 0 0.6em;
+  align-items: baseline;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+.journal-now:hover:not(:disabled) {
+  background: var(--panel);
+}
+.journal-now > span > * {
+  display: block;
+}
+.journal-now b {
+  font-weight: 600;
+}
+.journal-now time {
+  white-space: nowrap;
+}
+.journal-now .small {
+  color: var(--journal-soft);
+  font-size: 0.9333em;
 }
 
 /* What waits for the user */
@@ -286,9 +300,8 @@ div + .journal-sum {
   margin-top: 1.6em;
 }
 .journal-question h2 {
-  font-size: 1.2em;
+  font-size: 1.15em;
   line-height: 1.5;
-  letter-spacing: -0.012em;
   white-space: pre-line;
 }
 .journal-question pre {
@@ -319,7 +332,7 @@ div + .journal-sum {
   flex-basis: 100%;
   color: var(--red);
 }
-:is(.journal-question, .journal-last) :is(button, input) {
+.journal-question :is(button, input) {
   min-height: 34px;
   padding: 4px 13px;
   border: 1px solid var(--journal-edge);
@@ -340,123 +353,289 @@ div + .journal-sum {
   color: var(--muted);
   opacity: 1;
 }
-:is(.journal-question, .journal-last) button:hover:not(:disabled) {
+.journal-question button:hover:not(:disabled) {
   background: var(--panel);
 }
-.journal-question button:is([aria-pressed="true"], .journal-send:not(:disabled)),
+.journal-question
+  button:is([aria-pressed="true"], .journal-send:not(:disabled)),
 .journal-question button.journal-send:hover:not(:disabled) {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--on-accent);
 }
-:is(.journal-question, .journal-last) button:disabled {
+.journal-question button:disabled {
   color: var(--muted);
 }
 
-/* When each of them worked */
-.journal-time {
-  padding: 0.9em 0;
-}
+/* The hours, on the same edges as the bands below them */
 .journal-hours {
-  align-items: start;
-  margin-bottom: 3px;
-}
-.journal-page .journal-hours :is(.journal-main, .journal-end) {
-  position: relative;
-  height: 1.5em;
-  font-size: 0.8em;
-  line-height: 1.5;
+  display: grid;
+  grid-template-columns: 17em minmax(0, 1fr) 6.4em;
+  column-gap: 1.4em;
+  margin-bottom: -10px;
+  padding: 2px calc(var(--journal-pad) + 1px) 0;
   color: var(--muted);
+  font-size: 1em;
+}
+.journal-hours > div {
+  position: relative;
+  grid-column: 2;
+  height: 1.4em;
 }
 .journal-hours :is(span, b) {
   position: absolute;
+  font-size: 0.8em;
   white-space: nowrap;
+}
+.journal-hours .last {
+  transform: translateX(-100%);
 }
 .journal-hours b {
+  padding: 0 0.4em;
   transform: translateX(-50%);
-  font-weight: 400;
+  background: var(--panel);
   color: var(--text);
+  font-weight: 600;
 }
-.journal-hours.under {
-  margin: 3px 0 0;
-}
-.journal-hours button {
-  color: var(--muted);
-  font-size: var(--journal-small);
-}
-.journal-lane {
-  line-height: 28px;
-}
-.journal-lane > .journal-main {
-  align-self: stretch;
-}
-.journal-lane .journal-label {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-}
-.journal-lane .journal-label > :first-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.journal-lane .journal-label small {
-  flex: none;
-}
-.journal-lane button:hover {
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-.journal-track {
+.journal-band {
   position: relative;
-  height: 100%;
-  min-height: 28px;
+  height: 1.55em;
 }
-.journal-track i {
+.journal-band i {
   position: absolute;
-  top: calc(50% - 3px);
-  height: 6px;
+  top: calc(50% - 4px);
+  height: 8px;
   min-width: 2px;
+  border-radius: 1.5px;
   background: var(--journal-bar);
 }
-.journal-track i:is(.mark, .now) {
+.journal-band i:is(.mark, .now) {
   top: 0;
-  bottom: 0;
   width: 1px;
   min-width: 0;
-  height: auto;
+  height: 100%;
+  border-radius: 0;
   background: var(--border);
 }
-.journal-track i:is(.now, .live) {
+.journal-band i.now {
   background: var(--text);
 }
-.journal-track i.wait {
+.journal-band i.wait {
   top: calc(50% - 1px);
   height: 2px;
 }
-.journal-track i.wait.live {
-  background: var(--warning);
-}
 
-/* A project and what was done for it */
-.journal-name h2 {
-  font-size: 1.1333em;
-  font-weight: 700;
-  line-height: 1.5;
-  letter-spacing: -0.012em;
+/* One project */
+.journal-project > header {
+  display: grid;
+  grid-template-columns: 17em minmax(0, 1fr) 6.4em;
+  gap: 0 1.4em;
+  align-items: center;
 }
-.journal-item {
-  margin-top: 0.75em;
+.journal-project > header h2 {
+  min-width: 0;
+  font-size: 1.2em;
+  line-height: 1.4;
+  letter-spacing: -0.015em;
 }
-.journal-name + .journal-item {
-  margin-top: 0.6em;
+.journal-project > header small {
+  grid-column: 3;
+  text-align: right;
+  white-space: nowrap;
 }
-.journal-main p + p {
+.journal-project > header p {
+  grid-column: 1 / -1;
+  margin-top: 0.15em;
+  color: var(--muted);
+}
+.journal-page h2 > button:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 5px;
+}
+.journal-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 22px calc(2 * var(--journal-pad));
+  margin-top: 13px;
+  padding-top: 15px;
+  border-top: 1px solid var(--border);
+}
+.journal-columns.of2 {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
+}
+.journal-columns.of1 {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* Where it stands stays in view beside a long talk. */
+.journal-columns:not(.of1) > :first-child {
+  position: sticky;
+  top: 16px;
+  align-self: start;
+}
+/* A line between the columns, as high as the longest. */
+.journal-columns > div + div {
+  position: relative;
+}
+.journal-columns > div + div::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(-1 * var(--journal-pad));
+  border-left: 1px solid var(--border);
+  content: "";
+}
+.journal-columns h3 {
+  margin-bottom: 0.55em;
+  color: var(--muted);
+  font-size: var(--journal-small);
+  font-weight: 600;
+}
+.journal-lead {
+  font-size: 1.0667em;
+  line-height: 1.6;
+  letter-spacing: -0.008em;
+}
+:is(.journal-columns, .journal-tops) ul {
+  color: var(--journal-soft);
+}
+:is(.journal-lead, .journal-columns ul, .journal-tops ul) + h4 {
+  margin-top: 0.95em;
+}
+:is(.journal-columns, .journal-tops) h4 + ul {
   margin-top: 0.15em;
 }
-.journal-state {
+.journal-columns > div > small {
+  display: block;
+  margin-top: 0.8em;
+}
+
+/* What was talked about */
+.journal-chat + .journal-chat {
+  margin-top: 1.5em;
+  padding-top: 1.2em;
+  border-top: 1px solid var(--border);
+}
+.journal-where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.7em;
+  align-items: baseline;
+  margin-bottom: 0.5em;
+  color: var(--muted);
+  font-size: var(--journal-small);
+}
+.journal-where > :first-child {
+  color: var(--text);
+}
+.journal-where small {
+  font-size: inherit;
+}
+.journal-where time {
+  margin-left: auto;
+  font-size: inherit;
+}
+.journal-where .journal-state {
+  font-size: inherit;
+}
+.journal-where button:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.journal-topic + :is(.journal-topic, .journal-since) {
+  margin-top: 1.15em;
+}
+.journal-topic h4 {
+  margin-bottom: 0.15em;
+}
+.journal-topic dl {
+  display: grid;
+  grid-template-columns: 1.9em minmax(0, 1fr);
+  gap: 0.1em 0.5em;
+}
+.journal-topic dt {
+  padding-top: 0.14em;
+  color: var(--muted);
+  font-size: var(--journal-small);
+}
+.journal-topic dd {
+  color: var(--journal-soft);
+}
+.journal-topic dd.mine {
+  color: var(--text);
+}
+.journal-page :is(.journal-settled, .journal-unsettled) {
+  display: grid;
+  grid-template-columns: 5.2em minmax(0, 1fr);
+  gap: 0 0.5em;
+  margin: 0.45em 0 0 2.4em;
+}
+.journal-topic :is(.journal-settled, .journal-unsettled) > b {
+  font-size: 0.9333em;
+  font-weight: 600;
+  line-height: 1.735;
+}
+.journal-unsettled > b {
+  color: var(--muted);
+}
+:is(.journal-settled, .journal-unsettled) + .journal-unsettled {
+  margin-top: 0.2em;
+}
+.journal-since dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.25em 0.8em;
+}
+.journal-since dt {
+  padding-top: 0.14em;
+  color: var(--muted);
+  font-size: var(--journal-small);
+}
+.journal-since h4 {
+  margin-bottom: 0.2em;
+  color: var(--muted);
+  font-size: var(--journal-small);
   font-weight: 400;
+}
+/* The user's own words */
+.journal-said {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.journal-page .journal-now .journal-said {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+}
+
+/* What came out */
+.journal-work {
+  display: grid;
+  grid-template-columns: 3.9em minmax(0, 1fr);
+  gap: 0 0.5em;
+  align-items: baseline;
+}
+.journal-work + *,
+ul + .journal-work {
+  margin-top: 0.8em;
+}
+.journal-work p {
+  color: var(--journal-soft);
+}
+.journal-page .journal-how {
+  color: var(--muted);
+  font-size: 0.9333em;
+}
+.journal-how b {
+  margin-right: 0.3em;
+  font-weight: 600;
+}
+.journal-state {
+  color: var(--muted);
+  font-size: var(--journal-small);
+  font-weight: 400;
+  white-space: nowrap;
 }
 .journal-state:is(.working, .partial) {
   font-weight: 600;
@@ -471,45 +650,188 @@ div + .journal-sum {
   color: var(--red);
 }
 .journal-change b {
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text);
 }
-.journal-number small {
-  margin-left: 0.9em;
+.journal-numbers {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 1.2em;
+  margin-top: 0.25em;
 }
-.journal-task .journal-main small {
-  display: inline-block;
+.journal-numbers > * {
+  padding: 0.34em 0;
+  border-top: 1px solid var(--border);
 }
-.journal-how > :is(.journal-label, .journal-main) {
+.journal-numbers dt {
+  max-width: 13em;
+}
+.journal-page .journal-numbers dt {
+  padding-right: 1.2em;
+  margin-right: -1.2em;
+}
+.journal-numbers dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1em;
+  align-items: baseline;
+}
+.journal-figure {
+  margin-top: 1.1em;
+}
+.journal-page .journal-figure {
+  margin-top: 1.1em;
+}
+.journal-figure > div:first-child {
+  display: flex;
+  gap: 1em;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.journal-figure > div:first-child button {
+  flex: none;
   color: var(--muted);
   font-size: var(--journal-small);
 }
-.journal-field h3 {
-  font-weight: 400;
-  color: var(--muted);
-}
-.journal-figure {
-  align-items: start;
-}
-.journal-figure h3 {
+.journal-figure > div:first-child button:hover:not(:disabled) {
   color: var(--text);
 }
-.journal-page .journal-none {
+/* As wide as the text; a flow with many steps keeps its smallest size. */
+.journal-drawing {
+  margin-top: 5px;
+  overflow: auto hidden;
+}
+.journal-drawing svg {
+  display: block;
+}
+.journal-page .journal-image {
+  display: block;
+  margin: 5px 0;
+  border: 1px solid var(--border);
+  background: #fff;
+}
+.journal-image img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 340px;
+}
+.journal-image.large img {
+  max-height: none;
+}
+.journal-files {
+  margin-top: 0.8em;
   color: var(--muted);
+  font-size: var(--journal-small);
+}
+.journal-files:only-child,
+.journal-columns h3 + .journal-files {
+  margin-top: 0;
 }
 
-/* A line that opens */
+/* Lines that lead somewhere: other projects, the days of a week */
+.journal-others h2 {
+  margin-bottom: 0.4em;
+}
+.journal-page .journal-others > button {
+  display: grid;
+  grid-template-columns: 14em minmax(0, 1.3fr) minmax(0, 1fr) auto;
+  gap: 0 1.6em;
+  align-items: baseline;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 7px 8px;
+  border-radius: 6px;
+}
+.journal-others > button:hover {
+  background: var(--panel);
+}
+.journal-others b {
+  font-weight: 600;
+}
+.journal-others span {
+  color: var(--journal-soft);
+}
+.journal-others span + span {
+  color: var(--muted);
+}
+.journal-days > div {
+  display: grid;
+  grid-template-columns: 4.2em minmax(0, 1fr) auto;
+  gap: 0 1em;
+  align-items: baseline;
+}
+.journal-days > div + div {
+  margin-top: 0.45em;
+}
+.journal-days > div > div {
+  color: var(--journal-soft);
+}
+.journal-days > div > button {
+  font-weight: 600;
+}
+.journal-days button:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+/* The record: every piece of work with what was asked, the checks, the files */
+.journal-records {
+  padding-block: 6px;
+}
+.journal-row {
+  display: grid;
+  grid-template: "side name main end" / 5.4em 17em minmax(0, 1fr) auto;
+  column-gap: 1.4em;
+  align-items: baseline;
+}
+.journal-row.whole {
+  grid-template-areas: "side main main end";
+}
+.journal-question.whole {
+  grid-template: "main end" / minmax(0, 1fr) auto;
+}
+.journal-question > .journal-side {
+  grid-area: main;
+}
+.journal-question > .journal-main {
+  grid-area: 2 / 1 / 3 / 3;
+}
+.journal-side {
+  grid-area: side;
+  min-width: 0;
+}
+.journal-label {
+  grid-area: name;
+  min-width: 0;
+}
+.journal-main {
+  grid-area: main;
+  min-width: 0;
+}
+.journal-row > .journal-end {
+  grid-area: end;
+  color: var(--muted);
+  font-size: var(--journal-small);
+  text-align: right;
+  white-space: nowrap;
+}
+.journal-records > summary.journal-row {
+  grid-template: "main end" / minmax(0, 1fr) auto;
+}
+.journal-records > summary h2 {
+  display: inline;
+  margin-right: 0.6em;
+}
 .journal-page summary.journal-row {
   margin: 0 -10px;
-  padding: 0.4em 10px;
+  padding: 0.42em 10px;
   border-radius: 6px;
 }
 .journal-page summary.journal-row:hover,
 .journal-task[open] > summary.journal-row {
   background: var(--panel);
-}
-summary .journal-end {
-  padding-right: 0;
 }
 .journal-end svg {
   margin-left: 6px;
@@ -519,33 +841,44 @@ summary .journal-end {
 details[open] > summary > .journal-end svg {
   rotate: 90deg;
 }
-:is(.journal-task, .journal-talks) {
-  margin: 0;
+.journal-row.journal-name {
+  grid-template: "main end" / minmax(0, 1fr) auto;
+  margin-top: 0.9em;
+  padding-top: 0.8em;
+  border-top: 1px solid var(--border);
 }
-.journal-name + details {
-  margin-top: 0.3em;
+.journal-row.journal-name > .journal-side {
+  display: none;
 }
-/* The user's own words, where no AI said what came out. */
-.journal-said {
-  display: -webkit-box;
-  overflow: hidden;
-  /* The quotation mark hangs outside the edge. */
-  margin-left: -0.41em;
-  padding-left: 0.41em;
-  text-indent: -0.41em;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+.journal-row.journal-name > .journal-label {
+  grid-area: main;
+}
+.journal-row.journal-name > .journal-main {
+  grid-area: main;
+  justify-self: end;
+}
+.journal-row.journal-name > .journal-end {
+  padding-right: 20px;
+}
+.journal-name h3 {
+  font-weight: 700;
 }
 .journal-task[open] .journal-said {
   -webkit-line-clamp: none;
+}
+.journal-task > summary .journal-said {
+  -webkit-line-clamp: 2;
+}
+.journal-task .journal-main small {
+  display: inline-block;
 }
 .journal-facts {
   padding: 0.5em 0 1em;
 }
 .journal-facts dl {
   display: grid;
-  grid-template-columns: var(--journal-name) minmax(0, 1fr);
-  column-gap: var(--journal-gap);
+  grid-template-columns: 7em minmax(0, 1fr);
+  column-gap: 1.4em;
 }
 .journal-facts :is(dt, dd, button) {
   font-size: 0.9333em;
@@ -568,71 +901,8 @@ details[open] > summary > .journal-end svg {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
-.journal-talks > summary .journal-main {
+.journal-short > summary .journal-main {
   color: var(--muted);
-}
-.journal-records {
-  padding: 0.7em 0;
-}
-.journal-records .journal-part {
-  padding: 0.7em 0;
-  border: 0;
-}
-.journal-records .journal-name h2 {
-  font-size: 1em;
-}
-/* No text above it: the record is the page. */
-.journal-alone > summary {
-  display: none;
-}
-
-.journal-end button {
-  color: var(--muted);
-}
-.journal-end button:hover:not(:disabled) {
-  color: var(--text);
-}
-/* As wide as the text; a flow with many steps keeps its smallest size. */
-.journal-drawing {
-  margin-top: 3px;
-  overflow: auto hidden;
-}
-.journal-drawing svg {
-  display: block;
-}
-.journal-page .journal-image {
-  display: block;
-  margin: 3px 0;
-  border: 1px solid var(--border);
-  background: #fff;
-}
-.journal-image img {
-  display: block;
-  width: auto;
-  max-width: 100%;
-  height: auto;
-  max-height: 340px;
-}
-.journal-image.large img {
-  max-height: none;
-}
-.journal-days .journal-row + .journal-row {
-  margin-top: 0.7em;
-}
-.journal-days :is(.journal-label, .journal-end) button:hover:not(:disabled) {
-  color: var(--text);
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-.journal-last {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  align-items: center;
-}
-.journal-page .journal-last p {
-  color: var(--muted);
-  font-size: 0.9333em;
 }
 
 /* Today, and every week with its days */
@@ -647,7 +917,7 @@ details[open] > summary > .journal-end svg {
   font-variant-numeric: tabular-nums;
   word-break: keep-all;
 }
-:is(.journal-listed, .journal-listed-week) {
+:is(.journal-listed, .journal-listed-week, .journal-listed-place) {
   display: grid;
   width: 100%;
   min-height: 0;
@@ -690,14 +960,20 @@ details[open] > summary > .journal-end svg {
   font-style: normal;
   color: var(--warning);
 }
-.journal-listed-week {
-  grid-template-columns: 1fr auto;
+:is(.journal-listed-week, .journal-listed-place) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 8px;
   align-items: baseline;
 }
 .journal-listed-week b {
   font-weight: 400;
 }
-.journal-listed-week small {
+.journal-listed-place > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is(.journal-listed-week, .journal-listed-place) small {
   font-size: 0.86em;
   color: var(--muted);
 }
@@ -762,60 +1038,120 @@ details[open] > summary > .journal-end svg {
   padding: 5px 10px;
 }
 
-/* Less room, in letters and not in pixels: the name goes above the text. */
-@container journal (max-width: 60em) {
-  .journal-row {
-    --journal-gap: 1.2em;
-    grid-template:
-      "side name end" auto
-      "side main end" auto / var(--journal-side) minmax(0, 1fr) auto;
+/* A single column in the whole width would have lines too long to read. */
+@container journal (min-width: 74em) {
+  .journal-columns.of1 > div {
+    columns: 2;
+    column-gap: calc(2 * var(--journal-pad));
   }
-  .journal-row.whole {
-    grid-template: "side main end" / var(--journal-side) minmax(0, 1fr) auto;
+  .of1 h3 {
+    column-span: all;
   }
-  .journal-row:is(.journal-lane, .journal-hours) {
-    grid-template: "side name main end" / var(--journal-side) 11em minmax(0, 1fr) var(--journal-end);
+  .of1 :is(.journal-work, .journal-topic, .journal-since, .journal-figure, .journal-numbers, li) {
+    break-inside: avoid;
   }
-  .journal-row:is(.journal-how, .journal-field:not(.journal-figure)) {
-    grid-template: "side name main end" / var(--journal-side) 6em minmax(0, 1fr) auto;
+  .of1 h4 {
+    break-after: avoid;
   }
-  .journal-facts dl {
-    grid-template-columns: 5.4em minmax(0, 1fr);
+}
+/* A very wide window: topics stand beside each other. */
+@container journal (min-width: 128em) {
+  .journal-columns:not(.of1, .of2) {
+    grid-template-columns: minmax(0, 0.62fr) minmax(0, 1.7fr) minmax(0, 0.9fr);
   }
-  /* What the marks mean gets a line of its own. */
-  .journal-page .journal-hours.under .journal-main {
-    height: auto;
-    min-height: 1.5em;
+  .journal-chat:not(:has(.journal-topic:only-of-type)) {
+    columns: 2;
+    column-gap: calc(1.6 * var(--journal-pad));
   }
-  .journal-hours.under span {
-    display: block;
+  .journal-chat > .journal-where {
+    column-span: all;
+  }
+  .journal-topic,
+  .journal-since {
+    break-inside: avoid;
+  }
+  .journal-page .journal-topic + :is(.journal-topic, .journal-since) {
+    margin-top: 0;
+    padding-top: 0;
+  }
+  .journal-page .journal-topic {
+    margin-bottom: 1.15em;
+  }
+}
+/* Less room, in letters and not in pixels: where it stands goes above. */
+@container journal (max-width: 74em) {
+  .journal-columns:not(.of1, .of2) {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+  .journal-columns:not(.of1, .of2) > :first-child {
     position: static;
-    white-space: normal;
+    grid-column: 1 / -1;
+    columns: 2;
+    column-gap: calc(2 * var(--journal-pad));
   }
-  .journal-hours.under b + span {
-    padding-top: 1.7em;
+  .journal-columns h3 {
+    column-span: all;
+  }
+  .journal-columns h4 {
+    break-after: avoid;
+  }
+  .journal-columns li {
+    break-inside: avoid;
+  }
+  .journal-columns:not(.of1, .of2) > :nth-child(2)::before {
+    display: none;
+  }
+  .journal-hours,
+  .journal-project > header {
+    grid-template-columns: 13em minmax(0, 1fr) 6em;
+  }
+  .journal-row {
+    grid-template-columns: 5.4em 11em minmax(0, 1fr) auto;
+  }
+  .journal-page .journal-others > button {
+    grid-template-columns: 11em minmax(0, 1fr) auto;
+  }
+  .journal-others span + span {
+    grid-column: 2;
+    grid-row: 2;
   }
 }
 /* A narrow window and the phone: one below the other. */
-@container journal (max-width: 43em) {
+@container journal (max-width: 50em) {
   .journal-sheet {
-    padding: 4px 20px 40px;
+    --journal-pad: 16px;
+    gap: 10px;
+    padding: 4px 10px 32px;
   }
   .journal-head {
-    margin-bottom: 6px;
+    margin: 0;
   }
   .journal-head :is(button, summary) {
     min-height: 44px;
   }
-  .journal-title > div {
-    gap: 2px 12px;
+  .journal-title {
+    display: flex;
+    flex-wrap: wrap;
+    padding: 0 8px;
   }
-  .journal-page .journal-title span button {
+  .journal-title h1 {
+    font-size: 1.5em;
+  }
+  .journal-title > p,
+  .journal-title > .journal-by {
+    flex-basis: 100%;
+    text-align: left;
+  }
+  .journal-by button {
+    min-height: 40px;
+  }
+  .journal-page .journal-title > button {
     padding: 9px 0;
   }
   .journal-filter {
     flex-basis: 100%;
-    margin: 6px 0 0 -10px;
+    order: 1;
+    margin: 4px 0 0 -10px;
   }
   /* Larger to a finger than to the eye. */
   .journal-filter button {
@@ -826,11 +1162,64 @@ details[open] > summary > .journal-end svg {
     inset: -7px 0;
     content: "";
   }
-  .journal-sum :is(b, span) {
-    display: block;
+  .journal-question :is(button, input) {
+    min-height: 44px;
   }
-  .journal-end {
-    padding-right: 0;
+  .journal-columns,
+  .journal-columns:not(.of1, .of2),
+  .journal-columns.of2 {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .journal-columns:not(.of1) > :first-child {
+    position: static;
+    columns: auto;
+  }
+  .journal-columns > div + div {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  .journal-columns > div + div::before {
+    display: none;
+  }
+  .journal-page :is(.journal-settled, .journal-unsettled) {
+    margin-left: 0;
+  }
+  .journal-hours {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .journal-hours > div {
+    grid-column: 1;
+  }
+  /* Every second hour is enough. */
+  .journal-hours span:nth-child(even):not(.last) {
+    display: none;
+  }
+  .journal-project > header {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .journal-project > header small {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .journal-project > header .journal-band {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-top: 0.35em;
+  }
+  .journal-page .journal-others > button {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 10px 8px;
+  }
+  .journal-others span,
+  .journal-others span + span {
+    grid-column: 1 / -1;
+    grid-row: auto;
+  }
+  .journal-others small {
+    grid-column: 2;
+    grid-row: 1;
   }
   .journal-row {
     grid-template:
@@ -838,77 +1227,38 @@ details[open] > summary > .journal-end svg {
       "name name" auto
       "main main" auto / minmax(0, 1fr) auto;
   }
-  .journal-row.whole {
+  .journal-row.whole:not(.journal-question) {
     grid-template:
       "side end" auto
       "main main" auto / minmax(0, 1fr) auto;
   }
-  .journal-row:is(.journal-name, .journal-figure, .journal-days > *) {
-    grid-template:
-      "name end" auto
-      "main main" auto / minmax(0, 1fr) auto;
-  }
-  .journal-row:is(.journal-how, .journal-field:not(.journal-figure)) {
-    grid-template: "name main" / 5em minmax(0, 1fr);
-  }
-  :is(.journal-name, .journal-figure, .journal-how, .journal-field, .journal-days .journal-row)
-    > .journal-side,
-  :is(.journal-how, .journal-field:not(.journal-figure)) > .journal-end {
-    display: none;
-  }
-  :is(.journal-question, .journal-last) :is(button, input) {
-    min-height: 44px;
-  }
-  .journal-row.journal-hours {
-    grid-template: "main" "name" / minmax(0, 1fr);
-  }
-  .journal-hours > :is(.journal-side, .journal-label:empty, .journal-end) {
-    display: none;
-  }
-  .journal-page .journal-hours button {
-    min-height: 44px;
-  }
-  /* Every second hour is enough. */
-  .journal-hours:not(.under) span:nth-child(even) {
-    display: none;
-  }
-  .journal-hours .last {
-    transform: translateX(-100%);
-  }
-  .journal-row.journal-lane {
-    grid-template:
-      "name side end" auto
-      "main main main" auto / minmax(0, 1fr) auto auto;
-  }
-  .journal-lane + .journal-lane {
-    margin-top: 8px;
-  }
-  .journal-page .journal-lane button {
-    margin: -7px 0;
-    padding: 7px 0;
-  }
-  .journal-track {
-    height: 22px;
-    min-height: 0;
-  }
   .journal-page summary.journal-row {
-    margin: 0 -12px;
-    padding: 0.7em 12px;
+    padding-block: 0.7em;
   }
-  .journal-page :is(.journal-talks, .journal-records) > summary.journal-row {
-    grid-template:
-      "name end" auto
-      "main end" auto / minmax(0, 1fr) auto;
+  .journal-facts dl {
+    grid-template-columns: 5.4em minmax(0, 1fr);
+  }
+  .journal-page .journal-now {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-block: 9px;
+  }
+  .journal-now > span {
+    grid-column: 1 / -1;
+    grid-row: 2;
   }
   .journal-page .journal-list {
-    margin: 0 -8px;
+    margin: 0 -2px;
     padding: 0;
   }
-  .journal-page :is(.journal-listed, .journal-listed-week):is(button, summary) {
+  .journal-page
+    :is(.journal-listed, .journal-listed-week, .journal-listed-place):is(
+      button,
+      summary
+    ) {
     min-height: 44px;
     padding: 12px 8px;
   }
   .journal-page .journal-list :is(button, summary):hover {
-    background: var(--panel);
+    background: var(--surface);
   }
 }

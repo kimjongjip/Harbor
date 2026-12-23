@@ -2,40 +2,53 @@ import type { AgentProvider } from "./agent-provider.js";
 import { dayBounds, dayKey, type DayNumber } from "./day.js";
 
 /**
- * "일지": one page a day and one a week, written by an AI at night from what
- * Harbor recorded, and kept for good. Every field is short and has its place,
- * so a page reads the same every day. A number stands only where the record
- * has it, with the file it came from.
+ * "일지": one page a day and one a week, written by an AI from the
+ * conversations and from what Harbor recorded, and kept for good. A page tells
+ * for every project where it stands, what was talked about and what came out,
+ * always in the same places. During the day it is brought up to date, at night
+ * the whole day is written. A number stands only where the record has it, with
+ * the file it came from.
  */
 export const JOURNAL_TEXT = {
-  headline: 60,
-  summary: 70,
-  title: 40,
-  result: 70,
-  did: 90,
-  why: 90,
-  left: 70,
-  decide: 80,
+  headline: 90,
+  about: 140,
+  summary: 240,
+  now: 140,
+  title: 50,
+  result: 200,
+  did: 220,
+  why: 220,
+  left: 140,
+  decide: 140,
+  topic: 60,
+  said: 200,
+  settled: 160,
   name: 30,
   unit: 12,
-  caption: 40,
+  caption: 50,
   bar: 20,
   node: 24,
   edge: 12,
 } as const;
 export const JOURNAL_COUNT = {
-  headline: 3,
-  works: 8,
-  left: 5,
-  decide: 5,
-  numbers: 8,
+  headline: 4,
+  works: 12,
+  now: 4,
+  left: 8,
+  decide: 6,
+  /** Topics in one project's day, and the lines of one topic. */
+  talks: 14,
+  said: 6,
+  settled: 5,
+  numbers: 10,
   figures: 2,
   bars: 8,
   nodes: 8,
   edges: 10,
   images: 3,
-  did: 6,
-  failed: 4,
+  did: 10,
+  talked: 10,
+  failed: 6,
   /** What one project shows from its days in the page of the week. */
   picked: 4,
 } as const;
@@ -88,13 +101,44 @@ export interface JournalImage {
 }
 export type JournalFigure = JournalBars | JournalFlow | JournalImage;
 
+/** One topic of a conversation. */
+export interface JournalTalk {
+  title: string;
+  /** What was asked, explained and found out, in its order. */
+  said: string[];
+  decided: string[];
+  /** What nobody has settled yet. */
+  open: string[];
+  provider: AgentProvider;
+  /** The conversation: its tab's name, and the server's when it ran on one. */
+  tab: string;
+  host?: string;
+  hostId: string;
+  sessionId: string;
+  from?: number;
+  to?: number;
+}
+
 /** Which project: its notebook, or only the folder's name. */
 export interface JournalPlace {
   name: string;
   projectId?: string;
 }
 export interface JournalProject extends JournalPlace {
+  /** The most important thing of the day. Like all fields that can be missing,
+   * pages written before 2.5.0 do not have it. */
+  headline?: string;
+  /** What the project is, and what for. */
+  about?: string;
+  /** Where it stands. */
   summary: string;
+  /** What is under way. */
+  now?: string[];
+  talks?: JournalTalk[];
+  /** The user ended the project itself. */
+  finished?: boolean;
+  /** What only the user can decide. */
+  decide?: string[];
   works: JournalWork[];
   numbers: DayNumber[];
   figures: JournalFigure[];
@@ -122,8 +166,14 @@ export interface JournalDay {
   counts: JournalCounts;
   /** What could not be read. */
   missed?: string;
+  /** Brought up to date during the day; the night writes it as a whole. */
+  draft?: boolean;
 }
 export interface JournalWeekProject extends JournalPlace {
+  /** Where it stands at the end of the week. */
+  summary?: string;
+  /** What was talked about, and how it was settled. */
+  talked?: string[];
   did: string[];
   numbers: DayNumber[];
   figures: JournalFigure[];
@@ -163,12 +213,25 @@ export interface JournalListWeek {
   /** The first line of its page, once that is written. */
   line?: string;
 }
+/** A project as its newest page has it. */
+export interface JournalListPlace extends JournalPlace {
+  date: string;
+  summary: string;
+  left: string[];
+  finished?: boolean;
+}
+/** Everything the journal has of one project, the newest day first. */
+export interface JournalPlaceView {
+  name: string;
+  days: { date: string; project: JournalProject }[];
+}
 export interface JournalIndex {
   revision: number;
   today: string;
   /** Every week and day there is something of, the newest first. */
   weeks: JournalListWeek[];
-  projects: JournalPlace[];
+  /** The one worked on last comes first. */
+  projects: JournalListPlace[];
   /** What is being written now, named like a problem's key. */
   writing?: string;
   problems: JournalProblem[];

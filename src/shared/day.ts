@@ -99,6 +99,8 @@ export interface DayTaskView extends DayTask {
   talk: boolean;
   /** The tab is still there to open. */
   live: boolean;
+  /** What its AI says it is working on, from the project's notes. */
+  doing?: string;
 }
 
 /** Something an AI waits for the user to answer. */

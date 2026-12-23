@@ -64,6 +64,7 @@ import "./mobile.css";
 const journalLoad: JournalLoad = {
   index: () => api("/journal"),
   week: (monday) => api(`/journal/weeks/${monday}`),
+  place: (name) => api(`/journal/places?name=${encodeURIComponent(name)}`),
   day: (date) => api(`/day${date ? `?date=${date}` : ""}`),
   image: (file) => `/mobile-api/journal/images/${file}`,
 };

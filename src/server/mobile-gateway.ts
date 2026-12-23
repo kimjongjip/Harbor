@@ -20,7 +20,7 @@ import {
 import type { DayView } from "../shared/day.js";
 import { dayQuery } from "./day-router.js";
 import type { Journal } from "./journal.js";
-import { journalWeek, sendJournalImage } from "./journal-router.js";
+import { journalPlace, journalWeek, sendJournalImage } from "./journal-router.js";
 import { answerSchema } from "./requests.js";
 import { submitMessage, type MessageScreen } from "./submit-message.js";
 import {
@@ -897,7 +897,12 @@ export class MobileGateway {
       return found;
     };
     app.get("/mobile-api/journal", (_req, res) => {
-      res.json(journal().index());
+      const found = journal();
+      found.seen();
+      res.json(found.index());
+    });
+    app.get("/mobile-api/journal/places", (req, res) => {
+      res.json(journal().place(journalPlace.parse(req.query.name)));
     });
     app.get("/mobile-api/journal/weeks/:monday", (req, res) => {
       res.json(journal().week(journalWeek.parse(req.params.monday)));

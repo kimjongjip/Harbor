@@ -608,10 +608,11 @@ export function NightSettings({
             onChange={(e) => setDraft({ ...draft, journal: e.target.checked })}
           />
           <span>
-            <b>밤마다 일지 쓰기</b>
+            <b>일지 쓰기</b>
             <small>
-              그날 한 일을 한 장으로, 일요일 밤에는 한 주를 한 장으로 씁니다. 쓴 일지는
-              지우지 않습니다. 하루 한 번 고른 AI의 사용량을 씁니다.
+              하는 일, 나눈 얘기, 결과를 낮에는 한 시간쯤마다 더하고 밤에 하루치로
+              마무리합니다. 일요일 밤에는 한 주를 한 장으로 씁니다. 쓴 일지는 지우지
+              않습니다. 새로 나눈 얘기가 있을 때마다 고른 AI의 사용량을 씁니다.
             </small>
           </span>
         </label>

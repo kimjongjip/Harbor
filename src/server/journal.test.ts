@@ -21,6 +21,7 @@ import {
   weekLabel,
   weekRange,
 } from "../shared/journal.js";
+import { JOURNAL_LOOK } from "../shared/journal-file.js";
 import { drawBars, drawFlow, drawingSvg, drawTime, paperColors } from "../shared/journal-figure.js";
 import { journalBlocks, journalHtml, journalPlain } from "../shared/journal-text.js";
 import type { MessageItem } from "../shared/types.js";
@@ -64,11 +65,22 @@ const task = (more: Partial<DayTaskView> & Pick<DayTaskView, "spans">): DayTaskV
 });
 
 const goodDay = {
-  headline: ["학습률을 낮춰 정확도가 0.87에서 0.91로 올랐다"],
   projects: [
     {
       key: "P1",
+      headline: "학습률을 낮춰 정확도가 0.87에서 0.91로 올랐다",
+      about: "사진에서 물건을 찾는 모델",
       summary: "가장 나은 설정을 찾았다",
+      now: ["배치를 줄인 실험을 준비하는 중"],
+      talks: [
+        {
+          chat: "S1",
+          title: "학습률을 얼마로 할지",
+          said: ["사용자: 학습률을 바꿔 다시 돌려 달라고 함", "AI: 0.001이 0.01보다 정확함"],
+          decided: ["0.001을 쓴다"],
+          open: ["큰 배치도 필요한지"],
+        },
+      ],
       works: [
         { title: "학습률 비교 실험", outcome: "done", result: "0.001에서 정확도 0.91", did: "세 값을 같은 데이터로 비교" },
         { title: "큰 배치 실험", outcome: "failed", result: "끝까지 돌지 못함", why: "메모리가 모자람" },
@@ -96,15 +108,18 @@ const goodDay = {
       ],
       images: [{ key: "IMG1", caption: "학습 곡선" }],
       left: ["배치를 줄여 다시 돌리기"],
+      decide: ["다음 실험에 쓸 데이터를 정하기"],
     },
   ],
-  decide: ["다음 실험에 쓸 데이터를 정하기"],
 };
+const headline = goodDay.projects[0].headline;
 const goodWeek = {
   headline: ["학습률 실험으로 정확도 0.91을 얻었다"],
   projects: [
     {
       key: "P1",
+      summary: "가장 나은 학습률을 안다",
+      talked: ["학습률을 얼마로 할지: 0.001로 정함"],
       did: ["학습률을 비교해 0.001을 골랐다"],
       numbers: ["N1"],
       figures: ["G1", "G3"],
@@ -168,6 +183,7 @@ function fixture(t: TestContext, more: Partial<JournalDependencies> = {}) {
     project: (_host, cwd) => (cwd === "/work/demo" ? { id: "p1", name: "데모" } : undefined),
     projectName: () => undefined,
     hostName: () => "이 컴퓨터",
+    goal: () => ["사용자가 적은 목표: 정확도 0.95"],
     notes: () => ["학습 데이터는 1200장"],
     picture: async () => undefined,
     exists: async () => "found",
@@ -239,10 +255,24 @@ test("a night writes the day's page from the record, with its numbers, drawings 
   const [day] = days;
   assert.equal(day.date, "2026-12-22");
   assert.deepEqual([day.from, day.to], [at("2026-12-21", "23:50"), at("2026-12-22", "23:50")]);
-  assert.deepEqual(day.headline, goodDay.headline);
+  assert.deepEqual([day.headline, day.decide, day.draft], [[headline], goodDay.projects[0].decide, undefined]);
+  assert.match(prompt, /사용자가 적은 목표: 정확도 0\.95/);
   assert.deepEqual(day.counts, { conversations: 1, files: 1, checks: 1, failed: 0 });
   const [project] = day.projects;
   assert.equal(project.name, "데모");
+  assert.deepEqual([project.about, project.now], [goodDay.projects[0].about, goodDay.projects[0].now]);
+  const { chat: _chat, ...topic } = goodDay.projects[0].talks[0];
+  assert.deepEqual(project.talks, [
+    {
+      ...topic,
+      provider: "claude",
+      tab: "모델 학습",
+      hostId: "local",
+      sessionId: "chat-1",
+      from: at("2026-12-22", "10:00"),
+      to: at("2026-12-22", "11:30"),
+    },
+  ]);
   assert.deepEqual(project.spans, [[at("2026-12-22", "10:00"), at("2026-12-22", "11:30")]]);
   assert.deepEqual(project.numbers, [
     { name: "정확도", value: 0.91, from: 0.87, evidence: "results/run2.json", missing: true },
@@ -256,7 +286,7 @@ test("a night writes the day's page from the record, with its numbers, drawings 
   const folder = join(journal.readable()!, "2026-12-21 12월 넷째 주");
   assert.deepEqual(readdirSync(folder), ["2026-12-22 화요일.html"]);
   const html = readFileSync(join(folder, "2026-12-22 화요일.html"), "utf8");
-  assert.match(html, /<h1>12월 22일 화요일<\/h1><p class="lead">/);
+  assert.match(html, /<h1>12월 22일 화요일<\/h1><p class="sum">/);
   assert.match(html, /data:image\/png;base64/);
   assert.match(html, /<svg/);
   assert.doesNotMatch(html, /NaN|undefined/);
@@ -271,36 +301,41 @@ test("a night writes the day's page from the record, with its numbers, drawings 
 test("an answer that breaks the rules is asked for again, and what stays wrong is left out", async (t) => {
   const f = fixture(t);
   work(f);
-  const long = "가".repeat(80);
+  const long = "가".repeat(300);
   const wrong = structuredClone(goodDay);
-  wrong.headline = ["정확도가 0.95까지 올랐다", long];
+  wrong.projects[0].headline = "정확도가 0.97까지 올랐다";
+  wrong.projects[0].summary = long;
+  wrong.projects[0].talks.push({ ...wrong.projects[0].talks[0], chat: "S7" });
   wrong.projects[0].numbers.push({ name: "손실", value: 0.33, from: 0.87, evidence: "results/run2.json" });
   wrong.projects[0].numbers.push({ name: "정확도", value: 0.91, from: 0.87, evidence: "elsewhere/run9.json" });
   f.answers = [`여기 있습니다.\n${JSON.stringify(wrong)}`, JSON.stringify(wrong)];
   const journal = f.open();
   await journal.tick();
   assert.equal(f.prompts.length, 2);
-  assert.match(f.prompts[1], /headline\[0\]: the record does not have the number 0\.95/);
-  assert.match(f.prompts[1], /headline\[1\]: 80 characters, the limit is 60/);
+  assert.match(f.prompts[1], /P1\.headline: the record does not have the number 0\.97/);
+  assert.match(f.prompts[1], /P1\.summary: 300 characters, the limit is 240/);
+  assert.match(f.prompts[1], /P1\.talks\[1\]: this project has no conversation S7/);
   assert.match(f.prompts[1], /numbers\[1\]: the record does not have the number 0\.33/);
   assert.match(f.prompts[1], /numbers\[2\]: evidence must be the path of a file in the record/);
   const [day] = journal.week("2026-12-21").days;
-  assert.equal(day.headline.length, 1);
-  assert.equal([...day.headline[0]].length, 60);
+  assert.deepEqual(day.headline, []);
+  assert.equal([...day.projects[0].summary].length, 240);
+  assert.equal(day.projects[0].talks!.length, 1);
   assert.equal(day.projects[0].numbers.length, 1);
 });
 
 test("a corrected second answer is taken as it is, and a broken second one does not lose the first", async (t) => {
   const f = fixture(t);
   work(f);
-  const wrong = { ...goodDay, headline: ["정확도가 0.95까지 올랐다", "가장 나은 설정을 찾았다"] };
+  const wrong = structuredClone(goodDay);
+  wrong.projects[0].now = ["정확도 0.97을 재는 중", "배치를 줄이는 중"];
   f.answers = [JSON.stringify(wrong), JSON.stringify(goodDay)];
   const journal = f.open();
   await journal.write("2026-12-22");
-  assert.deepEqual(journal.week("2026-12-21").days[0].headline, goodDay.headline);
+  assert.deepEqual(journal.week("2026-12-21").days[0].projects[0].now, goodDay.projects[0].now);
   f.answers = [JSON.stringify(wrong), new Error("한도를 다 썼습니다.")];
   await journal.write("2026-12-22");
-  assert.deepEqual(journal.week("2026-12-21").days[0].headline, ["가장 나은 설정을 찾았다"]);
+  assert.deepEqual(journal.week("2026-12-21").days[0].projects[0].now, ["배치를 줄이는 중"]);
 });
 
 test("a failure is told, tried again later, and does not go on all night", async (t) => {
@@ -332,7 +367,7 @@ test("a failure is told, tried again later, and does not go on all night", async
       days: ["2026-12-23", "2026-12-22"].map((date) => ({
         date,
         written: true,
-        line: goodDay.headline[0],
+        line: headline,
         worked: 90 * MINUTE,
       })),
     },
@@ -377,6 +412,163 @@ test("work after the hour goes on the next page, and one written early is comple
   assert.deepEqual(next.projects[0].spans, [[at("2026-12-22", "23:52"), at("2026-12-23", "00:20")]]);
 });
 
+test("a look at the page asks no AI where nothing is scheduled", async (t) => {
+  const f = fixture(t);
+  f.recorded = ["2026-12-23"];
+  work(f, "2026-12-23");
+  f.now = at("2026-12-23", "12:40");
+  const journal = f.open();
+  journal.seen();
+  assert.equal(journal.summary().writing, undefined);
+  assert.equal(f.prompts.length, 0);
+  await journal.tick();
+  assert.equal(f.prompts.length, 1);
+  f.now += 5 * MINUTE;
+  await journal.write("2026-12-23", false, undefined, true);
+  assert.equal(f.prompts.length, 1, "without news it is only looked through");
+  assert.equal(journal.week("2026-12-21").days[0].to, f.now);
+});
+
+test("today's page grows with the day, and only what is new is read", async (t) => {
+  const f = fixture(t);
+  const other = { ...task({ spans: [] }), sessionId: "chat-2", tab: "문서", cwd: "/work/docs", group: "docs", projectId: undefined };
+  const said = (chat: string, n: number, ask: string, answer: string, from: string, to: string) =>
+    f.items.set(chat, [
+      ...(f.items.get(chat) || []),
+      says(`${chat}-${n}a`, "user", ask, at("2026-12-23", from)),
+      says(`${chat}-${n}b`, "assistant", answer, at("2026-12-23", to)),
+    ]);
+  const ran = (one: DayTaskView, id: string, from: string, to: string) =>
+    f.tasks.push({ ...one, id, spans: [[at("2026-12-23", from), at("2026-12-23", to), "work"]] });
+  const read: string[] = [];
+  const { read: from } = f.deps;
+  f.deps.read = async (chat, ...rest) => {
+    read.push(chat.sessionId);
+    return from(chat, ...rest);
+  };
+  f.recorded = ["2026-12-23", "2026-12-22"];
+  f.deps.project = (_host, cwd) => (cwd === "/work/demo" ? { id: "p1", name: "데모" } : undefined);
+  const at_ = async (time: string) => {
+    f.now = at("2026-12-23", time);
+    await journal.tick();
+  };
+  const part = (key: string, title: string, chat = "S1") => ({
+    key,
+    headline: `${title} 끝남`,
+    summary: `${title} 상태`,
+    talks: [{ chat, title, said: [`${title}에 대해 물음`] }],
+    works: [{ title, outcome: "done", result: "됨" }],
+  });
+  const journal = f.open();
+  await at_("00:10");
+  said("chat-1", 1, "학습률을 비교해줘", "비교했습니다", "09:00", "09:20");
+  ran(task({ spans: [] }), "a", "09:00", "09:20");
+  said("chat-2", 1, "설명서를 써줘", "썼습니다", "09:05", "09:25");
+  ran(other, "b", "09:05", "09:25");
+  await at_("09:50");
+  assert.equal(f.prompts.length, 0, "an hour after the work began");
+  f.answers = [JSON.stringify({ projects: [part("P1", "학습률"), part("P2", "설명서", "S2")] })];
+  await at_("10:01");
+  assert.equal(f.prompts.length, 1, "small projects share a question");
+  const today = () => journal.week("2026-12-21").days[0];
+  assert.equal(today().draft, true);
+  assert.deepEqual(today().projects.map((one) => one.name), ["데모", "docs"]);
+  await at_("12:00");
+  assert.equal(f.prompts.length, 1, "nothing new, nothing asked");
+
+  // Only the conversation that went on is read, and only its new part.
+  said("chat-1", 2, "배치도 비교해줘", "배치 64가 낫습니다", "12:10", "12:30");
+  ran(task({ spans: [] }), "c", "12:10", "12:30");
+  read.length = 0;
+  const grown = part("P1", "학습률");
+  grown.talks.push({ chat: "S1", title: "배치", said: ["배치 64가 낫다"] });
+  f.answers = [JSON.stringify({ projects: [grown] })];
+  await at_("12:40");
+  assert.deepEqual(read, ["chat-1"]);
+  assert.match(f.prompts[1], /오늘 이 일지에 이미 적은 것: \{"headline":"학습률 끝남"/);
+  assert.match(f.prompts[1], /배치도 비교해줘/);
+  assert.doesNotMatch(f.prompts[1], /사용자: 학습률을 비교해줘|설명서/);
+  assert.deepEqual(today().projects.map((one) => [one.name, one.talks!.length]), [["데모", 2], ["docs", 1]]);
+  assert.deepEqual(today().headline, ["학습률 끝남", "설명서 끝남"]);
+  assert.deepEqual(readdirSync(join(f.directory, "journal", "old")), [], "a growing page leaves no copies");
+
+  // On a screen it is sooner, and at once when it is opened after a while.
+  said("chat-2", 2, "표도 넣어줘", "넣었습니다", "12:45", "12:50");
+  ran(other, "d", "12:45", "12:50");
+  f.answers = [JSON.stringify({ projects: [{ ...part("P2", "설명서", "S2"), talks: [] }] })];
+  await at_("12:55");
+  assert.equal(f.prompts.length, 2);
+  journal.seen();
+  while (journal.summary().writing) await new Promise((done) => setTimeout(done, 5));
+  assert.equal(f.prompts.length, 3);
+  assert.equal(today().projects[1].talks!.length, 1, "an answer without a topic does not lose it");
+  assert.equal(today().to, at("2026-12-23", "12:55"));
+  // It stays open: half an hour is enough then, and an hour when nobody looks.
+  said("chat-1", 3, "정리해줘", "정리했습니다", "12:56", "12:58");
+  ran(task({ spans: [] }), "e", "12:56", "12:58");
+  for (const time of ["12:56", "12:58", "13:00"]) {
+    f.now = at("2026-12-23", time);
+    journal.seen();
+  }
+  await at_("13:01");
+  assert.equal(f.prompts.length, 3, "it was read all the time");
+  f.answers = [JSON.stringify({ projects: [grown] })];
+  await at_("13:26");
+  assert.equal(f.prompts.length, 3, "nobody looks any more");
+  await at_("13:56");
+  assert.equal(f.prompts.length, 4);
+
+  // The night has the whole day again, with what was written before.
+  f.answers = [JSON.stringify({ projects: [grown, part("P2", "설명서", "S2")] })];
+  read.length = 0;
+  f.now = at("2026-12-23", "23:51");
+  await journal.tick();
+  assert.deepEqual(read, ["chat-1", "chat-2"]);
+  assert.match(f.prompts[4], /사용자: 학습률을 비교해줘[^]*사용자: 배치도 비교해줘/);
+  assert.match(f.prompts[4], /이미 적은 것/);
+  assert.equal(today().draft, undefined);
+  assert.equal(readdirSync(join(f.directory, "journal", "old")).length, 1, "the last one of the day is kept");
+  await journal.tick();
+  assert.equal(f.prompts.length, 5);
+
+  // Everything of one project, by its name.
+  const place = journal.place("데모");
+  assert.deepEqual(place.days.map((one) => one.date), ["2026-12-23"]);
+  assert.deepEqual(journal.index().projects.map(({ name, date, summary }) => [name, date, summary]), [
+    ["데모", "2026-12-23", "학습률 상태"],
+    ["docs", "2026-12-23", "설명서 상태"],
+  ]);
+  assert.equal(journal.document(undefined, { place: "데모" }, {}).name, "일지 데모.docx");
+  assert.throws(() => journal.document(undefined, { place: "없음" }, {}), /저장할 일지가 없습니다/);
+});
+
+test("a large project is asked about alone, and what came out is not asked twice", async (t) => {
+  const f = fixture(t);
+  f.deps.project = (_host, cwd) => ({ id: cwd, name: cwd });
+  for (const [n, cwd] of ["/a", "/b"].entries()) {
+    f.tasks.push(task({ id: cwd, cwd, projectId: cwd, group: cwd, sessionId: cwd, spans: [[at("2026-12-22", "10:00"), at("2026-12-22", n ? "11:00" : "12:00"), "work"]] }));
+    f.items.set(cwd, Array.from({ length: 40 }, (_, turn) => [
+      says(`${turn}a`, "user", "질문 ".repeat(200), at("2026-12-22", "10:10")),
+      says(`${turn}b`, "assistant", "대답 ".repeat(600), at("2026-12-22", "10:20")),
+    ]).flat());
+  }
+  const answer = (key: string, chat: string) => JSON.stringify({ projects: [{ key, summary: key, talks: [{ chat, title: key, said: ["물음"] }] }] });
+  f.deps.ask = async (_provider, prompt) => {
+    f.prompts.push(prompt);
+    assert.ok(prompt.length < 110_000, `${prompt.length}`);
+    if (prompt.includes("# P2") && f.prompts.length < 3) throw new Error("사용량 한도");
+    return prompt.includes("# P1") ? answer("P1", "S1") : answer("P2", "S2");
+  };
+  const journal = f.open();
+  await journal.tick();
+  assert.equal(f.prompts.length, 2);
+  assert.match(journal.index().problems[0].text, /사용량 한도/);
+  f.now += 11 * MINUTE;
+  await journal.tick();
+  assert.equal(f.prompts.length, 3, "only the part that failed");
+  assert.deepEqual(journal.week("2026-12-21").days[0].projects.map((one) => one.name), ["/a", "/b"]);
+});
+
 test("Sunday night adds the page of the week, made from its days", async (t) => {
   const f = fixture(t, {
     picture: async () => ({ bytes: samplePng(300, 200), modifiedAt: at("2026-12-22", "11:20") }),
@@ -395,6 +587,8 @@ test("Sunday night adds the page of the week, made from its days", async (t) => 
   assert.deepEqual(week.projects[0].did, goodWeek.projects[0].did);
   assert.equal(week.projects[0].numbers[0].evidence, "results/run2.json");
   assert.deepEqual(week.projects[0].figures.map((figure) => figure.kind), ["bars", "image"]);
+  assert.deepEqual([week.projects[0].summary, week.projects[0].talked], [goodWeek.projects[0].summary, goodWeek.projects[0].talked]);
+  assert.match(f.prompts.at(-1)!, /나눈 얘기: 학습률을 얼마로 할지\. 사용자: [^]*\n정한 것: 0\.001을 쓴다\n안 풀린 것: 큰 배치도/);
   assert.match(f.prompts.at(-1)!, /숫자 N1: 정확도 0\.87 → 0\.91 \(results\/run2\.json\)/);
   const week1 = readFileSync(join(journal.readable()!, "2026-12-21 12월 넷째 주", "주간 정리.html"), "utf8");
   assert.match(week1, /<h1>12월 넷째 주<\/h1>/);
@@ -419,7 +613,7 @@ test("the list has every day with a page or a record, and says which is which", 
       monday: "2026-12-21",
       days: [
         { date: "2026-12-23", written: false, line: "상품 검색 속도", worked: HOUR },
-        { date: "2026-12-22", written: true, line: goodDay.headline[0], worked: 90 * MINUTE },
+        { date: "2026-12-22", written: true, line: headline, worked: 90 * MINUTE },
       ],
     },
   ]);
@@ -495,7 +689,7 @@ test("a readable page that is in use holds up neither the others nor the writing
   f.now += 10 * MINUTE;
   await journal.tick();
   assert.equal(readFileSync(day, "utf8"), now);
-  assert.equal(JSON.parse(readFileSync(state, "utf8")).look, 2);
+  assert.equal(JSON.parse(readFileSync(state, "utf8")).look, JOURNAL_LOOK);
 });
 
 test("nothing is ever deleted, however old", async (t) => {
@@ -638,13 +832,14 @@ test("a day Harbor recorded only partly is filled in from the conversation", asy
         },
         project: () => ({ id: "p1", name: "데모" }),
         hostName: () => "이 컴퓨터",
+        goal: () => [],
         notes: () => [],
         picture: async () => undefined,
       },
       "2026-12-22",
       at("2026-12-22", "00:00"),
       at("2026-12-22", "23:50"),
-      () => [],
+      { before: () => [] },
       AbortSignal.timeout(5000),
     ).then((material) => ({ material, asked }));
   };
@@ -740,6 +935,7 @@ test("a week leaves as text and as a Word document, whole or one project of it",
   const text = journalPlain(blocks);
   assert.match(text, /^2026년 12월 넷째 주\n12월 21일 ~ 27일/);
   assert.match(text, /- 정확도: 0\.87 → 0\.91 \(results\/run2\.json\)/);
+  assert.match(text, /나눈 얘기:\n- 학습률을 얼마로 할지 \(모델 학습, Claude Code\)\n[^]*정한 것: 0\.001을 쓴다/);
   assert.match(text, /- \(안 됨\) 큰 배치 실험: 끝까지 돌지 못함\n {2}이유: 메모리가 모자람/);
   assert.doesNotMatch(journalHtml(blocks), /<svg|<img/, "copied text carries no pictures");
   const keys = blocks.flatMap((block) => (block.kind === "drawing" ? [block.key] : []));

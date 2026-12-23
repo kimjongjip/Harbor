@@ -1,8 +1,7 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Check, ChevronRight, HelpCircle, X } from "lucide-react";
 import {
   dayAmount,
-  dayBounds,
   daySpent,
   dayStateLabel,
   type DayNumber,
@@ -16,15 +15,19 @@ import type { HarborAnswer } from "../shared/requests";
 
 const MINUTE = 60_000,
   HOUR = 60 * MINUTE;
-const agents = { claude: "Claude Code", codex: "Codex", antigravity: "agy" };
+export const agents = {
+  claude: "Claude Code",
+  codex: "Codex",
+  antigravity: "agy",
+};
 export const clock = (at: number) => {
   const d = new Date(at);
   return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
-/** One line of the page: how it stands, its name, the text, and what is at its
- * end. Without a name the text takes both places. */
-export const Row = ({
+/** One line of the record: how it stands, its name, the text, and what is at
+ * its end. Without a name the text takes both places. */
+const Row = ({
   side,
   name,
   end,
@@ -45,9 +48,13 @@ export const Row = ({
   </div>
 );
 /** How a piece of work stands: always a word, never a colour alone. */
-export const State = ({ state, label = dayStateLabel[state] }: { state: DayState; label?: string }) => (
-  <b className={`journal-state ${state}`}>{label}</b>
-);
+export const State = ({
+  state,
+  label = dayStateLabel[state],
+}: {
+  state: DayState;
+  label?: string;
+}) => <b className={`journal-state ${state}`}>{label}</b>;
 /** A number that came out, with what it was before. */
 export const Change = ({ number: { from, value, unit } }: { number: DayNumber }) => (
   <span className="journal-change">
@@ -163,7 +170,7 @@ export const Questions = ({
   open(terminalId: string): void;
 }) =>
   questions.length ? (
-    <section className="journal-part" aria-label="내가 답할 것">
+    <section className="journal-card" aria-label="내가 답할 것">
       {questions.map((question) => (
         <Question key={question.id} question={question} {...rest} />
       ))}
@@ -171,7 +178,7 @@ export const Questions = ({
   ) : null;
 
 /** A task's spans, the last one up to now while it goes on. */
-const spansOf = (task: DayTaskView, now: number) =>
+export const spansOf = (task: DayTaskView, now: number) =>
   task.spans.map(([from, to, kind], index): DaySpan => [
     from,
     task.open && index === task.spans.length - 1 ? Math.max(to, now) : to,
@@ -187,161 +194,151 @@ export const worked = (tasks: DayTaskView[], now: number) =>
     ),
   );
 
-export interface Lane {
-  key: string;
-  name: string;
-  /** Which AI. */
-  note?: string;
-  spans: DaySpan[];
-  /** How it stands now; its last span goes on. */
-  state?: DayState;
-  end: ReactNode;
-  open?(): void;
+/** The hours a page shows, from the day's midnight on. A page can begin the
+ * evening before, where the last one ended. */
+export interface Hours {
+  from: number;
+  to: number;
+  marks: number[];
 }
-/** One line for each conversation, in the order they began. */
-export function conversationLanes(
-  tasks: DayTaskView[],
-  now: number,
-  open: (terminalId: string) => void,
-): Lane[] {
-  const found = new Map<string, DayTaskView[]>();
-  for (const task of [...tasks].sort((a, b) => a.spans[0][0] - b.spans[0][0])) {
-    const key = `${task.terminalId || task.id}\n${task.provider}`;
-    found.set(key, [...(found.get(key) || []), task]);
-  }
-  return [...found].map(([key, list]): Lane => {
-    const task = list.at(-1)!;
-    const spans = list.flatMap((one) => spansOf(one, now)).sort((a, b) => a[0] - b[0]);
-    const state = (["waiting", "working"] as const).find((state) =>
-      list.some((one) => one.state === state),
-    );
-    return {
-      key,
-      name: task.tab || agents[task.provider],
-      note: agents[task.provider],
-      spans,
-      ...(state ? { state } : {}),
-      end: spanLabel(daySpent(spans)),
-      ...(task.live ? { open: () => open(task.terminalId) } : {}),
-    };
-  });
-}
-
-/** More lines than this would push the work itself off the screen. */
-const LANES = 6;
-/** When each of them worked, over the hours in which something happened. */
-export function Timetable({ date, lanes, now }: { date: string; lanes: Lane[]; now?: number }) {
-  const [every, setEvery] = useState(false);
-  const all = lanes.flatMap((lane) => lane.spans);
-  if (!all.length) return null;
-  const [, dayTo] = dayBounds(date);
-  const hour = (at: number, up: boolean) => {
-    const d = new Date(at);
-    d.setMinutes(up && (d.getMinutes() || d.getSeconds()) ? 60 : 0, 0, 0);
-    return d.getTime();
-  };
-  // A page can begin the evening before, where the last one ended.
-  let from = hour(Math.min(...all.map(([at]) => at)), false);
-  const end = Math.min(dayTo + 12 * HOUR, hour(now ?? Math.max(...all.map(([, at]) => at)), true));
+export function hoursOf(times: number[], upTo?: number): Hours | undefined {
+  if (!times.length) return;
+  let from = Math.floor(Math.min(...times) / HOUR) * HOUR;
+  const end = Math.min(36 * HOUR, Math.ceil(Math.max(upTo ?? -Infinity, ...times) / HOUR) * HOUR);
   // A short time gets some room around it, but none after midnight.
-  const to = Math.max(end, Math.min(from + 3 * HOUR, dayTo));
-  from = Math.min(from, to - (now ? 4 : 3) * HOUR);
-  const step = [1, 2, 3, 4, 6].find((n) => (to - from) / HOUR / n <= 7) || 8;
+  const to = Math.max(end, Math.min(from + 4 * HOUR, 24 * HOUR));
+  from = Math.min(from, to - 4 * HOUR);
+  const step = [1, 2, 3, 4, 6].find((n) => (to - from) / HOUR / n <= 9) || 8;
   const marks: number[] = [];
   for (let at = from; at <= to; at += step * HOUR) marks.push(at);
-  const part = (at: number) => (100 * (at - from)) / (to - from);
-  const left = (at: number) => `${part(at).toFixed(2)}%`;
-  const waits = all.some(([, , kind]) => kind === "wait");
-  // What goes on now and what took longest is seen first.
-  const first = new Set(
-    lanes.length > LANES + 1
-      ? [...lanes]
-          .sort(
-            (a, b) =>
-              Number(!!b.state) - Number(!!a.state) || daySpent(b.spans) - daySpent(a.spans),
-          )
-          .slice(0, LANES)
-      : lanes,
-  );
-  const rest = lanes.length - first.size;
-  const draw = (lane: Lane) => (
-    <Row
-      key={lane.key}
-      className="journal-lane"
-      side={lane.state && <State state={lane.state} />}
-      name={
-        <>
-          {lane.open ? (
-            <button type="button" title="이 대화 열기" onClick={lane.open}>
-              {lane.name}
-            </button>
-          ) : (
-            <span>{lane.name}</span>
-          )}
-          {lane.note && <small>{lane.note}</small>}
-        </>
-      }
-      end={lane.end}
-    >
-      <div
-        className="journal-track"
-        role="img"
-        aria-label={lane.spans
-          .map(([a, b, kind]) => `${clock(a)}~${clock(b)} ${kind === "wait" ? "답을 기다림" : "일함"}`)
-          .join(", ")}
-      >
-        {marks.map((at) => (
-          <i key={at} className="mark" style={{ left: left(at) }} />
-        ))}
-        {lane.spans.map(([a, b, kind], n) => (
-          <i
-            key={n}
-            className={`${kind}${lane.state && n === lane.spans.length - 1 ? " live" : ""}`}
-            style={{
-              left: left(a),
-              width: `${Math.max(0, (100 * (Math.min(b, to) - a)) / (to - from))}%`,
-            }}
-            title={`${clock(a)}~${clock(b)}`}
-          />
-        ))}
-        {now && <i className="now" style={{ left: left(now) }} />}
-      </div>
-    </Row>
-  );
-  return (
-    <section className="journal-part journal-time" aria-label="일한 시간">
-      <Row className="journal-hours" name="" end="일한 시간">
-        {marks.map((at) => (
-          <span key={at} className={at === to ? "last" : undefined} style={{ left: left(at) }}>
-            {at === dayTo ? 24 : new Date(at).getHours()}시
+  return { from, to, marks };
+}
+const place = (at: number, { from, to }: Hours) =>
+  `${Math.min(100, Math.max(0, (100 * (at - from)) / (to - from))).toFixed(2)}%`;
+
+/** What the marks of the bands below it mean. */
+export const HourLine = ({ hours, now }: { hours: Hours; now?: number }) => (
+  <div className="journal-hours" aria-hidden="true">
+    <div>
+      {/* The name of an hour begins at it: one just before now would lie under
+          the word for now. */}
+      {hours.marks
+        .filter((at) => {
+          const past = ((now ?? Infinity) - at) / (hours.to - hours.from);
+          return past > 0.12 || past < -0.05;
+        })
+        .map((at) => (
+          <span
+            key={at}
+            className={at === hours.to ? "last" : undefined}
+            style={{ left: place(at, hours) }}
+          >
+            {(((at / HOUR) % 24) + 24) % 24 || (at > 0 ? 24 : 0)}시
           </span>
         ))}
-      </Row>
-      {lanes.filter((lane) => every || first.has(lane)).map(draw)}
-      {(waits || now || !!rest) && (
-        <Row
-          className="journal-hours under"
-          name={
-            !!rest && (
-              <button type="button" aria-expanded={every} onClick={() => setEvery(!every)}>
-                {every ? "줄여 보기" : `그 밖의 ${rest}개 보기`}
-              </button>
-            )
-          }
-        >
-          {/* It stays under its line, but inside the table. */}
-          {now && (
-            <b style={{ left: `clamp(2.5em, ${left(now)}, 100% - 2.5em)` }}>지금 {clock(now)}</b>
-          )}
-          {waits && (
-            <span style={now && part(now) < 50 ? { right: 0 } : { left: 0 }}>
-              가는 선은 내 답을 기다린 시간
-            </span>
-          )}
-        </Row>
+      {now !== undefined && (
+        <b style={{ left: `clamp(2.6em, ${place(now, hours)}, 100% - 2.6em)` }}>지금</b>
       )}
-    </section>
-  );
+    </div>
+  </div>
+);
+/** When it was worked on. */
+export const Band = ({
+  spans,
+  start,
+  hours,
+  now,
+}: {
+  spans: DaySpan[];
+  /** The day's midnight. */
+  start: number;
+  hours: Hours;
+  now?: number;
+}) => (
+  <div
+    className="journal-band"
+    role="img"
+    aria-label={
+      spans
+        .map(
+          ([a, b, kind]) => `${clock(a)}~${clock(b)} ${kind === "wait" ? "답을 기다림" : "일함"}`,
+        )
+        .join(", ") || "일한 시간 없음"
+    }
+  >
+    {hours.marks.map((at) => (
+      <i key={at} className="mark" style={{ left: place(at, hours) }} />
+    ))}
+    {spans.map(([a, b, kind], n) => (
+      <i
+        key={n}
+        className={kind}
+        style={{
+          left: place(a - start, hours),
+          right: `calc(100% - ${place(b - start, hours)})`,
+        }}
+        title={`${clock(a)}~${clock(b)}${kind === "wait" ? " 답을 기다림" : ""}`}
+      />
+    ))}
+    {now !== undefined && <i className="now" style={{ left: place(now, hours) }} />}
+  </div>
+);
+
+/** What goes on now, one line for each conversation: what waits comes first. */
+export function Now({
+  tasks,
+  now,
+  open,
+}: {
+  tasks: DayTaskView[];
+  now: number;
+  open(terminalId: string): void;
+}) {
+  const going = tasks
+    .filter((task) => task.open)
+    .sort(
+      (a, b) =>
+        Number(b.state === "waiting") - Number(a.state === "waiting") ||
+        b.spans.at(-1)![0] - a.spans.at(-1)![0],
+    );
+  if (!going.length) return <p className="journal-none">지금 일하는 AI는 없습니다.</p>;
+  return going.map((task) => {
+    const asked = task.more.at(-1) || task.ask;
+    const [from] = task.spans.at(-1)!;
+    return (
+      <button
+        key={task.id}
+        type="button"
+        className="journal-now"
+        title="이 대화 열기"
+        disabled={!task.live}
+        onClick={() => open(task.terminalId)}
+      >
+        <State state={task.state} />
+        <span>
+          {task.doing && <b>{task.doing}</b>}
+          {asked ? (
+            <span className={task.doing ? "journal-said small" : "journal-said"}>“{asked}”</span>
+          ) : (
+            !task.doing && <span className="journal-none">무엇을 시켰는지 기록되지 않음</span>
+          )}
+          <small>
+            {[
+              ...new Set([
+                task.group,
+                task.tab,
+                agents[task.provider],
+                ...(task.hostId === "local" ? [] : [task.host]),
+              ]),
+            ]
+              .filter(Boolean)
+              .join(", ")}
+          </small>
+        </span>
+        <time>{spanLabel(now - from)}째</time>
+      </button>
+    );
+  });
 }
 
 /** At the end of a line that opens. */
@@ -372,14 +369,14 @@ function Task({
   const waited = daySpent(spans, "wait");
   const { result } = task;
   return (
-    <details className="journal-item journal-task">
+    <details className="journal-task">
       <summary className={result ? "journal-row" : "journal-row whole"}>
         <div className="journal-side">
           <State state={task.state} />
         </div>
         {result && (
           <div className="journal-label">
-            <h3>{result.title}</h3>
+            <h4>{result.title}</h4>
           </div>
         )}
         <div className="journal-main">
@@ -490,7 +487,10 @@ export function Tasks({
   const groups = useMemo(() => {
     const found = new Map<string, DayTaskView[]>();
     for (const task of tasks) {
-      const key = placeKey({ name: task.group, ...(task.projectId ? { projectId: task.projectId } : {}) });
+      const key = placeKey({
+        name: task.group,
+        ...(task.projectId ? { projectId: task.projectId } : {}),
+      });
       found.set(key, [...(found.get(key) || []), task]);
     }
     const latest = (list: DayTaskView[]) =>
@@ -510,10 +510,10 @@ export function Tasks({
     const talks = list.filter((task) => task.talk);
     const files = new Set(list.flatMap((task) => task.files)).size;
     return (
-      <section className="journal-part" key={key} aria-label={list[0].group}>
+      <Fragment key={key}>
         <Row
           className="journal-name"
-          name={<h2>{list[0].group}</h2>}
+          name={<h3>{list[0].group}</h3>}
           end={spanLabel(worked(list, now))}
         >
           {!!files && <small>바뀐 파일 {files}개</small>}
@@ -524,7 +524,7 @@ export function Tasks({
             <Task key={task.id} task={task} now={now} open={open} />
           ))}
         {!!talks.length && (
-          <details className="journal-item journal-talks">
+          <details className="journal-short">
             <summary className="journal-row whole">
               <div className="journal-main">짧은 대화 {talks.length}개</div>
               <Opens />
@@ -534,7 +534,7 @@ export function Tasks({
             ))}
           </details>
         )}
-      </section>
+      </Fragment>
     );
   });
 }

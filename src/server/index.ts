@@ -426,6 +426,14 @@ const dayDependencies: DayDependencies = {
   terminals: () => terminals.activityList(),
   lastOutput: (id) => terminals.lastOutput(id),
   requests: () => requests.list(),
+  doing: (id) =>
+    withNotes(
+      () =>
+        notes.store
+          .list()
+          .flatMap((notebook) => notebook.work)
+          .find((work) => work.author.terminalId === id)?.text,
+    ),
   hostName: (id) => store.data.hosts.find((item) => item.id === id)?.name,
   project: (hostId, cwd, sessionId) =>
     withNotes(() => notes.projectOf(hostId, cwd, sessionId)),
@@ -679,6 +687,15 @@ const journalDependencies: JournalDependencies = {
   hostName: (id) => store.data.hosts.find((item) => item.id === id)?.name || "",
   project: dayDependencies.project,
   projectName: (id) => notes.store.find(id)?.name,
+  goal: (id) => {
+    const project = notes.store.find(id);
+    return [
+      ...(project?.goal ? [`사용자가 적은 목표: ${project.goal.slice(0, 800)}`] : []),
+      ...(project?.constraints
+        ? [`사용자가 적은 고정 조건: ${project.constraints.slice(0, 800)}`]
+        : []),
+    ];
+  },
   notes: (id, from, to) =>
     (notes.store.find(id)?.entries || [])
       .filter((entry) => !entry.archived && entry.kind !== "post" && entry.at >= from && entry.at < to)
@@ -1932,7 +1949,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.4.1" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.5.0" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>

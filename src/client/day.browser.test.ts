@@ -45,6 +45,7 @@ test(
       hostName: () => "이 컴퓨터",
       project: (_host, cwd) => ({ id: cwd, name: cwd.endsWith("shop") ? "쇼핑몰" : "번역 앱" }),
       read: async () => [],
+      doing: (id) => (id === "t1" ? "주문 번호를 먼저 만들게 고치는 중" : undefined),
       clock: () => now,
     });
     requests.on("change", () => day.watch());
@@ -87,6 +88,7 @@ test(
       recordedDays: () => day.dates(),
       brief: (date: string) => day.brief(date),
       projectName: () => undefined,
+      tasks: () => [],
       clock: () => now,
     } as unknown as JournalDependencies);
 
@@ -158,9 +160,10 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       assert.match((await band.textContent())!, /쇼핑몰, 주문 오류, Claude Code.*\d+:\d\d부터/);
       const title = page.locator(".journal-title"),
         list = page.getByRole("navigation", { name: "지난 일지" });
-      assert.match(await title.innerText(), /^\d+월 \d+일 .요일\s+오늘\s/);
+      assert.match(await title.innerText(), /^\d+월 \d+일 .요일\s+오늘, /);
       await title.getByText("내가 답할 것 1개").waitFor();
       await list.getByText("답할 것 1개").waitFor();
+      await page.getByText("기록 3개").click();
       const work = page.locator(".journal-task").filter({ hasText: "주문이 두 번" });
       assert.match((await work.textContent())!, /^\s*답 기다림/);
       await shot("question");
@@ -173,6 +176,15 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       await list.getByText("일하는 중인 대화 1개").waitFor();
       assert.equal(await band.count(), 0, "nothing to answer, nothing to say about it");
       await page.waitForFunction(() => /^\s*진행 중/.test(document.querySelector(".journal-task")?.textContent || ""));
+      // What goes on now, in its AI's words and in mine; a press opens it.
+      const going = page.getByRole("region", { name: "지금 하는 중" }),
+        flat = async (of: { innerText(): Promise<string> }) => (await of.innerText()).replace(/\s+/g, " ");
+      assert.equal(
+        await flat(going),
+        "지금 하는 중 진행 중 주문 번호를 먼저 만들게 고치는 중 “주문이 두 번 들어가는 문제를 고쳐줘” 쇼핑몰, 주문 오류, Claude Code 30분째",
+      );
+      await going.getByRole("button").click();
+      assert.equal(await page.evaluate(() => (window as any).opened), "t1");
 
       // One line per piece of work: state, name, result, number, time.
       const search = page.locator(".journal-task").filter({ hasText: "상품 검색 속도" });
@@ -193,21 +205,27 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       await more.getByRole("button", { name: "이 대화 열기" }).click();
       assert.equal(await page.evaluate(() => (window as any).opened), "t2");
       // Talk that changed nothing stays folded.
-      assert.equal(await page.getByText("이게 뭐야?").first().isVisible(), false);
+      const talk = page.locator(".journal-records").getByText("이게 뭐야?").first();
+      assert.equal(await talk.isVisible(), false);
       await page.getByText("짧은 대화 1개").click();
-      await page.getByText("이게 뭐야?").first().waitFor();
+      await talk.waitFor();
       await shot("work");
 
-      // The hours: one line per conversation, and a press opens it.
-      const time = page.getByRole("region", { name: "일한 시간" }),
-        lanes = time.locator(".journal-lane");
-      assert.equal(await lanes.count(), 3);
-      assert.equal(await time.locator(".live").count(), 1, "one is at work");
-      const slow = lanes.filter({ hasText: "느린 검색" });
-      assert.match(await slow.innerText(), /느린 검색\s+Codex\s+50분/);
-      await slow.getByRole("img", { name: "12:00~12:50 일함" }).waitFor();
+      // A sheet for each project: when it was worked on, what I asked for in
+      // each conversation, and what came out.
+      const projects = page.locator(".journal-project"),
+        shop = page.getByRole("region", { name: "쇼핑몰" });
+      assert.equal(await projects.count(), 2);
+      await shop.getByRole("img", { name: /^12:00~12:50 일함, 12:50~13:20 일함/ }).waitFor();
+      const shopText = await flat(shop);
+      for (const text of [
+        "느린 검색 Codex 12:00 “상품 검색이 느린데 원인을 찾아서 빠르게 해줘”",
+        "주문 오류 Claude Code 진행 중 12:50 “주문이 두 번 들어가는 문제를 고쳐줘”",
+        "한 일과 결과 끝남 상품 검색 속도 색인을 새로 만들었습니다 나온 숫자 검색 시간 820 → 140 ms 근거: /work/shop/bench.json",
+      ])
+        assert.ok(shopText.includes(text), `${text} in ${shopText}`);
       await page.evaluate(() => delete (window as any).opened);
-      await slow.getByRole("button", { name: "느린 검색" }).click();
+      await shop.getByRole("button", { name: "느린 검색" }).click();
       assert.equal(await page.evaluate(() => (window as any).opened), "t2");
       now += 2 * MIN;
       set("t1", { agentState: "waiting", screenWorking: false });
@@ -218,8 +236,8 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       assert.equal(await page.evaluate(() => (window as any).opened), "t1");
       now += 10 * MIN;
       day.watch();
-      await lanes.filter({ hasText: "주문 오류" }).getByText("답 기다림").waitFor();
-      await time.getByText("가는 선은 내 답을 기다린 시간").waitFor();
+      await going.getByText("답 기다림").waitFor();
+      await shop.getByRole("img", { name: /답을 기다림$/ }).waitFor();
 
       // Several answers, and words of one's own.
       const both = requests.createNative("t1", {
@@ -240,7 +258,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       // One project at a time.
       const filter = page.getByRole("group", { name: "프로젝트 고르기" });
       await filter.getByRole("button", { name: "번역 앱" }).click();
-      assert.equal(await lanes.count(), 1);
+      assert.equal(await projects.count(), 1);
       assert.equal(await page.locator(".journal-page").getByText("상품 검색 속도").count(), 0);
       await band.getByText("계획대로 진행할까요?").waitFor();
       await filter.getByRole("button", { name: "전체" }).click();
@@ -263,7 +281,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
 
       // Yesterday is still there, and no question belongs to it.
       await list.getByRole("button", { name: "문서 정리" }).click();
-      await page.getByText("세 문서를 하나로 합쳤습니다").waitFor();
+      await page.getByText("세 문서를 하나로 합쳤습니다").first().waitFor();
       assert.equal(await band.count(), 0);
       assert.doesNotMatch(await title.innerText(), /오늘|일하는 중/);
       await page.getByText("이날의 일지는 아직 쓰지 않았습니다.").waitFor();
@@ -281,7 +299,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       await write.waitFor();
       await page.getByTitle("다음 날").click();
       await page.locator(".journal-page").getByText("상품 검색 속도").first().waitFor();
-      await page.getByText("오늘 일지는 밤 11시 50분에 Claude가 씁니다.").waitFor();
+      await page.getByText("아직 정리하지 않았습니다. 한 시간 안에 Claude가 씁니다.").waitFor();
 
       // Midnight: the page becomes that of the new day, and a half typed answer
       // stays in its field.
@@ -296,7 +314,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       day.watch();
       await page.evaluate(() => (window as any).again());
       await title.getByText(`${new Date(now).getMonth() + 1}월 ${new Date(now).getDate()}일`).waitFor();
-      await title.getByText("오늘", { exact: true }).waitFor();
+      await title.getByText(/^오늘, /).waitFor();
       assert.equal(await typing.inputValue(), "두 줄로");
       assert.equal(await typing.evaluate((e) => e === document.activeElement), true);
       assert.deepEqual(errors, []);

@@ -1,7 +1,7 @@
 import { journalOutcomeLabel, type JournalImage } from "../shared/journal.js";
 import { dayNumberLabel } from "../shared/day.js";
 import { escapeXml } from "../shared/journal-figure.js";
-import type { JournalBlock } from "../shared/journal-text.js";
+import { talkPlace, type JournalBlock } from "../shared/journal-text.js";
 import { zip } from "./zip.js";
 
 export interface DocxPicture {
@@ -74,6 +74,20 @@ export function journalDocx(
           return paragraph(run(block.text, small));
         case "list":
           return block.items.map((item) => paragraph(run(item), bullet)).join("");
+        case "talks":
+          return block.items
+            .map((talk) =>
+              paragraph(
+                [
+                  run(talk.title, bold) + run(`  ${talkPlace(talk)}`, small),
+                  ...talk.said.map((line) => run(line)),
+                  ...talk.decided.map((line) => run("정한 것  ", bold) + run(line)),
+                  ...talk.open.map((line) => run("안 풀린 것  ", bold) + run(line)),
+                ].join("<w:r><w:br/></w:r>"),
+                '<w:spacing w:after="160"/>',
+              ),
+            )
+            .join("");
         case "works":
           return block.items
             .map((work) => {

@@ -14,9 +14,9 @@
 6. 스테이징한 내용을 검토하고 `npm run audit:publication`을 통과한 뒤 main에 게시한다.
 7. 이전 설치본을 정리할 때는 실행 중인 폴더와 `current.json`이 가리키는 폴더를 남긴다. `.runtime/desktop-update.json`이 없으면 `.runtime/updates`의 앱 내 업데이트 복사본도 사용 중이 아니다.
 
-### 일지 (2.4.0)
+### 일지 (2.5.0)
 
-2.2.0의 "오늘"과 2.3.0의 "일지"를 탭 하나로 합쳤다. **날짜 하나가 한 장이다.** 재료는 둘이고 따로 저장한다. 훅과 화면에서 저절로 쌓이는 **기록**과, 밤에 AI가 쓰는 **글**이다. 오늘은 기록만 있다가 밤에 같은 장에 글이 붙는다.
+**날짜 하나가 한 장이다.** 재료는 둘이고 따로 저장한다. 훅과 화면에서 저절로 쌓이는 **기록**과, AI가 쓰는 **글**이다. 2.5.0부터 글은 낮에도 쌓인다. 사용자가 원한 것은 "지금 어떤 연구를 하고 있고 어떤 얘기를 나눴는지가 전부 적힌 일지"다.
 
 **기록** (`<데이터 폴더>/day/YYYY-MM-DD.json`, 하루에 파일 하나)
 
@@ -28,10 +28,10 @@
 **글** (`<데이터 폴더>/journal/`)
 
 - `src/server/night.ts`: 밤의 일정. 1분마다 일지를 보고, 그다음 노트 정리(`notes-tidy.ts`)를 10분에 한 번 이하로 돌린다. 시각은 `NoteSettings.nightAt`(자정부터 분, 기본 1430)이다. 2.2.0까지의 `tidyHour`는 읽을 때 옮긴다: 기본값이던 3은 1430으로, 다른 시각은 그대로.
-- `src/server/journal.ts`: 저장, 쓸 차례 판단, 다시 쓰기, 날 목록(`index`). 하루의 경계는 자정이 아니라 `journalCut(날짜, nightAt)`이다. 시각을 바꿔도 빈틈이 없도록 한 장은 앞 장이 끝난 곳에서 시작한다. 밀린 날은 14일 전까지 쓰고, 하룻밤에 세 번까지 10분 간격으로 다시 해 본다.
+- `src/server/journal.ts`: 저장, 쓸 차례 판단, 다시 쓰기, 날 목록(`index`). 하루의 경계는 자정이 아니라 `journalCut(날짜, nightAt)`이다. 시각을 바꿔도 빈틈이 없도록 한 장은 앞 장이 끝난 곳에서 시작한다. **낮의 글:** `tick()`이 `live()`를 부르고, 화면이 목록을 읽을 때(`seen()`)도 부른다. 새로 끝난 일이 있을 때만, 보통 60분, 화면을 보고 있으면 30분, 새로 열었으면 10분 간격으로 쓴다. 이미 쓴 글(`draft`)을 함께 주고 `page.to` 뒤의 대화만 읽는다. 밤의 시각 30분 전부터는 쓰지 않는다. 밤에는 하루 전체를 다시 쓰고 마지막 `draft`는 `old/`에 남긴다. 밀린 날은 14일 전까지 쓰고, 하룻밤에 세 번까지 10분 간격으로 다시 해 본다.
 - `src/server/journal-source.ts`: 재료 모으기. 기록과 CLI에 저장된 대화를 합친다. Harbor가 하루를 처음부터 기록하지 못한 첫날(`recorded`가 거짓)에는 CLI의 대화 목록까지 보고, 시간·검사·파일도 대화에서 채운다.
-- `src/server/journal-write.ts`: AI에게 주는 글과 답 검사. 재료는 9만 자까지이고 넘으면 고르게 줄인다. `Review`가 글자 수, 기록에 없는 숫자, 기록에 없는 근거 파일을 찾는다. 문제가 있으면 `askTwice`가 한 번 다시 묻고, 남은 문제는 줄이거나 뺀다. AI는 도구 없이 빈 폴더에서 한 번 답한다.
-- `src/shared/journal-text.ts`: 하루나 한 주를 순서가 있는 칸(`journalBlocks`)으로 바꾼다. 글 복사와 Word가 함께 쓴다. `src/server/journal-docx.ts`·`zip.ts`: Word 파일. 의존성을 늘리지 않으려고 직접 만든다. `src/shared/journal-file.ts`: Harbor 없이 여는 웹 페이지. 모양을 바꾸면 `JOURNAL_LOOK`을 올린다. 다음에 켤 때 이미 있는 파일을 한 번 다시 만든다.
+- `src/server/journal-write.ts`: AI에게 주는 글과 답 검사. 프로젝트마다 나눠 묻는다(`materialTexts`): 한 번에 9만 자까지, 작은 프로젝트는 네 개까지 함께, 동시에 세 개까지. 한 프로젝트가 그보다 크면 고르게 줄인다. 일부만 실패하면 나온 답은 다음 시도에 다시 쓴다(`drafted`). `Review`가 글자 수, 기록에 없는 숫자, 기록에 없는 근거 파일을 찾는다. 문제가 있으면 `askTwice`가 한 번 다시 묻고, 남은 문제는 줄이거나 뺀다. AI는 도구 없이 빈 폴더에서 한 번 답한다.
+- `src/shared/journal-text.ts`: 하루나 한 주(`journalBlocks`), 한 프로젝트의 모든 날(`placeBlocks`)을 순서가 있는 칸으로 바꾼다. 글 복사와 Word가 함께 쓴다. `src/server/journal-docx.ts`·`zip.ts`: Word 파일. 의존성을 늘리지 않으려고 직접 만든다. `src/shared/journal-file.ts`: Harbor 없이 여는 웹 페이지. 모양을 바꾸면 `JOURNAL_LOOK`을 올린다. 다음에 켤 때 이미 있는 파일을 한 번 다시 만든다.
 - `src/shared/journal-figure.ts`: 막대그래프, 흐름도, 시간 그림. 받은 폭에 맞춰 그린다.
 - `src/server/journal-router.ts`: `/api/journal`(읽기, 쓰기, Word, 폴더·브라우저 열기)과 `/api/journal-files`(그림과 Word 내려받기). 폴더와 브라우저는 이 PC의 화면에서만 연다. 휴대폰은 `GET /mobile-api/journal`로 읽기만 한다.
 
@@ -39,9 +39,9 @@
 
 **화면** (PC와 휴대폰이 같은 부품을 쓴다)
 
-- `src/client/Journal.tsx`: `useJournal`(목록과 고른 날), `JournalPage`(한 장), `JournalList`(왼쪽 목록). `DayRecord.tsx`: 답할 것, 시간표, 시킨 일. `Figure.tsx`: 그림. `Act.tsx`: 누르면 일하고 결과를 그 자리에서 알리는 단추. `journal-client.ts`: 서버와 주고받기.
+- `src/client/Journal.tsx`: `useJournal`(목록과 고른 날), `JournalPage`(한 장), `JournalList`(왼쪽 목록). 보는 것은 날짜, `week:<월요일>`, `place:<프로젝트 이름>` 가운데 하나다. `DayRecord.tsx`: 답할 것, 지금 하는 중, 시각과 띠, 시킨 일. `Figure.tsx`: 그림. `Act.tsx`: 누르면 일하고 결과를 그 자리에서 알리는 단추. `journal-client.ts`: 서버와 주고받기.
 - `src/client/JournalWindow.tsx`: 일지만 있는 창(`/?preview=1&page=journal`). `/journal`과 `/today`는 여기로 넘긴다. `preview` 창에서는 `Notifications.tsx`가 창 제목을 바꾸지 않는다.
-- **모든 줄은 `Row` 하나로 놓는다:** 상태, 이름, 글, 시간의 네 칸(`journal.css`의 `--journal-side`·`--journal-name`·`--journal-end`). 장의 폭이 900px 이하면 이름이 글 위로 가고, 640px 이하면 모두 아래로 쌓인다. 새 내용도 이 칸에 넣는다. 저장되는 웹 페이지(`journal-file.ts`)도 같은 칸을 쓴다. 테마의 색 변수만 쓰고, 눈에 띄는 색은 "답 기다림"과 "안 됨"뿐이다. 그림 장식, 카드, 색 배지를 넣지 않는다. 사용자가 2.3.0의 항구 그림을 "색이 쨍하고 AI 티가 난다"고 물렸다.
+- **화면을 꽉 채운다.** 폭을 제한하지 않는다. 2.4.0은 1120px로 묶어 두어 사용자가 "화면도 다 안 찬다"고 했다. 프로젝트마다 한 장(`Part`)이고, 하루·한 주·프로젝트 화면 모두 같은 세 칸(어디까지 왔나, 나눈 얘기, 한 일과 결과)을 쓴다. 내용이 없는 칸은 빼고 나머지가 자리를 나눠 갖는다. 아주 넓으면(128em) 얘기를 두 줄로 놓고, 74em 이하면 "어디까지 왔나"가 위로 가고, 50em 이하면 모두 아래로 쌓인다. 저장되는 웹 페이지(`journal-file.ts`)도 같은 칸을 쓴다. 테마의 색 변수만 쓰고, 눈에 띄는 색은 "답 기다림"과 "안 됨"뿐이다. 그림 장식이나 색 배지를 넣지 않는다. 사용자가 2.3.0의 항구 그림을 "색이 쨍하고 AI 티가 난다"고 물렸다.
 - 프로젝트는 id가 아니라 **이름으로** 고른다. 폴더가 나중에 프로젝트가 되면 id가 바뀌기 때문이다. 글 복사와 Word도 같은 선택을 쓴다.
 - 저장된 화면 이름 `day`는 `journal`로, `research`는 `debates`로 읽는다(`currentWorkspaceName`, `src/shared/desktop-workspace.ts`).
 
@@ -63,7 +63,7 @@
 - 기록과 일지를 지우는 코드를 넣지 않는다. 사용자가 계속 쌓이기를 원한다.
 - 기록에 없는 숫자나 파일을 싣지 않는다. 모르는 칸은 비운다.
 - 대화 내용은 AI에게 주는 글에서 명령으로 읽히지 않게 표시하고, 비밀번호나 키로 보이는 글은 가린다(`maskNoteSecrets`).
-- 일정은 데스크톱 앱이 기본 데이터 폴더로 실행될 때만 돈다(`HARBOR_CLI_UPDATES=1`). 시험용 Harbor가 사용자의 사용량을 쓰지 않게 하려는 것이다.
+- 일정은 데스크톱 앱이 기본 데이터 폴더로 실행될 때만 돈다(`HARBOR_CLI_UPDATES=1`). 일정이 돌지 않으면 화면을 열어도(`seen()`) 쓰지 않는다. 시험용 Harbor가 사용자의 사용량을 쓰지 않게 하려는 것이다.
 
 **확인:** 화면은 `journal.browser.test.ts`(지어낸 일지 `src/test/journal-fixture.ts`), `day.browser.test.ts`(실제 `DayLog`), `mobile-day.browser.test.ts`(휴대폰)로 본다.
 

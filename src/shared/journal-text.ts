@@ -11,6 +11,9 @@ import {
   type JournalDay,
   type JournalFigure,
   type JournalImage,
+  type JournalPlaceView,
+  type JournalProject,
+  type JournalTalk,
   type JournalWeekView,
   type JournalWork,
 } from "./journal.js";
@@ -30,6 +33,7 @@ export type JournalBlock =
   | { kind: "title" | "day" | "project" | "label"; text: string }
   | { kind: "text" | "small"; text: string }
   | { kind: "list"; items: string[] }
+  | { kind: "talks"; items: JournalTalk[] }
   | { kind: "works"; items: JournalWork[] }
   | { kind: "numbers"; items: DayNumber[] }
   | { kind: "drawing"; key: string; title: string; note?: string; drawing: Drawing }
@@ -38,6 +42,10 @@ export type JournalBlock =
 export const numberNote = (evidence: string, missing?: boolean) =>
   `근거: ${evidence}${missing ? " (지금은 이 파일이 없음)" : ""}`;
 export const flowNote = "AI가 대화를 읽고 그린 그림";
+const agents = { claude: "Claude Code", codex: "Codex", antigravity: "agy" };
+/** Where something was said: "주문 오류, Codex, GPU 서버". */
+export const talkPlace = ({ tab, provider, host }: Pick<JournalTalk, "tab" | "provider" | "host">) =>
+  [tab, agents[provider], host].filter(Boolean).join(", ");
 export const drawFigure = (
   figure: Exclude<JournalFigure, JournalImage>,
   colors: FigureColors,
@@ -67,8 +75,36 @@ const figureBlocks = (key: string, figures: JournalFigure[], colors: FigureColor
           drawing: drawFigure(figure, colors),
         },
   );
-const listed = (text: string, items: string[]): JournalBlock[] =>
+const listed = (text: string, items: string[] = []): JournalBlock[] =>
   items.length ? [{ kind: "label", text }, { kind: "list", items }] : [];
+/** One project's day: where it stands, what was talked about, what came out. */
+const projectBlocks = (key: string, project: JournalProject, colors: FigureColors): JournalBlock[] => [
+  ...(project.about ? [{ kind: "small", text: project.about } as const] : []),
+  ...(project.summary ? [{ kind: "text", text: project.summary } as const] : []),
+  ...listed("하는 중", project.now),
+  ...(project.talks?.length
+    ? [{ kind: "label", text: "나눈 얘기" } as const, { kind: "talks", items: project.talks } as const]
+    : []),
+  ...(project.works.length
+    ? [{ kind: "label", text: "한 일과 결과" } as const, { kind: "works", items: project.works } as const]
+    : []),
+  ...(project.numbers.length
+    ? [{ kind: "label", text: "나온 숫자" } as const, { kind: "numbers", items: project.numbers } as const]
+    : []),
+  ...figureBlocks(key, project.figures, colors),
+  ...listed("다음에 할 것", project.left),
+  ...listed("내가 정할 것", project.decide),
+];
+/** All days of one project, the oldest first, as a report tells it. */
+export function placeBlocks(view: JournalPlaceView, colors = paperColors): JournalBlock[] {
+  return [
+    { kind: "title", text: view.name },
+    ...[...view.days].reverse().flatMap(({ date, project }): JournalBlock[] => [
+      { kind: "day", text: journalDateLabel(date) },
+      ...projectBlocks(`${date}:0`, project, colors),
+    ]),
+  ];
+}
 
 /** A week in the order of its days, or one day, or one project of them by its
  * name: it can have become a project only later. */
@@ -91,6 +127,8 @@ export function journalBlocks(
       if (!wanted(project)) continue;
       blocks.push(
         { kind: "project", text: project.name },
+        ...(project.summary ? [{ kind: "text", text: project.summary } as const] : []),
+        ...listed("나눈 얘기", project.talked),
         ...listed("한 일", project.did),
         ...(project.numbers.length
           ? [{ kind: "label", text: "나온 숫자" } as const, { kind: "numbers", items: project.numbers } as const]
@@ -100,7 +138,7 @@ export function journalBlocks(
           "안 된 것과 이유",
           project.failed.map(({ what, why }) => (why ? `${what}: ${why}` : what)),
         ),
-        ...listed("남은 일", project.left),
+        ...listed("다음에 할 것", project.left),
       );
     }
   }
@@ -122,17 +160,10 @@ export function journalBlocks(
         drawing: drawTime(lanes, colors),
       });
     for (const { project, n } of projects)
-      blocks.push(
-        { kind: "project", text: project.name },
-        ...(project.summary ? [{ kind: "text", text: project.summary } as const] : []),
-        ...(project.works.length ? [{ kind: "works", items: project.works } as const] : []),
-        ...(project.numbers.length
-          ? [{ kind: "label", text: "나온 숫자" } as const, { kind: "numbers", items: project.numbers } as const]
-          : []),
-        ...figureBlocks(`${day.date}:${n}`, project.figures, colors),
-        ...listed("남은 일", project.left),
-      );
-    if (!place) blocks.push(...listed("내가 정할 것", day.decide));
+      blocks.push({ kind: "project", text: project.name }, ...projectBlocks(`${day.date}:${n}`, project, colors));
+    // Pages before 2.5.0 have these only for the whole day.
+    if (!place && !projects.some(({ project }) => project.decide))
+      blocks.push(...listed("내가 정할 것", day.decide));
     if (day.missed) blocks.push({ kind: "small", text: day.missed });
   }
   return blocks;
@@ -160,6 +191,13 @@ export function journalPlain(blocks: JournalBlock[]) {
         return [block.text];
       case "list":
         return block.items.map((item) => `- ${item}`);
+      case "talks":
+        return block.items.flatMap((talk) => [
+          `- ${talk.title} (${talkPlace(talk)})`,
+          ...talk.said.map((line) => `  ${line}`),
+          ...talk.decided.map((line) => `  정한 것: ${line}`),
+          ...talk.open.map((line) => `  안 풀린 것: ${line}`),
+        ]);
       case "works":
         return block.items.flatMap((work) => [
           `- (${journalOutcomeLabel[work.outcome]}) ${work.title}${work.result ? `: ${work.result}` : ""}`,
@@ -200,6 +238,19 @@ export function journalHtml(blocks: JournalBlock[]): string {
           return `<p><small>${e(block.text)}</small></p>`;
         case "list":
           return `<ul>${block.items.map((item) => `<li>${e(item)}</li>`).join("")}</ul>`;
+        case "talks":
+          return `<ul>${block.items
+            .map(
+              (talk) =>
+                `<li><strong>${e(talk.title)}</strong> <small>${e(talkPlace(talk))}</small>${[
+                  ...talk.said.map(e),
+                  ...talk.decided.map((line) => `<b>정한 것</b> ${e(line)}`),
+                  ...talk.open.map((line) => `<b>안 풀린 것</b> ${e(line)}`),
+                ]
+                  .map((line) => `<br>${line}`)
+                  .join("")}</li>`,
+            )
+            .join("")}</ul>`;
         case "works":
           return `<ul>${block.items
             .map(

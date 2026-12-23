@@ -18,6 +18,7 @@ test("the journal's addresses read, save and open, and only on Harbor's own PC",
   const journal = new Journal(directory, {
     settings: () => settings,
     recordedDays: () => [],
+    tasks: () => [],
     projectName: (id: string) => (id === "shop" ? "새 쇼핑몰" : undefined),
     clock: () => new Date("2026-12-24T12:00:00").getTime(),
   } as unknown as JournalDependencies);
@@ -53,9 +54,12 @@ test("the journal's addresses read, save and open, and only on Harbor's own PC",
     ["2026-12-07", undefined],
   ]);
   assert.deepEqual(index.projects, [
-    { name: "번역 앱", projectId: "translate" },
-    { name: "새 쇼핑몰", projectId: "shop" },
+    { name: "번역 앱", projectId: "translate", date: "2026-12-23", summary: "새 모델을 쓰기로 했습니다", left: [] },
+    { name: "새 쇼핑몰", projectId: "shop", date: "2026-12-22", summary: "검색은 끝났고, 주문 중복은 안내 문구만 남았습니다", left: ["안내 문구 정하기"] },
   ], "a renamed project has its new name");
+  const place = await (await fetch(`${base}/journal/places?name=${encodeURIComponent("새 쇼핑몰")}`)).json();
+  assert.deepEqual(place.days.map((day: { date: string }) => day.date), ["2026-12-22", "2026-12-16"]);
+  assert.equal((await fetch(`${base}/journal/places`)).status, 400);
   const week = await (await fetch(`${base}/journal/weeks/2026-12-21`)).json();
   assert.deepEqual(week.days.map((day: { date: string }) => day.date), ["2026-12-23", "2026-12-22"]);
   assert.equal((await fetch(`${base}/journal/weeks/nonsense`)).status, 400);
