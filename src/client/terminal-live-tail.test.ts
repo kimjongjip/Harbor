@@ -956,3 +956,42 @@ test("the row that ends a turn of Claude is no part of its last text", () => {
   const none = tail(["a  ▐▛███▛█   Claude Code v2.1.355", "  ", ask, "  ", "m|∷ Interrupted · What should Claude do instead?"], { shown: [askText], calls: 0 });
   assert.deepEqual([none.start, none.texts], [4, []]);
 });
+
+test("a bracket of code at the top of the screen is no output of a tool", () => {
+  const rows = [
+    "f › 긴 안내문을 써 줘",
+    "m   }",
+    "    ",
+    "a   reservations = {}",
+    "    ",
+    "a   def reserve(user):",
+    "a       return user",
+    "    ",
+    "t   코드가 끝난 뒤의 문단입니다.",
+  ];
+  const shown = [question("긴 안내문을 써 줘")];
+  const { texts, tools } = tail(rows, { codex: true, shown });
+  assert.deepEqual(texts, [{ start: 1, end: 9, whole: false }]);
+  assert.deepEqual(tools, []);
+  // Output is still that when the CLI's next block follows.
+  const output = ["f › 긴 안내문을 써 줘", "m   }", "    ", "t • 다음 글입니다"];
+  assert.deepEqual(tail(output, { codex: true, shown }).texts, [{ start: 3, end: 4, whole: true }]);
+});
+
+test("a saved text is known although a table's rule is the first row left of it", () => {
+  const text = "앞 문단입니다.\n\n| 이름 | 값 |\n| --- | --- |\n| 측정7 | 45 |\n| 측정8 | 52 |\n\n여섯째 문단입니다. 끝까지 있습니다.";
+  const { start } = tail(
+    [
+      "t   ├───────┼─────┤",
+      "t   │ 측정7 │  45 │",
+      "t   ├───────┼─────┤",
+      "t   │ 측정8 │  52 │",
+      "t   └───────┴─────┘",
+      "    ",
+      "t   여섯째 문단입니다. 끝까지 있습니다.",
+      "    ",
+    ],
+    { shown: [question("보고서를 써 줘"), said("a", text)] },
+  );
+  assert.ok(start >= 7, `nothing is new, but rows from ${start} on were shown`);
+});

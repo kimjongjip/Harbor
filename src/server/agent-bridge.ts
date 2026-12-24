@@ -75,6 +75,8 @@ interface BridgeOptions {
   onPeerRuntime?(terminalId: string, runtime: PeerRuntime): void;
   acceptCodexSession?(terminalId: string, sessionId: string): boolean;
   onRichRequest?(terminalId: string, input: unknown): Promise<unknown>;
+  /** Pieces of the text Claude is writing. */
+  onLiveRequest?(terminalId: string, input: unknown): unknown;
   /** AgY's PreToolUse hook: true only when session auto-approval covers it. */
   approveAntigravityTool?(
     terminalId: string,
@@ -106,9 +108,12 @@ interface Credential {
   requests: number;
   sends: number;
   hookRequests?: number;
-  richRequests?: number;
-  richWindowAt?: number;
+  /** What only draws has limits of its own. */
+  drawn?: Partial<Record<Drawing, { at: number; requests: number }>>;
 }
+type Drawing = "rich" | "live";
+/** Requests a minute. A text being written comes in about ten pieces a second. */
+const drawingLimit: Record<Drawing, number> = { rich: 600, live: 1500 };
 const supportedVersions = [
   "2025-11-25",
   "2025-06-18",
@@ -306,6 +311,7 @@ export class AgentBridge {
   readonly annotationHandle: Router;
   readonly peerHandle: Router;
   readonly richHandle: Router;
+  readonly liveHandle: Router;
   readonly antigravityHandle: Router;
   readonly annotations: TerminalAnnotations;
   readonly peers: PeerDelivery;
@@ -412,10 +418,11 @@ export class AgentBridge {
     this.annotationHandle = express.Router();
     this.peerHandle = express.Router();
     this.richHandle = express.Router();
+    this.liveHandle = express.Router();
     this.antigravityHandle = express.Router();
     this.peers = new PeerDelivery(mailbox);
     const authenticate =
-      (hook: boolean, allowGet = false, rich = false): RequestHandler =>
+      (hook: boolean, allowGet = false, drawing?: Drawing): RequestHandler =>
       (req, res, next) => {
         res.setHeader("Cache-Control", "no-store");
         res.setHeader("X-Content-Type-Options", "nosniff");
@@ -445,14 +452,12 @@ export class AgentBridge {
           credential.sends = 0;
           credential.hookRequests = 0;
         }
-        if (rich && now - (credential.richWindowAt || 0) >= 60_000) {
-          credential.richWindowAt = now;
-          credential.richRequests = 0;
-        }
+        let drawn = drawing && credential.drawn?.[drawing];
+        if (drawing && (!drawn || now - drawn.at >= 60_000))
+          (credential.drawn ??= {})[drawing] = drawn = { at: now, requests: 0 };
         if (
-          rich
-            ? (credential.richRequests = (credential.richRequests || 0) + 1) >
-              600
+          drawing
+            ? ++drawn!.requests > drawingLimit[drawing]
             : hook
               ? (credential.hookRequests = (credential.hookRequests || 0) + 1) >
                 600
@@ -465,7 +470,7 @@ export class AgentBridge {
           return;
         }
         credential.lastSeenAt = now;
-        if (!rich) this.options.onChange?.();
+        if (!drawing) this.options.onChange?.();
         res.locals.harborCredential = credential;
         if (req.method !== "POST" && !(allowGet && req.method === "GET")) {
           res.setHeader("Allow", allowGet ? "GET, POST" : "POST");
@@ -479,41 +484,41 @@ export class AgentBridge {
         next();
       };
     this.handle.use(authenticate(false));
-    this.richHandle.use(authenticate(true, false, true));
-    this.richHandle.use(express.json({ limit: "384kb" }));
-    this.richHandle.use(async (req, res, next) => {
-      try {
-        const credential = res.locals.harborCredential as Credential;
-        const terminal = this.options
-          .terminals()
-          .find((t) => t.id === credential.terminalId);
-        const sessionId = req.body?.sessionId;
-        if (
-          terminal?.agentKind !== "claude" ||
-          !terminal.agentSessionId ||
-          terminal.agentSessionId !== sessionId
-        ) {
-          res.status(409).json({ enabled: false });
-          return;
+    for (const [drawing, router, answer] of [
+      ["rich", this.richHandle, (id: string, input: unknown) => this.options.onRichRequest?.(id, input)],
+      ["live", this.liveHandle, (id: string, input: unknown) => this.options.onLiveRequest?.(id, input)],
+    ] as const) {
+      router.use(authenticate(true, false, drawing));
+      router.use(express.json({ limit: "384kb" }));
+      router.use(async (req, res, next) => {
+        try {
+          const credential = res.locals.harborCredential as Credential;
+          const terminal = this.options
+            .terminals()
+            .find((t) => t.id === credential.terminalId);
+          const sessionId = req.body?.sessionId;
+          if (
+            terminal?.agentKind !== "claude" ||
+            !terminal.agentSessionId ||
+            terminal.agentSessionId !== sessionId
+          ) {
+            res.status(409).json({ enabled: false });
+            return;
+          }
+          res.json((await answer(credential.terminalId, req.body)) || { enabled: false });
+        } catch (error) {
+          next(error);
         }
-        res.json(
-          (await this.options.onRichRequest?.(
-            credential.terminalId,
-            req.body,
-          )) || { enabled: false },
-        );
-      } catch (error) {
-        next(error);
-      }
-    });
-    this.richHandle.use(((
-      error: unknown,
-      _req: Request,
-      res: Response,
-      _next: unknown,
-    ) => {
-      res.status(400).json({ enabled: false });
-    }) as ErrorRequestHandler);
+      });
+      router.use(((
+        error: unknown,
+        _req: Request,
+        res: Response,
+        _next: unknown,
+      ) => {
+        res.status(400).json({ enabled: false });
+      }) as ErrorRequestHandler);
+    }
     this.permissionHandle.use(authenticate(true));
     this.handle.use(express.json({ limit: "128kb" }));
     this.handle.use((req, res) =>

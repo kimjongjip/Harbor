@@ -34,6 +34,17 @@ async function fixture() {
   const deferred: (() => Promise<void>)[] = [];
   const pulses = new Set<() => void>();
   const requests: { url: string; init: any }[] = [];
+  /** What Harbor has of the texts being written, and each request with one. */
+  const lives: any[] = [];
+  const texts: Record<string, string> = {};
+  let answerLive: (body: any) => { ok: boolean; status?: number; text: string } = (body) => {
+    const have: Record<string, number> = {};
+    for (const { id, from, text, gone } of body.texts) {
+      if (gone) delete texts[id];
+      else have[id] = (texts[id] = (texts[id] ?? "").slice(0, from) + text).length;
+    }
+    return { ok: true, status: 200, text: JSON.stringify({ have }) };
+  };
   const snapshots: { path: string; text: string }[] = [];
   let now = 100;
   let invalidations = 0;
@@ -80,6 +91,14 @@ async function fixture() {
     },
     http: {
       fetch: async (requestUrl: string, init: any) => {
+        if (requestUrl.endsWith("/live")) {
+          assert.equal(init.headers.Authorization, "Bearer synthetic-hook-token");
+          const body = JSON.parse(init.body);
+          lives.push(body);
+          await pending;
+          if (fail) throw new Error("Synthetic Harbor unavailable");
+          return answerLive(body);
+        }
         requests.push({ url: requestUrl, init });
         await pending;
         if (fail) throw new Error("Synthetic renderer unavailable");
@@ -121,6 +140,11 @@ async function fixture() {
     render,
     deferred,
     requests,
+    lives,
+    texts,
+    set answerLive(value: typeof answerLive) {
+      answerLive = value;
+    },
     snapshots,
     pulses,
     get invalidations() {
@@ -145,7 +169,8 @@ async function fixture() {
       pending = value;
     },
     flush: async () => {
-      while (deferred.length) await deferred.shift()!();
+      // An unanswered text is offered again for some seconds.
+      for (let turn = 0; turn < 40 && deferred.length; turn++) await deferred.shift()!();
     },
   };
 }
@@ -457,8 +482,9 @@ test("actual model stream passes all chunks and results unchanged and stays nati
   for (const item of chunks) {
     assert.equal((await stream.next()).value, item);
     assert.equal(await f.render(), ENGINE);
+    await f.flush();
     assert.equal(
-      f.deferred.length,
+      f.requests.length,
       0,
       "streaming text is never guessed complete",
     );
@@ -468,6 +494,145 @@ test("actual model stream passes all chunks and results unchanged and stays nati
   await f.render();
   await f.flush();
   assert.equal((await f.render()).type, "Box");
+});
+
+const words = (index: number, text: string) => ({ kind: "text", index, text });
+/** Runs one response through the mod; `step` is called after each piece. */
+async function respond(
+  f: Awaited<ReturnType<typeof fixture>>,
+  chunks: any[],
+  result: any,
+  step: () => Promise<void> = async () => {},
+  event: any = { turnId: "turn-1", index: 0 },
+) {
+  const stream = f.hooks.get("turn.step")!(f.$, event, async function* () {
+    for (const item of chunks) yield item;
+    return result;
+  });
+  for (;;) {
+    const next = await stream.next();
+    if (next.done) return next.value;
+    await step();
+  }
+}
+
+test("what the model writes reaches Harbor piece by piece, each part once", async () => {
+  const f = await fixture();
+  const result = { answer: "첫째 문장.둘째 글" };
+  assert.equal(
+    await respond(
+      f,
+      [words(0, "첫째 "), words(0, "문장."), { kind: "thinking", index: 1, text: "비밀" }, words(2, "둘째 "), words(2, "글")],
+      result,
+      f.flush,
+    ),
+    result,
+  );
+  await f.flush();
+  assert.deepEqual(f.texts, { "turn-1:0:0:0": "첫째 문장.", "turn-1:0:0:2": "둘째 글" });
+  const sent = f.lives.flatMap(({ sessionId, texts }) => {
+    assert.equal(sessionId, "synthetic-native-session");
+    return texts;
+  });
+  assert.deepEqual(
+    sent.map(({ from, text, done }: any) => [from, text, !!done]),
+    [
+      [0, "첫째 ", false],
+      [3, "문장.", false],
+      [6, "", true],
+      [0, "둘째 ", false],
+      [3, "글", false],
+      [4, "", true],
+    ],
+  );
+  assert.ok(!JSON.stringify(f.lives).includes("비밀"), "thoughts stay with Claude");
+  assert.equal(f.requests.length, 0);
+});
+
+test("pieces that come while a request is on its way go together with the next one", async () => {
+  const f = await fixture();
+  let release!: () => void;
+  f.pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chunks = Array.from({ length: 50 }, (_, index) => words(0, `${index} `));
+  let first: Promise<void> | undefined;
+  await respond(f, chunks, {}, async () => {
+    first ??= f.deferred.shift()!();
+  });
+  assert.equal(f.deferred.length, 0, "one request at a time");
+  release();
+  await first;
+  await f.flush();
+  assert.equal(f.lives.length, 2);
+  assert.equal(f.texts["turn-1:0:0:0"], chunks.map(({ text }) => text).join(""));
+});
+
+test("a Harbor that lost a text gets all of it again, and one without the address is left alone", async () => {
+  const f = await fixture();
+  let known = 0;
+  await respond(f, [words(0, "abc"), words(0, "def")], {}, async () => {
+    if (known++ === 0) await f.flush();
+  });
+  const plain = f.lives.length;
+  // A new Harbor process has nothing of it.
+  delete f.texts["turn-1:0:0:0"];
+  let asked = 0;
+  f.answerLive = (body) => {
+    const [{ id, from, text }] = body.texts;
+    if (!asked++) return { ok: true, status: 200, text: JSON.stringify({ have: { [id]: 0 } }) };
+    f.texts[id] = (f.texts[id] ?? "").slice(0, from) + text;
+    return { ok: true, status: 200, text: JSON.stringify({ have: { [id]: f.texts[id].length } }) };
+  };
+  await f.flush();
+  assert.ok(f.lives.length > plain + 1);
+  assert.equal(f.texts["turn-1:0:0:0"], "abcdef");
+
+  const old = await fixture();
+  old.answerLive = () => ({ ok: false, status: 404, text: "" });
+  await respond(old, [words(0, "a"), words(0, "b"), words(0, "c")], {}, old.flush);
+  await respond(old, [words(0, "d")], {}, old.flush, { turnId: "turn-2", index: 0 });
+  assert.equal(old.lives.length, 1);
+});
+
+test("a response that broke off and starts again takes its first text back", async () => {
+  const f = await fixture();
+  await respond(
+    f,
+    [words(0, "끊긴 답의 처음"), { kind: "engine", ref: 3 }, words(0, "다시 쓴 "), words(0, "답")],
+    { answer: "다시 쓴 답" },
+    f.flush,
+  );
+  await f.flush();
+  assert.deepEqual(f.texts, { "turn-1:0:1:0": "다시 쓴 답" });
+  // Here only the result tells that what was read is not the answer.
+  const other = await fixture();
+  await respond(other, [words(0, "버려진 글")], { answer: "다른 답" }, other.flush);
+  await other.flush();
+  assert.deepEqual(other.texts, {});
+});
+
+test("texts of a subagent stay out, and a new session forgets the old one's", async () => {
+  const f = await fixture();
+  const result = { usage: undefined };
+  const child = f.hooks.get("turn.step")!(f.$, { agentId: "child", turnId: "t", index: 0 }, async function* () {
+    yield words(0, "하위 에이전트의 글");
+    return result;
+  });
+  while (!(await child.next()).done);
+  await f.flush();
+  assert.equal(f.lives.length, 0);
+  await respond(f, [words(0, "아직 보내지 않은 글")], {});
+  await f.hooks.get("session.start")!(f.$, {}, async () => ({}));
+  await f.flush();
+  assert.equal(f.lives.length, 0);
+});
+
+test("a Harbor that does not answer never holds the model's stream", async () => {
+  const f = await fixture();
+  f.failed = true;
+  const result = { answer: "글이 이어집니다" };
+  assert.equal(await respond(f, [words(0, "글이 "), words(0, "이어집니다")], result, f.flush), result);
 });
 
 test("closing or failing a model stream closes the original generator and restores rendering", async () => {
@@ -501,7 +666,9 @@ test("completed replies keep their typesetting while a new reply streams", async
     await f.render(f.message({ requestId: "next-native-block" })),
     ENGINE,
   );
-  assert.equal(f.deferred.length, 0);
+  const typeset = f.requests.length;
+  await f.flush();
+  assert.equal(f.requests.length, typeset);
   await stream.return();
 });
 

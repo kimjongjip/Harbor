@@ -626,7 +626,7 @@ function parse(lines: readonly Line[], style: Style): Block[] {
 
 /** Markdown whose end is still being typed: a mark that has no text yet is
  * left out, and one that has no end yet already counts. */
-function settle(markdown: string) {
+export function settle(markdown: string) {
   const cutAt = markdown.lastIndexOf("\n") + 1,
     head = markdown.slice(0, cutAt);
   let last = markdown.slice(cutAt);

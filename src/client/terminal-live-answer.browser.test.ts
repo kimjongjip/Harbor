@@ -7,6 +7,7 @@ import test from "node:test";
 import express from "express";
 import { build } from "esbuild";
 import { _electron, type Page } from "playwright";
+import type { LiveAnswerPiece } from "../shared/live-answer";
 import type { MessageItem } from "../shared/types";
 
 /** One thing that reaches Harbor, `at` ms after the start. */
@@ -16,6 +17,8 @@ interface Step {
   rows?: string[];
   /** Harbor typesets a text of the CLI, whose rows only reserve the space. */
   block?: { id: string; requestId: string; text: string };
+  /** The model writes on, which the CLI has not drawn yet. */
+  live?: LiveAnswerPiece;
   /** The conversation as it is saved from now on. */
   saved?: MessageItem[];
   /** What waits for the AI by the record from now on. */
@@ -24,6 +27,9 @@ interface Step {
 }
 interface Script {
   provider: "claude" | "codex";
+  name?: string;
+  /** When the CLI draws each text. */
+  drawn?: number[];
   question: string;
   /** Beginning of every text the turn writes. */
   texts: string[];
@@ -97,8 +103,9 @@ const screen = (rows: string[], below: string[]) => {
 };
 
 /** Claude prints a text at once and Harbor typesets it a moment later. The
- * bullet of its running tool blinks, and what it saves is read seconds later. */
-function claude(): Script {
+ * bullet of its running tool blinks, and what it saves is read seconds later.
+ * `written`: Harbor's mod hands on what the model writes until then. */
+function claude(written = false): Script {
   const id = (n: number) => String(n).repeat(20),
     rule = "─".repeat(width);
   const composer = [
@@ -115,13 +122,27 @@ function claude(): Script {
     ...Array.from({ length: 3 }, (_, row) => `  ~HBR:${id(n)}:${row}~`),
     "",
   ];
+  /** How long before its text is drawn a tool has ended. */
+  const ahead = written ? 1250 : 0;
   const text = (at: number, before: string[], n: number) => {
+    if (written) {
+      const all = texts[n - 1],
+        from = Math.max(150, at - 1200),
+        size = 4;
+      if (at > ahead) working(at - ahead, before);
+      for (let start = 0; start < all.length; start += size)
+        steps.push({
+          at: from + ((at - 100 - from) * start) / all.length,
+          live: { answer: `turn:${n}:0:0`, from: start, text: all.slice(start, start + size) },
+        });
+      steps.push({ at: at - 50, live: { answer: `turn:${n}:0:0`, from: all.length, text: "", done: true } });
+    }
     working(at, [...before, `● ${texts[n - 1]}`, ""]);
     steps.push({ at: at + 60, block: { id: id(n), requestId: `a${n}`, text: texts[n - 1] } });
     working(at + 60, [...before, ...typeset(n)]);
   };
   const tool = (from: number, to: number, before: string[], n: number) => {
-    for (let at = from, on = true; at < to; at += 300, on = !on)
+    for (let at = from, on = true; at < to - ahead; at += 300, on = !on)
       working(at, [
         ...before,
         `${on ? dim("●") : " "} \x1b[1mRunning 1 shell command…\x1b[0m`,
@@ -154,7 +175,17 @@ function claude(): Script {
     rows: screen([...last, ...typeset(3)], ["✻ Churned for 5s · done", ...composer.slice(0, -1), "  ⏵⏵ auto mode on"]),
   });
   steps.push({ at: 6500, saved: ended([...two, result(2), item("a3", "assistant", texts[2])]) });
-  return { provider: "claude", question, texts, commands, steps };
+  // Two of them go on at the same time.
+  steps.sort((a, b) => a.at - b.at);
+  return {
+    provider: "claude",
+    ...(written ? { name: "claude, whose text is shown while it is written," } : {}),
+    drawn: [700, 2700, 5500],
+    question,
+    texts,
+    commands,
+    steps,
+  };
 }
 
 /** Codex types a text letter by letter and takes its status away meanwhile.
@@ -305,13 +336,14 @@ function meanwhile(provider: "claude" | "codex"): Script {
 
 const fixture = `
 import React,{useEffect,useState}from'react';import{createRoot}from'react-dom/client';
-import{Terminal}from'@xterm/xterm';import{TerminalReader}from'./src/client/TerminalReader';
+import{Terminal}from'@xterm/xterm';import{TerminalReader}from'./src/client/TerminalReader';import{LiveDrafts}from'./src/client/live-drafts';
 import'@xterm/xterm/css/xterm.css';import'./src/client/styles.css';import'./src/client/workspace.css';
 import'./src/client/themes.css';import'./src/client/history.css';import'./src/client/terminal-layout.css';
 import'./src/client/typography.css';
 Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'visible'});
 window.harborDesktop={workspaceTabs:()=>({})};
 const provider=new URLSearchParams(location.search).get('provider');
+const drafts=new LiveDrafts();
 let saved=[],waiting=[];window.failing=location.search.includes('failing');window.requests=0;
 window.fetch=async url=>{
   if(!String(url).includes('/history/'))return new Response('{"blocks":[]}',{headers:{'Content-Type':'application/json'}});
@@ -332,6 +364,7 @@ function Fixture(){
       if(step.saved)saved=step.saved;
       if(step.waiting)waiting=step.waiting;
       if(step.block)setBlocks(list=>[...list,{terminalId:'terminal',sessionId:'session',...step.block}]);
+      if(step.live)drafts.apply({sessionId:'session',...step.live});
       if(step.rows)native.write('\\x1b[?2026h\\x1b[H\\x1b[2J'+step.rows.join('\\r\\n')+'\\x1b['+(step.rows.findLastIndex(row=>/[❯›] /.test(row))+1)+';3H\\x1b[?2026l');
       if(step.state)setInfo(value=>({...value,agentState:step.state}));
     };
@@ -364,7 +397,7 @@ function Fixture(){
     return()=>native.dispose();
   },[]);
   return <><div style={{position:'relative',width:900,height:300,overflow:'hidden'}}><div id="native" style={{height:'100%'}}/></div>
-    {term&&<TerminalReader term={term} info={info} blocks={blocks} historySessionId="session" raw={false} active/>}</>;
+    {term&&<TerminalReader term={term} info={info} blocks={blocks} drafts={drafts} historySessionId="session" raw={false} active/>}</>;
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);`;
 
@@ -426,9 +459,9 @@ async function open(
   }
 }
 
-for (const script of [claude(), codex()])
+for (const script of [claude(), claude(true), codex()])
   test(
-    `while ${script.provider} answers nothing on the page comes and goes or turns back into terminal rows`,
+    `while ${script.name ?? script.provider} answers nothing on the page comes and goes or turns back into terminal rows`,
     { skip: process.platform !== "win32", timeout: 90000 },
     () =>
       open(script.provider, "", async (page, _directory, errors) => {
@@ -447,6 +480,11 @@ for (const script of [claude(), codex()])
         };
         steady("the question", (sample) => sample.question);
         script.texts.forEach((text, index) => steady(text, (sample) => sample.texts[index]));
+        if (script.name)
+          script.texts.forEach((text, index) => {
+            const { t } = samples.find((sample) => sample.texts[index][0])!;
+            assert.ok(t < script.drawn![index] - 250, `${text} waited for the CLI until ${t} ms`);
+          });
         script.commands.forEach((command, index) => {
           let vanished = 0;
           samples.forEach((sample, at) => {
@@ -848,6 +886,59 @@ test(
         const seen = await page.evaluate(() => (window as any).seen as { now: string[] }[]);
         assert.deepEqual([...new Set(seen.map(({ now }) => now[0]))], ["seen"], draft);
       }
+      assert.deepEqual(errors, []);
+    }),
+);
+
+test(
+  "a text being written leaves an earlier place alone, and goes when the CLI drops it",
+  { skip: process.platform !== "win32", timeout: 60000 },
+  () =>
+    open("claude", "", async (page, _directory, errors) => {
+      const rule = "─".repeat(width);
+      const rows = screen([box(`❯ ${question}`), ""], ["✻ Working… (2s · ↓ 47 tokens)", "", rule, "❯ ", rule, "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"]);
+      const saved = [
+        ...ended(Array.from({ length: 12 }, (_, n) => ({ ...item(`old${n}`, n % 2 ? "assistant" : "user", `지난 대화의 ${n}번째 글입니다. 화면을 채우려고 둔 문장입니다.`), turnId: `old${n >> 1}` }))),
+        item("q", "user", question),
+      ];
+      const apply = (step: Omit<Step, "at">) => page.evaluate((value) => (window as any).apply(value), step);
+      await apply({ state: "working", saved, rows });
+      await page.locator(".transcript-message.user", { hasText: question }).waitFor({ timeout: 15000 });
+      const line = (n: number) => `${n}번째 문단은 쓰이는 대로 바로 보입니다.\n\n`;
+      let from = 0;
+      const write = async (count: number) => {
+        for (let n = 0; n < count; n++) {
+          await apply({ live: { answer: "turn:0:0:0", from, text: line(n) } });
+          from += line(n).length;
+          await page.waitForTimeout(40);
+        }
+      };
+      await write(8);
+      const body = () =>
+        page.evaluate(() => {
+          const { scrollTop, scrollHeight, clientHeight } = document.querySelector(".terminal-conversation-body")!;
+          return { top: scrollTop, below: scrollHeight - clientHeight - scrollTop };
+        });
+      const text = page.locator(".terminal-conversation").getByText("번째 문단은 쓰이는 대로");
+      assert.equal(await text.count(), 8);
+      await page.waitForFunction(() => {
+        const { scrollTop, scrollHeight, clientHeight } = document.querySelector(".terminal-conversation-body")!;
+        return scrollHeight - clientHeight - scrollTop < 4;
+      }, null, { timeout: 5000 });
+      // The reader looks at something older while it goes on.
+      await page.evaluate(() => {
+        const view = document.querySelector<HTMLElement>(".terminal-conversation-body")!;
+        view.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+        view.scrollTop = 40;
+      });
+      await page.waitForFunction(() => document.querySelector("[data-following=false]"), null, { timeout: 5000 });
+      const before = await body();
+      await write(6);
+      assert.equal((await body()).top, before.top);
+      // Esc: nothing draws or saves it, and the CLI has come to rest.
+      await apply({ state: "idle", rows: rows.map((row) => (row.startsWith("✻") ? "" : row.replace(" · esc to interrupt", ""))) });
+      await page.getByRole("button", { name: /맨 아래로/ }).click();
+      await page.waitForFunction(() => !document.querySelector(".terminal-conversation")!.textContent!.includes("번째 문단은 쓰이는"), null, { timeout: 12000 });
       assert.deepEqual(errors, []);
     }),
 );

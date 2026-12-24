@@ -246,6 +246,7 @@ export type ServerEvent =
   | { type: "terminal-resize"; id: string; cols: number; rows: number }
   | { type: "connection-heartbeat" }
   | import("./rich-terminal.js").RichTerminalEvent
+  | import("./live-answer.js").LiveAnswerEvent
   | { type: "state"; state: AppState }
   | { type: "session"; session: SessionView }
   | {

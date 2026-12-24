@@ -23,6 +23,7 @@ import { toolArguments, transcriptEntries, transcriptSections } from "./transcri
 import { typedPrompt } from "./user-origin";
 import { LiveSteps } from "./TranscriptWork";
 import { drawnCalls, toolWords, type LiveTool } from "./terminal-live-tail";
+import type { LiveDrafts } from "./live-drafts";
 import { TerminalNativeFlow, type NativeFlowFrame } from "./TerminalNativeFlow";
 import {
   liveTranscriptLayout,
@@ -212,6 +213,7 @@ export function TerminalConversation({
   mirroredCrew,
   mode = "auto",
   blocks = emptyBlocks,
+  drafts,
   active = true,
   onLink,
   onNativeMenu,
@@ -225,6 +227,8 @@ export function TerminalConversation({
   onClose?(): void;
   mode?: ConversationMode;
   blocks?: RichTerminalBlock[];
+  /** Texts the model is writing in this terminal. */
+  drafts?: LiveDrafts;
   active?: boolean;
   onLink?(text: string): void;
   /** The reader stepped aside so a native CLI menu uses the real terminal. */
@@ -793,7 +797,9 @@ export function TerminalConversation({
   const publishedLayout = useRef<LiveTranscriptLayout | undefined>(undefined);
   const publishedFrame = useRef<NativeFlowFrame | undefined>(undefined);
   const [nativeBusy, setNativeBusy] = useState(false);
-  const [writing, setWriting] = useState(false);
+  const [drawn, setWriting] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const writing = drawn || drafting;
   useEffect(() => {
     if (!question || nativeBusy || writing) return;
     // Esc right after Enter takes a question back, and nothing records it.
@@ -1198,6 +1204,14 @@ export function TerminalConversation({
       shown.turns.at(-1)?.items.flatMap((item) => (item.kind === "assistant" || typedPrompt(item) ? [item.text] : [])),
     [shown.turns],
   );
+  const savedTexts = useMemo(
+    () =>
+      shown.turns
+        .slice(0, shown.count)
+        .slice(-2)
+        .flatMap((turn) => turn.items.flatMap(({ kind, id, text }) => (kind === "assistant" ? [{ id: answerKey(id), text }] : []))),
+    [shown.turns, shown.count],
+  );
   const running =
     shown.live && shown.turns.length > 0 && !shown.turns.at(-1)!.complete;
   // Saved steps of a running turn stream in while its CLI works.
@@ -1454,6 +1468,11 @@ export function TerminalConversation({
           <div className="conversation-live-work" ref={setWorkTarget} />
           <TerminalNativeFlow
             shownTexts={shownTexts}
+            drafts={pendingHistory ? undefined : drafts}
+            sessionId={sessionId}
+            savedTexts={savedTexts}
+            working={agentBusy}
+            onDrafting={setDrafting}
             renderedAnswers={renderedAnswers}
             codexComposer={provider === "codex"}
             agyComposer={provider === "antigravity"}

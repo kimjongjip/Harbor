@@ -45,6 +45,7 @@ import { projectNativeComposition } from "./terminal-native-ime";
 import { answerKey } from "./conversation-turns";
 import { letters, waitingAbove, type LiveQuestion, type LiveTail, type LiveTextRange, type LiveTool } from "./terminal-live-tail";
 import { LiveTexts, questionText, type LiveText } from "./terminal-live-text";
+import { draftBlocks, draftPlaces, type DraftOrigin, type DraftPlace, type LiveDraft, type LiveDrafts, type SavedText } from "./live-drafts";
 import { useTheme } from "./Theme";
 import { generatedPrompt } from "../shared/user-message-origin";
 import {
@@ -54,6 +55,13 @@ import {
 export type { NativeFlowFrame } from "./terminal-native-flow";
 
 const emptyBlocks: RichTerminalBlock[] = [];
+const noDrafts: readonly LiveDraft[] = [];
+const noSaved: readonly SavedText[] = [];
+/** The CLI draws a finished text at once, unless it has dropped it. One that is
+ * not finished and gets no more pieces belongs to a CLI that was closed. */
+const undrawnMs = { done: { working: 30_000, idle: 4000 }, open: { working: 90_000, idle: 4000 } };
+const dropped = ({ done, at }: LiveDraft, working: boolean) =>
+  Date.now() - at > undrawnMs[done ? "done" : "open"][working ? "working" : "idle"];
 /** Rows [start, split) are newer than saved history; [split, end) is the CLI's live area. */
 export interface NativeFlowRange {
   start: number;
@@ -216,7 +224,7 @@ const NativeText = memo(
     blocks,
     renderText,
   }: {
-    id: number;
+    id: number | string;
     blocks: readonly string[];
     renderText(blocks: readonly string[]): ReactNode;
   }) {
@@ -273,9 +281,17 @@ const NativeTools = memo(
     }),
 );
 
+const draftTexts = new WeakMap<LiveDraft, readonly string[]>();
+function draftText(draft: LiveDraft) {
+  let blocks = draftTexts.get(draft);
+  if (!blocks) draftTexts.set(draft, (blocks = draftBlocks(draft)));
+  return blocks;
+}
+
 type ViewPart =
   | FlowPart
   | { kind: "text"; text: LiveText }
+  | { kind: "draft"; draft: LiveDraft }
   | { kind: "tool"; tool: LiveTool }
   | { kind: "question"; question: LiveQuestion & { text: string } };
 
@@ -283,6 +299,11 @@ type ViewPart =
 export function TerminalNativeFlow({
   term,
   shownTexts,
+  drafts,
+  sessionId,
+  savedTexts = noSaved,
+  working = false,
+  onDrafting,
   renderedAnswers,
   blocks = emptyBlocks,
   active = true,
@@ -309,6 +330,15 @@ export function TerminalNativeFlow({
   /** Texts of the turn on display. Rows of an older frame, which stay while
    * the CLI repaints, can hold one that has been saved since. */
   shownTexts?: readonly string[];
+  /** Texts the model is writing, which the CLI may draw only later. */
+  drafts?: LiveDrafts;
+  sessionId?: string;
+  /** Texts of the last turns as the transcript shows them now. */
+  savedTexts?: readonly SavedText[];
+  /** The CLI has not come to rest. */
+  working?: boolean;
+  /** One of them is on display. */
+  onDrafting?(shown: boolean): void;
   renderedAnswers?: {
     sessionId: string;
     messages: ReadonlyMap<string, string>;
@@ -353,7 +383,14 @@ export function TerminalNativeFlow({
   const [workNode, setWorkNode] = useState<HTMLDivElement | null>(null);
   const composer = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View | null>(null);
+  const [written, setWritten] = useState(noDrafts);
+  const origins = useRef(new Map<string, DraftOrigin>());
+  const places = useRef<ReadonlyMap<string, DraftPlace>>(new Map());
+  const selecting = useRef<() => boolean>(() => false);
   const latest = useRef({
+    drafts,
+    sessionId,
+    working,
     shownTexts,
     historyIdentity,
     agyComposer,
@@ -372,6 +409,9 @@ export function TerminalNativeFlow({
     typesetQuestions: !!renderQuestion,
   });
   latest.current = {
+    drafts,
+    sessionId,
+    working,
     shownTexts,
     historyIdentity,
     agyComposer,
@@ -429,6 +469,7 @@ export function TerminalNativeFlow({
         (inside(selection.anchorNode) || inside(selection.focusNode))
       );
     };
+    selecting.current = selected;
     let hadSelection = selected();
     const capture = (atFrameEnd = false) => {
       scheduled = false;
@@ -463,6 +504,7 @@ export function TerminalNativeFlow({
         latest.current.onFrozenFrame?.();
         return;
       }
+      setWritten(latest.current.drafts?.list(latest.current.sessionId) ?? noDrafts);
       const frame = reader.frame();
       latest.current.observeFrame?.(frame);
       const editor = latest.current.agyComposer ? agyComposerStart(frame.lines,frame.end,frame) : undefined;
@@ -817,6 +859,33 @@ export function TerminalNativeFlow({
     // need a capture, without waiting for output or subscribing to every paint.
     refresh.current();
   }, [theme]);
+  // A text being written does not wait for the CLI's next output.
+  useLayoutEffect(() => {
+    if (!drafts || !active || frozen) return;
+    const take = () => {
+      if (!selecting.current()) setWritten(drafts.list(sessionId));
+    };
+    take();
+    return drafts.subscribe(take);
+  }, [drafts, sessionId, active, frozen]);
+  // Once it has a place in the transcript, the draft is not needed any more.
+  const someWritten = written.length > 0;
+  useEffect(() => {
+    if (!drafts || !someWritten || frozen) return;
+    const tidy = () => {
+      const own = () => drafts.list(latest.current.sessionId);
+      drafts.retire(
+        own().flatMap((draft) => {
+          const place = places.current.get(draft.id);
+          return place === "saved" || (typeof place !== "number" && dropped(draft, latest.current.working)) ? [draft.id] : [];
+        }),
+      );
+      for (const id of origins.current.keys())
+        if (!own().some((draft) => draft.id === id)) origins.current.delete(id);
+    };
+    const timer = setInterval(tidy, 1000);
+    return () => clearInterval(timer);
+  }, [drafts, someWritten, frozen]);
   // If xterm parsed a later paint but its notification was coalesced, reconcile the
   // displayed Claude clock with the real buffer. Never advance elapsed time locally.
   const clockVisible = !!view && !codexComposer &&
@@ -860,6 +929,16 @@ export function TerminalNativeFlow({
     font,
     (view?.historyBase ?? view?.outputBase ?? view)?.frame.lines,
   );
+  const drafting = useRef(false);
+  const onDraftingRef = useRef(onDrafting);
+  onDraftingRef.current = onDrafting;
+  const shownDraft = useRef(false);
+  shownDraft.current = false;
+  useLayoutEffect(() => {
+    if (drafting.current === shownDraft.current) return;
+    drafting.current = shownDraft.current;
+    onDraftingRef.current?.(drafting.current);
+  });
   if (!view || !active) return null;
   const partsFor = (view: View, from: number, to: number) => {
     const hidden = (row: number) => !!view.hidden?.has(row + from);
@@ -901,6 +980,47 @@ export function TerminalNativeFlow({
       result.push(part);
     }
     return result;
+  };
+  /** A text the model writes is shown as far as it has come. Once the CLI has
+   * drawn it too, it stands where the CLI has it. */
+  const placeDrafts = (view: View, work: ViewPart[], activity: ViewPart[]) => {
+    if (!written.length) {
+      places.current = new Map();
+      return;
+    }
+    const all = [...work, ...activity];
+    for (const draft of written)
+      if (!origins.current.has(draft.id))
+        origins.current.set(draft.id, {
+          since: performance.now(),
+          saved: new Set(draft.done ? [] : savedTexts.map(({ id }) => id)),
+        });
+    const place = (places.current = draftPlaces(
+      written,
+      origins.current,
+      [
+        ...savedTexts,
+        ...all.flatMap((part) =>
+          part.kind === "answer" && part.block ? [{ id: `answer:${part.id}`, text: part.block.text }] : [],
+        ),
+      ],
+      all.flatMap((part) => (part.kind === "text" ? [part.text as LiveText & LiveTextRange] : [])),
+      letters(work.flatMap((part) => (part.kind === "row" ? [view.frame.lines[part.row + view.start]] : [])).join("")),
+    ));
+    const last: ViewPart[] = [];
+    for (const draft of written) {
+      const at = place.get(draft.id);
+      if (at === "end") {
+        if (!dropped(draft, working)) last.push({ kind: "draft", draft });
+      } else if (typeof at === "number")
+        for (const parts of [work, activity]) {
+          const index = parts.findIndex((part) => part.kind === "text" && part.text.id === at);
+          if (index >= 0) parts[index] = { kind: "draft", draft };
+        }
+    }
+    // What the user says meanwhile waits below it.
+    const waits = work.findIndex((part) => part.kind === "question" && part.question.waiting);
+    work.splice(waits < 0 ? work.length : waits, 0, ...last);
   };
   const emitted = new Set<string>();
   const onDisplay = view.historyBase ?? view.outputBase ?? view;
@@ -949,6 +1069,15 @@ export function TerminalNativeFlow({
         flush(!waiting);
         if (waiting) nodes.push(...drawUnseen());
         if (!savedSince(view, text)) nodes.push(<Fragment key={`question:${start}`}>{renderQuestion!(text, waiting, hint)}</Fragment>);
+        continue;
+      }
+      if (part.kind === "draft") {
+        const { draft } = part,
+          written = draftText(draft);
+        if (!written.length) continue;
+        shownDraft.current = true;
+        flush(true);
+        nodes.push(<NativeText key={`draft:${draft.id}`} id={draft.id} blocks={written} renderText={renderText!} />);
         continue;
       }
       if (part.kind === "text") {
@@ -1078,6 +1207,11 @@ export function TerminalNativeFlow({
       ? partsFor(transcript, transcript.start, transcript.split)
       : [];
   if (transcript.heldTool) workParts.push({ kind: "tool", tool: transcript.heldTool });
+  const boundary = transcript.promptHistory
+    ? transcript.split
+    : composerStart(transcript);
+  const activityParts = partsFor(transcript, transcript.split, boundary);
+  if (renderText) placeDrafts(transcript, workParts, activityParts);
   const work =
     workParts.length
       ? renderParts(
@@ -1087,12 +1221,9 @@ export function TerminalNativeFlow({
           transcript.start, true,
         )
       : null;
-  const boundary = transcript.promptHistory
-    ? transcript.split
-    : composerStart(transcript);
   const activity = renderParts(
     transcript,
-    partsFor(transcript, transcript.split, boundary),
+    activityParts,
     !view.historyBase,
     transcript.split, true,
   );

@@ -26,6 +26,12 @@ const agentMetrics = new Map();
 const agentSteps = new Set();
 const agentTools = new Map();
 const agentTimers = new Map();
+// Texts of the running reply that Harbor does not have in full yet.
+const LIVE_MS = 90;
+let liveTexts = [];
+let liveBusy = false;
+let liveAt = 0;
+let liveOff = false;
 function observedTime(agent, now) {
   const old = agentTimers.get(agent.id);
   const running = ['running','working','inProgress','pendingInit'].includes(agent.status);
@@ -89,7 +95,8 @@ async function connection($) {
   ]).then(([url, token, sessionId, cwd]) => {
     if (typeof url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/bridge\/[a-z-]+$/.test(url)
       || typeof token !== 'string' || !token || typeof sessionId !== 'string' || !sessionId) return null;
-    return {url: url.replace(/\/[^/]*$/, '/rich'), usageUrl: url.replace(/\/[^/]*$/, '/claude/usage'), token, sessionId, cwd};
+    const to = path => url.replace(/\/[^/]*$/, path);
+    return {url: to('/rich'), liveUrl: to('/live'), usageUrl: to('/claude/usage'), token, sessionId, cwd};
   }).catch(() => null);
   return credentials;
 }
@@ -194,6 +201,96 @@ function queue($, key, item, input, nativeGeneration) {
   });
 }
 
+const liveOwed = item => item.sent < item.text.length || item.told !== (item.gone ? 2 : item.done ? 1 : 0);
+
+// On Windows, Claude draws a reply only once all of it is written, and its
+// record follows later still. Harbor shows the words as the model writes them.
+// One small request at a time: the next one takes along whatever came meanwhile.
+function pushLive($) {
+  if (liveOff) liveTexts = [];
+  if (liveBusy || !liveTexts.length) return;
+  liveBusy = true;
+  const epoch = generation;
+  $.clock.after(Math.min(2000, Math.max(0, liveAt - Date.now())), async () => {
+    let pause = LIVE_MS;
+    try {
+      const auth = await connection($);
+      const due = liveTexts.filter(liveOwed).slice(0, 8);
+      if (epoch !== generation || !due.length) return;
+      if (!auth) { liveOff = true; return; }
+      const state = item => item.gone ? 2 : item.done ? 1 : 0;
+      const told = due.map(state);
+      const response = await $.http.fetch(auth.liveUrl, {
+        method: 'POST',
+        headers: {'Authorization': 'Bearer ' + auth.token, 'Content-Type': 'application/json'},
+        body: JSON.stringify({sessionId: auth.sessionId, texts: due.map((item, at) => ({id: item.id, from: item.sent,
+          text: item.gone ? '' : item.text.slice(item.sent), ...(told[at] ? {[told[at] === 2 ? 'gone' : 'done']: true} : {})}))}),
+      });
+      if (epoch !== generation) return;
+      // An older Harbor has no such address. One that does not know the session
+      // yet gets the whole text a little later.
+      if (!response.ok) { liveOff = response.status === 404; pause = 2000; return; }
+      const have = JSON.parse(response.text).have;
+      due.forEach((item, at) => {
+        const length = have?.[item.id];
+        item.sent = Number.isInteger(length) && length >= 0 && length <= item.text.length ? length : item.text.length;
+        if (item.gone) item.sent = item.text.length;
+        item.told = told[at];
+      });
+    } catch { pause = 2000; }
+    finally {
+      if (epoch === generation) {
+        liveBusy = false;
+        liveAt = Date.now() + pause;
+        liveTexts = liveTexts.filter(item => !item.done && !item.gone || liveOwed(item) && Date.now() - item.at < 15000);
+        if (liveTexts.some(liveOwed)) pushLive($);
+      }
+    }
+  });
+}
+
+/** Follows the texts of one response; it never touches what it reads. */
+function liveReply($, step) {
+  const own = [];
+  let current, attempt = 0, highest = -1;
+  const finish = () => {
+    if (current && !current.done) { current.done = true; current.at = Date.now(); pushLive($); }
+    current = undefined;
+  };
+  const drop = () => {
+    finish();
+    for (const item of own.splice(0)) {
+      item.gone = true; item.at = Date.now();
+      if (!liveTexts.includes(item)) liveTexts.push(item);
+    }
+    pushLive($);
+  };
+  return {
+    read(chunk) {
+      // The engine's own pieces stand only between two blocks.
+      if (chunk?.kind !== 'text' || typeof chunk.text !== 'string') return finish();
+      if (!current || current.index !== chunk.index) {
+        finish();
+        // The response broke off and is written again from its start.
+        if (chunk.index <= highest) { drop(); attempt++; }
+        current = {id: step + ':' + attempt + ':' + chunk.index, index: chunk.index, text: '', sent: 0, told: 0, at: Date.now()};
+        highest = chunk.index;
+        own.push(current); liveTexts.push(current);
+      }
+      if (current.text.length + chunk.text.length <= LIMIT) current.text += chunk.text;
+      pushLive($);
+    },
+    end(answer) {
+      finish();
+      const plain = text => text.replace(/\s+/g, '');
+      if (typeof answer === 'string' && own.length && plain(answer) !== plain(own.map(item => item.text).join(''))) drop();
+    },
+  };
+}
+function clearLive() {
+  liveTexts = []; liveBusy = liveOff = false; liveAt = 0;
+}
+
 export function register(on) {
   on('session.start', async ($, e, next) => {
     generation++;
@@ -202,6 +299,7 @@ export function register(on) {
     running = 0;
     usagePending = false;
     latestUsage = undefined;
+    clearLive();
     agentTimers.clear(); agentSteps.clear(); agentMetrics.clear(); agentTools.clear();
     watchUsage($);
     return next(e);
@@ -220,6 +318,7 @@ export function register(on) {
     running = 0;
     usagePending = false;
     latestUsage = undefined;
+    clearLive();
     agentTimers.clear(); agentSteps.clear(); agentMetrics.clear(); agentTools.clear();
     watchUsage($);
     return next(e);
@@ -233,6 +332,7 @@ export function register(on) {
     credentials = undefined;
     latestUsage = undefined;
     usagePending = false;
+    clearLive();
     agentTimers.clear(); agentSteps.clear(); agentMetrics.clear(); agentTools.clear();
     return next(e);
   });
@@ -263,6 +363,7 @@ export function register(on) {
       return result;
     }
     running++;
+    const live = liveReply($, e.turnId + ':' + e.index);
     const stream = next(e);
     let ended = false;
     try {
@@ -270,12 +371,15 @@ export function register(on) {
         const chunk = await stream.next();
         if (chunk.done) {
           ended = true;
+          live.end(chunk.value?.answer);
           return chunk.value;
         }
+        live.read(chunk.value);
         yield chunk.value;
       }
     } finally {
       if (!ended) {
+        live.end();
         try { await stream.return?.(); } catch {}
       }
       running = Math.max(0, running - 1);

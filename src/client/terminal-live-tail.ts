@@ -700,7 +700,9 @@ function questionAnchor(input: LiveTailInput, row: number): Anchor | undefined {
 function fragmentAnchor(input: LiveTailInput, from: number): Anchor | undefined {
   const { lines, limit, shown, previous } = input;
   let top = from;
-  while (top < limit && !lines[top].trim()) top++;
+  // Nor does the rule of a table say where in the text it is, or a bracket of
+  // code.
+  while (top < limit && !rowLetters(lines[top]) && !head(input, lines[top])) top++;
   if (top >= limit || head(input, lines[top])) return;
   const newest = lastIndex(shown, (item) => item.kind === "text");
   for (let index = shown.length - 1; index >= -1; index--) {
@@ -820,7 +822,12 @@ function topFragment(input: LiveTailInput, from: number): Block | undefined {
           ? codexDiff.test(line) || marks?.[row + at]?.tone === "muted"
           : indent(line) >= 4 || child.test(line)),
     );
-  return output
+  // A tool ends at something else of the CLI's. What goes on below an empty row
+  // is code, whose brackets and comments look like output.
+  let next = end;
+  while (next < limit && !lines[next].trim()) next++;
+  const goesOn = next < limit && !head(input, lines[next]) && !bareTool(input, next) && !turnEnd.test(lines[next]);
+  return output && !goesOn
     ? { kind: "tool", start: row, end, running: false, count: 1, body: end }
     : { kind: "text", start: row, end: textEnd(input, row) };
 }

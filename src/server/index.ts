@@ -111,6 +111,8 @@ import { isTerminalProtocolResponse } from "../shared/terminal-protocol-response
 import { Requests, answerSchema } from "./requests.js";
 import { TerminalNotices } from "./terminal-notices.js";
 import { RichTerminals } from "./rich-terminal.js";
+import { LiveAnswers } from "./live-answers.js";
+import type { LiveAnswerPiece } from "../shared/live-answer.js";
 import { passwordConnection } from "./ssh-connect.js";
 import { Files, UPLOAD_CHUNK_BYTES } from "./files.js";
 import { SkillLibrary, createSkillRouter } from "./skill-library.js";
@@ -173,6 +175,7 @@ const richTerminals = new RichTerminals(
   12000,
   join(store.directory, "rich-answers.json"),
 );
+const liveAnswers = new LiveAnswers();
 const terminalAnnotations = new TerminalAnnotations(store.directory);
 const credentials = new Credentials(store.directory);
 const history = new History();
@@ -504,6 +507,7 @@ const bridge = new AgentBridge(mailbox, {
   teams: () => terminalTeams,
   annotations: terminalAnnotations,
   onRichRequest: (id, input) => richTerminals.request(id, input),
+  onLiveRequest: (id, input) => liveAnswers.append(id, input),
   research: () => research,
   requests,
   onChange: () => broadcastState(),
@@ -1950,6 +1954,9 @@ wsServer.on("connection", (socket: WebSocket, request: IncomingMessage) => {
               send(socket, { type: "terminal-data", id, ...snapshot });
               current.pending.delete(id);
               for (const event of pending.events) send(socket, event);
+              const live = liveAnswers.list(id);
+              for (const piece of live?.pieces ?? [])
+                send(socket, { type: "terminal-live", id, sessionId: live!.sessionId, ...piece });
             })
             .catch((error) => {
               if (subscriptions.get(socket)?.pending.get(id) !== pending)
@@ -2055,7 +2062,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.6.0" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.6.1" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -2975,6 +2982,7 @@ app.post("/api/terminals/:id/close", async (req, res) => {
     .parse(req.body ?? {});
   await terminals.close(String(req.params.id), { abandon });
   richTerminals.clear(String(req.params.id));
+  liveAnswers.clear(String(req.params.id));
   res.json({ ok: true });
 });
 app.post("/api/terminals/:id/reconnect", async (req, res) => {
@@ -3563,6 +3571,10 @@ richTerminals.on("block", (id, block) => {
   for (const [socket, subscription] of subscriptions)
     if (subscription.terminals.has(id))
       send(socket, { type: "terminal-rich", id, block });
+});
+liveAnswers.on("piece", (id: string, sessionId: string, piece: LiveAnswerPiece) => {
+  for (const socket of subscriptions.keys())
+    sendTerminal(socket, id, { type: "terminal-live", id, sessionId, ...piece });
 });
 // After the terminals are back: work of a tab that is not there has ended.
 shareLabResults();

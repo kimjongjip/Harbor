@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.6.0)
+## 현재 기준 (2.6.1)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -196,6 +196,14 @@
 - **쓰고 있는 글 (`terminal-live-text.ts`):** `LiveTexts`가 화면의 줄을 Markdown으로 되돌려 조판한다. 이어진 줄, 굵은 글씨, 코드, 제목, 목록, 인용, 표를 다룬다. 알아볼 수 없는 것은 원래 글자로 둔다.
   - Codex는 글자 단위로 쓰고 화면에 스크롤백이 없다. 위로 밀려난 줄은 이전 프레임에서 이어 붙인다.
   - Codex는 가끔 줄 하나가 빠진 프레임을 그린다. 글이 줄어들면 120ms(`incompleteMs`) 동안 앞의 모습을 유지한다.
+- **Claude가 쓰고 있는 글 (2.6.1):** Claude Code는 Windows에서 글을 다 쓴 뒤에야 그린다(공식 변경 이력 2.1.81). 켜는 설정은 없다. 그래서 `harbor-rich` 모드가 `turn.step`의 `text` 조각을 읽어 `/bridge/live`로 보낸다. 모델의 스트림은 그대로 흘려보내고 기다리게 하지 않는다.
+  - 요청은 한 번에 하나이고 90ms(`LIVE_MS`) 간격이다. 그동안 온 글은 다음 요청에 함께 간다. Harbor는 글마다 가진 길이(`have`)로 답하고, 모드는 거기서부터 보낸다. 404면 그 대화에서는 그만둔다(예전 Harbor). 하위 에이전트의 글과 생각은 보내지 않는다.
+  - 글의 id는 `차례:단계:시도:블록`이다. 끊긴 응답을 다시 쓰면 앞 시도의 글을 `gone`으로 거둔다.
+  - `live-answers.ts`는 메모리에만 둔다. `/ws`의 `terminal-live` 이벤트로 그 터미널을 보는 창에만 보내고, 도중에 연 창에는 처음부터 준다. `/mobile-ws`에는 보내지 않는다. 호출 한도는 조판 요청과 따로 센다(`drawingLimit`).
+  - 화면은 `live-drafts.ts`다. `draftBlocks`는 열린 강조와 코드를 닫고, 덜 온 표와 수식은 잠시 뺀다. `draftPlaces`가 글마다 자리를 하나로 정한다. 저장된 기록에 있으면 빼고, CLI 화면에 있으면 그 자리에 그리고, 아무 데도 없으면 맨 아래에 그린다.
+  - 그려지지도 저장되지도 않는 글(Esc로 멈춘 답)은 CLI가 쉬면 4초 뒤 지운다. 저장 기록의 차례가 끝났는지로 판단하지 않는다. 멈춘 차례는 끝나지 않은 채 남기 때문이다.
+  - 모드 파일은 `claude`를 실행할 때 만들어지므로 이미 열린 대화에는 적용되지 않는다. Claude가 `· summary`로 줄여 보여 주는 글에는 `text` 조각이 없다.
+- **화면 맨 위에 걸린 줄:** 글자가 없는 줄(표의 선, 닫는 괄호)은 어느 글의 것인지 알려 주지 않는다. `fragmentAnchor`는 그런 줄을 건너뛰고 찾고, 도구 출력으로 보려면 그 아래가 CLI의 다음 블록이어야 한다(2.6.1).
 - **Claude의 완성된 글:** `runningTurns`·`unsavedAnswers`(`conversation-turns.ts`)가 `harbor-rich`에서 받은 조판 블록을 기록보다 먼저 차례에 넣는다. 블록의 `requestId`는 저장 기록의 `id`와 같으므로 나중에 바뀌는 것이 없다.
   - 그림과 글처럼 여러 부분으로 된 말을 보낸 뒤에는 다르다. Claude의 화면이 그 뒤에 나오는 모든 글의 id 끝 12자리를 부분 번호(`000000000000`)로 바꾼다. 그래서 두 id는 `answerKey`로 비교한다(2.4.0).
   - 크기를 바꾸거나 다시 그리면 옛 답변의 블록도 다시 온다. 처음 받은 순서(`receivedAt`)로 새 답변만 고른다. 30초 안에 저장되지 않으면 뺀다.
@@ -238,7 +246,7 @@
 - **agy:** 대화 보기는 저장된 글만 그리고 입력란만 화면에서 가져온다. 실행 중에도 모든 단계를 한 줄씩(`lines`) 보여 준다. 최근 3개만 보이면 추론 단계가 섞여 명령이 한두 개만 남고, 차례가 끝날 때 묶음이 크게 늘어난다.
 - **휴대폰의 작업 카드:** `liveActivityLines(lines, max, answers)`는 예약된 답변의 여러 행을 그 답변의 첫 줄 하나로 바꾼다. 깜빡이는 `●`와 회전 기호는 한 모양으로 둔다.
   - Claude는 작업 종료를 알린 뒤 0.1~0.4초 지나 마지막 답을 저장한다. 그래서 `MobileConversation`은 보내기·종료 뒤 첫 읽기 다음에 1.5초 만에 한 번 더 읽는다. `MobileChatView`의 `ending`은 새 글이 올 때까지(최대 2.5초) 카드를 남긴다.
-- **테스트:** `terminal-live-tail`, `terminal-live-text`, `terminal-transcript-boundary`, `conversation-turns`, `mobile-live-activity` 단위 테스트. 브라우저 테스트는 `terminal-live-answer`(글·질문·도구가 프레임마다 한 번만, 같은 자리에 있는지, 답하는 창이 계속 보이는지), `terminal-attention`(알림 띠가 크기를 바꾸지 않는지), `terminal-conversation*`, `mobile-chat`이다.
+- **테스트:** `terminal-live-tail`, `terminal-live-text`, `live-drafts`, `live-answers`, `claude-rich-mod`, `terminal-transcript-boundary`, `conversation-turns`, `mobile-live-activity` 단위 테스트. 브라우저 테스트는 `terminal-live-answer`(글·질문·도구가 프레임마다 한 번만, 같은 자리에 있는지, 답하는 창이 계속 보이는지), `terminal-attention`(알림 띠가 크기를 바꾸지 않는지), `terminal-conversation*`, `mobile-chat`이다.
 - **CLI 화면이 바뀌면:** 실제 CLI를 격리된 폴더·포트에서 실행해 PTY 출력, 저장 기록, 조판 블록을 시각과 함께 녹화한다. 그 녹화를 새 화면 코드로 다시 재생하며 프레임마다 글이 있는지, 조판됐는지, 높이가 얼마인지 비교한다. 녹화에는 개인 경로가 있으므로 저장소에 넣지 않는다. 필요한 화면만 합성해서 테스트로 옮긴다. 녹화하는 Claude에는 `DISABLE_AUTOUPDATER=1`을 준다. 빼면 테스트 중에 설치본이 바뀐다.
 
 ### 밤사이 AI CLI 자동 업데이트 (2.0.101)
@@ -1352,7 +1360,7 @@ Codex CLI 도움말이 `--no-daemon`을 제공하면 `resume`은 네이티브 �
 
 사용자가 `--remote`를 직접 주면 TUI는 이미 실행 중인 app-server에 붙고, 훅과 MCP 서버도 그 서버 안에서 실행된다. 그러면 이 터미널의 SessionStart·MCP initialize가 Harbor에 오지 않는다. 2.0.45까지는 `--remote`를 help/version처럼 보고 없이 통과시켜서 터미널이 Codex로 표시되지 않았다. 2.0.46부터 두 launcher는 `--remote` 값을 읽고 실행 보고를 한 번 보낸 뒤 사용자가 입력한 그대로 실행한다. 전용 app-server는 만들지 않는다. 기본 daemon 소켓인 `unix://`는 `app-server proxy`가 닿는 곳이라 `shared`로, 다른 주소(`ws://`, `unix://경로`)는 `unavailable`로 보고한다. `resume <UUID>`가 있으면 그 ID를 함께 보내며 `--last`이면 보내지 않는다. 이 함수는 터미널 셸을 만들 때 정의되므로 이미 열린 셸(유지 tmux 포함)에는 이전 함수가 남는다.
 
-`claude-rich-mod.ts`는 공식 `ui.render`·`turn.step` 모드를 생성한다. 관리형 PowerShell/Bash 래퍼가 해당 실행에만 `--plugin-dir`를 추가하며 CLI 인수·모델·effort·승인 정책을 보존한다. 완성된 `AssistantMessage`만 세션 훅 인증으로 `/bridge/rich`에 보낸다. 브리지는 현재 Claude 대화 ID를 검사한다. 실제 DOM의 행 배치 확인 뒤 native Box로 교체한다. `rows-v2`의 모든 행은 높이 1의 Box 안에 Text를 놓아 위치를 표시한다. Text에 허용되지 않는 height 속성을 직접 주지 않는다. 입력·도구 승인·스트림은 유지한다.
+`claude-rich-mod.ts`는 공식 `ui.render`·`turn.step` 모드를 생성한다. 관리형 PowerShell/Bash 래퍼가 해당 실행에만 `--plugin-dir`를 추가하며 CLI 인수·모델·effort·승인 정책을 보존한다. 완성된 `AssistantMessage`는 세션 훅 인증으로 `/bridge/rich`에, 쓰고 있는 글은 `/bridge/live`에 보낸다(2.6.1). 브리지는 현재 Claude 대화 ID를 검사한다. 실제 DOM의 행 배치 확인 뒤 native Box로 교체한다. `rows-v2`의 모든 행은 높이 1의 Box 안에 Text를 놓아 위치를 표시한다. Text에 허용되지 않는 height 속성을 직접 주지 않는다. 입력·도구 승인·스트림은 유지한다.
 
 `RichTerminals`는 터미널·대화·답변·열 수와 원문을 개인 캐시에 보관한다. `TerminalTypeset`과 `richFragments`는 현재 xterm 화면에 실제 남아 있는 연속된 답변 행만 표시한다. 첫 행이 화면 밖이어도 행 번호로 해당 문서 부분을 찾으며 입력·요약 행까지 칠하지 않는다. 넓었던 과거 답변도 현재 너비 안에서 표시한다. 표시와 선택은 같은 Markdown·KaTeX DOM이고 PNG·SVG 복제와 투명 선택 레이어는 제거했다. 비동기 이미지·Mermaid를 기다린 뒤 최초 행을 확보하고, 이후 크기 변경은 내부 스크롤로 제공한다. 구버전 모드 요청은 원문으로 돌아가며 접힌 조판 카드로 호환한다. 파일 링크는 해당 블록의 서버·cwd를 사용한다. 회귀 테스트 `terminal-rich-layout.browser.test.ts`는 격리 Electron에서 긴 한국어 표의 행·후속 문장 경계, 첫 마커가 없는 긴 답변, 입력 보호, 원문·수식 선택, 요약 후 제거·크기 변경을 확인한다.
 

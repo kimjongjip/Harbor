@@ -56,6 +56,7 @@ import { useTypography } from "./Typography";
 import { measuredFontFamily, terminalFontFamily } from "./typography-settings";
 import { richSelectedText } from "./TerminalRich";
 import { TerminalReader } from "./TerminalReader";
+import { LiveDrafts } from "./live-drafts";
 import { useTerminalHistorySession } from "./useTerminalHistorySession";
 import { TerminalControlStatus } from "./TerminalControlStatus";
 import { publishTerminalControl } from "./terminal-control-events";
@@ -142,6 +143,7 @@ export default function TerminalPane({
   typographyRef.current = typography;
   const [nativeTerminal, setNativeTerminal] = useState<Terminal | null>(null);
   const [richBlocks, setRichBlocks] = useState<RichTerminalBlock[]>([]);
+  const [liveDrafts] = useState(() => new LiveDrafts());
   const [reconnectDialog, setReconnectDialog] = useState(false);
   const [rawOutput, setRawOutput] = useState(false);
   const historySessionId = useTerminalHistorySession(
@@ -1348,6 +1350,8 @@ export default function TerminalPane({
         }
         if (event.type === "terminal-rich-reset" && event.id === info.id)
           setRichBlocks([]);
+        if (event.type === "terminal-live" && event.id === info.id)
+          liveDrafts.apply(event);
         if (event.type === "error") {
           // Harbor errors are UI notices, not bytes produced by the remote PTY.
           // Injecting one per rejected key corrupts cursor-addressed CLI output.
@@ -1954,6 +1958,7 @@ export default function TerminalPane({
           term={nativeTerminal}
           info={info}
           blocks={richBlocks}
+          drafts={liveDrafts}
           historySessionId={historySessionId}
           raw={rawOutput}
           active={active}
