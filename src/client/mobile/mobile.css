@@ -845,8 +845,22 @@ nav button[aria-current] {
   overflow-wrap: normal;
   word-break: keep-all;
 }
+/* A long formula scrolls sideways. The space above and below holds what of it
+   is taller than its line, or the end of an integral would be cut off. */
 .markdown .katex-display {
-  overflow: auto;
+  margin: 8px 0;
+  padding: 6px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+/* So does a line with one that cannot be broken. */
+.markdown p:has(> .katex) {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.markdown .katex-error {
+  white-space: pre-wrap;
+  font-size: 0.85em;
 }
 .markdown h1 {
   font-size: 1.5em;

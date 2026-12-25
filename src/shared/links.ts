@@ -59,19 +59,6 @@ function hasBlockedScheme(value: string) {
     !/^[^:/\\]+\.[a-z0-9]+:\d+(?::\d+)?$/i.test(value)
   );
 }
-export function normalizeMath(text: string) {
-  // Keep code blocks and inline code verbatim while accepting both common TeX delimiters.
-  return text
-    .split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)/g)
-    .map((part, index) =>
-      index % 2
-        ? part
-        : part
-            .replace(/\\\[([\s\S]*?)\\\]/g, (_m, body) => `\n$$\n${body}\n$$\n`)
-            .replace(/\\\(([\s\S]*?)\\\)/g, (_m, body) => `$${body}$`),
-    )
-    .join("");
-}
 // A pasted absolute path to a document whose name has spaces, such as
 // "/home/me/Draft Deck (1).pptx". Folders stay space-free and only document
 // extensions end the name, so prose after an ordinary path is not swallowed.

@@ -13,7 +13,9 @@ import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import "./markdown-document.css";
 import { Image, ExternalLink } from "lucide-react";
-import { classifyLink, normalizeMath } from "../shared/links";
+import { classifyLink } from "../shared/links";
+import { normalizeMath } from "../shared/math";
+import { katexOptions } from "./katex-options";
 import { MermaidDiagram } from "./MermaidDiagram";
 import {
   ResourceContext,
@@ -165,18 +167,7 @@ export function Markdown({
       <div className="markdown">
         <ReactMarkdown
           remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]}
-          rehypePlugins={[
-            [
-              rehypeKatex,
-              {
-                trust: false,
-                strict: "ignore",
-                throwOnError: false,
-                maxExpand: 1000,
-                maxSize: 20,
-              },
-            ],
-          ]}
+          rehypePlugins={[[rehypeKatex, katexOptions]]}
           urlTransform={(value) =>
             value.startsWith("#") && onAnchor
               ? value

@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import {
   classifyLink,
-  normalizeMath,
   plainFilePattern,
   plainFileMatches,
   fileParentDirectory,
@@ -75,16 +74,6 @@ test("resource links preserve Windows, Linux, relative paths and line references
   ])
     assert.equal(classifyLink(uri).kind, "blocked");
 });
-test("math delimiters normalize without changing fenced or inline code", () => {
-  const input =
-    "inline \\(x^2\\), block \\[\\frac{1}{2}\\]. `$x$` and ```tex\n\\(unchanged\\)\n```";
-  const result = normalizeMath(input);
-  assert.match(result, /inline \$x\^2\$/);
-  assert.ok(result.includes("$$\n\\frac{1}{2}\n$$"));
-  assert.ok(result.includes("`$x$`"));
-  assert.ok(result.includes("```tex\n\\(unchanged\\)\n```"));
-});
-
 test("pasted document paths with spaces are one link, ordinary paths stay apart", () => {
   const values = (text: string) => plainFileMatches(text).map((m) => m.value);
   assert.deepEqual(

@@ -1,5 +1,4 @@
 import {
-  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -10,10 +9,6 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
 import type { MobileState } from "../../shared/mobile";
 import { HARBOR_VERSION } from "../../shared/version";
 import type { DayQuestion } from "../../shared/day";
@@ -21,11 +16,13 @@ import type { HarborAnswer, HarborRequest } from "../../shared/requests";
 import { JournalPage, useJournal, type JournalLoad } from "../Journal";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { restoreTerminalReplay, writeTerminal } from "../terminalReplay";
-import { terminalPathForPaste } from "../terminalClipboard";
+import { terminalClipboardImages, terminalPathForPaste } from "../terminalClipboard";
+import { lighterPicture, readClipboard } from "./clipboard";
 import { uploadInChunks } from "../chunked-upload";
 import { useMobileHistoryAnswers } from "./useMobileHistoryAnswers";
 import { MobileTerminalRich } from "./MobileTerminalRich";
 import { MobileChatView } from "./MobileChatView";
+import { Markdown } from "./MobileMarkdown";
 import { newestMessage } from "./MobileConversation";
 import type { SentMessage } from "./sent-messages";
 import { MobileScreenCache } from "./screen-cache";
@@ -50,6 +47,7 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronLeft,
+  ClipboardPaste,
   Inbox,
   Keyboard,
   Paperclip,
@@ -61,7 +59,6 @@ import {
   X,
 } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
-import "katex/dist/katex.min.css";
 import "./mobile.css";
 
 /** On the phone the journal is read, and its questions answered. */
@@ -134,39 +131,6 @@ async function preloadScreen(
   if (!response.ok) throw new Error("화면 준비 실패");
   return response.json();
 }
-const Markdown = memo(function Markdown({ text }: { text: string }) {
-  return (
-    <div className="markdown">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex]}
-        components={{
-          a: ({ children }) => <span>{children}</span>,
-          img: ({ alt }) => <span>[이미지: {alt}]</span>,
-          // A table keeps its natural width and scrolls sideways on a phone;
-          // each cell wraps only past a readable width (see mobile.css).
-          table: ({ node: _node, ...props }) => (
-            <div className="table-scroll">
-              <table {...props} />
-            </div>
-          ),
-          th: ({ node: _node, children, ...props }) => (
-            <th {...props}>
-              <span className="cell">{children}</span>
-            </th>
-          ),
-          td: ({ node: _node, children, ...props }) => (
-            <td {...props}>
-              <span className="cell">{children}</span>
-            </td>
-          ),
-        }}
-      >
-        {text}
-      </ReactMarkdown>
-    </div>
-  );
-});
 const renderText = (text: string) => <Markdown text={text} />;
 /** The team of a notice, or the one that was open before a reload. */
 const initialTeam = () => new URLSearchParams(location.search).get("team") || "";
@@ -1228,8 +1192,38 @@ function App() {
       setBusy(false);
     }
   }
+  /** Text goes where the cursor is; a picture is attached. */
+  async function pasteClipboard() {
+    const target = selected;
+    try {
+      const { pictures, text } = await readClipboard();
+      if (selectedRef.current !== target) return;
+      if (pictures.length) return void attachAll(pictures);
+      if (!text) throw new Error("클립보드에 사진이나 글이 없습니다.");
+      const field = inputRef.current,
+        old = drafts.current.get(target) || "",
+        from = field?.selectionStart ?? old.length,
+        to = field?.selectionEnd ?? from;
+      if (!old) draftSessions.current.set(target, terminal?.agentSessionId);
+      setDraft(old.slice(0, from) + text + old.slice(to));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  async function attachAll(files: File[]) {
+    if (!inputEnabled)
+      return setError("지금은 첨부할 수 없습니다. 연결을 확인한 뒤 다시 붙여넣으세요.");
+    const target = selected;
+    for (const file of files) {
+      setBusy(true);
+      const picture = await lighterPicture(file);
+      if (selectedRef.current !== target) return setBusy(false);
+      if (!(await attach(picture))) return;
+    }
+  }
+  /** Whether it is in the draft now. */
   async function attach(file?: File) {
-    if (!file || !terminal || !inputEnabled) return;
+    if (!file || !terminal || !inputEnabled) return false;
     setBusy(true);
     setUploadPercent(file.size > 4 * 1024 * 1024 ? 0 : undefined);
     const target = selected;
@@ -1284,8 +1278,10 @@ function App() {
       const next = `${previous}${previous ? "\n" : ""}${terminalPathForPaste(value.path, false)} `;
       drafts.current.set(target, next);
       if (selectedRef.current === target) setDraft(next);
+      return true;
     } catch (e) {
       setError((e as Error).message);
+      return false;
     } finally {
       setBusy(false);
       setUploadPercent(undefined);
@@ -1829,11 +1825,27 @@ function App() {
                     }}
                   />
                 </label>
+                <button
+                  className="file-button icon-button"
+                  aria-label="클립보드 붙여넣기"
+                  title="복사한 사진·글 붙여넣기"
+                  disabled={!inputEnabled}
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => void pasteClipboard()}
+                >
+                  <ClipboardPaste size={20} />
+                </button>
                 <textarea
                   ref={inputRef}
                   rows={1}
                   aria-label="터미널에 보낼 입력"
                   value={draft}
+                  onPaste={(e) => {
+                    const pictures = terminalClipboardImages(e.clipboardData);
+                    if (!pictures.length) return;
+                    e.preventDefault();
+                    void attachAll(pictures);
+                  }}
                   onChange={(e) => {
                     if (!draft)
                       draftSessions.current.set(
