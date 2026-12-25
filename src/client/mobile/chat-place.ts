@@ -18,6 +18,13 @@ export function useChatPlace() {
   // painted with the text shifted; the ResizeObserver covers other size
   // changes such as fonts and images.
   const keepPlace = useRef(() => {});
+  // Offsetting a page that a finger or its momentum still moves would stop it.
+  const moved = useRef(-Infinity),
+    held = useRef(false);
+  const moving = useCallback(
+    () => !following.current && (held.current || performance.now() - moved.current < 200),
+    [],
+  );
   useLayoutEffect(() => {
     const node = scroller.current,
       body = content.current;
@@ -33,6 +40,7 @@ export function useChatPlace() {
       };
     };
     const scroll = () => {
+      moved.current = performance.now();
       const bottom = -node.scrollTop < 32;
       following.current = bottom;
       setAtBottom(bottom);
@@ -52,12 +60,16 @@ export function useChatPlace() {
     };
     keepPlace.current = keep;
     node.addEventListener("scroll", scroll, { passive: true });
+    const touch = (event: TouchEvent) => void (held.current = event.touches.length > 0);
+    const touches = ["touchstart", "touchend", "touchcancel"] as const;
+    for (const name of touches) node.addEventListener(name, touch, { passive: true });
     const observer = new ResizeObserver(keep);
     observer.observe(node);
     observer.observe(body);
     return () => {
       keepPlace.current = () => {};
       node.removeEventListener("scroll", scroll);
+      for (const name of touches) node.removeEventListener(name, touch);
       observer.disconnect();
     };
   }, []);
@@ -67,5 +79,5 @@ export function useChatPlace() {
     setAtBottom(true);
     scroller.current.scrollTop = 0;
   }, []);
-  return { scroller, content, following, atBottom, keepPlace, toNewest };
+  return { scroller, content, following, atBottom, keepPlace, moving, toNewest };
 }

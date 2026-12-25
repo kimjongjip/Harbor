@@ -821,6 +821,10 @@ export class LiveTexts {
   private options = "";
   private ids = 0;
 
+  /** `missingMs`: how long a frame can lack a part of a text. On a slow device
+   * the next frame comes later. */
+  constructor(private missingMs = incompleteMs) {}
+
   /** `whole`: its first row is on the screen. */
   update(
     texts: readonly { rows: NativeRun[][]; whole: boolean }[],
@@ -872,8 +876,12 @@ export class LiveTexts {
           keys = rows.map(rowKey);
           break;
         }
-      if (known && !moved && now - known.read < incompleteMs && !grows(known.keys.join(""), keys.join("")))
-        return { ...known, seen: now, retry: known.read + incompleteMs - now };
+      if (known && !moved) {
+        const before = known.keys.join(""),
+          text = keys.join(""),
+          left = known.read + (text.length < before.length ? this.missingMs : incompleteMs) - now;
+        if (left > 0 && !grows(before, text)) return { ...known, seen: now, retry: left };
+      }
       const same = known && known.rows.length === rows.length && rows.every((runs, row) => runs === known.rows[row]);
       return {
         id: known?.id ?? ++this.ids,

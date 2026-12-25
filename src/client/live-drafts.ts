@@ -183,13 +183,13 @@ const printed = (text: string) =>
       .replace(/!?\[([^\]\n]*)\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+"[^"\n]*")?\)/g, "$1"),
   );
 const words = new WeakMap<LiveDraft, string>();
-const wordsOf = (draft: LiveDraft) => {
+export const wordsOf = (draft: LiveDraft) => {
   let known = words.get(draft);
   if (known === undefined) words.set(draft, (known = printed(draft.text)));
   return known;
 };
 const knownText = new Map<string, string>();
-const textWords = (text: string) => {
+export const textWords = (text: string) => {
   let known = knownText.get(text);
   if (known === undefined) {
     if (knownText.size > 200) knownText.clear();

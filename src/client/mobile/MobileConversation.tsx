@@ -1,5 +1,6 @@
 import { providerName as agentLabel } from "../../shared/agent-provider";
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -13,11 +14,21 @@ import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { isLegacyClaudeHistoryLimit } from "../history-errors";
 import { userMessageView, userOriginLabel } from "../user-origin";
 import { heldBack, stillWaiting, type SentMessage } from "./sent-messages";
+import {
+  draftDropped,
+  questionShown,
+  takenPlaces,
+  unsavedWriting,
+  type ScreenQuestion,
+  type ScreenText,
+  type Writing,
+} from "./live-writing";
+import type { DraftOrigin, LiveDraft, LiveDrafts } from "../live-drafts";
 
-type Item = MobileConversationPage["items"][number];
+export type Item = MobileConversationPage["items"][number];
 /** A page that begins inside a long Claude turn does not name the turn. The ids
  * of Claude's lines are unique without it. */
-const itemKey = (item: Item) =>
+export const itemKey = (item: Item) =>
   `${item.kind}:${item.turnId?.startsWith("claude-user:") ? "" : item.turnId || ""}:${item.id}`;
 const sameItem = (a: Item, b: Item) =>
   a.text === b.text &&
@@ -71,6 +82,8 @@ export function newestMessage(terminalId: string, sessionId: string) {
   return last && itemKey(last);
 }
 const none: SentMessage[] = [];
+const undrafted: readonly LiveDraft[] = [];
+const undrawn: readonly ScreenText[] = [];
 const nothing: string[] = [];
 /** So many pages are read at most to join what was said meanwhile. */
 const JOIN_PAGES = 3;
@@ -96,6 +109,11 @@ export function MobileConversation({
   sent = none,
   sentFor,
   onSaved,
+  drafts,
+  drafted = undrafted,
+  drawn = undrawn,
+  asked,
+  working = false,
 }: {
   terminalId: string;
   sessionId?: string;
@@ -113,13 +131,21 @@ export function MobileConversation({
    * painted, so the parent can keep the reader's place in the same frame.
    * `ended`: a message was read, and with it the turn is over. `unread`: what
    * the chat shows as sent and not read by the AI yet. */
-  onRendered?: (chat: { ended: boolean; last?: Item; unread: string[] }) => void;
+  onRendered?: (chat: { ended: boolean; last?: Item; unread: string[]; items?: Item[] }) => void;
   /** Sent from this phone: shown until the conversation holds them. */
   sent?: SentMessage[];
   /** How long one can be missing. Not given while the AI works. */
   sentFor?: number;
   onSaved?: (ids: string[]) => void;
+  /** Where the texts come from that Claude is writing, and those to show. */
+  drafts?: LiveDrafts;
+  drafted?: readonly LiveDraft[];
+  /** Texts that only the CLI's screen has. */
+  drawn?: readonly ScreenText[];
+  asked?: ScreenQuestion;
+  working?: boolean;
 }) {
+
   const pollRef = useRef(pollMs);
   pollRef.current = pollMs;
   const embedded = embeddedBefore !== undefined;
@@ -177,6 +203,51 @@ export function MobileConversation({
     ],
     [queued, waiting, held],
   );
+  // What the AI is writing stands below what is saved until its record is here.
+  // Both change in the same render, so that no text is missing or there twice.
+  const origins = useRef(new Map<string, DraftOrigin>());
+  const { writing, gone } = useMemo(
+    () => unsavedWriting(drafted, origins.current, drawn, items, itemKey, working),
+    [drafted, drawn, items, working],
+  );
+  const written = useRef<{
+    items: Item[];
+    writing: Writing[];
+    places: ReadonlyMap<string, string>;
+  }>({
+    items,
+    writing,
+    places: new Map(),
+  });
+  const places = useMemo(() => {
+    const before = written.current;
+    if (before.items === items || !before.writing.length) return before.places;
+    const known = new Set(before.items.map(itemKey));
+    return new Map([
+      ...before.places,
+      ...takenPlaces(
+        before.writing.filter(({ id }) => !writing.some((text) => text.id === id)),
+        items.flatMap((item) =>
+          item.kind === "assistant" && !known.has(itemKey(item))
+            ? [{ key: itemKey(item), text: item.text }]
+            : [],
+        ),
+      ),
+    ]);
+  }, [items, writing]);
+  useLayoutEffect(() => {
+    written.current = { items, writing, places };
+  });
+  useEffect(() => {
+    if (!drafts || !drafted.length) return;
+    const tidy = () =>
+      drafts.retire([
+        ...gone,
+        ...drafted.flatMap((draft) => (draftDropped(draft, working) ? [draft.id] : [])),
+      ]);
+    const timer = setInterval(tidy, 1000);
+    return () => clearInterval(timer);
+  }, [drafts, drafted, gone, working]);
   const firstVisible = embeddedBefore?.length
     ? items.findIndex(
         (item) =>
@@ -364,6 +435,7 @@ export function MobileConversation({
           !["unknown", "inProgress"].includes(last.turnStatus ?? (last.kind === "user" ? "unknown" : "")),
         last,
         unread: unread.map((message) => message.text),
+        ...(loaded ? { items } : {}),
       });
       return;
     }
@@ -373,6 +445,8 @@ export function MobileConversation({
   }, [
     items,
     unread,
+    writing,
+    loaded,
     blocks,
     active,
     legacy,
@@ -415,6 +489,18 @@ export function MobileConversation({
     };
   }, [active, cursor, loaded, loading, error, scroller, historyPaused]);
   if (!active) return null;
+  const question = asked && !questionShown(asked, items, itemKey, unread) ? asked : undefined;
+  const said = (message: { id: string; text: string; during: boolean }) => (
+    <article
+      className={`conversation-message message-user${message.during ? " message-waiting" : ""}`}
+      key={`sent:${message.id}`}
+      data-message-key={`sent:${message.id}`}
+    >
+      <header>나</header>
+      <div className="question-text">{message.text}</div>
+      {message.during && <small>보냄, AI가 아직 읽지 않음</small>}
+    </article>
+  );
   return (
     <div ref={root} className={embedded ? "terminal-history" : undefined}>
       {legacy && (
@@ -480,7 +566,7 @@ export function MobileConversation({
             <article
               className={`conversation-message message-${item.kind}${view?.origin ? " message-generated" : ""}`}
               key={itemKey(item)}
-              data-message-key={itemKey(item)}
+              data-message-key={places.get(itemKey(item)) ?? itemKey(item)}
               data-phase={item.kind === "assistant" ? item.phase : undefined}
             >
               <header>{view ? userOriginLabel(view) : provider}</header>
@@ -495,17 +581,22 @@ export function MobileConversation({
             </article>
           );
         })}
-      {unread.map((message) => (
+      {question && said({ id: "asked", text: question.text, during: false })}
+      {unread.filter((message) => !message.during).map(said)}
+      {writing.map(({ id, blocks }) => (
         <article
-          className={`conversation-message message-user${message.during ? " message-waiting" : ""}`}
-          key={`sent:${message.id}`}
-          data-message-key={`sent:${message.id}`}
+          className="conversation-message message-assistant message-writing"
+          key={id}
+          data-message-key={id}
         >
-          <header>나</header>
-          <div className="question-text">{message.text}</div>
-          {message.during && <small>보냄, AI가 아직 읽지 않음</small>}
+          <header>{provider}</header>
+          {blocks.map((block, i) => (
+            <Fragment key={i}>{renderText(block)}</Fragment>
+          ))}
         </article>
       ))}
+      {/* What the user says meanwhile waits below it. */}
+      {unread.filter((message) => message.during).map(said)}
       {(legacy || (historyPaused && !visibleItems.length)) &&
         visibleBlocks.map((block) => (
           <article
@@ -517,7 +608,7 @@ export function MobileConversation({
             {renderText(block.text)}
           </article>
         ))}
-      {loaded && !historyPaused && !items.length && !unread.length && (
+      {loaded && !historyPaused && !items.length && !unread.length && !writing.length && !question && (
         <p className="conversation-notice">
           {cursor
             ? "이 구간에는 표시할 질문과 답변이 없습니다. 위로 올려 이전 대화를 계속 불러올 수 있습니다."

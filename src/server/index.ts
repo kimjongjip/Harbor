@@ -1537,6 +1537,7 @@ const mobile: MobileGateway = new MobileGateway(
       labs: [],
     }),
     snapshot: (id) => terminals.bufferSnapshot(id),
+    writing: (id) => liveAnswers.list(id),
     write: (id, data) => terminals.write(id, data),
     messageScreen: (id) => terminals.messageScreen(id),
     answer: (id, answer) => requests.respond(id, answer),
@@ -2062,7 +2063,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.7.0" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.7.1" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -3573,6 +3574,7 @@ richTerminals.on("block", (id, block) => {
       send(socket, { type: "terminal-rich", id, block });
 });
 liveAnswers.on("piece", (id: string, sessionId: string, piece: LiveAnswerPiece) => {
+  mobile.writing(id, sessionId, piece);
   for (const socket of subscriptions.keys())
     sendTerminal(socket, id, { type: "terminal-live", id, sessionId, ...piece });
 });

@@ -1,27 +1,36 @@
-import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, TerminalSquare } from "lucide-react";
 import type { Terminal } from "@xterm/xterm";
 import type { TerminalInfo } from "../../shared/types";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { agyPickerPanel, nativeChoiceDialog } from "../terminal-native-chrome";
-import { MobileConversation } from "./MobileConversation";
+import type { LiveDraft, LiveDrafts } from "../live-drafts";
+import { MobileConversation, itemKey, type Item } from "./MobileConversation";
 import { useChatPlace } from "./chat-place";
 import { liveActivityLines } from "./live-activity";
+import {
+  WritingScreen,
+  sameTexts,
+  savedChat,
+  type ScreenQuestion,
+  type ScreenText,
+} from "./live-writing";
 import type { SentMessage } from "./sent-messages";
 import { agentWaits, agentWorks, turnOver } from "./session-activity";
 
-function screenLines(term: Terminal) {
-  const buffer = term.buffer.active;
-  return Array.from(
-    { length: term.rows },
-    (_, row) => buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? "",
-  );
-}
+/** Between two looks at the screen: when there is little to see, and while a
+ * text grows on it. */
+const lookMs = { calm: 250, writing: 120 };
+/** A CLI paints a frame in parts. Its end can get lost. */
+const paintMs = 500;
+/** The record of the last text follows the end of the turn. */
+const recordMs = 15_000;
 
 /** The phone's reading view of an AI session: the saved conversation as a
- * chat, with a small card for live work or a question the CLI is asking.
- * It renders one way only, so the view never flips between a typeset answer
- * and terminal rows. The terminal mirror keeps running for the other view. */
+ * chat, then the text the AI is writing, with a small card for live work or a
+ * question the CLI is asking. It renders one way only, so the view never flips
+ * between a typeset answer and terminal rows. The terminal mirror keeps running
+ * for the other view. */
 export function MobileChatView({
   terminal,
   term,
@@ -31,6 +40,7 @@ export function MobileChatView({
   latest,
   sent,
   onSaved,
+  drafts,
   renderText,
   onOpenTerminal,
 }: {
@@ -45,10 +55,12 @@ export function MobileChatView({
   /** Sent from this phone, and perhaps not saved yet. */
   sent: SentMessage[];
   onSaved(ids: string[]): void;
+  /** What Claude is writing. Its screen has a text only when all is written. */
+  drafts: LiveDrafts;
   renderText(text: string): ReactNode;
   onOpenTerminal(): void;
 }) {
-  const { scroller, content, following, atBottom, keepPlace, toNewest } = useChatPlace();
+  const { scroller, content, following, atBottom, keepPlace, moving, toNewest } = useChatPlace();
   const [live, setLive] = useState<string[]>([]);
   const [choice, setChoice] = useState(false);
   // The newest saved message, and what the AI has not read yet.
@@ -75,35 +87,113 @@ export function MobileChatView({
     return () => clearTimeout(timer);
   }, [ending]);
   const sessionId = terminal.agentSessionId || terminal.resumeThreadId;
-  const answers = useMemo(
-    () => new Map(blocks.map((block) => [block.id, block.text])),
-    [blocks],
-  );
+  const answers = useMemo(() => new Map(blocks.map((block) => [block.id, block.text])), [blocks]);
+  // A text is on display from its first words: as Claude writes it, or as the
+  // screen of Codex shows it.
+  const [items, setItems] = useState<Item[]>();
+  const chat = useMemo(() => items && savedChat(items, itemKey), [items]);
+  const [recording, setRecording] = useState(working);
+  if (working && !recording) setRecording(true);
+  useEffect(() => {
+    if (working || !recording) return;
+    const timer = setTimeout(() => setRecording(false), recordMs);
+    return () => clearTimeout(timer);
+  }, [working, recording]);
+  const [drawn, setDrawn] = useState<readonly ScreenText[]>([]);
+  const [asked, setAsked] = useState<ScreenQuestion>();
+  const [drafted, setDrafted] = useState<readonly LiveDraft[]>([]);
+  const latestRead = useRef(() => {});
+  const seen = useRef({
+    chat,
+    recording,
+    answers,
+    unread,
+    blocks,
+    sessionId,
+    kind: terminal.agentKind,
+  });
+  seen.current = { chat, recording, answers, unread, blocks, sessionId, kind: terminal.agentKind };
   // Read the mirror for the live card and for a CLI choice dialog.
   useEffect(() => {
     if (!term || !active) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = () => {
+    const screen = new WritingScreen(term);
+    let timer: ReturnType<typeof setTimeout> | undefined,
+      due = Infinity,
+      painting: number | undefined,
+      wait = lookMs.calm;
+    const soon = (ms: number) => {
+      const at = performance.now() + ms;
+      if (timer && due <= at) return;
+      clearTimeout(timer);
+      due = at;
+      timer = setTimeout(() => read(), ms);
+    };
+    const read = (painted = false) => {
+      clearTimeout(timer);
       timer = undefined;
-      const lines = screenLines(term);
+      const now = performance.now();
+      if (!painted && term.modes.synchronizedOutputMode && now - (painting ??= now) < paintMs)
+        return soon(40);
+      painting = undefined;
+      const { chat, recording, answers, unread, blocks, kind } = seen.current,
+        { lines, work, texts, question, again } = screen.read(
+          recording ? chat : undefined,
+          blocks,
+          kind,
+        );
       setChoice(nativeChoiceDialog(lines) || agyPickerPanel(lines));
       setLive((old) => {
-        const next = liveActivityLines(lines, undefined, answers, unread);
-        return old.length === next.length && old.every((line, i) => line === next[i])
-          ? old
-          : next;
+        const next = liveActivityLines(work, undefined, answers, unread);
+        return old.length === next.length && old.every((line, i) => line === next[i]) ? old : next;
       });
+      wait = texts.length ? lookMs.writing : lookMs.calm;
+      // A page in motion is left alone; its reader comes to the text later.
+      if (moving()) return soon(200);
+      setAsked(question);
+      setDrawn((old) => (sameTexts(old, texts) ? old : texts));
+      if (again) soon(again);
     };
+    latestRead.current = () => read();
     read();
-    const listener = term.onWriteParsed(() => {
-      if (!timer) timer = setTimeout(read, 250);
+    const listener = term.onWriteParsed(() => soon(wait));
+    // On a slow phone one frame follows the other. Between two of them the
+    // screen is whole.
+    const frames = term.parser.registerCsiHandler({ prefix: "?", final: "l" }, (params) => {
+      if (painting !== undefined && params.includes(2026)) read(true);
+      return false;
     });
     return () => {
+      latestRead.current = () => {};
       listener.dispose();
+      frames.dispose();
+      clearTimeout(timer);
+      screen.dispose();
+    };
+  }, [term, active, moving]);
+  useEffect(
+    () => latestRead.current(),
+    [chat, recording, answers, unread, blocks, terminal.agentKind],
+  );
+  useEffect(() => {
+    if (!active) return;
+    let timer: ReturnType<typeof setTimeout> | undefined,
+      last = -Infinity;
+    const take = () => {
+      timer = undefined;
+      if (moving()) return void (timer = setTimeout(take, 200));
+      last = performance.now();
+      setDrafted(drafts.list(sessionId));
+    };
+    take();
+    const stop = drafts.subscribe(() => {
+      timer ??= setTimeout(take, Math.max(0, last + lookMs.writing - performance.now()));
+    });
+    return () => {
+      stop();
       clearTimeout(timer);
     };
-  }, [term, active, answers, unread]);
-  useLayoutEffect(() => keepPlace.current(), [live, choice, working, waiting, ending]);
+  }, [drafts, sessionId, active, moving]);
+  useLayoutEffect(() => keepPlace.current(), [live, choice, working, waiting, ending, asked]);
   useLayoutEffect(() => {
     if (latest) toNewest();
   }, [latest]);
@@ -152,21 +242,36 @@ export function MobileChatView({
             scroller={scroller}
             following={following}
             renderText={renderText}
-            pollMs={agentWorks(terminal) ? 3000 : 10000}
+            // AgY tells no state: its record does.
+            pollMs={
+              agentWorks(terminal) || (!terminal.agentState && last?.turnStatus === "inProgress")
+                ? 3000
+                : 10000
+            }
             sent={sent}
             // A record tells of the end late, so a CLI without a state gets longer.
             sentFor={
               working || waiting || (!terminal.agentState && !turnOver(last))
                 ? undefined
-                : terminal.agentState ? 12_000 : 120_000
+                : terminal.agentState
+                  ? 12_000
+                  : 120_000
             }
             onSaved={onSaved}
+            drafts={drafts}
+            drafted={drafted}
+            drawn={drawn}
+            asked={asked}
+            working={working}
             onRendered={(chat) => {
               // Not without need: React would apply it after the card's start.
               if (ending && chat.ended) setEnding(false);
               setLast(chat.last);
+              setItems(chat.items);
               setUnread((old) =>
-                old.length === chat.unread.length && old.every((text, i) => text === chat.unread[i]) ? old : chat.unread,
+                old.length === chat.unread.length && old.every((text, i) => text === chat.unread[i])
+                  ? old
+                  : chat.unread,
               );
               keepPlace.current();
             }}

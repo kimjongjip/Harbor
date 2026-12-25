@@ -42,6 +42,7 @@ import type { MobileState, MobileConversationPage } from "../shared/mobile.js";
 import type { AccountQuota } from "../shared/host-insights.js";
 import { HARBOR_VERSION } from "../shared/version.js";
 import type { TerminalReplayMetadata } from "../shared/types.js";
+import type { LiveAnswerPiece } from "../shared/live-answer.js";
 
 export interface MobileOperations {
   controlChanged?(): void;
@@ -59,6 +60,8 @@ export interface MobileOperations {
   snapshot(
     id: string,
   ): Promise<{ data: string; replay: TerminalReplayMetadata }>;
+  /** The texts an AI is writing now, for a phone that joins in the middle. */
+  writing?(id: string): { sessionId: string; pieces: LiveAnswerPiece[] } | undefined;
   write(id: string, data: string): void;
   /** The CLI's input box and paste mode as the backend sees them. */
   messageScreen?(id: string): Promise<MessageScreen | undefined>;
@@ -340,6 +343,11 @@ export class MobileGateway {
   }
   output(id: string, data: string) {
     this.terminalEvent(id, { type: "data", id, data });
+  }
+  /** A piece of a text the AI is writing, which neither the screen nor the
+   * saved record has yet. */
+  writing(id: string, sessionId: string, piece: LiveAnswerPiece) {
+    this.terminalEvent(id, { type: "writing", id, sessionId, ...piece });
   }
   answersChanged(id: string) {
     // Only invalidate. The authenticated answers endpoint checks the binding
@@ -1387,6 +1395,15 @@ export class MobileGateway {
             for (const event of view.pending || []) this.send(ws, event);
             view.pending = undefined;
             view.bytes = 0;
+            const writing = this.operations.writing?.(message.id);
+            for (const piece of writing?.pieces ?? [])
+              this.send(ws, {
+                type: "writing",
+                id: message.id,
+                sessionId: writing!.sessionId,
+                ...piece,
+                subscriptionId: view.subscriptionId,
+              });
           } catch (error) {
             if (view.generation === generation) {
               if (restoring) {

@@ -139,13 +139,16 @@ test(
       await live.getByText("└ 214 passed").waitFor();
       await page.screenshot({ path: resolve(".cache/mobile-chat-review/working.png") });
       // On Claude's screen an answer that Harbor typesets is rows without words.
+      // The chat has it at once, so the card tells only of the work after it.
+      f.state.terminals[0].agentKind = "claude";
+      f.gateway.changed();
       const rule = "─".repeat(60);
       const typeset = `\x1b[2J\x1b[H  ~HBR:${answerId}:0~\r\n  ~HBR:${answerId}:1~\r\n  ~HBR:${answerId}:2~\r\n\r\n  Running 1 shell command…\r\n  ⎿  $ npm test\r\n\r\n· Thinking… (3s · ↓ 40 tokens)\r\n\r\n${rule}\r\n❯ \r\n${rule}\r\n`;
       f.screen.append(typeset);
       f.gateway.output(f.id, typeset);
-      await live.getByText("● 합성 답변의 첫 줄입니다.", { exact: true }).waitFor();
+      await chat.locator(".message-writing").getByText("합성 답변").waitFor();
+      await live.getByText("✻ Thinking… (3s · ↓ 40 tokens)", { exact: true }).waitFor();
       assert.deepEqual(await live.locator(".chat-live-line").allInnerTexts(), [
-        "● 합성 답변의 첫 줄입니다.",
         "● Running 1 shell command…",
         "⎿ $ npm test",
         "✻ Thinking… (3s · ↓ 40 tokens)",

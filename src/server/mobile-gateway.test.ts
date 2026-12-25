@@ -235,15 +235,31 @@ test("snapshot precedes live output, phone cannot resize or write over websocket
     await once(ws, "open");
     ws.send(JSON.stringify({ type: "subscribe", id: f.id }));
     while (!resolveSnapshot) await new Promise((r) => setTimeout(r, 5));
+    // A text the AI is writing comes from its beginning, then piece by piece.
+    f.operations.writing = () => ({
+      sessionId: "native-fixture",
+      pieces: [{ answer: "a", from: 0, text: "앞부분" }],
+    });
     f.gateway.output(f.id, "AFTER SNAPSHOT");
     resolveSnapshot();
-    while (!events.some((e) => e.type === "data"))
+    while (!events.some((e) => e.type === "writing"))
+      await new Promise((r) => setTimeout(r, 5));
+    f.gateway.writing(randomUUID(), "native-fixture", { answer: "other", from: 0, text: "다른 세션" });
+    f.gateway.writing(f.id, "native-fixture", { answer: "a", from: 3, text: "과 뒷부분", done: true });
+    while (events.filter((e) => e.type === "writing").length < 2)
       await new Promise((r) => setTimeout(r, 5));
     assert.deepEqual(
       events
-        .filter((e) => ["snapshot", "data"].includes(e.type))
+        .filter((e) => ["snapshot", "data", "writing"].includes(e.type))
         .map((e) => e.type),
-      ["snapshot", "data"],
+      ["snapshot", "data", "writing", "writing"],
+    );
+    assert.deepEqual(
+      events.filter((e) => e.type === "writing").map(({ type: _, ...piece }) => piece),
+      [
+        { id: f.id, sessionId: "native-fixture", answer: "a", from: 0, text: "앞부분" },
+        { id: f.id, sessionId: "native-fixture", answer: "a", from: 3, text: "과 뒷부분", done: true },
+      ],
     );
     ws.send(JSON.stringify({ type: "resize", id: f.id, cols: 20, rows: 8 }));
     while (!events.some((e) => e.type === "error"))

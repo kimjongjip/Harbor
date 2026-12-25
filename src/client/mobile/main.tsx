@@ -22,6 +22,7 @@ import { uploadInChunks } from "../chunked-upload";
 import { useMobileHistoryAnswers } from "./useMobileHistoryAnswers";
 import { MobileTerminalRich } from "./MobileTerminalRich";
 import { MobileChatView } from "./MobileChatView";
+import { LiveDrafts } from "../live-drafts";
 import { Markdown } from "./MobileMarkdown";
 import { newestMessage } from "./MobileConversation";
 import type { SentMessage } from "./sent-messages";
@@ -299,6 +300,7 @@ function App() {
     } catch {}
   };
   const [chatRevision, setChatRevision] = useState(0);
+  const [liveDrafts] = useState(() => new LiveDrafts());
   const [chatLatest, setChatLatest] = useState(0);
   // The CLI saves a message only when it takes it into its work. Until then the
   // chat shows what was sent from here.
@@ -861,6 +863,10 @@ function App() {
         if (value.id !== selected) return;
         if (value.type === "answers-changed") {
           refreshAnswers.current();
+          return;
+        }
+        if (value.type === "writing") {
+          liveDrafts.apply(value);
           return;
         }
         if (value.type === "snapshot") liveReceived = true;
@@ -1731,6 +1737,7 @@ function App() {
                   latest={chatLatest}
                   sent={chatSent}
                   onSaved={forgetSent}
+                  drafts={liveDrafts}
                   renderText={(text) => <Markdown text={text} />}
                   onOpenTerminal={() => setTerminalPeek(selected)}
                 />

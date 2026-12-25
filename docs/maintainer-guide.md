@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.7.0)
+## 현재 기준 (2.7.1)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -214,10 +214,18 @@
 - **Claude가 쓰고 있는 글 (2.6.1):** Claude Code는 Windows에서 글을 다 쓴 뒤에야 그린다(공식 변경 이력 2.1.81). 켜는 설정은 없다. 그래서 `harbor-rich` 모드가 `turn.step`의 `text` 조각을 읽어 `/bridge/live`로 보낸다. 모델의 스트림은 그대로 흘려보내고 기다리게 하지 않는다.
   - 요청은 한 번에 하나이고 90ms(`LIVE_MS`) 간격이다. 그동안 온 글은 다음 요청에 함께 간다. Harbor는 글마다 가진 길이(`have`)로 답하고, 모드는 거기서부터 보낸다. 404면 그 대화에서는 그만둔다(예전 Harbor). 하위 에이전트의 글과 생각은 보내지 않는다.
   - 글의 id는 `차례:단계:시도:블록`이다. 끊긴 응답을 다시 쓰면 앞 시도의 글을 `gone`으로 거둔다.
-  - `live-answers.ts`는 메모리에만 둔다. `/ws`의 `terminal-live` 이벤트로 그 터미널을 보는 창에만 보내고, 도중에 연 창에는 처음부터 준다. `/mobile-ws`에는 보내지 않는다. 호출 한도는 조판 요청과 따로 센다(`drawingLimit`).
+  - `live-answers.ts`는 메모리에만 둔다. `/ws`의 `terminal-live` 이벤트로 그 터미널을 보는 창에만 보내고, 도중에 연 창에는 처음부터 준다. 휴대폰에는 `/mobile-ws`의 `writing` 이벤트로 같은 조각을 보낸다(2.7.1). 그 터미널을 보는 기기에만, 화면 스냅숏 뒤에 보낸다. 호출 한도는 조판 요청과 따로 센다(`drawingLimit`).
   - 화면은 `live-drafts.ts`다. `draftBlocks`는 열린 강조와 코드를 닫고, 덜 온 표와 수식은 잠시 뺀다. `draftPlaces`가 글마다 자리를 하나로 정한다. 저장된 기록에 있으면 빼고, CLI 화면에 있으면 그 자리에 그리고, 아무 데도 없으면 맨 아래에 그린다.
   - 그려지지도 저장되지도 않는 글(Esc로 멈춘 답)은 CLI가 쉬면 4초 뒤 지운다. 저장 기록의 차례가 끝났는지로 판단하지 않는다. 멈춘 차례는 끝나지 않은 채 남기 때문이다.
   - 모드 파일은 `claude`를 실행할 때 만들어지므로 이미 열린 대화에는 적용되지 않는다. Claude가 `· summary`로 줄여 보여 주는 글에는 `text` 조각이 없다.
+- **휴대폰의 쓰고 있는 글 (2.7.1):** `mobile/live-writing.ts`다. 휴대폰은 저장 기록을 3초마다 읽으므로, 기록에 없는 글을 두 곳에서 얻는다.
+  - Claude의 글은 `writing` 이벤트를 `LiveDrafts`에 모은 것이다. Codex의 글과 모드가 없는 Claude의 글은 휴대폰의 xterm 사본에서 읽는다. `WritingScreen.read`가 PC와 같은 `liveTranscriptLayout`과 `LiveTexts`를 쓴다. agy의 화면은 읽지 않는다.
+  - `unsavedWriting`이 글마다 자리를 하나로 정한다. `MobileConversation`이 저장된 글과 **같은 렌더**에서 부르므로, 기록이 오는 순간 두 번 보이거나 비지 않는다. 화면에서 읽은 글은 그때 알던 기록의 id(`known`)를 함께 갖는다. 그 뒤에 저장된 같은 글만 그것의 기록이다.
+  - 도구 출력에 밀려 화면에서 사라진 글은 4초(`heldMs`) 동안 둔다. 기록을 읽는 간격보다 길어야 한다.
+  - 저장된 글은 쓰이던 글의 `data-message-key`를 이어받는다(`takenPlaces`). 위로 올려 읽는 사람의 자리가 그것으로 유지된다. 손가락이나 관성으로 움직이는 동안(`moving`)에는 글을 늘리지 않는다. iOS에서 스크롤이 멈추기 때문이다.
+  - 휴대폰이 화면을 따라가지 못하면 글의 끝이 빠진 프레임에 오래 머문다. 그래서 짧아진 글은 600ms(`missingMs`)까지 앞의 모습을 유지한다. PC는 120ms다.
+  - 글이 중간 보고인지 마지막 답인지는 저장된 뒤에야 안다. 그래서 둘은 색만 다르고 크기와 여백은 같아야 한다(`data-phase="commentary"`).
+  - 확인은 `mobile-writing.test.ts`와 `mobile-writing.browser.test.ts`다.
 - **수식 (2.6.2):** PC(`RichMarkdown.tsx`)와 휴대폰(`mobile/MobileMarkdown.tsx`)은 같은 `normalizeMath`(`src/shared/math.ts`)와 `katexOptions`를 쓴다. 한쪽에만 고치지 않는다. 왼쪽부터 읽으며 코드는 그대로 두고, 수식은 줄 안이면 `$x$`, 따로 놓이면 제 줄의 `$$`로 바꾼다. 목록과 인용의 들여쓰기를 지키고, 표 안의 `|`는 `\vert`로 바꾸며, 금액의 `$`는 수식이 되지 않게 막는다. 확인은 `math.test.ts`와 `mobile-paste.browser.test.ts`다.
 - **화면 맨 위에 걸린 줄:** 글자가 없는 줄(표의 선, 닫는 괄호)은 어느 글의 것인지 알려 주지 않는다. `fragmentAnchor`는 그런 줄을 건너뛰고 찾고, 도구 출력으로 보려면 그 아래가 CLI의 다음 블록이어야 한다(2.6.1).
 - **Claude의 완성된 글:** `runningTurns`·`unsavedAnswers`(`conversation-turns.ts`)가 `harbor-rich`에서 받은 조판 블록을 기록보다 먼저 차례에 넣는다. 블록의 `requestId`는 저장 기록의 `id`와 같으므로 나중에 바뀌는 것이 없다.
@@ -262,7 +270,7 @@
 - **agy:** 대화 보기는 저장된 글만 그리고 입력란만 화면에서 가져온다. 실행 중에도 모든 단계를 한 줄씩(`lines`) 보여 준다. 최근 3개만 보이면 추론 단계가 섞여 명령이 한두 개만 남고, 차례가 끝날 때 묶음이 크게 늘어난다.
 - **휴대폰의 작업 카드:** `liveActivityLines(lines, max, answers)`는 예약된 답변의 여러 행을 그 답변의 첫 줄 하나로 바꾼다. 깜빡이는 `●`와 회전 기호는 한 모양으로 둔다.
   - Claude는 작업 종료를 알린 뒤 0.1~0.4초 지나 마지막 답을 저장한다. 그래서 `MobileConversation`은 보내기·종료 뒤 첫 읽기 다음에 1.5초 만에 한 번 더 읽는다. `MobileChatView`의 `ending`은 새 글이 올 때까지(최대 2.5초) 카드를 남긴다.
-- **테스트:** `terminal-live-tail`, `terminal-live-text`, `live-drafts`, `live-answers`, `claude-rich-mod`, `terminal-transcript-boundary`, `conversation-turns`, `mobile-live-activity` 단위 테스트. 브라우저 테스트는 `terminal-live-answer`(글·질문·도구가 프레임마다 한 번만, 같은 자리에 있는지, 답하는 창이 계속 보이는지), `terminal-attention`(알림 띠가 크기를 바꾸지 않는지), `terminal-conversation*`, `mobile-chat`이다.
+- **테스트:** `terminal-live-tail`, `terminal-live-text`, `live-drafts`, `live-answers`, `claude-rich-mod`, `terminal-transcript-boundary`, `conversation-turns`, `mobile-live-activity`, `mobile-writing` 단위 테스트. 브라우저 테스트는 `terminal-live-answer`(글·질문·도구가 프레임마다 한 번만, 같은 자리에 있는지, 답하는 창이 계속 보이는지), `terminal-attention`(알림 띠가 크기를 바꾸지 않는지), `terminal-conversation*`, `mobile-chat`이다.
 - **CLI 화면이 바뀌면:** 실제 CLI를 격리된 폴더·포트에서 실행해 PTY 출력, 저장 기록, 조판 블록을 시각과 함께 녹화한다. 그 녹화를 새 화면 코드로 다시 재생하며 프레임마다 글이 있는지, 조판됐는지, 높이가 얼마인지 비교한다. 녹화에는 개인 경로가 있으므로 저장소에 넣지 않는다. 필요한 화면만 합성해서 테스트로 옮긴다. 녹화하는 Claude에는 `DISABLE_AUTOUPDATER=1`을 준다. 빼면 테스트 중에 설치본이 바뀐다.
 
 ### 밤사이 AI CLI 자동 업데이트 (2.0.101)
