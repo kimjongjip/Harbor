@@ -8,18 +8,17 @@
 input.flat-input {
   display: block;
   width: 100%;
-  min-height: 32px;
+  min-height: 38px;
   margin: 0;
-  padding: 3px 0;
+  padding: 6px 12px;
   border: 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  background: transparent;
+  border-radius: 10px;
+  background: var(--fill);
   color: var(--text);
   font: inherit;
 }
 .flat-select > select {
-  padding-right: 18px;
+  padding-right: 30px;
   overflow: hidden;
   appearance: none;
   text-overflow: ellipsis;
@@ -33,17 +32,17 @@ input.flat-input {
 .flat-select > svg {
   position: absolute;
   top: calc(50% - 7px);
-  right: 0;
+  right: 11px;
   color: var(--muted);
   pointer-events: none;
 }
 .flat-select > select:hover:not(:disabled),
 input.flat-input:hover:not(:disabled) {
-  border-bottom-color: var(--muted);
+  background: var(--fill-hover);
 }
 .flat-select > select:focus,
 input.flat-input:focus {
-  box-shadow: 0 1px 0 var(--accent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 .flat-select > select:disabled {
   color: var(--muted);
@@ -54,7 +53,7 @@ input.flat-input:focus {
 .agent-picker {
   display: grid;
   grid-template-columns: minmax(7em, 0.8fr) minmax(9em, 1.5fr) minmax(8em, 1fr);
-  gap: 4px 1.4em;
+  gap: 4px 0.8em;
   min-width: 0;
 }
 .agent-picker small,

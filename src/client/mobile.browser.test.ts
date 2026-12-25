@@ -29,14 +29,14 @@ test(
     const running = {
       ...f.state.terminals[0],
       id: crypto.randomUUID(),
-      title: "NPU PIM",
+      title: "번역 모델",
       agentKind: "claude" as const,
       agentState: "working" as const,
     };
     const idle = {
       ...f.state.terminals[0],
       id: crypto.randomUUID(),
-      title: "Compiler",
+      title: "배포 준비",
     };
     f.state.terminals.push(running, idle);
     const blockId = "abcdef0123456789abcd";
@@ -201,13 +201,16 @@ test(
       assert.match((await previewResponse.json()).data, /READY/);
       const cards = page.locator(".session.card:visible");
       assert.equal(await cards.count(), 3);
-      const cardBorder = (title: string) =>
+      // Green waits for input and red works: the tile at the front shows it.
+      const cardColor = (title: string) =>
         cards
           .filter({ has: page.getByText(title, { exact: true }) })
-          .evaluate((el) => getComputedStyle(el).borderColor);
-      assert.equal(await cardBorder("테스트 Codex"), "rgb(34, 131, 84)");
-      assert.equal(await cardBorder("NPU PIM"), "rgb(189, 65, 68)");
-      assert.equal(await cardBorder("Compiler"), "rgb(34, 131, 84)");
+          .locator(".session-icon")
+          .evaluate((el) => getComputedStyle(el).color);
+      const [green, red] = ["rgb(2, 138, 83)", "rgb(228, 41, 57)"];
+      assert.equal(await cardColor("테스트 Codex"), green);
+      assert.equal(await cardColor("번역 모델"), red);
+      assert.equal(await cardColor("배포 준비"), green);
       await mkdir(resolve(".cache/mobile-review"), { recursive: true });
       await page.screenshot({
         path: resolve(".cache/mobile-review/session-card-status.png"),
@@ -215,17 +218,17 @@ test(
       idle.agentState = "working";
       f.gateway.changed();
       await cards
-        .filter({ hasText: "Compiler" })
+        .filter({ hasText: "배포 준비" })
         .getByText(/작업 중/)
         .waitFor();
-      assert.equal(await cardBorder("Compiler"), "rgb(189, 65, 68)");
+      assert.equal(await cardColor("배포 준비"), red);
       idle.connectionState = "disconnected";
       f.gateway.changed();
       await cards
-        .filter({ hasText: "Compiler" })
+        .filter({ hasText: "배포 준비" })
         .getByText(/연결 확인 필요/)
         .waitFor();
-      assert.equal(await cardBorder("Compiler"), "rgb(130, 144, 163)");
+      assert.equal(await cardColor("배포 준비"), "rgb(125, 136, 148)");
       f.state.terminals = f.state.terminals.filter(
         (t) => t.id !== idle.id && t.id !== running.id,
       );

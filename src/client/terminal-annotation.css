@@ -9,7 +9,7 @@
   flex-direction: column;
   min-width: 0;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 12px;
   box-shadow: 0 6px 24px var(--shadow-color);
   color: var(--text);
   background: var(--bg);
@@ -22,8 +22,8 @@
   gap: 7px;
   flex-shrink: 0;
   padding: 5px 8px 5px 11px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
+  border-bottom: 0;
+  background: var(--bg);
 }
 .terminal-annotation-header > strong {
   flex: 1;
@@ -49,8 +49,8 @@
 .terminal-annotation-chip {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--border);
-  border-radius: 5px;
+  border: 0;
+  border-radius: 8px;
   background: var(--panel);
   color: var(--text);
 }
@@ -85,12 +85,12 @@
 .terminal-annotation-chip button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 .terminal-annotation-preview {
   min-height: 0;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   overflow: hidden;
 }
 .terminal-annotation-reference {
@@ -107,7 +107,7 @@
   padding: 6px 8px;
   color: var(--muted);
   background: var(--panel);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   overflow-wrap: anywhere;
 }
 .terminal-annotation-quote {
@@ -146,7 +146,7 @@
 .terminal-annotation-hint {
   margin: 0;
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   line-height: 1.5;
 }
 .terminal-annotation-error {

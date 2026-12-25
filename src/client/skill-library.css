@@ -4,12 +4,13 @@
   gap: 5px;
   padding: 5px 8px;
   font-size: 12px;
-  color: var(--accent);
-  border-radius: 6px;
+  color: var(--muted);
+  border-radius: 8px;
   white-space: nowrap;
 }
 .host-skills-button:hover {
-  background: var(--accent-soft);
+  background: var(--fill);
+  color: var(--text);
 }
 .harbor-host-row > .host-skills-button {
   flex: none;
@@ -35,7 +36,7 @@
   display: flex;
   gap: 24px;
   margin-bottom: 14px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
 }
 .skill-utilities:has(details[open]) {
   display: block;
@@ -74,7 +75,7 @@
   align-items: flex-start;
   background: var(--accent-soft);
   padding: 18px;
-  border-radius: 12px;
+  border-radius: 16px;
   margin: 8px 0 14px;
 }
 .skill-intro > svg {
@@ -100,10 +101,11 @@
   color: var(--accent);
 }
 .skill-help {
-  border: 1px solid var(--border);
-  border-radius: 9px;
+  border: 0;
+  border-radius: 12px;
   padding: 12px 14px;
   margin-bottom: 16px;
+  background: var(--panel);
 }
 .skill-help summary,
 .skill-card-details summary {
@@ -128,7 +130,7 @@
 .skill-help code {
   background: var(--surface);
   padding: 2px 4px;
-  border-radius: 4px;
+  border-radius: 6px;
   overflow-wrap: anywhere;
 }
 .skill-help-links {
@@ -209,7 +211,7 @@
   white-space: nowrap;
 }
 .skill-popularity-note {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   line-height: 1.6;
   margin: 0 0 14px;
@@ -247,10 +249,10 @@
   align-items: start;
 }
 .skill-card {
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 0;
+  border-radius: 12px;
   padding: 16px;
-  background: var(--bg);
+  background: var(--panel);
 }
 .skill-card.selected {
   border-color: var(--accent);
@@ -274,17 +276,17 @@
   margin: 0 0 3px;
 }
 .skill-card-heading code {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .skill-card-heading > span {
   margin-left: auto;
   white-space: nowrap;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   padding: 3px 6px;
   background: var(--panel);
-  border-radius: 4px;
+  border-radius: 6px;
 }
 .skill-card > p {
   font-size: 13px;
@@ -333,7 +335,7 @@
   background: var(--panel);
   margin-top: 10px;
   padding: 8px;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 .skill-example span {
   font-weight: 600;
@@ -345,7 +347,7 @@
   user-select: text;
 }
 .skill-source-note {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   line-height: 1.7;
   margin: 18px 0 0;
@@ -359,7 +361,7 @@
 .skill-results {
   font-size: 12px;
   background: var(--panel);
-  border-radius: 8px;
+  border-radius: 12px;
   padding: 12px;
   line-height: 1.7;
   margin: 10px 0;
@@ -380,7 +382,7 @@
 }
 .skill-footer span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .skill-empty {
   padding: 35px;

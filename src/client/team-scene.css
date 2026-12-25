@@ -10,7 +10,7 @@
 }
 /* The floor; it goes on where the office is lower than its place. */
 .team-scene[data-view="office"] {
-  background: color-mix(in srgb, var(--text) 4%, var(--bg));
+  background: var(--bg);
 }
 .team-space {
   position: relative;
@@ -163,7 +163,7 @@
   margin-top: 2px;
   max-width: none;
   padding: 1px 7px 2px;
-  border: 1px solid var(--warning-border);
+  border: 0;
   border-radius: 7px;
   background: var(--warning-soft);
   color: var(--warning);

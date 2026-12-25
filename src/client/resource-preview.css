@@ -91,9 +91,9 @@
   margin-top: 4px;
   padding: 6px 8px;
   color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 5px;
+  background: var(--fill);
+  border: 0;
+  border-radius: 8px;
 }
 .resource-preview-shell .office-file-preview {
   display: flex;
@@ -167,7 +167,7 @@
   overflow: auto;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 10px;
 }
 .resource-preview-shell .text-file-preview pre {
   flex: 1;
@@ -217,7 +217,7 @@
   place-items: center;
   width: 27px;
   height: 27px;
-  border-radius: 5px;
+  border-radius: 8px;
   color: var(--muted);
   cursor: nwse-resize;
   touch-action: none;
@@ -237,7 +237,7 @@
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 10px;
   background: var(--bg);
 }
 .delimited-toolbar,
@@ -312,7 +312,7 @@
   max-width: 70px;
   background: var(--panel);
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   font-weight: 400;
   text-align: right;
 }

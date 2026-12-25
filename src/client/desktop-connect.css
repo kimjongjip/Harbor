@@ -3,14 +3,14 @@
   display: grid;
   place-items: center;
   padding: 28px;
-  background: var(--bg);
+  background: var(--page);
 }
 .desktop-connect section {
   width: min(100%, 470px);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 30px;
-  background: var(--panel);
+  border: 0;
+  border-radius: 20px;
+  padding: 32px;
+  background: var(--bg);
 }
 .desktop-connect h1 {
   margin-top: 0;

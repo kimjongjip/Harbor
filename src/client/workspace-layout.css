@@ -14,20 +14,20 @@
   );
 }
 .harbor-app .harbor-brand {
-  height: 48px;
-  min-height: 48px;
-  padding: 9px 14px;
+  height: 56px;
+  min-height: 56px;
+  padding: 12px 16px;
 }
 .harbor-app .harbor-brand img {
   width: 25px;
   height: 25px;
 }
 .harbor-app .harbor-brand b {
-  font-size: calc(var(--ui-font-size, 14px) * 19 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 17 / 12);
 }
 .harbor-app .harbor-side-switch {
   flex-shrink: 0;
-  margin: 0 8px 6px;
+  margin: 0 12px 10px;
 }
 .harbor-app .harbor-side-switch button {
   padding: 7px 0;
@@ -36,24 +36,24 @@
   flex: 0 1 auto;
   min-height: 38px;
   max-height: 29vh;
-  padding: 0 7px 7px;
+  padding: 0 8px 7px;
 }
 .harbor-app .harbor-host-row > button:first-child {
   padding: 8px;
 }
 .harbor-app .harbor-side-label {
-  padding: 4px 15px;
+  padding: 6px 16px 4px;
   flex-shrink: 0;
 }
 .harbor-app .harbor-side-bottom {
-  padding: 9px 15px;
+  padding: 6px 16px;
   flex-shrink: 0;
 }
 .harbor-app .sidebar-collapse {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 8px 15px;
+  padding: 10px 16px 14px;
   flex-shrink: 0;
 }
 .harbor-app .connection-overview {
@@ -69,9 +69,9 @@
   margin-top: 5px;
 }
 .harbor-app .harbor-topbar {
-  height: 44px;
-  gap: 9px;
-  padding: 0 10px;
+  height: 56px;
+  gap: 8px;
+  padding: 0 14px 0 10px;
 }
 .harbor-app .harbor-breadcrumb,
 .harbor-app .harbor-back {
@@ -83,18 +83,18 @@
 }
 .harbor-app .harbor-top-actions {
   flex-shrink: 0;
-  gap: 9px;
+  gap: 6px;
 }
 .harbor-app .harbor-top-actions .button {
-  min-height: 29px;
-  padding: 5px 10px;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  min-height: 36px;
+  padding: 7px 14px;
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
 }
 .harbor-app .harbor-statusbar {
-  min-height: 20px;
-  height: 20px;
-  padding: 0 12px;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  min-height: 24px;
+  height: 24px;
+  padding: 0 16px 2px;
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 @media (max-width: 700px) {
   .harbor-app .harbor-sidebar,

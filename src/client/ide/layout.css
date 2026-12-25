@@ -110,7 +110,7 @@
   padding: 0 9px;
   border-top: 1px solid var(--border, #dce1ea);
   background: var(--panel, #fff);
-  font-size: 11px;
+  font-size: 12px;
 }
 .harbor-ide-dock-heading > button:first-child {
   display: flex;
@@ -153,14 +153,15 @@
 }
 .harbor-ide-context select {
   color: inherit;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 4px 5px;
+  background: var(--fill);
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 8px;
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   min-width: 0;
   max-width: 190px;
+  border-color: transparent;
 }
 .harbor-ide-context .harbor-ide-session {
   flex: 0 1 190px;
@@ -200,25 +201,30 @@
 }
 .harbor-view-switch {
   display: flex;
-  border: 1px solid var(--border, #dce1ea);
-  border-radius: 6px;
+  border: 0;
+  border-radius: 10px;
   overflow: hidden;
+  padding: 3px;
+  gap: 2px;
+  background: var(--fill);
 }
 .harbor-view-switch button {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 8px;
+  padding: 6px 10px;
   background: transparent;
-  color: inherit;
+  color: var(--muted);
   border: 0;
   cursor: pointer;
   font-size: 12px;
+  border-radius: 8px;
 }
 .harbor-view-switch button[aria-pressed="true"] {
-  color: var(--accent, #4563d4);
-  background: var(--accent-soft, #e8edff);
+  color: var(--text);
+  background: var(--lift);
   font-weight: 600;
+  box-shadow: 0 1px 3px var(--shadow-color);
 }
 .harbor-ide-loading {
   padding: 24px;

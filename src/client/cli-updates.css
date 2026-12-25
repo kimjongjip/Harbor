@@ -36,8 +36,9 @@
   gap: 4px;
   justify-items: start;
   padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--panel);
 }
 .cli-updates-list small,
 .cli-updates-muted {

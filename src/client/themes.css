@@ -2,32 +2,47 @@
 :root[data-theme="light"] {
   color-scheme: light;
   --color-scheme: light;
+  /* Greys and one blue: what stands apart does so by the tone behind it, not
+     by a line around it. The page is grey, a sheet on it is white. */
   --bg: #ffffff;
-  --panel: #f6f7f9;
-  --surface: #eceef2;
-  --text: #20242c;
-  --muted: #626a78;
-  --dim: #777f8c;
-  --border: #dde1e7;
-  --accent: #3f5fc7;
-  --accent-soft: #edf1ff;
-  --accent-dark: #edf1ff;
+  --panel: #f2f4f6;
+  --page: #f2f4f6;
+  /* What is chosen among things that lie on a fill */
+  --lift: #ffffff;
+  --surface: #e5e8eb;
+  /* A button or a field, on the page as well as on a sheet */
+  --fill: #0220470d;
+  --fill-hover: #001b371a;
+  --text: #191f28;
+  --muted: #5a6675;
+  --dim: #656f7d;
+  --border: #e5e8eb;
+  --accent: #1b64da;
+  --accent-soft: #e8f3ff;
+  --accent-dark: #e8f3ff;
   --on-accent: #ffffff;
-  --success: #2f815b;
-  --red: #b92e45;
-  --error-soft: #fff0f2;
-  --error-border: #ebc1c8;
-  --warning: #8b5d14;
-  --warning-soft: #fff6e3;
-  --warning-border: #e9d5a6;
-  --overlay: #1c243852;
-  --shadow-color: #1c243818;
+  --primary-bg: #2070e8;
+  --primary-hover: #1b64da;
+  --on-primary: #ffffff;
+  --success: #02794a;
+  --red: #d22030;
+  --error-soft: #ffeeee;
+  --error-border: #ffd4d6;
+  --warning: #a34a00;
+  --warning-soft: #fff3e0;
+  --warning-border: #ffe0b0;
+  --overlay: #00000059;
+  --shadow-color: #00173314;
   --terminal-bg: #ffffff;
   --selection-bg: #2457b8;
   --selection-text: #ffffff;
 }
 :root[data-appearance="dark"] {
   color-scheme: dark;
+  --page: var(--chrome);
+  --lift: var(--surface);
+  --fill: #ffffff12;
+  --fill-hover: #ffffff20;
 }
 :root[data-theme="paper"] {
   --selection-bg: #805020;
@@ -36,15 +51,21 @@
   --color-scheme: light;
   --bg: #fffdf7;
   --panel: #f5f1e8;
+  --page: #f5f1e8;
+  --lift: #fffdf8;
   --surface: #eae4d7;
+  --fill: #5a401a12;
+  --fill-hover: #5a401a22;
   --text: #302c25;
-  --muted: #70685e;
-  --dim: #80776a;
+  --muted: #665e54;
+  --dim: #6c6458;
   --border: #ddd6c8;
   --accent: #8c5a2c;
   --accent-soft: #f4e8d7;
   --accent-dark: #f4e8d7;
   --on-accent: #ffffff;
+  --primary-bg: #8c5a2c;
+  --primary-hover: #784b22;
   --terminal-bg: #fffdf7;
 }
 :root {
@@ -69,24 +90,11 @@ input:focus,
 textarea:focus,
 select:focus {
   border-color: var(--accent) !important;
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-.button.primary,
-.button.primary:hover {
-  background: var(--primary-bg, var(--accent));
-  color: var(--on-primary, var(--on-accent));
-  border-color: var(--primary-bg, var(--accent));
-}
-.button.secondary,
-.button.secondary:hover {
-  color: var(--text);
-  background: var(--bg);
-  border-color: var(--border);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 .sidebar,
 .topbar,
-.statusbar,
-.terminal-workspace-toolbar {
+.statusbar {
   background: var(--panel);
 }
 .sidebar {
@@ -105,7 +113,7 @@ select:focus {
   color: var(--text);
 }
 .brand small {
-  font-size: calc(var(--ui-font-size, 14px) * 8 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   letter-spacing: 1.2px;
 }
 .version {
@@ -177,7 +185,7 @@ select:focus {
   margin-bottom: 6px;
 }
 .local-indicator {
-  font-size: calc(var(--ui-font-size, 14px) * 9 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .topbar {
   min-height: 52px;
@@ -214,10 +222,6 @@ select:focus {
   background: var(--bg);
   color: var(--text);
 }
-.modal-header,
-.modal-footer {
-  background: var(--panel);
-}
 .modal-footer .button {
   min-width: 90px;
 }
@@ -238,10 +242,16 @@ select:focus {
   opacity: 0.9;
 }
 .theme-select {
-  padding: 6px 8px;
-  width: 142px;
-  max-width: 160px;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  padding: 7px 8px;
+  width: auto;
+  max-width: 130px;
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
+  border-color: transparent;
+  background: transparent;
+  field-sizing: content;
+}
+.theme-select:hover {
+  background: var(--fill);
 }
 /* Dark surfaces share a quiet frame; color is reserved for selected items. */
 :root[data-appearance="dark"]
@@ -272,43 +282,13 @@ select:focus {
 :root[data-appearance="dark"] .ide-tab:not(.active) {
   color: var(--muted);
 }
-:root[data-appearance="dark"] .harbor-side-switch {
-  background: var(--panel);
-  border: 1px solid var(--border);
-}
-:root[data-appearance="dark"] .harbor-side-switch button.active {
-  background: var(--surface);
-  box-shadow: none;
-}
-:root[data-appearance="dark"] .harbor-host-row.selected {
-  background: var(--accent-soft);
-}
-:root[data-appearance="dark"] .button.primary:hover:not(:disabled) {
-  background: var(--primary-hover);
-  border-color: var(--primary-hover);
-}
-:root[data-appearance="dark"] .button.secondary {
-  background: var(--panel);
-  border-color: var(--border-strong);
-}
-:root[data-appearance="dark"] .button.secondary:hover:not(:disabled) {
-  background: var(--surface);
-}
 :root[data-appearance="dark"] :is(.modal, .toast) {
   background: var(--raised);
-  border-color: var(--border-strong);
   box-shadow: 0 16px 52px var(--shadow-color);
-}
-:root[data-appearance="dark"] :is(.modal-header, .modal-footer) {
-  background: var(--panel);
 }
 :root[data-appearance="dark"] :is(input, textarea, select)::placeholder {
   color: var(--dim);
   opacity: 1;
-}
-:root[data-appearance="dark"] .harbor-top-actions .theme-select {
-  background: var(--panel);
-  border-color: var(--border);
 }
 :root[data-appearance="dark"] .ide-chat-compose button[type="submit"] {
   background: var(--primary-bg);

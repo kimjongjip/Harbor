@@ -13,7 +13,7 @@
   padding: 3px;
   color: var(--muted);
   cursor: grab;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 .host-reorder-grip:hover,
 .host-reorder-grip:focus-visible {
@@ -24,8 +24,8 @@
   cursor: grabbing;
 }
 .host-card-top .host-reorder-grip {
-  margin-left: auto;
-  margin-right: 4px;
+  margin-left: 0;
+  margin-right: 0;
 }
 .host-reorder-row.is-dragging,
 .host-profile-card.is-dragging {

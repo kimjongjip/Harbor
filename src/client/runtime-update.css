@@ -3,11 +3,11 @@
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
-  border: 1px solid var(--border);
-  border-radius: 5px;
+  border: 0;
+  border-radius: 8px;
   padding: 4px 7px;
   color: var(--muted);
-  background: var(--panel);
+  background: var(--fill);
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   cursor: pointer;
 }

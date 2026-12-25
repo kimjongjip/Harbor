@@ -3,7 +3,7 @@
 }
 .harbor-sidebar.with-inbox {
   width: 370px;
-  background: var(--bg);
+  background: var(--page);
 }
 .harbor-side-switch {
   margin: 0 12px 10px;
@@ -21,10 +21,10 @@
   min-width: 65px;
 }
 .harbor-session-row > small {
-  font-size: calc(var(--ui-font-size, 14px) * 9 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .connection-overview {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
   padding: 13px 17px;
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
@@ -40,7 +40,7 @@
 }
 .connection-overview-title > span {
   margin-left: auto;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .connection-route {
   display: flex;
@@ -50,17 +50,18 @@
   color: var(--muted);
 }
 .connection-route > span {
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   padding: 4px 7px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--fill);
 }
 .connection-route > span.live {
   color: var(--success);
   background: var(--success-soft);
 }
 .connection-overview p {
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   line-height: 1.8;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -77,7 +78,7 @@
 }
 .connection-overview details {
   margin-top: 10px;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
 }
 .connection-overview summary {
@@ -88,7 +89,7 @@
 }
 .connection-overview details small {
   display: block;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   line-height: 1.8;
   margin-top: 8px;
 }
@@ -98,18 +99,21 @@
   gap: 7px;
   margin-top: 9px;
   color: var(--accent);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .sidebar-pending {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 11px 14px;
+  padding: 12px 14px;
   background: var(--warning-soft);
   color: var(--warning);
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
+  margin: 2px 12px 8px;
+  border-radius: 12px;
+  font-weight: 600;
 }
 .sidebar-alert-button {
   position: relative;
@@ -118,16 +122,16 @@
   position: absolute;
   right: -5px;
   top: -4px;
-  border-radius: 10px;
-  background: var(--accent);
-  color: var(--on-accent);
+  border-radius: 12px;
+  background: var(--primary-bg);
+  color: var(--on-primary);
   padding: 1px 4px;
-  font-size: calc(var(--ui-font-size, 14px) * 9 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .sidebar-collapse {
   padding: 10px;
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  border-top: 1px solid var(--border);
+  border-top: 0;
   color: var(--muted);
 }
 .workspace-inbox {
@@ -138,7 +142,7 @@
   overflow: hidden;
 }
 .workspace-inbox > header {
-  padding: 19px 17px 15px;
+  padding: 12px 16px 12px;
 }
 .workspace-inbox > header > div {
   display: flex;
@@ -146,8 +150,9 @@
   gap: 8px;
 }
 .workspace-inbox h2 {
-  font-size: calc(var(--ui-font-size, 14px) * 16 / 12);
-  font-weight: 600;
+  font-size: calc(var(--ui-font-size, 14px) * 17 / 12);
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 .workspace-inbox .inbox-close {
   margin-left: auto;
@@ -155,16 +160,16 @@
 }
 .workspace-inbox > header small {
   display: block;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
-  margin-top: 8px;
+  margin-top: 4px;
   line-height: 1.7;
 }
 .inbox-tabs {
   display: flex;
   gap: 4px;
-  padding: 0 12px 10px;
-  border-bottom: 1px solid var(--border);
+  padding: 0 12px 8px;
+  border-bottom: 0;
 }
 .inbox-tabs > button {
   flex: 1;
@@ -173,23 +178,25 @@
   align-items: center;
   justify-content: center;
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  padding: 9px 5px;
-  border-radius: 6px;
+  padding: 9px 6px;
+  border-radius: 10px;
   color: var(--muted);
+  font-weight: 500;
 }
 .inbox-tabs > button[aria-selected="true"] {
-  color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--text);
+  background: var(--bg);
+  font-weight: 600;
 }
 .inbox-tabs b {
-  font-size: calc(var(--ui-font-size, 14px) * 9 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .inbox-history-toggle {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
-  padding: 13px 17px;
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  padding: 8px 16px 12px;
   color: var(--muted);
 }
 .inbox-history-toggle input {
@@ -202,21 +209,20 @@
   padding: 0 12px 12px;
 }
 .inbox-request {
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  padding: 14px;
+  border: 0;
+  border-radius: 16px;
+  padding: 18px;
   margin-bottom: 12px;
-  background: var(--panel);
+  background: var(--bg);
 }
 .inbox-request.pending {
-  border-color: var(--accent);
   background: var(--bg);
 }
 .inbox-source {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
   flex-wrap: wrap;
 }
@@ -225,29 +231,31 @@
   align-items: center;
   gap: 4px;
   color: var(--accent);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   overflow-wrap: anywhere;
   text-align: left;
 }
 .inbox-request h3 {
-  font-size: calc(var(--ui-font-size, 14px) * 13 / 12);
-  line-height: 1.7;
-  margin: 12px 0 8px;
+  font-size: calc(var(--ui-font-size, 14px) * 14 / 12);
+  line-height: 1.5;
+  margin: 8px 0 4px;
   overflow-wrap: anywhere;
+  font-weight: 700;
 }
 .inbox-question {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
-  line-height: 1.85;
+  line-height: 1.7;
 }
 .inbox-permission {
   margin: 10px 0;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  padding: 12px;
+  border: 0;
+  border-radius: 12px;
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   line-height: 1.8;
+  background: var(--panel);
 }
 .inbox-permission b {
   font-weight: 500;
@@ -257,7 +265,7 @@
   display: block;
   overflow-wrap: anywhere;
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .inbox-permission pre {
   white-space: pre-wrap;
@@ -284,16 +292,17 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  line-height: 1.7;
-  padding: 9px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
+  line-height: 1.6;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 12px;
   cursor: pointer;
+  background: var(--panel);
 }
 .inbox-request fieldset label.selected {
   background: var(--accent-soft);
-  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1.5px var(--primary-bg);
 }
 .inbox-request fieldset label small {
   display: block;
@@ -308,8 +317,10 @@
   resize: vertical;
   min-height: 74px;
   max-height: 200px;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   line-height: 1.8;
+  border-color: transparent;
+  background: var(--panel);
 }
 .inbox-request-actions {
   display: flex;
@@ -319,21 +330,24 @@
   gap: 10px;
 }
 .inbox-request-actions > button:first-child {
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
 }
 .inbox-request-actions .button {
-  min-height: 32px;
-  padding: 7px 10px;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  min-height: 40px;
+  padding: 9px 16px;
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
 }
 .inbox-request-result {
-  border-top: 1px solid var(--border);
+  border-top: 0;
   margin-top: 12px;
   padding-top: 12px;
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
   line-height: 1.8;
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 12px 14px;
 }
 .inbox-request-result > b {
   font-weight: 500;
@@ -370,7 +384,7 @@
   line-height: 1.85;
 }
 .inbox-empty small {
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   line-height: 1.85;
 }
 .inbox-notice-toolbar {
@@ -379,28 +393,40 @@
   justify-content: space-between;
   padding: 13px 17px;
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .inbox-notice-toolbar button {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .inbox-notice {
   width: 100%;
   text-align: left;
-  padding: 13px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  padding: 16px;
+  border: 0;
+  border-radius: 16px;
   margin-bottom: 9px;
+  background: var(--bg);
 }
 .inbox-notice.unread {
-  background: var(--accent-soft);
+  background: var(--bg);
 }
 .inbox-notice b {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  font-weight: 550;
+  font-size: calc(var(--ui-font-size, 14px) * 12.5 / 12);
+  font-weight: 600;
+}
+/* What is new has a dot, not a colour behind it. */
+.inbox-notice.unread b::before {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--primary-bg);
+  vertical-align: 2px;
+  content: "";
 }
 .inbox-notice p {
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
@@ -413,7 +439,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: calc(var(--ui-font-size, 14px) * 9 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
   margin-top: 12px;
 }
@@ -455,12 +481,12 @@
 }
 .mailbox-delivery {
   margin-top: 7px;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
   line-height: 1.8;
 }
 .mailbox-host-route {
-  font-size: calc(var(--ui-font-size, 14px) * 9 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
   margin-bottom: 9px;
 }
@@ -483,7 +509,7 @@
     display: none;
   }
   .harbor-side-switch button {
-    font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   }
   .harbor-session-row {
     padding-left: 13px;

@@ -59,7 +59,7 @@ input:focus,
 textarea:focus,
 select:focus {
   border-color: var(--accent) !important;
-  box-shadow: 0 0 0 2px var(--shadow-color);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 input,
 textarea,
@@ -67,7 +67,7 @@ select {
   color: var(--text);
   border: 1px solid var(--border);
   background: var(--bg);
-  border-radius: 7px;
+  border-radius: 12px;
   padding: 10px 12px;
   min-width: 0;
 }
@@ -101,12 +101,13 @@ svg {
   color: var(--selection-text, #ffffff);
 }
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--panel);
+  border: 2px solid transparent;
   border-radius: 8px;
+  background: var(--fill-hover) padding-box;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -143,7 +144,6 @@ small {
   width: 240px;
   flex-shrink: 0;
   background: var(--panel);
-  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   padding: 0 16px;
@@ -158,7 +158,7 @@ small {
 .brand img {
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: 12px;
 }
 .brand strong {
   font-size: calc(var(--ui-font-size, 14px) * 25 / 12);
@@ -171,21 +171,22 @@ small {
 }
 .brand small {
   display: block;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   letter-spacing: 1.55px;
   color: var(--muted);
   margin-top: 7px;
 }
 .version {
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   font-weight: 700;
   letter-spacing: 0.7px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  border: 0;
+  border-radius: 6px;
   color: var(--muted);
   padding: 3px 4px;
   margin-left: auto;
   align-self: center;
+  background: var(--fill);
 }
 .main-nav {
   display: flex;
@@ -198,7 +199,7 @@ small {
   align-items: center;
   gap: 11px;
   padding: 0 12px;
-  border-radius: 7px;
+  border-radius: 10px;
   color: var(--muted);
   text-align: left;
   font-size: calc(var(--ui-font-size, 14px) * 13 / 12);
@@ -214,7 +215,7 @@ small {
 }
 .nav-count {
   margin-left: auto;
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 1px 6px;
   font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   background: var(--panel);
@@ -248,7 +249,7 @@ small {
   align-items: center;
   gap: 7px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 0 9px;
   color: var(--muted);
   background: var(--bg);
@@ -352,7 +353,7 @@ small {
   gap: 8px;
   align-items: center;
   padding: 8px 8px;
-  border-radius: 5px;
+  border-radius: 8px;
   color: var(--muted);
   font-size: calc(var(--ui-font-size, 14px) * 13 / 12);
   line-height: 1.4;
@@ -386,7 +387,7 @@ small {
 .add-server {
   width: 100%;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -507,40 +508,38 @@ small {
   align-items: center;
   gap: 8px;
   white-space: nowrap;
-  min-height: 38px;
-  padding: 9px 14px;
+  min-height: 40px;
+  padding: 9px 16px;
   font-size: calc(var(--ui-font-size, 14px) * 13 / 12);
-  border-radius: 7px;
+  border-radius: 10px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   transition:
     background 0.15s,
     color 0.15s,
-    transform 0.15s;
-  border: 1px solid transparent;
+    transform 0.1s;
+  border: 0;
 }
 .button:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: scale(0.97);
 }
 .button.primary {
-  color: var(--muted);
-  background: var(--accent);
-  border-color: var(--accent);
+  color: var(--on-primary);
+  background: var(--primary-bg);
 }
 .button.primary:hover:not(:disabled) {
-  background: var(--accent);
+  background: var(--primary-hover);
 }
 .button.secondary {
-  border-color: var(--border);
-  background: var(--panel);
+  background: var(--fill);
   color: var(--text);
 }
 .button.secondary:hover:not(:disabled) {
-  background: var(--surface);
+  background: var(--fill-hover);
 }
 .button.danger {
   color: var(--red);
   background: var(--error-soft);
-  border-color: var(--error-border);
 }
 .button.danger:hover:not(:disabled) {
   background: var(--error-soft);
@@ -550,7 +549,7 @@ small {
   color: var(--text);
 }
 .button.ghost:hover:not(:disabled) {
-  background: var(--surface);
+  background: var(--fill);
   color: var(--text);
 }
 .button.small {
@@ -566,10 +565,10 @@ small {
   justify-content: center;
   align-items: center;
   color: var(--muted);
-  border-radius: 5px;
+  border-radius: 8px;
 }
 .icon-button:hover:not(:disabled) {
-  background: var(--surface);
+  background: var(--fill);
   color: var(--text);
 }
 .icon-button.compact {
@@ -660,12 +659,12 @@ small {
 .segmented {
   display: flex;
   padding: 3px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  background: var(--fill);
+  border: 0;
+  border-radius: 10px;
 }
 .segmented button {
-  border-radius: 3px;
+  border-radius: 8px;
   padding: 5px 9px;
   color: var(--muted);
   display: flex;
@@ -675,12 +674,13 @@ small {
   font-size: calc(var(--ui-font-size, 14px) * 13 / 12);
 }
 .segmented button.active {
-  background: var(--accent-soft);
-  color: var(--accent);
-  box-shadow: 0 1px 4px var(--shadow-color);
+  background: var(--lift);
+  color: var(--text);
+  box-shadow: 0 1px 3px var(--shadow-color);
+  font-weight: 600;
 }
 .segmented button:hover:not(.active) {
-  color: var(--accent);
+  color: var(--text);
 }
 .session-grid {
   display: grid;
@@ -732,11 +732,11 @@ small {
   place-items: center;
   width: 25px;
   height: 25px;
-  border-radius: 5px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--panel);
   font-family: var(--font-ui);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
   flex-shrink: 0;
 }
@@ -795,11 +795,11 @@ small {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 4px 6px;
   background: var(--panel);
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   white-space: nowrap;
 }
 .status-badge .status-dot {
@@ -879,7 +879,7 @@ small {
   font-weight: 600;
 }
 .message-label small {
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   font-weight: 400;
   color: var(--muted);
   margin-left: 3px;
@@ -891,13 +891,13 @@ small {
   border: 1px solid var(--border);
   display: grid;
   place-items: center;
-  border-radius: 5px;
+  border-radius: 8px;
   color: var(--text);
   background: var(--panel);
   font-size: calc(var(--ui-font-size, 14px) * 13 / 12);
 }
 .user-avatar {
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   border-color: var(--border);
   background: var(--panel);
   color: var(--muted);
@@ -945,7 +945,7 @@ small {
   line-height: 1.7;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 12px;
   overflow: auto;
   white-space: pre;
@@ -999,8 +999,8 @@ small {
 .tool-item {
   margin: 0 0 10px;
   background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 0;
+  border-radius: 8px;
   font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   color: var(--muted);
 }
@@ -1045,7 +1045,7 @@ small {
 .composer {
   border: 1px solid var(--border);
   background: var(--panel);
-  border-radius: 8px;
+  border-radius: 12px;
   margin: 0 12px 12px;
   padding: 9px 11px 7px;
 }
@@ -1083,7 +1083,7 @@ small {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
 }
 .enter-hint {
@@ -1091,10 +1091,10 @@ small {
   padding-left: 8px;
   border-left: 1px solid var(--border);
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .send-button {
-  border-radius: 6px;
+  border-radius: 8px;
   width: 27px;
   height: 27px;
   background: var(--accent);
@@ -1156,7 +1156,7 @@ small {
   height: 47px;
   border: 1px solid var(--border);
   background: var(--panel);
-  border-radius: 13px;
+  border-radius: 16px;
   display: grid;
   place-items: center;
   margin-bottom: 19px;
@@ -1181,7 +1181,7 @@ small {
 .suggestion-chips button {
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 8px;
   color: var(--muted);
   padding: 7px 9px;
 }
@@ -1275,7 +1275,7 @@ small {
 }
 .empty-board > .eyebrow {
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   margin-bottom: 13px;
 }
 .empty-actions {
@@ -1307,7 +1307,7 @@ small {
 .mini-server {
   width: 61px;
   height: 64px;
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--panel);
   border: 1px solid var(--border);
   display: flex;
@@ -1346,7 +1346,7 @@ small {
 .mini-session {
   width: 100px;
   height: 86px;
-  border-radius: 9px;
+  border-radius: 12px;
   background: var(--panel);
   border: 1px solid var(--border);
   box-shadow: 0 7px 40px var(--shadow-color);
@@ -1448,12 +1448,12 @@ small {
   right: 0;
   top: 31px;
   z-index: 15;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  background: var(--bg);
+  border: 0;
+  border-radius: 12px;
   padding: 5px;
   min-width: 173px;
-  box-shadow: 0 8px 24px var(--shadow-color);
+  box-shadow: 0 8px 28px #0000001f;
 }
 .dropdown button {
   display: flex;
@@ -1462,7 +1462,7 @@ small {
   width: 100%;
   padding: 9px 10px;
   font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
-  border-radius: 4px;
+  border-radius: 6px;
   color: var(--text);
   text-align: left;
 }
@@ -1472,7 +1472,7 @@ small {
 .approval-card {
   background: var(--warning-soft);
   border: 1px solid var(--warning-border);
-  border-radius: 8px;
+  border-radius: 12px;
   padding: 13px;
   margin: 10px 0 18px;
   font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
@@ -1491,7 +1491,7 @@ small {
   font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   background: var(--warning-soft);
   padding: 10px;
-  border-radius: 5px;
+  border-radius: 8px;
   max-height: 190px;
   overflow: auto;
 }
@@ -1523,7 +1523,7 @@ small {
 .answer-options button {
   padding: 6px 8px;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 8px;
   font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   color: var(--text);
 }
@@ -1540,10 +1540,10 @@ small {
 .inline-error,
 .form-error {
   color: var(--red);
-  border: 1px solid var(--error-border);
+  border: 0;
   background: var(--error-soft);
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: calc(var(--ui-font-size, 14px) * 13 / 12);
   line-height: 1.7;
   overflow-wrap: anywhere;
@@ -1564,7 +1564,7 @@ small {
 .host-card {
   border: 1px solid var(--border);
   background: var(--panel);
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: hidden;
 }
 .host-card-heading {
@@ -1580,7 +1580,7 @@ small {
   height: 42px;
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
 }
 .host-card-heading h2 {
   font-size: calc(var(--ui-font-size, 14px) * 15 / 12);
@@ -1641,7 +1641,7 @@ small {
 .host-add-card {
   min-height: 269px;
   border: 1px dashed var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1693,7 +1693,7 @@ small {
   border: 1px solid var(--border);
   color: var(--muted);
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 1px 5px;
 }
 .section-heading svg {
@@ -1702,7 +1702,7 @@ small {
 }
 .record-empty {
   border: 1px dashed var(--border);
-  border-radius: 9px;
+  border-radius: 12px;
   background: var(--panel);
   display: flex;
   flex-direction: column;
@@ -1733,7 +1733,7 @@ small {
 }
 .discussion-record {
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 12px;
   background: var(--panel);
   padding: 18px;
   margin-bottom: 16px;
@@ -1797,7 +1797,7 @@ small {
 }
 .discussion-step summary > span {
   font-family: var(--font-ui);
-  font-size: calc(var(--ui-font-size, 14px) * 9 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
 }
 .discussion-step summary b {
@@ -1828,7 +1828,7 @@ small {
 }
 .transfer-record {
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 10px;
   margin-bottom: 10px;
   background: var(--panel);
 }
@@ -1845,7 +1845,7 @@ small {
   width: 31px;
   height: 31px;
   background: var(--panel);
-  border-radius: 6px;
+  border-radius: 8px;
   display: grid;
   place-items: center;
 }
@@ -1930,7 +1930,7 @@ small {
 }
 .activity-entry time {
   display: block;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
   margin-top: 5px;
 }
@@ -1966,9 +1966,9 @@ small {
   font-weight: 500;
 }
 .terminal-toggle > span {
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   background: var(--panel);
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 1px 4px;
   color: var(--muted);
 }
@@ -1987,7 +1987,7 @@ small {
   display: flex;
   border: 1px solid transparent;
   align-items: center;
-  border-radius: 5px;
+  border-radius: 8px;
 }
 .terminal-tab.active {
   background: var(--accent-soft);
@@ -2036,7 +2036,7 @@ small {
 .terminal-body {
   height: 258px;
   background: var(--bg);
-  border-top: 1px solid var(--border);
+  border-top: 0;
   position: relative;
 }
 .terminal-instance {
@@ -2085,7 +2085,7 @@ small {
   align-items: center;
   justify-content: space-between;
   padding: 0 20px;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
 }
 .statusbar > span {
@@ -2128,7 +2128,6 @@ small {
   position: fixed;
   inset: 0;
   background: var(--overlay);
-  backdrop-filter: blur(5px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2139,10 +2138,9 @@ small {
   width: 510px;
   max-width: 100%;
   max-height: calc(100dvh - 50px);
-  background: var(--panel);
-  border: 1px solid var(--border);
-  box-shadow: 0 25px 100px var(--shadow-color);
-  border-radius: 13px;
+  background: var(--bg);
+  box-shadow: 0 20px 60px #00000026;
+  border-radius: 20px;
   overflow: auto;
 }
 .modal.wide {
@@ -2152,18 +2150,17 @@ small {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  padding: 25px 25px 20px;
-  border-bottom: 1px solid var(--border);
+  padding: 26px 24px 8px;
 }
 .modal-header .eyebrow {
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   margin-bottom: 9px;
   color: var(--muted);
 }
 .modal-header h2 {
-  font-size: calc(var(--ui-font-size, 14px) * 21 / 12);
-  font-weight: 500;
-  letter-spacing: -0.4px;
+  font-size: calc(var(--ui-font-size, 14px) * 19 / 12);
+  font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--text);
 }
 .modal-header p {
@@ -2177,16 +2174,19 @@ small {
   margin-right: -8px;
 }
 .modal-body {
-  padding: 22px 25px;
+  padding: 16px 24px;
 }
 .modal-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 16px 25px;
-  border-top: 1px solid var(--border);
-  background: var(--panel);
+  gap: 8px;
+  padding: 12px 24px 24px;
+}
+.modal-footer .button {
+  min-height: 48px;
+  padding-inline: 20px;
+  border-radius: 12px;
 }
 .field {
   display: flex;
@@ -2204,7 +2204,7 @@ small {
 .field textarea {
   width: 100%;
   font-size: calc(var(--ui-font-size, 14px) * 13 / 12);
-  border-color: var(--border);
+  border-color: transparent;
   background: var(--panel);
   color: var(--text);
 }
@@ -2231,11 +2231,12 @@ small {
   gap: 10px;
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 0;
+  border-radius: 12px;
   padding: 12px;
   color: var(--muted);
   text-align: left;
+  background: var(--fill);
 }
 .choice span {
   flex: 1;
@@ -2260,9 +2261,10 @@ small {
   color: var(--accent);
 }
 .advanced {
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  border: 0;
+  border-radius: 10px;
   margin: 3px 0 18px;
+  background: var(--fill);
 }
 .advanced summary {
   cursor: pointer;
@@ -2276,7 +2278,7 @@ small {
 }
 .advanced-content {
   padding: 13px 12px 0;
-  border-top: 1px solid var(--border);
+  border-top: 0;
 }
 .notice-box {
   display: flex;
@@ -2287,8 +2289,8 @@ small {
   color: var(--muted);
   padding: 12px;
   background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 0;
+  border-radius: 8px;
 }
 .notice-box > svg {
   margin-top: 2px;
@@ -2343,7 +2345,7 @@ small {
   background: var(--panel);
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  border-radius: 12px;
   color: var(--muted);
   flex-shrink: 0;
 }
@@ -2437,7 +2439,7 @@ small {
   flex: 1;
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 12px;
   padding: 15px 8px;
   color: var(--muted);
   font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
@@ -2455,7 +2457,7 @@ small {
 }
 .discussion-flow span {
   font-family: var(--font-ui);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
 }
 .toast {
@@ -2464,8 +2466,8 @@ small {
   left: calc(50% + 90px);
   transform: translateX(-50%);
   max-width: min(650px, calc(100vw - 30px));
-  border: 1px solid var(--border);
-  border-radius: 9px;
+  border: 0;
+  border-radius: 14px;
   background: var(--panel);
   box-shadow: 0 10px 35px var(--shadow-color);
   display: flex;
@@ -2552,7 +2554,7 @@ small {
     font-size: calc(var(--ui-font-size, 14px) * 24 / 12);
   }
   .version {
-    font-size: calc(var(--ui-font-size, 14px) * 7 / 12);
+    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
     padding: 2px 3px;
   }
   .topbar {
@@ -2632,7 +2634,7 @@ small {
     margin-bottom: 18px;
   }
   .page-heading .eyebrow {
-    font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
     margin-bottom: 7px;
   }
   .page-heading h1 {
@@ -2704,7 +2706,7 @@ small {
     font-size: calc(var(--ui-font-size, 14px) * 22 / 12);
   }
   .brand small {
-    font-size: calc(var(--ui-font-size, 14px) * 7 / 12);
+    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
     letter-spacing: 1px;
   }
   .version {
@@ -2753,7 +2755,7 @@ small {
   }
   .empty-features {
     gap: 15px;
-    font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   }
   .empty-board h2 {
     font-size: calc(var(--ui-font-size, 14px) * 20 / 12);
@@ -2874,7 +2876,7 @@ small {
     display: inline-flex;
   }
   .panel-header .status-badge {
-    font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
     padding: 4px 6px;
     background: var(--panel);
   }
@@ -2891,7 +2893,7 @@ small {
     display: inline;
   }
   .workspace-caption {
-    font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
     min-height: 34px;
   }
   .terminal-bar {
@@ -2928,7 +2930,7 @@ small {
     justify-content: center;
   }
   .empty-features > span {
-    font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   }
   .empty-features svg {
     width: 12px;
@@ -2947,7 +2949,7 @@ small {
     padding: 20px 17px;
   }
   .host-status {
-    font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   }
   .host-card-data {
     padding: 0 17px 21px;
@@ -2999,10 +3001,10 @@ small {
     font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   }
   .choice small {
-    font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   }
   .label-aside {
-    font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   }
   .popout .mobile-menu {
     display: none;
@@ -3016,14 +3018,14 @@ small {
   }
 }
 .brand small {
-  font-size: calc(var(--ui-font-size, 14px) * 8 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   white-space: nowrap;
 }
 .brand > span:first-of-type {
   min-width: 0;
 }
 .version {
-  font-size: calc(var(--ui-font-size, 14px) * 8 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   flex-shrink: 0;
 }
 .discussion-flow > span {
@@ -3033,14 +3035,14 @@ small {
   gap: 8px;
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 10px;
   padding: 13px 10px;
   flex: 1;
   color: var(--muted);
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .discussion-flow > span b {
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
 }
 @media (prefers-reduced-motion: reduce) {

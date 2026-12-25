@@ -1367,7 +1367,6 @@ function App() {
         ) : (
           <div className="brand">
             <b>Harbor</b>
-            <span className="mobile-badge">Mobile</span>
           </div>
         )}
         <small

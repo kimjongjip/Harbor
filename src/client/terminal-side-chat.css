@@ -10,11 +10,11 @@
   flex-direction: column;
   box-sizing: border-box;
   overflow: hidden;
-  border: 1px solid var(--border, #c8cdd3);
-  border-radius: 12px;
-  box-shadow: 0 8px 28px #0002;
+  border: 0;
+  border-radius: 16px;
+  box-shadow: 0 8px 28px #0000001f;
   color: var(--text, #263140);
-  background: var(--panel, #fff);
+  background: var(--bg);
   font:
     14px/1.5 system-ui,
     sans-serif;
@@ -30,7 +30,7 @@
   flex: none;
 }
 .terminal-side-chat header {
-  border-bottom: 1px solid var(--border, #ddd);
+  border-bottom: 0;
 }
 .terminal-side-chat header small {
   color: var(--muted, #616873);
@@ -72,7 +72,7 @@
   box-sizing: border-box;
   max-width: 94%;
   flex: none;
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--bg, #f1f3f5);
   padding: 7px 10px;
   overflow-wrap: anywhere;
@@ -95,7 +95,7 @@
   white-space: pre-wrap;
 }
 .terminal-side-chat form {
-  border-top: 1px solid var(--border, #ddd);
+  border-top: 0;
   align-items: flex-end;
 }
 .terminal-side-chat form textarea {
@@ -105,9 +105,9 @@
   resize: none;
   font: inherit;
   color: inherit;
-  background: var(--bg, #f5f6f8);
-  border: 1px solid var(--border, #ddd);
-  border-radius: 6px;
+  background: var(--fill);
+  border: 0;
+  border-radius: 8px;
   padding: 5px 8px;
 }
 .terminal-side-chat footer {
@@ -204,9 +204,9 @@ body > .terminal-side-chat.is-wide {
 .terminal-side-chat .side-chat-count {
   min-width: 15px;
   padding: 0 4px;
-  border-radius: 8px;
+  border-radius: 12px;
   box-sizing: border-box;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 15px;
   text-align: center;
   color: var(--muted, #616873);
@@ -232,14 +232,14 @@ body > .terminal-side-chat.is-wide {
 .terminal-side-chat .side-chat-new {
   justify-content: flex-start;
   padding: 7px 8px;
-  border-radius: 8px;
+  border-radius: 12px;
   color: var(--accent, #467957);
 }
 .side-chat-item {
   display: flex;
   align-items: center;
   gap: 4px;
-  border-radius: 8px;
+  border-radius: 12px;
 }
 .side-chat-item[data-current] {
   background: var(--bg, #f1f3f5);
@@ -274,7 +274,7 @@ body > .terminal-side-chat.is-wide {
 .side-chat-item > button {
   flex: none;
   padding: 6px;
-  border-radius: 6px;
+  border-radius: 8px;
   color: var(--muted, #616873);
 }
 .side-chat-confirm {
@@ -285,7 +285,7 @@ body > .terminal-side-chat.is-wide {
 }
 .side-chat-confirm button {
   padding: 3px 7px;
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 12px;
 }
 .side-chat-confirm button:first-child {
@@ -311,9 +311,10 @@ body > .terminal-side-chat.is-wide {
 .side-chat-pending button,
 .side-chat-failed button {
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 12px;
-  border: 1px solid var(--border, #ddd);
+  border: 0;
+  background: var(--fill);
 }
 .side-chat-log article[data-failed] {
   opacity: 0.7;

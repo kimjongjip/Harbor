@@ -6,18 +6,18 @@
   min-width: 0;
   height: 100%;
   overflow-y: auto;
-  background: var(--panel);
+  background: var(--page);
 }
 .teams-page {
   --teams-small: 0.8667em;
   --teams-soft: color-mix(in srgb, var(--text) 86%, var(--bg));
-  --teams-pad: 22px;
+  --teams-pad: 26px;
   container: teams / inline-size;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   min-height: 100%;
-  padding: 10px 20px 40px;
+  padding: 12px 24px 48px;
   color: var(--text);
   font-size: calc(var(--ui-font-size, 14px) * 15 / 14);
   line-height: 1.62;
@@ -43,9 +43,9 @@
 }
 .teams-sheet {
   min-width: 0;
-  padding: 16px var(--teams-pad) 20px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 24px var(--teams-pad) 26px;
+  border: 0;
+  border-radius: 20px;
   background: var(--bg);
 }
 .teams-none,
@@ -66,23 +66,25 @@
   display: inline-flex;
   gap: 5px;
   align-items: center;
-  min-height: 32px;
-  padding: 0 10px;
-  border-radius: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
   color: var(--muted);
   font-size: 0.9333em;
+  font-weight: 500;
 }
 .teams-page .teams-quiet:hover:not(:disabled) {
-  background: var(--panel);
+  background: var(--fill);
   color: var(--text);
 }
 .teams-page .teams-new {
-  border: 1px solid var(--border);
-  background: var(--bg);
+  border: 0;
+  background: var(--fill);
   color: var(--text);
+  font-weight: 600;
 }
 .teams-page .teams-new:hover:not(:disabled) {
-  background: var(--surface);
+  background: var(--fill-hover);
 }
 .teams-page .teams-icon {
   display: grid;
@@ -90,11 +92,11 @@
   width: 28px;
   height: 28px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   color: var(--muted);
 }
 .teams-page .teams-icon:hover {
-  background: var(--surface);
+  background: var(--fill);
   color: var(--text);
 }
 
@@ -108,21 +110,22 @@
 .teams-parts > div {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px;
+  gap: 4px;
 }
 .teams-parts > div button {
-  min-height: 32px;
-  padding: 0 11px;
-  border-radius: 6px;
+  min-height: 36px;
+  padding: 0 15px;
+  border-radius: 18px;
   color: var(--muted);
   font-size: 0.9333em;
+  font-weight: 500;
 }
 .teams-parts > div button:hover {
   color: var(--text);
 }
 .teams-parts > div button[aria-pressed="true"] {
-  background: var(--surface);
-  color: var(--text);
+  background: var(--text);
+  color: var(--bg);
   font-weight: 600;
 }
 .teams-parts b {
@@ -130,14 +133,17 @@
   color: var(--warning);
   font-weight: 700;
 }
+.teams-parts [aria-pressed="true"] b {
+  color: inherit;
+}
 .teams-parts .teams-quiet:hover:not(:disabled) {
-  background: var(--surface);
+  background: var(--fill);
 }
 
 /* A new team: the goal, and what may stay as it is */
 .teams-start {
   display: grid;
-  gap: 14px 3em;
+  gap: 20px 3em;
 }
 .teams-start > * {
   min-width: 0;
@@ -148,23 +154,24 @@
   gap: 8px;
 }
 .teams-goal label {
-  font-size: 1.3em;
+  font-size: 1.4667em;
   font-weight: 700;
   line-height: 1.4;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.025em;
 }
 .teams-goal textarea {
   flex: 1;
   width: 100%;
   min-height: 5.6em;
   max-height: 45vh;
-  padding: 11px 14px;
-  border-radius: 8px;
+  padding: 14px 16px;
+  border-radius: 12px;
   background: var(--panel);
   font-size: 1.0667em;
   line-height: 1.6;
   field-sizing: content;
   resize: none;
+  border-color: transparent;
 }
 .teams-goal textarea:focus {
   background: var(--bg);
@@ -173,7 +180,7 @@
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   grid-auto-flow: dense;
-  gap: 12px 1.8em;
+  gap: 14px 1em;
   align-content: start;
 }
 .teams-field {
@@ -197,35 +204,35 @@
 textarea.flat-input {
   display: block;
   width: 100%;
-  min-height: 32px;
+  min-height: 38px;
   max-height: 11em;
-  padding: 3px 0;
+  padding: 8px 12px;
   border: 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  background: transparent;
+  border-radius: 10px;
+  background: var(--fill);
   field-sizing: content;
   resize: none;
 }
 textarea.flat-input:hover:not(:disabled) {
-  border-bottom-color: var(--muted);
+  background: var(--fill-hover);
 }
 textarea.flat-input:focus {
-  box-shadow: 0 1px 0 var(--accent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 /* A date takes more room than its column has: it stands below it. */
 .teams-choices > .teams-until {
   grid-column: 4 / 6;
-  margin-top: -10px;
+  margin-top: -6px;
 }
 .teams-field > small {
   display: block;
+  margin-bottom: 4px;
 }
 .teams-place {
   display: flex;
   align-items: center;
   align-self: end;
-  min-height: 32px;
+  min-height: 38px;
   color: var(--muted);
   font-size: 0.9333em;
   line-height: 1.4;
@@ -247,13 +254,14 @@ textarea.flat-input:focus {
   grid-template-columns:
     8em minmax(9em, 1.7fr) minmax(6.6em, 0.7fr) minmax(9em, 1.1fr)
     minmax(8em, 0.8fr) 28px;
-  column-gap: 1.8em;
+  column-gap: 1em;
 }
 .teams-crew-head > small {
   display: block;
+  margin-bottom: 4px;
 }
 .teams-crew ul {
-  row-gap: 6px;
+  row-gap: 8px;
   align-items: center;
 }
 .teams-crew li,
@@ -311,44 +319,44 @@ textarea.flat-input:focus {
 .teams-page .teams-go {
   flex: none;
   min-width: 7.2em;
-  min-height: 38px;
-  padding: 0 20px;
-  border-radius: 7px;
-  background: var(--primary-bg, var(--accent));
-  color: var(--on-primary, var(--on-accent));
+  min-height: 48px;
+  padding: 0 26px;
+  border-radius: 12px;
+  background: var(--primary-bg);
+  color: var(--on-primary);
   font-weight: 600;
 }
 .teams-page .teams-go:hover:not(:disabled) {
-  filter: brightness(1.08);
+  background: var(--primary-hover);
 }
 .teams-page .teams-go:disabled {
-  background: var(--surface);
+  background: var(--fill);
   color: var(--muted);
   opacity: 1;
 }
 .teams-examples {
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
+  padding-top: 6px;
   color: var(--muted);
 }
 .teams-examples ul {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px 1.8em;
+  gap: 10px;
   margin-top: 6px;
 }
 .teams-examples button {
   display: block;
-  width: calc(100% + 20px);
+  width: 100%;
   height: 100%;
-  margin: 0 -10px;
-  padding: 8px 10px 10px;
-  border-radius: 6px;
+  margin: 0;
+  padding: 14px 16px 15px;
+  border-radius: 14px;
   text-align: left;
   line-height: inherit;
+  background: var(--fill);
 }
 .teams-examples button:hover {
-  background: var(--panel);
+  background: var(--fill-hover);
 }
 .teams-examples :is(b, span) {
   display: block;
@@ -360,9 +368,10 @@ textarea.flat-input:focus {
 
 /* Lists */
 .teams-list > h2 {
-  margin: 6px 0 8px 2px;
+  margin: 14px 0 10px 4px;
   font-weight: 700;
   letter-spacing: -0.01em;
+  font-size: 1.1333em;
 }
 .teams-list > h2 span {
   margin-left: 0.2em;
@@ -370,7 +379,7 @@ textarea.flat-input:focus {
   font-weight: 400;
 }
 .teams-rows {
-  padding-block: 0;
+  padding-block: 8px;
   overflow: hidden;
 }
 /* State, name with text, faces, numbers. The columns are as wide in every row,
@@ -383,16 +392,16 @@ textarea.flat-input:focus {
   gap: 0 1.8em;
   align-items: start;
   margin: 0 calc(var(--teams-pad) * -1);
-  padding: 13px var(--teams-pad) 14px;
+  padding: 15px var(--teams-pad) 16px;
 }
 .teams-row[data-act] {
   grid-template-columns: 8.6em minmax(0, 1fr) 11.4em 9.4em 28px;
 }
 .teams-row + .teams-row {
-  border-top: 1px solid var(--border);
+  border-top: 0;
 }
 .teams-row:hover {
-  background: color-mix(in srgb, var(--panel) 55%, var(--bg));
+  background: var(--fill);
 }
 .teams-row small {
   display: block;
@@ -433,7 +442,7 @@ textarea.flat-input:focus {
 .teams-row-name button:focus-visible::after {
   outline: 2px solid var(--accent);
   outline-offset: -3px;
-  border-radius: 6px;
+  border-radius: 12px;
 }
 .teams-row-name small {
   display: inline;
@@ -470,7 +479,7 @@ textarea.flat-input:focus {
   min-height: 42px;
   margin: 0 calc(var(--teams-pad) * -1);
   padding-inline: var(--teams-pad);
-  border-top: 1px solid var(--border);
+  border-top: 0;
   border-radius: 0;
 }
 
@@ -698,11 +707,11 @@ textarea.flat-input:focus {
   color: var(--muted);
 }
 .harbor-app .teams-broken button {
-  min-height: 32px;
+  min-height: 40px;
   padding: 0 14px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
+  border: 0;
+  border-radius: 10px;
+  background: var(--fill);
 }
 
 /* The left panel */
@@ -726,14 +735,18 @@ textarea.flat-input:focus {
   gap: 1px 9px;
   align-items: center;
   width: 100%;
-  padding: 7px 9px;
-  border-radius: 7px;
+  padding: 9px 11px;
+  border-radius: 10px;
   color: var(--text);
   text-align: left;
 }
 .teams-side-list li button:hover,
 .teams-side-list li button.active {
-  background: var(--surface);
+  background: var(--fill);
+}
+.teams-side-list li button.active {
+  background: var(--lift);
+  box-shadow: 0 1px 3px var(--shadow-color);
 }
 .teams-side-list :is(b, small) {
   overflow: hidden;
@@ -776,7 +789,7 @@ textarea.flat-input:focus {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--panel);
+  background: var(--page);
 }
 .harbor-app .teams-alone > .teams-back {
   display: inline-flex;
@@ -787,11 +800,11 @@ textarea.flat-input:focus {
   min-height: 32px;
   margin: 8px 12px 0;
   padding: 0 9px;
-  border-radius: 6px;
+  border-radius: 8px;
   color: var(--muted);
 }
 .harbor-app .teams-alone > .teams-back:hover {
-  background: var(--surface);
+  background: var(--fill);
   color: var(--text);
 }
 .teams-alone > :last-child {

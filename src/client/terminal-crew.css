@@ -2,7 +2,7 @@
   --crew-accent: #78a998;
   margin: 2px 0 16px;
   padding-top: 12px;
-  border-top: 1px solid var(--border);
+  border-top: 0;
 }
 .crew-heading {
   display: flex;
@@ -16,7 +16,7 @@
 }
 .crew-heading small {
   margin-left: 5px;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
   font-weight: 400;
 }
@@ -26,8 +26,8 @@
   width: 25px;
   height: 25px;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: 6px;
+  border: 0;
+  border-radius: 8px;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
@@ -35,16 +35,15 @@
 .crew-heading button:hover,
 .crew-heading button[aria-expanded="true"] {
   color: var(--text);
-  background: var(--bg);
-  border-color: var(--border);
+  background: var(--fill);
 }
 .crew-settings {
   padding: 10px;
   margin-bottom: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 0;
+  border-radius: 12px;
   background: var(--bg);
-  font-size: 11px;
+  font-size: 12px;
 }
 .crew-character-options {
   display: grid;
@@ -53,17 +52,16 @@
 }
 .crew-character-options button {
   font: inherit;
-  padding: 5px 3px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: transparent;
+  padding: 7px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--fill);
   color: var(--muted);
   cursor: pointer;
 }
 .crew-character-options button[aria-pressed="true"] {
   color: var(--text);
-  background: color-mix(in srgb, var(--crew-accent) 18%, var(--panel));
-  border-color: var(--crew-accent);
+  background: color-mix(in srgb, var(--crew-accent) 28%, var(--bg));
 }
 .crew-scale-label {
   display: flex;
@@ -94,9 +92,9 @@
   align-items: center;
   min-height: 0;
   overflow: hidden;
-  border-radius: 9px;
+  border-radius: 14px;
   background: color-mix(in srgb, var(--crew-accent) 5%, var(--bg));
-  border: 1px solid color-mix(in srgb, var(--crew-accent) 14%, var(--border));
+  border: 0;
 }
 .crew-stage > .crew-art {
   display: block;
@@ -111,7 +109,7 @@
   align-items: center;
   justify-content: space-between;
   margin: 10px 0 4px;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
 }
 .crew-main-caption > .crew-state {
@@ -147,7 +145,7 @@
   gap: 8px;
   min-width: 0;
   padding: 3px 7px 3px 1px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 7px;
   background: color-mix(in srgb, var(--bg) 55%, transparent);
 }
@@ -164,7 +162,7 @@
   gap: 3px;
 }
 .crew-agent-title {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.5;
   overflow: hidden;
@@ -174,14 +172,14 @@
   overflow-wrap: anywhere;
 }
 .crew-agent-name > span {
-  font-size: 9px;
+  font-size: 12px;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .crew-agent > .crew-state {
-  font-size: 9px;
+  font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -201,7 +199,7 @@
 .crew-finished {
   margin-top: 10px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 .crew-finished summary {
   cursor: pointer;
@@ -209,7 +207,7 @@
 }
 .crew-history-note {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
   margin: 8px 0 0;
 }
 .crew-heading-actions {
@@ -221,22 +219,22 @@
   width: auto;
   padding: 0 7px;
   font: inherit;
-  font-size: 10px;
-  border-color: var(--border);
+  font-size: 12px;
+  background: var(--fill);
 }
 .crew-setting-hint {
   color: var(--muted);
   margin: 0 0 8px;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.5;
 }
 .crew-leader-label {
   display: inline-block;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
   margin-bottom: 6px;
   padding: 3px 7px;
-  border: 1px solid color-mix(in srgb, #dfb55c 35%, var(--border));
+  border: 0;
   border-radius: 5px;
   background: color-mix(in srgb, #dfb55c 7%, var(--panel));
 }
@@ -256,7 +254,7 @@
 }
 .crew-agent-task {
   color: var(--text);
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.5;
   margin: 2px 0 0;
   overflow: hidden;
@@ -273,24 +271,24 @@
   align-items: center;
   min-width: 0;
   padding: 4px 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
 }
 .crew-native-row > .crew-art {
   grid-column: 1;
   grid-row: 1 / span 3;
 }
-.crew-native-model { grid-column: 2; font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crew-native-model { grid-column: 2; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crew-native-row > strong, .crew-native-row > .crew-native-metrics { grid-column: 2; }
 .crew-task-station { display: flex; align-items: center; gap: 6px; }
 .crew-native-row > strong {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .crew-native-metrics, .crew-native-count {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -306,7 +304,7 @@
 .crew-agent-list .crew-agent-facts { gap: 1px; }
 .crew-agent-activity {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -317,10 +315,10 @@
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
 }
-.crew-agent-time { font-size: 10px; color: var(--muted); }
+.crew-agent-time { font-size: 12px; color: var(--muted); }
 .crew-agent-tokens {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.6;
 }
 .crew-agent-tokens strong {
@@ -329,7 +327,7 @@
   font-weight: 600;
 }
 .crew-agent-tokens.pending {
-  font-size: 10px;
+  font-size: 12px;
 }
 .crew-demo-backdrop {
   position: fixed;
@@ -348,9 +346,9 @@
   max-height: calc(100dvh - 40px);
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 16px;
-  background: var(--panel);
+  background: var(--bg);
   color: var(--text);
   box-shadow: 0 24px 90px #0003;
 }
@@ -371,7 +369,7 @@
   color: var(--muted);
 }
 .crew-demo-backdrop .eyebrow {
-  font-size: 9px;
+  font-size: 12px;
   letter-spacing: 0.14em;
   color: var(--muted);
 }
@@ -380,7 +378,7 @@
   display: grid;
   place-items: center;
   background: transparent;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 6px;
   width: 30px;
   height: 30px;
@@ -404,12 +402,12 @@
   border-radius: 9px;
   background: color-mix(in srgb, var(--accent, #7a9db0) 7%, var(--bg));
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
 }
 .crew-demo-notice > strong {
   color: var(--accent, #5d8398);
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.1em;
 }
 .crew-demo-toolbar {
@@ -419,7 +417,7 @@
   flex-wrap: wrap;
   gap: 8px;
   margin: 14px 0;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .crew-demo-toolbar > div {
@@ -427,12 +425,12 @@
   gap: 5px;
 }
 .crew-demo-toolbar button {
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 6px;
   padding: 5px 8px;
   font: inherit;
   color: var(--text);
-  background: var(--bg);
+  background: var(--fill);
   cursor: pointer;
 }
 .crew-demo-toolbar button:disabled {
@@ -447,9 +445,9 @@
 .crew-demo-card {
   min-width: 0;
   padding: 10px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 10px;
-  background: var(--bg);
+  background: var(--panel);
 }
 .crew-demo-card.leader {
   border-color: #c9a963;
@@ -461,14 +459,14 @@
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  font-size: 10px;
+  font-size: 12px;
 }
 .crew-demo-card-heading > strong {
   font-weight: 600;
 }
 .crew-demo-card-heading .crew-state {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12px;
 }
 .crew-demo-card[data-state="working"] .crew-state {
   color: var(--success, #498b72);
@@ -494,9 +492,9 @@
 .crew-demo-breaks > figure {
   margin: 0;
   padding: 12px 10px 9px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 10px;
-  background: var(--bg);
+  background: var(--panel);
 }
 .crew-demo-breaks .crew-scene {
   display: block;
@@ -506,11 +504,11 @@
 .crew-demo-breaks figcaption {
   margin-top: 6px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
   text-align: center;
 }
 .crew-demo-footnote {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
   line-height: 1.6;
   margin: 14px 0 0;

@@ -289,7 +289,6 @@ export default function FilesBrowser({
     <div className="files-page">
       <div className="page-heading">
         <div>
-          <div className="eyebrow">FROM HERE TO THERE</div>
           <h1>파일 탐색</h1>
           <p>서버의 파일을 살펴보고, 내 컴퓨터와 주고받으세요.</p>
         </div>

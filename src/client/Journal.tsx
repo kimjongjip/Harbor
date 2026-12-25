@@ -1098,7 +1098,7 @@ function Day({
           <Tops
             cards={[
               today &&
-                !!tasks.length && {
+                tasks.some(isGoing) && {
                   name: "지금 하는 중",
                   body: <Now tasks={tasks} now={now} open={open} />,
                 },

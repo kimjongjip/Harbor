@@ -1,13 +1,11 @@
 .account-usage-panel {
   flex: 0 0 auto;
-  margin: 0;
-  padding: 3px 12px;
+  margin: 0 12px 8px;
+  padding: 12px 14px;
   border: 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  background: var(--panel);
+  border-radius: 14px;
+  background: var(--bg);
   font-size: 12px;
-
 }
 .account-usage-panel header,
 .quota-window > div {
@@ -30,7 +28,7 @@
 .terminal-work-list small,
 .codex-context-settings small {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .quota-accounts {
   display: grid;
@@ -43,8 +41,8 @@
   grid-template-columns: subgrid;
   align-items: baseline;
   row-gap: 3px;
-  padding: 5px 0;
-  border-top: 1px solid var(--border);
+  padding: 7px 0 0;
+  border-top: 0;
 }
 .quota-provider { white-space: nowrap; line-height: 1.35; }
 .quota-provider small { display: block; font-weight: 400; }
@@ -68,7 +66,7 @@
 }
 .quota-unavailable {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }
 .quota-window {
@@ -80,9 +78,9 @@
   width: 100%;
   display: block;
   margin: 3px 0 1px;
-  height: 3px;
+  height: 5px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 12px;
   overflow: hidden;
   background: color-mix(in srgb, currentColor 14%, transparent);
 }
@@ -90,35 +88,35 @@
   background: color-mix(in srgb, currentColor 14%, transparent);
 }
 .quota-window progress::-webkit-progress-value {
-  background: #55bf90;
-  border-radius: 8px;
+  background: #03b26c;
+  border-radius: 12px;
 }
 .quota-window progress::-moz-progress-bar {
-  background: #55bf90;
+  background: #03b26c;
 }
 .quota-window progress.low::-webkit-progress-value {
-  background: #dca54c;
+  background: #fe9800;
 }
 .quota-window progress.critical::-webkit-progress-value {
-  background: #e96579;
+  background: #f04452;
 }
 .insights-warning {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
 }
 .codex-context-settings {
   padding: 18px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: color-mix(in srgb, #6387ef 7%, transparent);
+  border: 0;
+  border-radius: 16px;
+  background: var(--panel);
 }
 .codex-session-context {
   margin-top: 12px;
   padding-top: 9px;
-  border-top: 1px solid var(--border);
+  border-top: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
 }
 .codex-session-context p {
@@ -171,10 +169,10 @@
 }
 .insights-actions button {
   padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 0;
+  border-radius: 12px;
   color: inherit;
-  background: var(--panel);
+  background: var(--fill);
   cursor: pointer;
 }
 .insights-actions button:disabled {
@@ -184,7 +182,7 @@
 .terminal-work-list {
   margin: 12px 0;
   padding: 12px 0;
-  border-top: 1px solid var(--border);
+  border-top: 0;
   font-size: 12px;
 }
 .terminal-work-list h4 {
@@ -197,9 +195,9 @@
   display: flex;
   gap: 9px;
   padding: 10px;
-  border-radius: 8px;
+  border-radius: 12px;
   margin: 6px 0;
-  background: color-mix(in srgb, #55bf90 8%, transparent);
+  background: color-mix(in srgb, #03b26c 8%, transparent);
 }
 .terminal-work-list article > div {
   min-width: 0;
@@ -213,7 +211,7 @@
 }
 .work-pulse {
   flex-shrink: 0;
-  color: #55bf90;
+  color: #03b26c;
   animation: work-pulse 1.8s ease-in-out infinite;
 }
 @keyframes work-pulse {

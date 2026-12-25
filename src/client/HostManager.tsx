@@ -52,7 +52,6 @@ export default function HostManager(props: Props) {
       <div className="host-library-main">
         <header className="host-library-heading">
           <div>
-            <span className="harbor-eyebrow">YOUR WORKSPACE</span>
             <h1>내 서버</h1>
             <p>연결할 서버를 선택하세요. 터미널에서 바로 작업을 시작합니다.</p>
           </div>
@@ -87,9 +86,6 @@ export default function HostManager(props: Props) {
               onDoubleClick={() => props.onConnect(host)}
             >
               <div className="host-card-top">
-                <SkillLibraryButton host={host} />
-                <CliApprovalSettings host={host} />
-                <CliUpdateSettings host={host} />
                 <span
                   className={`host-avatar ${host.kind}`}
                   style={{ "--host-color": host.color } as CSSProperties}
@@ -100,6 +96,9 @@ export default function HostManager(props: Props) {
                     <Globe2 size={24} />
                   )}
                 </span>
+                <SkillLibraryButton host={host} />
+                <CliApprovalSettings host={host} />
+                <CliUpdateSettings host={host} />
                 {props.onMoveHost && (
                   <button
                     className="host-reorder-grip"

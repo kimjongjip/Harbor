@@ -17,9 +17,9 @@
   padding: 6px 10px;
   margin-right: 6px;
   margin-left: auto;
-  background: none;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  background: var(--fill);
+  border: 0;
+  border-radius: 8px;
   color: var(--muted);
   cursor: pointer;
   font-size: 12px;

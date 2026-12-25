@@ -66,7 +66,7 @@
 }
 .terminal-conversation-body .history-message.user {
   padding: 8px 10px;
-  border-radius: 0;
+  border-radius: 12px;
   background: var(--panel);
 }
 .terminal-conversation-body .history-message.user > b {
@@ -115,11 +115,12 @@
 .conversation-work-collapse {
   margin: 8px 0 2px;
   padding: 4px 8px;
-  border: 1px solid var(--border);
-  background: var(--panel);
+  border: 0;
+  background: var(--fill);
   color: var(--muted);
   font-size: 13px;
   cursor: pointer;
+  border-radius: 8px;
 }
 .conversation-work .history-message {
   color: var(--text);
@@ -131,10 +132,12 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  border: 1px solid var(--border);
-  background: var(--panel);
+  border: 0;
+  background: var(--bg);
   border-radius: 20px;
-  padding: 6px 12px;
+  padding: 8px 14px;
+  font-weight: 600;
+  box-shadow: 0 4px 16px #00000024;
 }
 .terminal-conversation ::selection {
   color: var(--selection-text, #fff);

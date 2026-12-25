@@ -110,14 +110,14 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
       const shown = (id: string) =>
         page.locator(`[data-terminal-id="${id}"]`).evaluate((e) => getComputedStyle(e).display);
 
-      // The tab sits with the terminal tabs, named after the debate and tinted.
+      // The tab sits with the terminal tabs, named after the debate, with a violet sign.
       await debateTab.getByText("캐시 설계 토론").waitFor();
       const tabColors = await debateTab.evaluate((e) => {
         const style = getComputedStyle(e);
         const terminal = getComputedStyle(document.querySelector('.terminal-tab[data-terminal-tab="t1"]')!);
         return {
-          tab: style.borderColor,
-          terminal: terminal.borderColor,
+          tab: getComputedStyle(e.querySelector(".debate-tab-icon")!).color,
+          terminal: terminal.color,
           sizes: [style, terminal].map((one) => [one.flex, one.minHeight, one.overflow].join(" / ")),
         };
       });
@@ -132,8 +132,9 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
       assert.equal(await pane.evaluate((e) => getComputedStyle(e).display), "flex");
       assert.equal(await shown("t1"), "none");
       assert.equal(await debateTab.getAttribute("class").then((c) => c!.includes("active")), true);
-      const border = await pane.evaluate((e) => getComputedStyle(e).borderTopWidth);
-      assert.ok(parseFloat(border) > 2, `a thick top border, got ${border}`);
+      // Its head is tinted, so that a debate never reads as a shell.
+      const head = await pane.evaluate((e) => [e, e.querySelector(".debate-header")!].map((one) => getComputedStyle(one).backgroundColor));
+      assert.notEqual(head[0], head[1]);
 
       // Back to a terminal, then drag the debate tab onto its right half.
       await page.locator('.terminal-tab[data-terminal-tab="t1"] > button').click();

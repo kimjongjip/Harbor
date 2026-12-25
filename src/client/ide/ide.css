@@ -21,7 +21,7 @@
   color: inherit;
   cursor: pointer;
   padding: 6px;
-  border-radius: 4px;
+  border-radius: 6px;
   font: inherit;
 }
 .harbor-ide button:hover:not(:disabled) {
@@ -65,7 +65,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   opacity: 0.65;
-  font-size: 11px;
+  font-size: 12px;
 }
 .ide-path {
   display: flex;
@@ -76,11 +76,11 @@
   width: 0;
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--border, #dce1ea);
-  border-radius: 4px;
+  border: 0;
+  border-radius: 6px;
   padding: 6px;
   color: inherit;
-  background: var(--bg, #fff);
+  background: var(--fill);
   font: inherit;
 }
 .ide-context-menu {
@@ -88,10 +88,10 @@
   z-index: 90;
   width: 190px;
   padding: 5px;
-  background: var(--panel, #fff);
-  border: 1px solid var(--border, #dce1ea);
-  border-radius: 8px;
-  box-shadow: 0 10px 40px var(--shadow-color, rgba(0, 0, 0, 0.18));
+  background: var(--bg, #fff);
+  border: 0;
+  border-radius: 12px;
+  box-shadow: 0 8px 28px #0000001f;
 }
 .ide-context-name {
   padding: 5px 7px 8px;
@@ -107,7 +107,7 @@
   gap: 8px;
   width: 100%;
   padding: 7px;
-  border-radius: 4px;
+  border-radius: 6px;
   text-align: left;
   color: var(--text, inherit);
 }
@@ -176,7 +176,7 @@
   white-space: nowrap;
 }
 .ide-tab span[aria-label] {
-  font-size: 9px;
+  font-size: 12px;
   color: var(--accent, #4563d4);
 }
 .ide-toolbar {
@@ -194,7 +194,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   opacity: 0.7;
-  font-size: 11px;
+  font-size: 12px;
 }
 .ide-toolbar button[aria-pressed="true"] {
   background: var(--accent-soft, #e8edff);
@@ -202,7 +202,8 @@
 }
 .ide-toolbar .ide-quote {
   padding: 5px 7px;
-  border: 1px solid var(--border, #dce1ea);
+  border: 0;
+  background: var(--fill);
 }
 .ide-editors {
   display: flex;
@@ -268,7 +269,7 @@
   flex-shrink: 0;
   flex-wrap: wrap;
   border-bottom: 1px solid var(--border, #dce1ea);
-  font-size: 11px;
+  font-size: 12px;
 }
 .ide-media-controls a {
   display: inline-flex;
@@ -341,7 +342,7 @@
   background: var(--bg, #f5f7fa);
 }
 .ide-markdown-modes > span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   margin-right: 8px;
 }
@@ -371,13 +372,13 @@
   padding: 5px 9px;
   border-bottom: 1px solid var(--border, #dce1ea);
   color: var(--muted, #68748a);
-  font-size: 11px;
+  font-size: 12px;
 }
 .ide-reading-controls > span {
   flex: 1;
   text-align: right;
   margin-right: 8px;
-  font-size: 10px;
+  font-size: 12px;
 }
 .ide-reading-controls button {
   white-space: nowrap;
@@ -541,8 +542,8 @@
   flex-shrink: 0;
   padding: 4px 10px;
   min-height: 23px;
-  border-top: 1px solid var(--border, #dce1ea);
-  font-size: 11px;
+  border-top: 0;
+  font-size: 12px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

@@ -142,11 +142,11 @@ test(
       const panel = page.locator(".account-usage-panel");
       assert.equal(
         Math.round((await panel.boundingBox())!.width),
-        290,
-        "quota fills sidebar width",
+        266,
+        "quota fills sidebar width up to its margins",
       );
       assert.ok(
-        (await panel.boundingBox())!.height < 175,
+        (await panel.boundingBox())!.height < 200,
         "quota panel must leave room for servers",
       );
       await panel.getByText("Gemini · 5시간",{exact:true}).waitFor();

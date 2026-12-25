@@ -41,7 +41,7 @@ export const TeamNow = memo(function TeamNow({ member }: { member?: string }) {
     <div className="team-now">
       <div ref={left} className="team-left" data-roomy={roomy || undefined}>
         {/* The tasks begin on the screen. */}
-        <Scene selected={member} height={height * (roomy ? 1 / 2 : 2 / 3)} />
+        <Scene selected={member} height={height * (roomy ? 0.54 : 0.72)} />
         <div className="team-aims">
           <Gatherings />
           <Plan open={roomy} />

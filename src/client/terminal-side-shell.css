@@ -4,7 +4,7 @@
   gap: 2px;
   min-width: 0;
   padding: 2px;
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--bg);
 }
 .terminal-usage-header .terminal-usage-views button {
@@ -13,7 +13,7 @@
   width: auto;
   height: 22px;
   padding: 0 10px;
-  border-radius: 4px;
+  border-radius: 6px;
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -81,7 +81,7 @@
   padding: 4px 6px 4px 12px;
   border-bottom: 1px solid var(--border);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .terminal-side-shell-bar > span {
   flex: 1;
@@ -110,7 +110,7 @@
   margin: 0;
   padding: 6px 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--panel);
   color: var(--muted);
   font-size: 12px;

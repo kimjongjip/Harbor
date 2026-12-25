@@ -264,7 +264,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       await page.waitForFunction(() => !!(window as any).term);
       assert.ok(await page.evaluate(() => {
         const mount = document.querySelector('.terminal-mount')!.getBoundingClientRect(), panel = document.querySelector('.terminal-usage')!.getBoundingClientRect();
-        return mount.right <= panel.left + 1 && Math.abs(mount.top - panel.top) < 1;
+        return mount.right <= panel.left + 1 && Math.abs(mount.top - panel.top) < 16 && panel.bottom > mount.top + mount.height / 2;
       }), "real TerminalPane reserves a right column for the Harbor panel");
       for (
         let i = 0;

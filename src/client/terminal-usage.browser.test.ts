@@ -141,7 +141,8 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
               .getBoundingClientRect();
           return (
             terminal.right <= panel.left + 1 &&
-            Math.abs(terminal.top - panel.top) < 1
+            Math.abs(terminal.top - panel.top) < 16 &&
+            panel.bottom > terminal.top + terminal.height / 2
           );
         }),
         "usage is a right column, never a bottom row or an overlay",

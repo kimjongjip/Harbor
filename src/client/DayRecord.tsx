@@ -305,7 +305,6 @@ export function Now({
         Number(b.state === "waiting") - Number(a.state === "waiting") ||
         b.spans.at(-1)![0] - a.spans.at(-1)![0],
     );
-  if (!going.length) return <p className="journal-none">지금 일하는 AI는 없습니다.</p>;
   return going.map((task) => {
     const asked = task.more.at(-1) || task.ask;
     const from = task.team ? task.askedAt : task.spans.at(-1)![0];

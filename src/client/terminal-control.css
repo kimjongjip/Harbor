@@ -5,16 +5,17 @@
   flex: 0 0 40px;
   min-width: 0;
   padding: 0 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
+  border-bottom: 0;
+  background: var(--fill);
   color: var(--muted);
   font-size: 12px;
   z-index: 2;
+  margin: 0 12px 8px 4px;
+  border-radius: 12px;
 }
 .terminal-control-bar.viewing {
   background: var(--warning-soft);
   color: var(--warning);
-  border-bottom-color: color-mix(in srgb, var(--warning) 35%, var(--border));
 }
 .terminal-control-mode {
   display: inline-flex;
@@ -24,7 +25,7 @@
   font-size: 13px;
 }
 .terminal-control-bar.controlling .terminal-control-mode {
-  color: var(--accent);
+  color: var(--muted);
 }
 .terminal-control-description {
   flex: 1;
@@ -36,10 +37,11 @@
   flex-shrink: 0;
   margin-left: auto;
   padding: 5px 10px;
-  border: 1px solid currentColor;
-  border-radius: 6px;
+  border: 0;
+  border-radius: 8px;
   color: inherit;
   font-weight: 600;
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 .terminal-control-slot {
   display: flex;
@@ -51,15 +53,13 @@
 }
 .terminal-control-bar.in-toolbar {
   flex: 0 0 auto;
-  height: 30px;
+  height: 34px;
   gap: 8px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
   white-space: nowrap;
-}
-.terminal-control-bar.in-toolbar.viewing {
-  border-color: color-mix(in srgb, var(--warning) 35%, var(--border));
+  margin: 0;
 }
 .terminal-control-bar.in-toolbar .terminal-control-mode {
   gap: 5px;
@@ -67,13 +67,13 @@
 }
 .terminal-control-bar.in-toolbar .terminal-control-description {
   max-width: 150px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .terminal-control-bar.in-toolbar button {
   margin-left: 0;
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
 }
 @media (max-width: 1400px) {
   .terminal-control-bar.in-toolbar .terminal-control-description {

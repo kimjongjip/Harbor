@@ -17,7 +17,7 @@
   padding: 20px 2px 17px;
 }
 .terminal-workspace-heading .eyebrow {
-  font-size: calc(var(--ui-font-size, 14px) * 9 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   letter-spacing: 1.3px;
   margin-bottom: 6px;
   color: var(--muted);
@@ -49,7 +49,7 @@
   align-items: center;
   gap: 10px;
   padding: 5px 7px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 7px 7px 0 0;
 }
 .terminal-workspace .terminal-tabs {
@@ -59,8 +59,8 @@
   background: transparent;
 }
 .terminal-workspace .terminal-tab.active {
-  background: var(--bg);
-  border-color: var(--border);
+  background: var(--lift);
+  border-color: transparent;
   box-shadow: 0 1px 3px var(--shadow-color);
 }
 .terminal-workspace .terminal-tab button {
@@ -99,12 +99,9 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 0;
+  border-radius: 16px;
   background: var(--terminal-bg);
-}
-.terminal-card.focused {
-  border-color: var(--accent);
 }
 .terminal-card-header {
   display: flex;
@@ -113,9 +110,9 @@
   height: 41px;
   padding: 0 10px;
   gap: 8px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
   color: var(--muted);
-  background: var(--panel);
+  background: var(--terminal-bg);
 }
 .terminal-card-title {
   min-width: 0;
@@ -134,10 +131,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .terminal-ended {
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--red);
 }
 .terminal-card-body {
@@ -151,14 +148,15 @@
 }
 .terminal-add-pane {
   min-height: 100px;
-  border: 1px dashed var(--border);
-  border-radius: 6px;
+  border: 0;
+  border-radius: 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 9px;
   color: var(--muted);
+  background: var(--fill);
 }
 .terminal-add-pane:hover {
   background: var(--panel);
@@ -177,7 +175,7 @@
   justify-content: space-between;
   gap: 12px;
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .terminal-workspace-caption code {
   color: var(--text);
@@ -197,9 +195,9 @@
   height: 66px;
   display: grid;
   place-items: center;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 17px;
+  background: var(--bg);
+  border: 0;
+  border-radius: 20px;
   color: var(--text);
 }
 .terminal-welcome h2 {
@@ -238,8 +236,8 @@
   display: flex;
   gap: 11px;
   padding: 15px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  border: 0;
+  border-radius: 14px;
   background: var(--panel);
   margin: 15px 0;
 }
@@ -260,8 +258,8 @@
   flex: 1;
   margin: 0 -12px;
   position: relative;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  border-top: 0;
+  border-bottom: 0;
   overflow: hidden;
 }
 .explorer-header {
@@ -283,7 +281,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .explorer-path {
   display: flex;
@@ -294,9 +292,9 @@
 .explorer-path input {
   flex: 1;
   min-width: 0;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   padding: 6px;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 .directory-tree {
   overflow: auto;
@@ -340,9 +338,9 @@
   align-items: center;
   justify-content: space-between;
   padding: 7px 10px;
-  border-top: 1px solid var(--border);
+  border-top: 0;
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .explorer-footer label,
 .explorer-footer button {
@@ -360,7 +358,7 @@
   margin: 0 8px;
   color: var(--red);
   background: var(--error-soft);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -408,7 +406,7 @@
   align-items: center;
   gap: 5px;
   padding: 6px 10px;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--accent);
   overflow-wrap: anywhere;
 }
@@ -424,10 +422,10 @@
   z-index: 81;
   min-width: 210px;
   padding: 5px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 0;
+  border-radius: 12px;
   background: var(--bg);
-  box-shadow: 0 8px 30px var(--shadow-color);
+  box-shadow: 0 8px 28px #0000001f;
 }
 .directory-context-menu > * {
   display: flex;
@@ -457,7 +455,7 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  border-radius: 6px;
+  border-radius: 8px;
   color: var(--muted);
 }
 .notification-button.has-unread {
@@ -465,7 +463,7 @@
   background: var(--warning-soft);
 }
 .notification-button b {
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .notification-panel {
   position: absolute;
@@ -473,9 +471,9 @@
   top: 39px;
   right: 0;
   width: min(360px, 90vw);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  box-shadow: 0 12px 35px var(--shadow-color);
+  border: 0;
+  border-radius: 12px;
+  box-shadow: 0 8px 28px #0000001f;
   background: var(--bg);
   overflow: hidden;
 }
@@ -484,7 +482,7 @@
   align-items: center;
   gap: 4px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
 }
 .notification-panel > header > b {
   flex: 1;
@@ -510,7 +508,7 @@
   text-align: left;
   width: 100%;
   padding: 13px 15px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
 }
 .notification-item:hover {
   background: var(--panel);
@@ -529,7 +527,7 @@
 .notification-item time {
   margin-left: auto;
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   font-weight: 400;
   white-space: nowrap;
 }
@@ -543,13 +541,13 @@
 }
 .notification-item small {
   color: var(--accent);
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .terminal-notice-badge {
   background: var(--warning-soft);
   color: var(--warning);
-  border-radius: 4px;
-  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  border-radius: 6px;
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   padding: 2px 5px;
 }
 .terminal-card.has-notice {
@@ -605,7 +603,7 @@
     font-size: calc(var(--ui-font-size, 14px) * 17 / 12);
   }
   .terminal-workspace-heading p {
-    font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   }
   .terminal-live-count {
     display: none;

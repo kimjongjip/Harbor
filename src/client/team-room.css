@@ -22,7 +22,7 @@
   min-height: 0;
   height: 100%;
   container: team / inline-size;
-  background: var(--panel);
+  background: var(--page);
 }
 /* The bars of the window: as thin in the dark as in the light, and to be seen
    on both grounds. */
@@ -35,7 +35,7 @@
 }
 .team-room ::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
-  border-radius: 5px;
+  border-radius: 8px;
   background: var(--team-edge) padding-box;
 }
 .team-room :where(h1, h2, h3, h4, p, dl, dt, dd, ul, ol) {
@@ -112,14 +112,14 @@
   display: inline-flex;
   gap: 5px;
   align-items: center;
-  min-height: 31px;
-  padding: 0 11px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
+  min-height: 34px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--fill);
   color: var(--text);
   font-size: var(--team-small);
-  font-weight: 500;
+  font-weight: 600;
   white-space: nowrap;
 }
 .team-room
@@ -137,26 +137,24 @@
 .team-room .team-do summary:hover,
 .team-room .team-do button[aria-expanded="true"],
 .team-room .team-decide button[aria-expanded="true"] {
-  background: var(--surface);
+  background: var(--fill-hover);
 }
 .team-room button.team-main-button {
-  min-height: 31px;
-  padding: 0 14px;
-  border: 1px solid var(--accent);
-  border-radius: 6px;
-  background: var(--accent);
-  color: var(--on-accent);
+  min-height: 34px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--primary-bg);
+  color: var(--on-primary);
   font-size: var(--team-small);
   font-weight: 600;
   white-space: nowrap;
 }
 .team-room button.team-main-button:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 88%, var(--text));
+  background: var(--primary-hover);
 }
 .team-room button.team-main-button:disabled {
-  border-color: var(--border);
-  background: var(--surface);
+  background: var(--fill);
   color: var(--muted);
 }
 
@@ -167,16 +165,16 @@
   grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
   gap: 0 16px;
   align-items: center;
-  padding: 10px 20px 0;
+  padding: 14px 24px 0;
 }
 .team-head h1 {
   display: grid;
   min-width: 3em;
   margin-left: -7px;
-  font-size: 1.28em;
+  font-size: 1.4667em;
   font-weight: 700;
   line-height: 1.4;
-  letter-spacing: -0.018em;
+  letter-spacing: -0.025em;
 }
 /* The field is as wide as the name in it. */
 .team-head h1::before {
@@ -193,14 +191,14 @@
   min-width: 100%;
   padding: 1px 7px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   font: inherit;
   letter-spacing: inherit;
   text-overflow: ellipsis;
 }
 .team-head h1 > input:hover {
-  background: var(--surface);
+  background: var(--fill);
 }
 .team-head h1 > input:focus {
   background: var(--bg);
@@ -240,18 +238,22 @@
 .team-do .act-more > div {
   position: absolute;
   z-index: 20;
-  top: 35px;
+  top: 40px;
   right: 0;
   min-width: 164px;
-  padding: 5px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 6px;
+  border: 0;
+  border-radius: 14px;
   background: var(--bg);
-  box-shadow: 0 6px 18px var(--shadow-color);
+  box-shadow: 0 8px 28px #0000001f;
 }
 .team-room .team-do .act-more > div button {
   width: 100%;
   border: 0;
+  background: transparent;
+}
+.team-room .team-do .act-more > div button:hover:not(:disabled) {
+  background: var(--fill);
 }
 .team-stands {
   display: -webkit-box;
@@ -268,9 +270,9 @@
   gap: 8px;
   align-items: center;
   margin-top: 8px;
-  padding: 9px 14px;
-  border: 1px solid var(--team-edge);
-  border-radius: 8px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 14px;
   background: var(--bg);
 }
 .team-sure > span {
@@ -281,19 +283,19 @@
   display: flex;
   flex: none;
   gap: 4px 22px;
-  margin-top: 6px;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--border);
+  margin-top: 8px;
+  padding: 0 24px;
+  border-bottom: 0;
 }
 .team-room .team-tabs button {
   display: flex;
   gap: 6px;
   align-items: baseline;
   margin-bottom: -1px;
-  padding: 5px 1px 7px;
+  padding: 6px 1px 9px;
   border-bottom: 2px solid transparent;
   color: var(--muted);
-  font-weight: 500;
+  font-weight: 600;
 }
 .team-room .team-tabs button:hover {
   color: var(--text);
@@ -314,11 +316,8 @@
   flex: none;
   gap: 10px;
   max-height: 44%;
-  padding: 12px 20px;
+  padding: 12px 24px;
   overflow-y: auto;
-}
-.team-attention + .team-body {
-  border-top: 1px solid var(--border);
 }
 .team-attention > p {
   color: var(--warning);
@@ -328,9 +327,9 @@
   flex-wrap: wrap;
   gap: 4px 6px;
   align-items: center;
-  padding: 7px 8px 7px 14px;
-  border: 1px solid var(--team-edge);
-  border-radius: 8px;
+  padding: 10px 10px 10px 16px;
+  border: 0;
+  border-radius: 14px;
   background: var(--bg);
 }
 .team-away > b {
@@ -339,19 +338,21 @@
 }
 .team-room .team-away > button {
   padding: 2px 9px;
-  border-radius: 6px;
+  border-radius: 8px;
   text-decoration: underline;
   text-decoration-color: var(--team-edge);
   text-underline-offset: 4px;
 }
 .team-room .team-away > button:hover {
-  background: var(--surface);
+  background: var(--fill);
 }
 .team-room .team-away > .team-away-close {
   margin-left: auto;
-  border: 1px solid var(--border);
+  border: 0;
   font-size: var(--team-small);
   text-decoration: none;
+  padding: 5px 11px;
+  background: var(--fill);
 }
 .team-asks {
   display: flex;
@@ -361,9 +362,9 @@
 .team-asks > .ask-box {
   flex: 1 1 25em;
   margin: 0;
-  padding: 11px 16px 13px;
-  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
-  border-radius: 8px;
+  padding: 16px 20px 18px;
+  border: 0;
+  border-radius: 16px;
   background: var(--bg);
 }
 /* Also below a long question it is in sight. */
@@ -375,7 +376,7 @@
   align-items: center;
   margin: -6px 0 -8px;
   padding: 4px 0;
-  background: var(--panel);
+  background: var(--page);
   color: var(--muted);
   font-size: var(--team-small);
   font-weight: 600;
@@ -390,6 +391,10 @@
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
   overflow: hidden;
+  padding-top: 10px;
+}
+.team-attention + .team-body {
+  padding-top: 0;
 }
 .team-main {
   display: flex;
@@ -437,8 +442,12 @@
   min-width: 0;
   min-height: 0;
   container: says / inline-size;
-  border-top: 1px solid var(--border);
+  border-top: 0;
   background: var(--bg);
+}
+.team-left > .team-scene {
+  margin: 0 14px 0 24px;
+  border-radius: 20px;
 }
 .team-room[data-member="true"] .team-now {
   grid-template-rows: minmax(0, 1fr);
@@ -446,15 +455,27 @@
 @container main (min-width: 820px) {
   .team-now,
   .team-room[data-member="true"] .team-now {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    /* The office keeps room for two rows of six beside its margin. */
+    grid-template-columns: minmax(0, 52fr) minmax(0, 48fr);
     grid-template-rows: minmax(0, 1fr);
   }
   .team-room[data-member="true"] .team-now {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* The place of the scroll bar is the gap to the talk. */
+  .team-left > .team-scene {
+    margin-right: 0;
+  }
+  .team-left > :is(.team-aims, .team-tasks) {
+    padding-right: 0;
+  }
+  .team-left[data-roomy] {
+    padding-right: 10px;
+  }
   .team-says {
+    margin-right: 24px;
     border-top: 0;
-    border-left: 1px solid var(--border);
+    border-radius: 20px 20px 0 0;
   }
 }
 @container main (min-width: 1640px) {
@@ -465,7 +486,7 @@
 /* The office goes across; below it the plan and the tasks have their own height. */
 .team-left[data-roomy] {
   display: grid;
-  grid-template-rows: fit-content(50%) minmax(0, 1fr);
+  grid-template-rows: fit-content(54%) minmax(0, 1fr);
   grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
   overflow: hidden;
   scrollbar-gutter: auto;
@@ -483,7 +504,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   align-content: start;
-  padding: 14px 20px 0;
+  padding: 18px 14px 0 24px;
 }
 .team-aims:empty {
   display: none;
@@ -492,9 +513,9 @@
   padding-bottom: 28px;
 }
 .team-meets {
-  padding: 11px 13px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 16px;
   background: var(--bg);
 }
 .team-meets > header {
@@ -532,9 +553,9 @@
 }
 
 .team-plan {
-  padding: 7px 13px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 11px 16px;
+  border: 0;
+  border-radius: 16px;
   background: var(--bg);
 }
 .team-room .team-plan .team-opens > button {
@@ -556,7 +577,7 @@
   margin-left: 20px;
 }
 .team-tasks {
-  padding: 14px 20px 28px;
+  padding: 18px 14px 28px 24px;
 }
 .team-aims header,
 .team-tasks > header {
@@ -575,14 +596,14 @@
   gap: 4px;
   align-items: center;
   align-self: center;
-  margin: 0 -8px 0 auto;
+  margin: 0 0 0 auto;
   padding: 3px 8px;
-  border-radius: 6px;
+  border-radius: 8px;
   color: var(--muted);
   font-size: var(--team-small);
 }
 .team-room .team-tasks > header button:hover {
-  background: var(--surface);
+  background: var(--fill);
   color: var(--text);
 }
 .team-tasks h3 {
@@ -605,18 +626,17 @@
   rotate: 90deg;
 }
 .team-task {
-  border: 1px solid var(--border);
+  border: 0;
   background: var(--bg);
 }
-.team-task + .team-task {
-  border-top: 0;
-}
 h3 + .team-task {
-  border-radius: 8px 8px 0 0;
+  border-radius: 14px 14px 0 0;
+  padding-top: 5px;
 }
 .team-task:last-child {
-  border-bottom-right-radius: 8px;
-  border-bottom-left-radius: 8px;
+  border-bottom-right-radius: 14px;
+  border-bottom-left-radius: 14px;
+  padding-bottom: 5px;
 }
 .team-room .team-task > button {
   display: grid;
@@ -624,11 +644,11 @@ h3 + .team-task {
   gap: 0 6px;
   align-items: baseline;
   width: 100%;
-  padding: 6px 13px;
-  border-radius: 7px;
+  padding: 8px 16px;
+  border-radius: 10px;
 }
 .team-room .team-task > button:hover {
-  background: color-mix(in srgb, var(--panel) 60%, var(--bg));
+  background: var(--fill);
 }
 .team-task > button > b {
   color: var(--muted);
@@ -658,7 +678,7 @@ h3 + .team-task {
 }
 .team-task > .team-text {
   margin: -3px 0 0;
-  padding: 0 14px 8px calc(13px + 2.5em + 6px);
+  padding: 0 16px 8px calc(16px + 2.5em + 6px);
   color: var(--team-soft);
   font-size: 0.9333em;
 }
@@ -668,7 +688,7 @@ h3 + .team-task {
 .team-task > div:not(.team-text) {
   display: grid;
   gap: 4px;
-  padding: 2px 14px 13px calc(13px + 2.5em + 6px);
+  padding: 2px 16px 13px calc(16px + 2.5em + 6px);
 }
 .team-task h4 {
   margin-top: 6px;
@@ -692,21 +712,22 @@ h3 + .team-task {
   display: grid;
   gap: 8px;
   margin: 8px 0 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--team-edge);
-  border-radius: 8px;
+  padding: 16px;
+  border: 0;
+  border-radius: 16px;
   background: var(--bg);
 }
 .team-room .team-form > :is(input, textarea),
 .team-room .team-form textarea {
   width: 100%;
-  min-height: 34px;
+  min-height: 40px;
   max-height: 12em;
-  padding: 5px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  padding: 8px 13px;
+  border: 0;
+  border-radius: 10px;
   field-sizing: content;
   resize: none;
+  background: var(--fill);
 }
 .team-form footer {
   display: flex;
@@ -746,7 +767,7 @@ h3 + .team-task {
   flex-direction: column;
   justify-content: flex-end;
   min-height: 100%;
-  padding: 14px 20px 16px;
+  padding: 16px 24px 16px;
 }
 .team-stream .team-none {
   margin: auto;
@@ -763,15 +784,15 @@ h3 + .team-task {
   align-items: center;
   align-self: center;
   margin-bottom: 8px;
-  padding: 4px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--fill);
   color: var(--muted);
   font-size: var(--team-small);
 }
 .team-room .team-older:hover {
-  background: var(--surface);
+  background: var(--fill-hover);
   color: var(--text);
 }
 .team-room .team-to-end {
@@ -781,11 +802,11 @@ h3 + .team-task {
   display: inline-flex;
   gap: 5px;
   align-items: center;
-  padding: 5px 13px;
-  border: 1px solid var(--team-edge);
-  border-radius: 7px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 18px;
   background: var(--bg);
-  box-shadow: 0 3px 12px var(--shadow-color);
+  box-shadow: 0 4px 16px #00000024;
   font-size: var(--team-small);
   font-weight: 600;
   transform: translateX(-50%);
@@ -942,9 +963,9 @@ h3 + .team-task {
 }
 /* The user's own words stand out: everything after them follows from them. */
 .team-talk[data-mine] > div > .team-text {
-  padding: 6px 13px;
-  border-radius: 8px;
-  background: var(--surface);
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: var(--panel);
 }
 .team-why {
   padding-left: 11px;
@@ -965,9 +986,9 @@ h3 + .team-task {
   font-size: 0.92em;
 }
 .team-room .team-command {
-  padding: 6px 11px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
   background: var(--panel);
 }
 
@@ -1131,8 +1152,8 @@ h3 + .team-task {
   min-width: 0;
   margin: 6px 0 4px;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 0;
+  border-radius: 10px;
   background: var(--panel);
 }
 .team-output > pre {
@@ -1147,17 +1168,17 @@ h3 + .team-task {
   font-size: var(--team-small);
 }
 .team-room .team-output > button {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
 }
 .team-room .team-diff > button {
-  border-top: 1px solid var(--border);
+  border-top: 0;
 }
 .team-room :is(.team-output, .team-diff) > button:hover {
   background: var(--surface);
   color: var(--text);
 }
 .team-diff {
-  background: var(--bg);
+  background: var(--panel);
   font-family: var(--font-mono);
   font-size: 0.8667em;
   line-height: 1.6;
@@ -1190,7 +1211,7 @@ h3 + .team-task {
 .team-diff > [data-kind="hunk"] {
   display: block;
   padding: 2px 12px;
-  background: var(--panel);
+  background: transparent;
   color: var(--muted);
   font-size: 0.93em;
 }
@@ -1218,11 +1239,11 @@ h3 + .team-task {
   display: grid;
   flex: none;
   grid-template-columns: minmax(6.5em, auto) minmax(0, 1fr) auto;
-  gap: 6px 12px;
+  gap: 6px 8px;
   align-items: end;
   margin: 0;
-  padding: 10px 20px 14px;
-  border-top: 1px solid var(--border);
+  padding: 10px 24px 16px;
+  border-top: 0;
   background: var(--bg);
 }
 .team-composer:not(:has(> .flat-select)) {
@@ -1231,28 +1252,33 @@ h3 + .team-task {
 .team-composer > .flat-select {
   width: 9.5em;
 }
+.team-composer > .flat-select > select {
+  min-height: 44px;
+  border-radius: 12px;
+}
 .team-room .team-composer > textarea {
-  min-height: 38px;
+  min-height: 44px;
   max-height: 11em;
-  padding: 7px 12px;
-  border: 1px solid var(--team-edge);
-  border-radius: 7px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 12px;
   line-height: 1.5;
   field-sizing: content;
   resize: none;
+  background: var(--fill);
 }
 .team-room .team-composer > button {
-  min-height: 38px;
-  padding: 0 16px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  min-height: 44px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 12px;
   color: var(--muted);
   font-weight: 600;
+  background: var(--fill);
 }
 .team-room .team-composer > button:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--primary-bg);
+  color: var(--on-primary);
 }
 .team-composer > p {
   grid-column: 1 / -1;
@@ -1280,8 +1306,8 @@ h3 + .team-task {
   flex-wrap: wrap;
   gap: 4px 30px;
   align-items: center;
-  padding: 5px 20px;
-  border-bottom: 1px solid var(--border);
+  padding: 10px 24px 6px;
+  border-bottom: 0;
   background: var(--bg);
 }
 .team-bar > [role="group"] {
@@ -1294,9 +1320,9 @@ h3 + .team-task {
   display: inline-flex;
   gap: 5px;
   align-items: center;
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
   color: var(--muted);
   font-size: var(--team-small);
   white-space: nowrap;
@@ -1305,7 +1331,7 @@ h3 + .team-task {
   color: var(--text);
 }
 .team-room .team-bar > [role="group"] > button[aria-pressed="true"] {
-  background: var(--surface);
+  background: var(--fill);
   color: var(--text);
   font-weight: 600;
 }
@@ -1327,7 +1353,7 @@ h3 + .team-task {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px 20px 24px;
+  padding: 6px 24px 24px;
   container: stream / inline-size;
 }
 .team-by-task h3 {
@@ -1340,7 +1366,7 @@ h3 + .team-task {
   margin-left: 2px;
 }
 .team-by-task section {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
 }
 .team-room .team-by-task section > button {
   display: grid;
@@ -1388,7 +1414,7 @@ h3 + .team-task {
 
 .team-page {
   overflow-y: auto;
-  padding: 16px 20px 36px;
+  padding: 18px 24px 36px;
 }
 .team-page > .team-none {
   max-width: 44em;
@@ -1442,9 +1468,9 @@ h3 + .team-task {
 }
 .team-opinion,
 .team-gathering {
-  padding: 13px 18px 15px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 18px 20px 20px;
+  border: 0;
+  border-radius: 16px;
   background: var(--bg);
 }
 .team-opinion + .team-opinion {
@@ -1582,10 +1608,11 @@ h3 + .team-task {
 .team-room .team-decide input {
   flex: 1;
   min-width: 0;
-  min-height: 34px;
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  min-height: 40px;
+  padding: 6px 13px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--fill);
 }
 .team-gathering > .team-opens {
   margin-top: 10px;
@@ -1609,20 +1636,20 @@ h3 + .team-task {
 
 .team-work {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   align-content: start;
 }
 .team-work > div {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   align-content: start;
   min-width: 0;
 }
 .team-work section {
   min-width: 0;
-  padding: 14px 20px 17px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 20px 22px 22px;
+  border: 0;
+  border-radius: 16px;
   background: var(--bg);
 }
 .team-work h2 {
@@ -1662,7 +1689,7 @@ h3 + .team-task {
 }
 .team-check {
   padding: 5px 0;
-  border-top: 1px solid var(--border);
+  border-top: 0;
 }
 .team-check > p,
 .team-room .team-check > .team-opens > button {
@@ -1690,10 +1717,10 @@ h3 + .team-task {
   width: calc(100% + 16px);
   margin: 0 -8px;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 .team-room .team-folder > button:hover {
-  background: var(--panel);
+  background: var(--fill);
 }
 .team-folder > button > svg {
   color: var(--muted);
@@ -1712,7 +1739,7 @@ h3 + .team-task {
   align-items: start;
   margin: 4px 0 12px;
   padding: 11px 14px;
-  border-radius: 7px;
+  border-radius: 10px;
   background: var(--panel);
 }
 /* As wide with each of its words, so that the text beside it stays. */
@@ -1749,7 +1776,7 @@ h3 + .team-task {
   justify-content: space-between;
   min-width: 0;
   padding: 3px 9px;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 .team-room button.team-change:hover {
   background: var(--panel);
@@ -1840,7 +1867,7 @@ h3 + .team-task {
   justify-self: start;
   margin: -6px 0 4px;
   padding: 4px 9px 4px 6px;
-  border-radius: 6px;
+  border-radius: 8px;
   color: var(--muted);
   font-size: var(--team-small);
 }
@@ -2030,7 +2057,7 @@ h3 + .team-task {
 .team-room .team-last {
   margin-top: 6px;
   padding: 8px 13px;
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--panel);
 }
 
