@@ -71,7 +71,7 @@ export class MobileConversations {
           items: detail.items
             .filter((item) => item.kind === "user" || item.kind === "assistant")
             .map(
-              ({ id, turnId, kind, text, imageCount, phase, turnStatus, midTurn, origin, detail }) => ({
+              ({ id, turnId, kind, text, imageCount, phase, turnStatus, midTurn, origin, detail, questions }) => ({
                 id,
                 turnId,
                 kind,
@@ -84,6 +84,7 @@ export class MobileConversations {
                 ...(origin ? { origin } : {}),
                 // Only a sender's name is shown; a summary can be very long.
                 ...(origin === "channel" && detail ? { detail } : {}),
+                ...(questions ? { questions } : {}),
               }),
             ),
           ...(options.includeActivity && detail.timeline

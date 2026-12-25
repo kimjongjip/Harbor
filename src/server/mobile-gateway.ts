@@ -157,6 +157,8 @@ export class MobileGateway {
   private pendingInputs = new Set<string>();
   /** The requests there were at the last change. */
   private knownRequests = new Set<string>();
+  /** How many questions each terminal's CLI showed as open then. */
+  private knownQuestions = new Map<string, number>();
   private changing = false;
   private uploads = 0;
   private previews = new Set<string>();
@@ -402,7 +404,22 @@ export class MobileGateway {
             r.terminal.terminalId,
           );
       this.knownRequests = new Set(state.requests.map((r) => r.id));
+      for (const { id, questions = 0 } of state.terminals)
+        if (questions > (this.knownQuestions.get(id) ?? 0))
+          void this.access.notify(
+            "Harbor · 질문",
+            "AI가 일하면서 물어본 것이 있습니다. 눌러서 답하세요.",
+            id,
+          );
+      this.knownQuestions = this.openQuestions(state);
     }, 100);
+  }
+  private openQuestions({ terminals }: Pick<MobileState, "terminals">) {
+    return new Map(
+      terminals.flatMap(({ id, questions }) =>
+        questions ? [[id, questions] as const] : [],
+      ),
+    );
   }
   /** Tells the phones that a team needs the user or is over. The lock screen
    * shows it, so it says neither which team nor what about. `id` is the
@@ -422,9 +439,9 @@ export class MobileGateway {
   async start() {
     if (!this.access.config.enabled || this.server) return;
     this.error = "";
-    this.knownRequests = new Set(
-      this.operations.state().requests.map((r) => r.id),
-    );
+    const known = this.operations.state();
+    this.knownRequests = new Set(known.requests.map((r) => r.id));
+    this.knownQuestions = this.openQuestions(known);
     const app = express();
     app.disable("x-powered-by");
     app.use((req, res, next) => {

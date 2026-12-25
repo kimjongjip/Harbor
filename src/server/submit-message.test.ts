@@ -44,6 +44,26 @@ function cli(enters: Enter[], options: { bracketed?: boolean; lag?: number; type
   return { run, sent, write, writes, screen, enters: () => writes.filter((w) => w === "\r").length };
 }
 
+test("a message never becomes the answer in Codex's open question panel", async () => {
+  const c = cli([]);
+  const panel = (keys = "enter submit   ctrl+] skip   shift+→ main prompt") =>
+    c.screen.append(`\x1b[2J\x1b[H• Queued follow-up inputs\r\n  색은요?\r\n  › 1. 빨강\r\n    2. Other\r\n\r\n  ${keys}`);
+  panel();
+  const write = (data: string) => {
+    if (data === "\x1b[1;2C") c.write("");
+    else c.write(data);
+    c.writes[c.writes.length - 1] = data;
+  };
+  assert.equal(await c.run("다른 말", { write }), "sent");
+  assert.deepEqual(c.writes, ["\x1b[1;2C", "\x1b[200~다른 말\x1b[201~", "\r"]);
+  assert.deepEqual(c.sent, ["다른 말"]);
+  // It does not close: nothing is written into it.
+  panel();
+  const writes: string[] = [];
+  await assert.rejects(c.run("또 다른 말", { write: (data) => void writes.push(data) }), /질문 창/);
+  assert.deepEqual(writes, ["\x1b[1;2C"]);
+});
+
 test("a message that leaves the input box gets exactly one Enter", async () => {
   const c = cli([]);
   assert.equal(await c.run("질문\n둘째 줄"), "sent");

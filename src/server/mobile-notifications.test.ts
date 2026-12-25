@@ -112,3 +112,33 @@ test("late expired push cannot delete a replacement subscription or resurrect a 
     await f.close();
   }
 });
+
+test("a question that Codex asks while it goes on is told once, and nothing of it", async (t) => {
+  const f = await mobileFixture();
+  try {
+    const cookie = await f.pair();
+    const sent: { title: string; body: string; url: string }[] = [];
+    t.mock.method(webpush, "sendNotification", async (_: unknown, payload: string) => {
+      sent.push(JSON.parse(payload));
+      return { statusCode: 201, body: "", headers: {} };
+    });
+    await f.http("/mobile-api/push", undefined, { cookie });
+    await f.http("/mobile-api/push", subscription(), { cookie });
+    const show = async (questions?: number) => {
+      f.state.terminals[0].questions = questions;
+      f.gateway.changed();
+      await delay(130);
+      return sent.length;
+    };
+    assert.equal(await show(1), 1);
+    assert.equal(await show(1), 1);
+    assert.equal(await show(2), 2);
+    assert.equal(await show(1), 2, "one was answered");
+    assert.equal(await show(), 2);
+    assert.equal(await show(1), 3);
+    assert.equal(sent[0].title, "Harbor · 질문");
+    assert.equal(sent[0].url, `/mobile/?terminal=${f.id}`);
+  } finally {
+    await f.close();
+  }
+});

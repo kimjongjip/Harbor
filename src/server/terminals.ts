@@ -96,6 +96,9 @@ interface Entry {
   /** Until when Claude waits to go on by itself, as in a /loop. Its screen does
    * not show it, and the timer ends with it too. */
   wakesAt?: number;
+  /** Questions Codex shows as open, and since when its screen shows fewer. */
+  questions?: number;
+  fewerQuestions?: number;
   /** Codex runs here but its launch never reached Harbor: seen on screen. */
   screenAgent?: "codex";
   colors: TerminalColorResponder;
@@ -589,13 +592,34 @@ export class Terminals extends EventEmitter {
     // The phone keeps a Codex seen only on screen as the shell it shows, and
     // Claude's hook state beside what its screen shows: the notice of an
     // answer waits for Stop's idle.
-    return [...this.entries.values()].map((entry) =>
-      !entry.info.agentKind || !this.screenWorking(entry)
-        ? entry.info
-        : entry.info.agentKind === "codex"
-          ? { ...entry.info, agentState: "working" as const }
-          : { ...entry.info, screenWorking: true },
-    );
+    return [...this.entries.values()].map((entry) => {
+      const { agentKind, exited } = entry.info,
+        info =
+          agentKind === "codex" && !exited && entry.questions
+            ? { ...entry.info, questions: entry.questions }
+            : entry.info;
+      return !agentKind || !this.screenWorking(entry)
+        ? info
+        : agentKind === "codex"
+          ? { ...info, agentState: "working" as const }
+          : { ...info, screenWorking: true };
+    });
+  }
+  /** A frame that is only half drawn can lack them: fewer are taken over when
+   * the screen still says so a second later. */
+  private countQuestions(entry: Entry, count: number) {
+    const before = entry.questions ?? 0;
+    if (count >= before) entry.fewerQuestions = undefined;
+    else if (Date.now() - (entry.fewerQuestions ??= Date.now()) < 1000) {
+      setTimeout(() => {
+        if (!entry.info.exited && this.entries.get(entry.info.id) === entry)
+          this.checkScreen(entry);
+      }, 1000).unref();
+      return;
+    } else entry.fewerQuestions = undefined;
+    if (count === before) return;
+    entry.questions = count;
+    this.emit("mobileActivity");
   }
   private receive(entry: Entry, data: string) {
     entry.lastOutput = Date.now();
@@ -645,21 +669,22 @@ export class Terminals extends EventEmitter {
           await this.watchScreenAgent(entry);
           return;
         }
+        // Another CLI has taken its place meanwhile.
+        if (kind !== "codex" && kind !== "claude") return;
         const session =
           entry.info.agentSessionId || entry.info.resumeThreadId || "";
-        const screen =
-          kind === "claude"
-            ? await entry.buffer.claudeWorking()
-            : kind === "codex"
-              ? { working: await entry.buffer.codexWorking(), prompt: false, rest: false, jobs: false }
-              : undefined;
+        const codex =
+          kind === "codex" ? await entry.buffer.codexState() : undefined;
+        const screen = codex
+          ? { working: codex.working, prompt: false, rest: false, jobs: false }
+          : await entry.buffer.claudeWorking();
         if (
-          !screen ||
           entry.info.agentKind !== kind ||
           session !==
             (entry.info.agentSessionId || entry.info.resumeThreadId || "")
         )
           return;
+        if (codex) this.countQuestions(entry, codex.questions);
         if (kind === "claude") this.watchRest(entry, screen.rest);
         if (
           entry.mayWork &&

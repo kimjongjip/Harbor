@@ -3,6 +3,9 @@ import type { PromptView } from "../shared/cli-prompt-input.js";
 export interface MessageScreen extends PromptView {
   /** The program asked for bracketed paste (mode 2004). */
   bracketedPaste: boolean;
+  /** Codex's panel for a question of its own is open: what is typed now
+   * becomes the answer to that question. */
+  answering?: boolean;
 }
 export interface MessageSubmission {
   text: string;
@@ -21,6 +24,8 @@ const ENTER_AFTER_PASTE = 200;
 const POLL = 40;
 const PASTE_SHOWN_LIMIT = 2500;
 const ENTERS = 3;
+/** Shift+→, "main prompt" in Codex's panel. The question stays open. */
+const MAIN_PROMPT = "\x1b[1;2C";
 const delay = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /**
@@ -46,8 +51,21 @@ export const endsInCompletion = (text: string) => /(?:[@$]\S*|\\)$/.test(text);
 export async function submitMessage(
   message: MessageSubmission,
 ): Promise<"sent" | "left"> {
-  const before = await message.screen();
+  let before = await message.screen();
   message.check();
+  if (message.cli && before?.answering) {
+    message.write(MAIN_PROMPT);
+    const left = Date.now();
+    while (before?.answering && Date.now() - left < PASTE_SHOWN_LIMIT) {
+      await delay(POLL);
+      before = await message.screen();
+      message.check();
+    }
+    if (before?.answering)
+      throw new Error(
+        "PC에 Codex의 질문 창이 열려 있어 보내지 않았습니다. 그 창을 닫은 뒤 다시 보내세요.",
+      );
+  }
   const bracketed = before?.bracketedPaste || message.bracketed;
   if (!bracketed && message.text.includes("\n"))
     throw new Error(

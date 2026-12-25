@@ -126,7 +126,8 @@ test(
         "터미널",
         "설정",
       ]);
-      await page.getByLabel("답할 것 2개").waitFor();
+      // Two of the teams, and the one of a terminal.
+      await page.getByLabel("답할 것 3개").waitFor();
       for (const [w, h] of [
         [390, 844],
         [320, 640],

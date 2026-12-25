@@ -490,7 +490,7 @@ export function cursorComposer(
   while (final < last && frame.wrapped?.[final + 1]) final++;
   if (codexPromptRow.test(lines[first] || "") && last - final <= 6) {
     for (let row = final + 1; row <= last; row++)
-      if (lines[row].trim() && !/^ {2,}\S/.test(lines[row])) return;
+      if (lines[row].trim() && !/^ {2,}\S/.test(lines[row]) && !solidRule.test(lines[row])) return;
   } else {
     // Explicitly positioned multiline drafts use two-space continuation rows.
     // A generic indented answer is insufficient evidence: require a recognized
@@ -500,7 +500,7 @@ export function cursorComposer(
     for (let row = last; row >= Math.max(floor, last - 5); row--) {
       if (row <= frame.cursorRow) break;
       if (codexFooterRow.test(lines[row])) recognized = true;
-      else if (lines[row].trim()) break;
+      else if (lines[row].trim() && !solidRule.test(lines[row])) break;
       footer = row;
     }
     if (!recognized || frame.cursorRow >= footer) return;
@@ -577,11 +577,16 @@ export function codexPanelStart(
  * with what waits to be sent or answered. */
 function codexStart(lines: readonly string[], row: number, floor: number) {
   let start = row;
-  for (let up = row - 1; up >= floor && start - up <= 40; up--) {
+  // Since 0.180 the prompt stands between two rules.
+  const edge =
+    row > floor && codexPromptRow.test(lines[row]) && solidRule.test(lines[row - 1])
+      ? row - 1
+      : row;
+  for (let up = edge - 1; up >= floor && start - up <= 41; up--) {
     if (codexQueueRow.test(lines[up])) start = up;
     else if (/^\S/.test(lines[up])) break;
   }
-  const below = start;
+  const below = Math.min(start, edge);
   let blanks = 0;
   for (let up = below - 1; up >= Math.max(floor, below - 6); up--) {
     const line = lines[up];
@@ -716,6 +721,9 @@ export function nativeChrome(
         start = row;
       break;
     }
+    // Codex, while its cursor is elsewhere. Its status has no spinner.
+    if (codexPromptRow.test(lines[start + 1] || ""))
+      return { start: codexStart(lines, start + 1, viewport), framed: false };
     // Keep the spinner and any todo/queued lines it owns just above.
     let blanks = 0;
     for (

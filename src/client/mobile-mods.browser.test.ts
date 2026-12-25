@@ -267,7 +267,7 @@ test(
       f.state.terminals[0].agentState = "idle";
       f.state.requests = [pendingRequest];
       f.gateway.changed();
-      await page.locator(".session-requests > summary").click();
+      await page.locator(".ai-questions-row").click();
       await page
         .getByText("Allow Bash to run npm test?", { exact: true })
         .waitFor();

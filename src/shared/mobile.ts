@@ -16,6 +16,7 @@ export interface MobileConversationPage {
     | "midTurn"
     | "origin"
     | "detail"
+    | "questions"
   >[];
   timeline?: MessageItem[];
   activity?: MessageItem[];

@@ -785,6 +785,30 @@ test("what Codex keeps above its input belongs to its live area", () => {
   assert.equal(chromeOf(answer)?.start, 4);
 });
 
+test("Codex's input between two rules is its input, wherever the cursor is", () => {
+  const rule = "─".repeat(60);
+  // The title of the conversation can wrap below the input.
+  const input = [rule, "› Ask Codex to do anything", rule, "  gpt-5.4 default · ~\\workspace · A title that is", "  long", "  ← for agents · ? for shortcuts"];
+  const waiting = ["  ? 2 questions", "    ctrl+↑ to answer", ""];
+  for (const cursorRow of [2, askedAbove.length + 4, askedAbove.length + 8]) {
+    const busy = panelScreen(...askedAbove, ...waiting, ...input);
+    busy.frame.cursorRow = cursorRow;
+    assert.deepEqual(chromeOf(busy), { start: 7, framed: false });
+    assert.equal(codexStatusRows(busy.lines, 7, busy.end, 0), 3);
+  }
+  const working = panelScreen("• Done so far.", "", "• Working (3s • esc to interrupt)", "", ...input);
+  assert.equal(chromeOf(working)?.start, 2);
+  assert.equal(codexStatusRows(working.lines, 2, working.end, 0), 1);
+  // At rest it begins at the prompt, and its rule belongs to it.
+  const idle = panelScreen("• Done.", "", ...input);
+  assert.equal(chromeOf(idle)?.start, 3);
+  assert.equal(codexComposerTop(idle.lines, 3, 0), 1);
+  // A draft of several lines that reads like choices is no dialog.
+  const draft = panelScreen("• Done.", "", rule, "› 1. first", "  2. second", rule, ...input.slice(3));
+  draft.frame.cursorRow = 4;
+  assert.equal(chromeOf(draft)?.start, 3);
+});
+
 test("arrows in a panel recall no earlier prompt", () => {
   for (const chosen of [1, 2]) {
     const { lines, end, frame } = panelScreen(

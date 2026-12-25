@@ -379,6 +379,15 @@ summary {
   color: var(--dim);
   font-size: 20px;
 }
+.session-asks {
+  flex: none;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 13px;
+  font-weight: 600;
+}
 .request-dot {
   width: 8px;
   height: 8px;
@@ -568,56 +577,6 @@ nav button[aria-current] {
 .type-options button {
   min-height: 36px;
   padding: 4px 10px;
-}
-.request-banner {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 16px;
-  min-height: 44px;
-  border: 0;
-  border-radius: 0;
-  background: var(--warning-soft);
-  color: var(--warning);
-  font-size: 13px;
-  flex-shrink: 0;
-  text-align: left;
-  cursor: pointer;
-  list-style: none;
-  font-weight: 600;
-}
-.request-banner::-webkit-details-marker {
-  display: none;
-}
-.request-banner span:first-of-type {
-  flex: 1;
-}
-.session-requests {
-  flex-shrink: 0;
-  min-height: 0;
-  border-bottom: 0;
-  margin: 4px 12px;
-  border-radius: 18px;
-  overflow: hidden;
-}
-.session-requests[open] .request-banner > svg:last-child {
-  transform: rotate(180deg);
-}
-.request-list {
-  max-height: min(42dvh, 340px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 0 8px 1px;
-  background: var(--warning-soft);
-}
-.request-list .card {
-  margin: 8px 0;
-  border-radius: 14px;
-  padding: 16px;
-}
-.request-list pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .answer-notice {
   display: flex;
@@ -1275,6 +1234,11 @@ nav button[aria-current] {
   min-height: 38px;
   background: var(--primary-bg);
   color: var(--on-primary);
+}
+.chat-attention .primary ~ button {
+  margin-left: 6px;
+  background: var(--bg);
+  color: var(--text);
 }
 @media (orientation: landscape) and (max-height: 500px) {
   .chat-content {

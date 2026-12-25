@@ -14,8 +14,10 @@ export async function onPhone(
   run: (page: Page, f: PhoneFixture) => Promise<void>,
 ) {
   const f = await mobileFixture();
-  f.state.requests = [];
+  const [own] = f.state.requests;
   prepare(f);
+  // The fixture's own question is there only for a test that takes it over.
+  if (f.state.requests[0] === own) f.state.requests = [];
   const proxy = createServer((req, res) => {
     const upstream = request(
       f.url + req.url,

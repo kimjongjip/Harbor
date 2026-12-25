@@ -291,10 +291,10 @@ test(
         true,
       );
       assert.equal(await page.getByLabel("사진·파일 첨부").isDisabled(), true);
-      await page.locator(".session-requests > summary").click();
+      await page.locator(".ai-questions-row").click();
       assert.match(
-        await page.locator(".session-requests > summary").innerText(),
-        /요청 1개/,
+        await page.locator(".ai-questions-row").innerText(),
+        /AI가 물어본 것 1개/,
       );
       assert.equal(
         await page
@@ -321,7 +321,7 @@ test(
         0,
         "taking control never submits the draft",
       );
-      await page.locator(".session-requests > summary").click();
+      await page.locator(".ai-questions-row").click();
       await page.getByLabel("터미널에 보낼 입력").fill("");
       const inline = page.locator(`[data-mobile-rich="${blockId}"]`);
       await inline.locator("table").waitFor();
@@ -599,10 +599,10 @@ test(
       await page.screenshot({
         path: resolve(".cache/mobile-review/phone-answer.png"),
       });
-      await page.locator(".session-requests > summary").click();
+      await page.locator(".ai-questions-row").click();
       assert.equal(await page.locator(".terminal-scroll").isVisible(), true);
       await page.getByRole("button", { name: "첫 항목", exact: true }).click();
-      await page.locator(".session-requests").waitFor({ state: "detached" });
+      await page.locator(".ai-questions").waitFor({ state: "detached" });
       assert.equal(f.state.requests[0].answer?.optionId, "first");
       const activityComposer = page.locator(".composer");
       await page.locator('.composer[data-activity="ready"]').waitFor();

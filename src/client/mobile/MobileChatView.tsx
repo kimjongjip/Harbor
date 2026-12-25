@@ -3,6 +3,7 @@ import { ArrowDown, TerminalSquare } from "lucide-react";
 import type { Terminal } from "@xterm/xterm";
 import type { TerminalInfo } from "../../shared/types";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
+import { codexQueue } from "../../shared/codex-queue";
 import { agyPickerPanel, nativeChoiceDialog } from "../terminal-native-chrome";
 import type { LiveDraft, LiveDrafts } from "../live-drafts";
 import { MobileConversation, itemKey, type Item } from "./MobileConversation";
@@ -10,11 +11,13 @@ import { useChatPlace } from "./chat-place";
 import { liveActivityLines } from "./live-activity";
 import {
   WritingScreen,
+  sameQuestions,
   sameTexts,
   savedChat,
   type ScreenQuestion,
   type ScreenText,
 } from "./live-writing";
+import { openQuestions, type OpenQuestion } from "./ai-questions";
 import type { SentMessage } from "./sent-messages";
 import { agentWaits, agentWorks, turnOver } from "./session-activity";
 
@@ -43,6 +46,8 @@ export function MobileChatView({
   drafts,
   renderText,
   onOpenTerminal,
+  onQuestions,
+  onAnswer,
 }: {
   terminal: TerminalInfo;
   term?: Terminal;
@@ -59,6 +64,10 @@ export function MobileChatView({
   drafts: LiveDrafts;
   renderText(text: string): ReactNode;
   onOpenTerminal(): void;
+  /** What the AI asked while it goes on, and nobody has answered. */
+  onQuestions(questions: OpenQuestion[]): void;
+  /** Given when what the CLI waits for can be answered below the chat. */
+  onAnswer?: () => void;
 }) {
   const { scroller, content, following, atBottom, keepPlace, moving, toNewest } = useChatPlace();
   const [live, setLive] = useState<string[]>([]);
@@ -92,6 +101,10 @@ export function MobileChatView({
   // screen of Codex shows it.
   const [items, setItems] = useState<Item[]>();
   const chat = useMemo(() => items && savedChat(items, itemKey), [items]);
+  const questions = useMemo(() => openQuestions(items ?? [], sent), [items, sent]);
+  const tellQuestions = useRef(onQuestions);
+  tellQuestions.current = onQuestions;
+  useEffect(() => tellQuestions.current(questions), [questions]);
   const [recording, setRecording] = useState(working);
   if (working && !recording) setRecording(true);
   useEffect(() => {
@@ -101,6 +114,7 @@ export function MobileChatView({
   }, [working, recording]);
   const [drawn, setDrawn] = useState<readonly ScreenText[]>([]);
   const [asked, setAsked] = useState<ScreenQuestion>();
+  const [listed, setListed] = useState<readonly ScreenQuestion[]>([]);
   const [drafted, setDrafted] = useState<readonly LiveDraft[]>([]);
   const latestRead = useRef(() => {});
   const seen = useRef({
@@ -136,12 +150,13 @@ export function MobileChatView({
         return soon(40);
       painting = undefined;
       const { chat, recording, answers, unread, blocks, kind } = seen.current,
-        { lines, work, texts, question, again } = screen.read(
+        { lines, work, texts, question, queued, again } = screen.read(
           recording ? chat : undefined,
           blocks,
           kind,
         );
-      setChoice(nativeChoiceDialog(lines) || agyPickerPanel(lines));
+      // What Codex asks while it goes on is answered below the chat.
+      setChoice((nativeChoiceDialog(lines) && !codexQueue(lines).panel) || agyPickerPanel(lines));
       setLive((old) => {
         const next = liveActivityLines(work, undefined, answers, unread);
         return old.length === next.length && old.every((line, i) => line === next[i]) ? old : next;
@@ -150,6 +165,7 @@ export function MobileChatView({
       // A page in motion is left alone; its reader comes to the text later.
       if (moving()) return soon(200);
       setAsked(question);
+      setListed((old) => (sameQuestions(old, queued) ? old : queued));
       setDrawn((old) => (sameTexts(old, texts) ? old : texts));
       if (again) soon(again);
     };
@@ -197,37 +213,47 @@ export function MobileChatView({
   useLayoutEffect(() => {
     if (latest) toNewest();
   }, [latest]);
-  const card = choice ? (
-    <div className="chat-live chat-attention" role="status">
-      <p>CLI가 선택을 기다리고 있습니다. 터미널 화면에서 고르세요.</p>
-      <button onClick={onOpenTerminal}>
-        <TerminalSquare size={16} /> 터미널에서 보기
-      </button>
-    </div>
-  ) : working || (ending && !waiting && !stopped) ? (
-    <div className="chat-live" role="status" aria-label="작업 중">
-      <header>
-        <span className="chat-live-dots" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
-        작업 중
-      </header>
-      {live.map((line, i) => (
-        <div className="chat-live-line" key={i}>
-          {line}
-        </div>
-      ))}
-    </div>
-  ) : waiting ? (
-    <div className="chat-live chat-attention" role="status">
-      <p>입력이나 승인을 기다리고 있습니다.</p>
-      <button onClick={onOpenTerminal}>
-        <TerminalSquare size={16} /> 터미널에서 보기
-      </button>
-    </div>
-  ) : null;
+  const toTerminal = (
+    <button onClick={onOpenTerminal}>
+      <TerminalSquare size={16} /> 터미널에서 보기
+    </button>
+  );
+  const card =
+    (choice || waiting) && onAnswer ? (
+      <div className="chat-live chat-attention" role="status">
+        <p>AI가 답을 기다리고 있습니다.</p>
+        <button className="primary" onClick={onAnswer}>
+          답하기
+        </button>
+        {toTerminal}
+      </div>
+    ) : choice ? (
+      <div className="chat-live chat-attention" role="status">
+        <p>CLI가 선택을 기다리고 있습니다. 터미널 화면에서 고르세요.</p>
+        {toTerminal}
+      </div>
+    ) : working || (ending && !waiting && !stopped) ? (
+      <div className="chat-live" role="status" aria-label="작업 중">
+        <header>
+          <span className="chat-live-dots" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          작업 중
+        </header>
+        {live.map((line, i) => (
+          <div className="chat-live-line" key={i}>
+            {line}
+          </div>
+        ))}
+      </div>
+    ) : waiting ? (
+      <div className="chat-live chat-attention" role="status">
+        <p>입력이나 승인을 기다리고 있습니다.</p>
+        {toTerminal}
+      </div>
+    ) : null;
   return (
     <div className="chat-stage">
       <div className="chat-scroll" ref={scroller} aria-label="대화">
@@ -262,6 +288,7 @@ export function MobileChatView({
             drafted={drafted}
             drawn={drawn}
             asked={asked}
+            listed={listed}
             working={working}
             onRendered={(chat) => {
               // Not without need: React would apply it after the card's start.

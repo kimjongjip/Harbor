@@ -5,6 +5,7 @@ import { TerminalReplay } from "./terminal-replay.js";
 import { codexWorkingFooter } from "../shared/codex-working-footer.js";
 import { claudeTitleRests, claudeTitleWorks, claudeWorkingFooter } from "../shared/claude-working-footer.js";
 import { promptInput, promptView } from "../shared/cli-prompt-input.js";
+import { codexQueue } from "../shared/codex-queue.js";
 import type { MessageScreen } from "./submit-message.js";
 import {
   CODEX_STATUS_ROWS,
@@ -182,13 +183,6 @@ export class TerminalScreen {
       };
     });
   }
-  codexWorking() {
-    return this.schedule(
-      () =>
-        !this.disposed &&
-        codexWorkingFooter(this.terminal.buffer.active, this.terminal.rows),
-    );
-  }
   /** Claude's window title shows a turn or a background agent. */
   get claudeTitleWorks() {
     return claudeTitleWorks(this.title);
@@ -233,6 +227,29 @@ export class TerminalScreen {
               this.terminal.cols,
             ),
             bracketedPaste: this.terminal.modes.bracketedPasteMode,
+            ...(codexQueue(this.rows()).panel ? { answering: true } : {}),
+          },
+    );
+  }
+  private rows() {
+    const buffer = this.terminal.buffer.active;
+    return Array.from(
+      { length: this.terminal.rows },
+      (_, row) =>
+        buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? "",
+    );
+  }
+  /** Whether a turn of Codex runs, and how many of its questions are open. */
+  codexState() {
+    return this.schedule(() =>
+      this.disposed
+        ? { working: false, questions: 0 }
+        : {
+            working: codexWorkingFooter(
+              this.terminal.buffer.active,
+              this.terminal.rows,
+            ),
+            questions: codexQueue(this.rows()).questions,
           },
     );
   }

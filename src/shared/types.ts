@@ -78,6 +78,8 @@ export interface MessageItem {
   midTurn?: boolean;
   /** Said in a dialog of the CLI, whose screen never prints it as a prompt. */
   dialog?: boolean;
+  /** What the AI asks here without waiting for the answer. The text has it too. */
+  questions?: { title: string; options?: string[] }[];
   /** Native tool call id pairing a call with its result. */
   toolUseId?: string;
   /** detail is a unified diff with hunk line numbers, or a created file's text. */
@@ -196,6 +198,8 @@ export interface TerminalInfo {
   /** The CLI's screen shows a running turn, whatever its hooks said last.
    * Only in the lists sent to a screen; the phone's names it for Claude. */
   screenWorking?: boolean;
+  /** For the phones: how many questions Codex shows as open while it goes on. */
+  questions?: number;
   /** Desktop state only: Codex runs here, seen on screen, but its launch
    * never reached Harbor (no agentKind). */
   screenAgent?: "codex";

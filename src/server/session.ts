@@ -15,6 +15,21 @@ export function statusOf(status: any): SessionStatus {
 }
 const cap = (value: unknown, size = 48000) =>
   String(value ?? "").slice(0, size);
+/** What Codex asked while it goes on working (send_user_message_async). */
+function askedQuestions(item: any): Pick<MessageItem, "questions"> {
+  if (item.delivery !== "async" || !Array.isArray(item.questions)) return {};
+  const questions = item.questions
+    .filter((one: any) => typeof one?.title === "string" && one.title.trim())
+    .slice(0, 10)
+    .map((one: any) => {
+      const options = (Array.isArray(one.options) ? one.options : [])
+        .filter((option: unknown) => typeof option === "string" && option.trim())
+        .slice(0, 12)
+        .map((option: string) => cap(option, 2000));
+      return { title: cap(one.title, 8000), ...(options.length ? { options } : {}) };
+    });
+  return questions.length ? { questions } : {};
+}
 export function normalizeItem(item: any, turnId?: string): MessageItem | null {
   const base = { id: String(item.id), turnId, status: item.status };
   switch (item.type) {
@@ -39,6 +54,7 @@ export function normalizeItem(item: any, turnId?: string): MessageItem | null {
         kind: "assistant",
         text: cap(item.text),
         phase: item.phase,
+        ...askedQuestions(item),
       };
     case "plan":
       return { ...base, kind: "plan", text: cap(item.text) };

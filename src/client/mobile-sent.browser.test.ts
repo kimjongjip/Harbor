@@ -126,8 +126,8 @@ test(
       // The CLI holds it back, and nothing of it is saved.
       await waiting.getByText(said, { exact: true }).waitFor();
       screen(`• Messages to be submitted after next tool call\r\n  ↳ ${said}\r\n\r\n`);
-      await card.getByText(/^• Messages to be submitted/).waitFor();
-      assert.equal(await card.getByText(said).count(), 0, "it is not a line of the work");
+      await page.waitForTimeout(500);
+      assert.equal(await card.getByText(/Messages to be submitted|색은/).count(), 0, "it is not a line of the work");
       saved.push({ id: "r2", kind: "assistant", text: "중간 결과를 살폈습니다.", ...turn });
       await chat.getByText("중간 결과를 살폈습니다.").waitFor();
       assert.equal(await waiting.count(), 1);

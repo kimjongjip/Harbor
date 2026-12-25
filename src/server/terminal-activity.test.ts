@@ -615,7 +615,10 @@ test("the phone keeps Claude's hook state, which its answer notice waits on", ()
 test("Claude's reminder that it is at rest asks for nothing", () => {
   const terminals = new Terminals();
   (terminals as any).persist = () => {};
-  (terminals as any).entries.set("claude", { info: info("claude", { agentKind: "claude", agentSessionId: "s1" }) });
+  (terminals as any).entries.set("claude", {
+    info: info("claude", { agentKind: "claude", agentSessionId: "s1" }),
+    buffer: new TerminalScreen(),
+  });
   const after = (hook_event_name: string, more = {}) => {
     terminals.markClaudeEvent("claude", { hook_event_name, session_id: "s1", ...more } as any);
     return terminals.list()[0].agentState;
@@ -740,4 +743,41 @@ test("Codex compacting or titling its reasoning still counts as working", async 
   assert.equal(listed().screenWorking, true);
   assert.equal(tabActivity(listed()), "working");
   screen.dispose();
+});
+
+test("the phones are told how many questions Codex has open, not by a half-drawn frame", async () => {
+  const terminals = new Terminals();
+  const entry: any = {
+    info: info("codex", { agentKind: "codex", agentSessionId: "s", agentState: "working" }),
+    buffer: new TerminalScreen(),
+    process: { write() {}, resize() {}, kill() {} },
+    colors: { consume: (output: string) => ({ output, replies: [] }) },
+    cwdObserver: { consume: () => [] },
+  };
+  (terminals as any).entries.set("codex", entry);
+  let told = 0;
+  terminals.on("mobileActivity", () => told++);
+  const draw = (...list: string[]) =>
+    (terminals as any).receive(
+      entry,
+      `\x1b[2J\x1b[H${["• Working (3s • esc to interrupt)", "", ...list, "", "› Ask Codex to do anything", "", "  gpt-6 high · /fixture"].join("\r\n")}`,
+    );
+  const count = () => terminals.mobileList()[0].questions;
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  draw("• Queued follow-up inputs", "  ? 2 questions", "    ctrl+↑ to answer");
+  await wait(500);
+  assert.equal(count(), 2);
+  assert.equal(terminals.activityList()[0].questions, undefined, "nothing of it is for the PC");
+  const before = told;
+  draw();
+  await wait(400);
+  assert.equal(count(), 2);
+  draw("• Queued follow-up inputs", "  ? 2 questions", "    ctrl+↑ to answer");
+  await wait(1500);
+  assert.equal(count(), 2);
+  assert.equal(told, before);
+  draw();
+  await wait(2200);
+  assert.equal(count(), undefined);
+  assert.equal(told, before + 1);
 });

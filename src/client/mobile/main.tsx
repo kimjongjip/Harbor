@@ -26,6 +26,9 @@ import { LiveDrafts } from "../live-drafts";
 import { Markdown } from "./MobileMarkdown";
 import { newestMessage } from "./MobileConversation";
 import type { SentMessage } from "./sent-messages";
+import type { TerminalInfo } from "../../shared/types";
+import type { OpenQuestion } from "./ai-questions";
+import { MobileQuestions } from "./MobileQuestions";
 import { MobileScreenCache } from "./screen-cache";
 import { activityLabel, agentWaits, agentWorks, mobileActivity } from "./session-activity";
 import { codexWorkingFooter } from "../../shared/codex-working-footer";
@@ -49,7 +52,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ClipboardPaste,
-  Inbox,
   Keyboard,
   Paperclip,
   Search,
@@ -132,6 +134,7 @@ async function preloadScreen(
   if (!response.ok) throw new Error("화면 준비 실패");
   return response.json();
 }
+const noQuestions: OpenQuestion[] = [];
 const renderText = (text: string) => <Markdown text={text} />;
 /** The team of a notice, or the one that was open before a reload. */
 const initialTeam = () => new URLSearchParams(location.search).get("team") || "";
@@ -292,6 +295,9 @@ function App() {
   // answer a CLI prompt. It is not a choice of view: other sessions, and this
   // one after a reload, still open in the remembered view.
   const [terminalPeek, setTerminalPeek] = useState<string>();
+  // What the AI of the open chat asked, and the session whose list is open.
+  const [asked, setAsked] = useState<{ key: string; list: OpenQuestion[] }>();
+  const [answering, setAnswering] = useState("");
   const chooseView = (next: "chat" | "terminal") => {
     setView(next);
     setTerminalPeek(undefined);
@@ -1129,12 +1135,14 @@ function App() {
       clearTimeout(timer);
     };
   }, [paired, selected, cacheKey]);
-  async function send(key?: string, submit = true) {
-    if (!inputEnabled || !state || !terminal) return;
+  /** `said`: an answer to a question, sent beside what is being written.
+   * Whether it was sent. */
+  async function send(key?: string, submit = true, said?: string): Promise<boolean> {
+    if (!inputEnabled || !state || !terminal) return false;
     setBusy(true);
     setError("");
     setUnsent("");
-    const text = draft,
+    const text = said ?? draft,
       target = selected,
       draftSession = draftSessions.current.get(selected);
     // Noted before sending: the CLI can save it before the answer is here. A
@@ -1159,12 +1167,17 @@ function App() {
         requestId: crypto.randomUUID(),
         runtimeId: state.runtimeId,
         terminalId: target,
-        sessionId: key ? terminal.agentSessionId : draftSession,
+        sessionId: key || said !== undefined ? terminal.agentSessionId : draftSession,
         bracketed: termRef.current?.modes.bracketedPasteMode || false,
         ...(key ? { key } : { text }),
         submit,
       });
-      if (
+      if (said !== undefined) {
+        if (selectedRef.current === target) {
+          setChatLatest((value) => value + 1);
+          setChatRevision((value) => value + 1);
+        }
+      } else if (
         !key &&
         drafts.current.get(target) === text &&
         draftSessions.current.get(target) === draftSession
@@ -1190,10 +1203,12 @@ function App() {
           "글은 입력창에 들어갔지만 아직 전송되지 않았습니다. 다시 쓰지 말고 Enter만 눌러 보내세요.",
         );
       }
+      return true;
     } catch (e) {
       setError(
         `${(e as Error).message} · 전송 여부를 터미널에서 확인하세요. 초안은 남겨두며 자동으로 재전송하지 않습니다.`,
       );
+      return false;
     } finally {
       setBusy(false);
     }
@@ -1301,6 +1316,8 @@ function App() {
     terminal?.connectionState === "connected" &&
     !terminal.exited;
   const selectedHost = state?.hosts.find((h) => h.id === terminal?.hostId);
+  const asks = (t: TerminalInfo) =>
+    pending.filter((r) => r.terminal.terminalId === t.id).length + (t.questions ?? 0);
   const sessionRequests = pending.filter(
     (r) => r.terminal.terminalId === selected,
   );
@@ -1512,6 +1529,7 @@ function App() {
                   .filter((t) => t.hostId === host.id)
                   .map((t) => {
                     const sessionActivity = activity(t);
+                    const toAnswer = asks(t);
                     return (
                       <button
                         className={`session card ${selected === t.id ? "selected" : ""}`}
@@ -1539,11 +1557,8 @@ function App() {
                           </small>
                           <span className="session-cwd">{t.cwd}</span>
                         </span>
-                        {pending.some((r) => r.terminal.terminalId === t.id) ? (
-                          <span
-                            className="request-dot"
-                            aria-label="대기 요청 있음"
-                          />
+                        {toAnswer ? (
+                          <span className="session-asks">답할 것 {toAnswer}</span>
                         ) : (
                           <span className="session-chevron">›</span>
                         )}
@@ -1697,26 +1712,6 @@ function App() {
                 )}
               </div>
             )}
-            {!!sessionRequests.length && (
-              <details className="session-requests" key={selected}>
-                <summary className="request-banner">
-                  <Inbox size={16} />
-                  <span>이 세션의 확인 요청 {sessionRequests.length}개</span>
-                  <ChevronDown size={16} />
-                </summary>
-                <div className="request-list" aria-label="이 세션의 확인 요청">
-                  {sessionRequests.map((r) => (
-                    <RequestCard
-                      key={r.id}
-                      item={r}
-                      enabled={!!inputEnabled}
-                      authorize={() => control.authorize()}
-                      done={() => void refresh()}
-                    />
-                  ))}
-                </div>
-              </details>
-            )}
             {answerError && (
               <div className="answer-notice" role="status">
                 <span>답변 조판을 불러오지 못했습니다.</span>
@@ -1740,6 +1735,8 @@ function App() {
                   drafts={liveDrafts}
                   renderText={(text) => <Markdown text={text} />}
                   onOpenTerminal={() => setTerminalPeek(selected)}
+                  onQuestions={(list) => setAsked({ key: cacheKey, list })}
+                  onAnswer={sessionRequests.length ? () => setAnswering(selected) : undefined}
                 />
               )}
               <div
@@ -1787,6 +1784,26 @@ function App() {
                 </div>
               )}
             </div>
+            <MobileQuestions
+              key={cacheKey}
+              requests={sessionRequests}
+              questions={showChat && asked?.key === cacheKey ? asked.list : noQuestions}
+              elsewhere={chatAvailable ? (terminal?.questions ?? 0) : 0}
+              open={!!selected && answering === selected}
+              setOpen={(open) => setAnswering(open ? selected : "")}
+              enabled={!!inputEnabled}
+              renderRequest={(r) => (
+                <RequestCard
+                  key={r.id}
+                  item={r}
+                  enabled={!!inputEnabled}
+                  authorize={() => control.authorize()}
+                  done={() => void refresh()}
+                />
+              )}
+              onSend={(text) => send(undefined, true, text)}
+              onShowChat={() => chooseView("chat")}
+            />
             <div className="composer" data-activity={composerState}>
               <div className="keys" hidden={!keysOpen}>
                 {[
@@ -1965,7 +1982,8 @@ function App() {
                 id === "journal"
                   ? state?.day?.questions
                   : id === "sessions" &&
-                    state?.teams?.teams.reduce((sum, one) => sum + one.asking.length, 0);
+                    (state?.teams?.teams ?? []).reduce((sum, one) => sum + one.asking.length, 0) +
+                      openTerminals.reduce((sum, one) => sum + asks(one), 0);
               return (
                 <button
                   key={id}

@@ -14,7 +14,8 @@ import {
   type LiveDraft,
 } from "../live-drafts";
 import { letters } from "../terminal-live-tail";
-import { LiveTexts } from "../terminal-live-text";
+import { columnsOf, LiveTexts } from "../terminal-live-text";
+import { codexQueue } from "../../shared/codex-queue";
 import { NativeFlowReader } from "../terminal-native-flow";
 import { liveTranscriptLayout, unsavedQuestion } from "../terminal-transcript-boundary";
 
@@ -43,6 +44,9 @@ export interface ScreenReading {
   work: string[];
   texts: readonly ScreenText[];
   question?: ScreenQuestion;
+  /** Messages Codex lists as not read yet, and those it has just taken from
+   * there: their record comes a moment later. */
+  queued: readonly ScreenQuestion[];
   /** Look again after so many ms, also without new output. */
   again?: number;
 }
@@ -57,6 +61,7 @@ export const savedChat = (items: Item[], key: (item: Item) => string): SavedChat
 });
 
 const nothing: readonly ScreenText[] = [];
+const none: readonly ScreenQuestion[] = [];
 /** A repaint, or the output of a tool, can take a text off the screen before
  * the chat has read its record. */
 const heldMs = 4000;
@@ -91,6 +96,8 @@ export class WritingScreen {
     seen: number;
   };
 
+  private queue: { question: ScreenQuestion; seen: number }[] = [];
+
   constructor(private term: Terminal) {
     this.reader = new NativeFlowReader(term);
   }
@@ -108,8 +115,10 @@ export class WritingScreen {
       );
     // AgY repaints its whole work area all the time: its record tells more.
     if (!chat || (provider !== "claude" && provider !== "codex"))
-      return { lines, work: lines, texts: nothing };
+      return { lines, work: lines, texts: nothing, queued: none };
     const codex = provider === "codex",
+      list = codex ? codexQueue(lines) : undefined,
+      queued = list ? this.waiting(list.waiting, frame.columns, chat, now) : none,
       known = this.asked?.question.text,
       asked = unsavedQuestion(chat.turns, frame, blocks, {
         provider,
@@ -138,7 +147,7 @@ export class WritingScreen {
     );
     // Half a repaint, or a dialog: what was read before is still true.
     if (!layout.live || layout.promptHistory)
-      return { lines, work: lines, texts: this.keep([], now, !layout.live), question };
+      return { lines, work: lines, texts: this.keep([], now, !layout.live), question, queued };
     const start = layout.nativeStart,
       ranges = layout.texts ?? [],
       rows = ranges.length ? this.reader.rows(frame, start) : [];
@@ -185,14 +194,39 @@ export class WritingScreen {
       ranges.some((text) => row >= text.start && row < text.end);
     return {
       lines,
-      work: lines.map((line, row) => (shown(frame.baseY + row) ? "" : line)),
+      work: lines.map((line, row) =>
+        shown(frame.baseY + row) || (list && row >= list.start && row < list.end) ? "" : line,
+      ),
       question,
+      queued,
       texts: this.keep(
         found.map(({ text }) => text),
         now,
       ),
       ...(again < Infinity ? { again: Math.max(1, again) } : {}),
     };
+  }
+
+  private waiting(rows: string[][], columns: number, { keys }: SavedChat, now: number) {
+    const texts = rows.map((message) =>
+      message
+        .reduce((text, row, at) => {
+          // A full row can end inside a word.
+          const full = columnsOf(message[at - 1]) + 4 >= columns - 1;
+          return row === "…" ? `${text} …` : text + (full ? "" : " ") + row;
+        })
+        // An answer to a question, which is saved with these words.
+        .replace(/^> /, "Re: "),
+    );
+    const before = [...this.queue];
+    const current = texts.map((text) => {
+      const at = before.findIndex((old) => old.question.text === text);
+      return at < 0
+        ? { question: { text, known: keys }, seen: now }
+        : { ...before.splice(at, 1)[0], seen: now };
+    });
+    this.queue = [...before.filter(({ seen }) => now - seen < askedMs), ...current];
+    return this.queue.length ? this.queue.map(({ question }) => question) : none;
   }
 
   /** The texts of this reading, after those that have just left the screen. */
@@ -219,6 +253,8 @@ export class WritingScreen {
   }
 }
 
+export const sameQuestions = (a: readonly ScreenQuestion[], b: readonly ScreenQuestion[]) =>
+  a.length === b.length && a.every((one, at) => one === b[at]);
 export const sameTexts = (a: readonly ScreenText[], b: readonly ScreenText[]) =>
   a.length === b.length &&
   a.every(

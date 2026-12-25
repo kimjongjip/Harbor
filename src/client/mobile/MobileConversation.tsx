@@ -85,6 +85,7 @@ const none: SentMessage[] = [];
 const undrafted: readonly LiveDraft[] = [];
 const undrawn: readonly ScreenText[] = [];
 const nothing: string[] = [];
+const unlisted: readonly ScreenQuestion[] = [];
 /** So many pages are read at most to join what was said meanwhile. */
 const JOIN_PAGES = 3;
 function remember(key: string, value: Remembered) {
@@ -113,6 +114,7 @@ export function MobileConversation({
   drafted = undrafted,
   drawn = undrawn,
   asked,
+  listed = unlisted,
   working = false,
 }: {
   terminalId: string;
@@ -143,6 +145,8 @@ export function MobileConversation({
   /** Texts that only the CLI's screen has. */
   drawn?: readonly ScreenText[];
   asked?: ScreenQuestion;
+  /** Messages that Codex's screen lists as waiting. */
+  listed?: readonly ScreenQuestion[];
   working?: boolean;
 }) {
 
@@ -199,9 +203,12 @@ export function MobileConversation({
   const unread = useMemo(
     () => [
       ...queued.map((text, i) => ({ id: `queued:${i}`, text, during: true })),
+      ...listed
+        .filter((message) => !questionShown(message, items, itemKey, sent))
+        .map(({ text }, i) => ({ id: `listed:${i}`, text, during: true })),
       ...waiting.filter((message) => !held.includes(message)),
     ],
-    [queued, waiting, held],
+    [queued, waiting, held, listed, items, sent],
   );
   // What the AI is writing stands below what is saved until its record is here.
   // Both change in the same render, so that no text is missing or there twice.
