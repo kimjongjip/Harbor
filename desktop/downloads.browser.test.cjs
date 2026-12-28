@@ -108,7 +108,7 @@ test(
       const folderCard = tray.locator(".download-card").first();
       await tray.locator('.download-card[data-state="completed"]').first().waitFor();
       assert.match(await folderCard.innerText(), /lab\.zip[\s\S]*다운로드 완료/);
-      assert.match(await folderCard.locator(".download-card-path").innerText(), /saved\\lab\.zip$/);
+      assert.match((await folderCard.locator("b").getAttribute("title")) || "", /saved\\lab\.zip$/);
       const listing = execFileSync(
         path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"),
         ["-tf", path.join(saved, "lab.zip")],

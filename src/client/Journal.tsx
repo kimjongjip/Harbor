@@ -39,9 +39,7 @@ import {
 } from "../shared/journal";
 import { drawingSvg, paperColors, type Drawing } from "../shared/journal-figure";
 import {
-  dayCounts,
   drawFigure,
-  flowNote,
   journalBlocks,
   journalHtml,
   journalPlain,
@@ -52,29 +50,26 @@ import {
 import type { HarborAnswer } from "../shared/requests";
 import { Act, More } from "./Act";
 import {
-  agents as agentNames,
+  agents,
   Band,
   Change,
-  clock,
   HourLine,
   hoursOf,
   isGoing,
   Now,
   Opens,
   Questions,
-  recordFacts,
   spansOf,
-  standing,
   State,
   Tasks,
   worked,
   workingNow,
   type Hours,
 } from "./DayRecord";
+import { clock } from "./when";
 import { Picture } from "./Figure";
 import "./journal.css";
 
-const agents = { claude: "Claude", codex: "Codex", antigravity: "agy" };
 const screenColors = {
   text: "var(--text)",
   muted: "var(--muted)",
@@ -384,12 +379,12 @@ const pageName = (key: string, today: string) =>
     : key
       ? `${dayName(key, today)} ${weekday(key, "long")}`
       : "오늘";
-/** "21~27일" */
+/** "21~27일", "12/28~1/3" */
 const shortRange = (monday: string) => {
   const [from, to] = [dateOf(monday), dateOf(dayAfter(monday, 6))];
   return from.getMonth() === to.getMonth()
     ? `${from.getDate()}~${to.getDate()}일`
-    : `${from.getMonth() + 1}월 ${from.getDate()}일~${to.getMonth() + 1}월 ${to.getDate()}일`;
+    : `${from.getMonth() + 1}/${from.getDate()}~${to.getMonth() + 1}/${to.getDate()}`;
 };
 const nightLabel = (minutes: number) => {
   const hour = Math.floor(minutes / 60);
@@ -426,9 +421,9 @@ const Numbers = ({ items }: { items: DayNumber[] }) =>
         {items.map((number, n) => (
           <Fragment key={n}>
             <dt>{number.name}</dt>
-            <dd>
+            <dd title={numberNote(number.evidence, number.missing)}>
               <Change number={number} />
-              <small>{numberNote(number.evidence, number.missing)}</small>
+              {number.missing && <small className="bad">근거 파일 없음</small>}
             </dd>
           </Fragment>
         ))}
@@ -448,7 +443,17 @@ function Figures({
   return items.map((figure, n) => (
     <figure key={n} className="journal-figure">
       <div>
-        <h4>{figure.title}</h4>
+        <h4
+          title={
+            figure.kind === "image"
+              ? `원본: ${figure.path}`
+              : figure.kind === "bars"
+                ? numberNote(figure.evidence, figure.missing)
+                : undefined
+          }
+        >
+          {figure.title}
+        </h4>
         <Act
           label="그림 복사"
           done="복사했습니다"
@@ -474,13 +479,7 @@ function Figures({
       ) : (
         <Picture draw={(width) => drawFigure(figure, screenColors, width)} />
       )}
-      <figcaption>
-        {figure.kind === "flow"
-          ? flowNote
-          : figure.kind === "image"
-            ? `원본: ${figure.path}`
-            : numberNote(figure.evidence, figure.missing)}
-      </figcaption>
+      {figure.kind === "bars" && figure.missing && <small className="bad">근거 파일 없음</small>}
     </figure>
   ));
 }
@@ -559,12 +558,11 @@ function Topic({ talk }: { talk: JournalTalk }) {
 }
 interface Chat {
   key: string;
-  /** Its name, which AI, and on which server. */
   name: string;
+  /** Which AI, and on which server. */
   where: string;
   time: string;
   terminalId?: string;
-  state?: DayTaskView["state"];
   talks: JournalTalk[];
   /** What the user said since the text was written, and what came of it when
    * a team tells that. */
@@ -583,7 +581,7 @@ function chatsOf(talks: JournalTalk[], tasks: DayTaskView[], since: number): Cha
     const chat = found.get(key) || {
       key,
       name: talk.tab,
-      where: [isTeamTalk(talk.sessionId) ? "" : agentNames[talk.provider], talk.host]
+      where: [isTeamTalk(talk.sessionId) ? "" : agents[talk.provider], talk.host]
         .filter(Boolean)
         .join(", "),
       time: times.length ? `${clock(Math.min(...times))}~${clock(Math.max(...times))}` : "",
@@ -604,8 +602,8 @@ function chatsOf(talks: JournalTalk[], tasks: DayTaskView[], since: number): Cha
     if (!known && !asks.length) continue;
     const chat = known || {
       key,
-      name: task.tab || agentNames[task.provider],
-      where: [task.team ? "" : agentNames[task.provider], task.hostId === "local" ? "" : task.host]
+      name: task.tab || agents[task.provider],
+      where: [task.team ? "" : agents[task.provider], task.hostId === "local" ? "" : task.host]
         .filter(Boolean)
         .join(", "),
       time: "",
@@ -613,7 +611,6 @@ function chatsOf(talks: JournalTalk[], tasks: DayTaskView[], since: number): Cha
       asks: [],
     };
     if (task.live) chat.terminalId = task.terminalId;
-    if (isGoing(task)) chat.state = task.state;
     chat.asks.push(
       ...asks.map((text) => ({
         at: began >= since ? began : last,
@@ -641,19 +638,21 @@ const Chats = ({
   open(terminalId: string): void;
 }) =>
   chats.map((chat) => {
-    const { terminalId, asks } = chat;
+    const { terminalId, where, asks } = chat;
     return (
       <div className="journal-chat" key={chat.key}>
         <p className="journal-where">
           {terminalId ? (
-            <button type="button" title="이 대화 열기" onClick={() => open(terminalId)}>
+            <button
+              type="button"
+              title={where ? `이 대화 열기 (${where})` : "이 대화 열기"}
+              onClick={() => open(terminalId)}
+            >
               {chat.name}
             </button>
           ) : (
-            <span>{chat.name}</span>
+            <span title={where || undefined}>{chat.name}</span>
           )}
-          <small>{chat.where}</small>
-          {chat.state && <State state={chat.state} />}
           <time>{chat.time}</time>
         </p>
         {chat.talks.map((talk, n) => (
@@ -848,7 +847,8 @@ const write = (journal: JournalState, actions: JournalActions, key: string) => a
   }
 };
 
-/** Up to when a page is written, by whom, and the button that writes it. */
+const unwritten = "아직 정리하지 않았습니다.";
+/** When a page was written, or up to when, and the button that writes it. */
 function WrittenBy({
   index,
   journal,
@@ -876,11 +876,11 @@ function WrittenBy({
   return (
     <p className="journal-by" role={writing || problem ? "status" : undefined}>
       {writing ? (
-        `${agents[index.settings.tidyProvider]}가 정리하고 있습니다. 몇 분 걸립니다.`
+        "정리 중입니다. 몇 분 걸립니다."
       ) : (
         <>
           {problem && <span className="bad">정리하지 못했습니다. {problem} </span>}
-          {text}
+          {!(problem && text === unwritten) && text}
         </>
       )}
       {actions && !empty && (
@@ -895,9 +895,9 @@ function WrittenBy({
     </p>
   );
 }
-const writtenAt = ({ writtenAt, provider }: Pick<JournalDay, "writtenAt" | "provider">) => {
+const writtenAt = ({ writtenAt }: Pick<JournalDay, "writtenAt">) => {
   const d = new Date(writtenAt);
-  return `${agents[provider]}가 ${d.getMonth() + 1}월 ${d.getDate()}일 ${clock(writtenAt)}에 썼습니다.`;
+  return `${d.getMonth() + 1}월 ${d.getDate()}일 ${clock(writtenAt)} 작성`;
 };
 /** A few short things beside each other, above the projects. */
 const Tops = ({
@@ -1023,6 +1023,10 @@ function Day({
   const headline = place
     ? written.flatMap((project) => project.headline || [])
     : day?.headline || [];
+  // A past day is told by its text; the record can be gone by then.
+  const time =
+    (today && tasks.length ? 0 : spanTime(written.flatMap((project) => project.spans))) ||
+    worked(tasks, now);
   return (
     <>
       <header className="journal-title">
@@ -1033,14 +1037,7 @@ function Day({
           {today ? `오늘, ${weekLabel(monday)}` : weekLabel(monday)}
         </button>
         <Filter places={places} place={place} onPlace={onPlace} />
-        <p>
-          {today && record && (!!tasks.length || (!day && !listed?.written)) && (
-            <b>{standing(tasks, questions.length)}</b>
-          )}{" "}
-          {day && !place && (!today || !tasks.length)
-            ? dayCounts(day).join(", ")
-            : recordFacts(tasks, now)}
-        </p>
+        {!!time && <p>AI가 일한 시간 {spanLabel(time)}</p>}
         {/* Of a text that only could not be read, the notice below tells. */}
         {shown.current && (day || !listed?.written) && (
           <WrittenBy
@@ -1059,39 +1056,31 @@ function Day({
                     : "지금 쓰기"
             }
             title={
-              day && !day.draft ? "처음부터 다시 씁니다. 지금 것은 파일로 남습니다." : undefined
+              day && !day.draft
+                ? "처음부터 다시 씁니다. 지금 것은 파일로 남습니다."
+                : today && settings.journal
+                  ? "누르지 않아도 한 시간 안에 정리합니다."
+                  : undefined
             }
-            text={[
-              ...(late
-                ? [`${nightLabel(settings.nightAt)} 뒤에 한 일은 다음 날 일지에 들어갑니다.`]
-                : day?.draft
-                  ? [
-                      `${clock(day.to)}까지 ${agents[day.provider]}가 정리했습니다.`,
-                      today && settings.journal && news
-                        ? "그 뒤의 일은 한 시간 안에 더합니다."
-                        : "",
-                    ]
-                  : day
-                    ? [writtenAt(day)]
-                    : !today
-                      ? ["이날의 일지는 아직 쓰지 않았습니다."]
-                      : !settings.journal
-                        ? ["자동으로 쓰는 일지가 꺼져 있습니다."]
-                        : tasks.length
-                          ? [
-                              `아직 정리하지 않았습니다. 한 시간 안에 ${agents[settings.tidyProvider]}가 씁니다.`,
-                            ]
-                          : []),
-              ...(day?.missed ? [day.missed] : []),
-            ]
-              .filter(Boolean)
-              .join(" ")}
+            text={
+              late
+                ? `${nightLabel(settings.nightAt)} 뒤에 한 일은 다음 날 일지에 들어갑니다.`
+                : day
+                  ? [day.draft ? `${clock(day.to)}까지 정리` : writtenAt(day), day.missed]
+                      .filter(Boolean)
+                      .join(". ")
+                  : today && !settings.journal
+                    ? "자동으로 쓰는 일지가 꺼져 있습니다."
+                    : today && !tasks.length
+                      ? ""
+                      : unwritten
+            }
           />
         )}
       </header>
       {children}
       {!shown.current ? (
-        !journal.error && <Note>불러오는 중입니다.</Note>
+        !journal.error && <Note>불러오는 중…</Note>
       ) : (
         <>
           <Questions questions={questions} answer={answer} open={open} />
@@ -1125,11 +1114,9 @@ function Day({
             const known = !project ? index.projects.find((one) => one.name === name) : undefined;
             const chats = chatsOf(project?.talks || [], tasks, project ? since : 0);
             const told = toldWorks(tasks, project ? since : 0);
-            const files = new Set(tasks.flatMap((task) => task.files)).size;
             const works = [...(project?.works || []), ...told.works],
               numbers = [...(project?.numbers || []), ...told.numbers],
               figures = project?.figures || [];
-            const come = hasCome({ works, numbers, figures });
             return (
               <Part
                 key={name}
@@ -1162,7 +1149,7 @@ function Day({
                         <>
                           <p className="journal-lead">{known.summary}</p>
                           <Lines name="다음에 할 것" items={known.left} />
-                          <small>{dayName(known.date, index.today)}까지의 내용입니다.</small>
+                          <small>{dayName(known.date, index.today)} 기준</small>
                         </>
                       )
                     ),
@@ -1174,18 +1161,15 @@ function Day({
                   },
                   {
                     name: "한 일과 결과",
-                    empty: !come && !files,
+                    empty: !hasCome({ works, numbers, figures }),
                     body: (
-                      <>
-                        <Came
-                          works={works}
-                          numbers={numbers}
-                          figures={figures}
-                          image={image}
-                          onError={onError}
-                        />
-                        {!!files && <p className="journal-files">바뀐 파일 {files}개</p>}
-                      </>
+                      <Came
+                        works={works}
+                        numbers={numbers}
+                        figures={figures}
+                        image={image}
+                        onError={onError}
+                      />
                     ),
                   },
                 ]}
@@ -1209,20 +1193,14 @@ function Day({
             <details className="journal-card journal-records">
               <summary className="journal-row whole">
                 <div className="journal-main">
-                  <h2>기록 {tasks.length}개</h2> <small>시킨 말과 시각, 검사, 바뀐 파일</small>
+                  <h2>기록 {tasks.length}개</h2>
                 </div>
                 <Opens />
               </summary>
               <Tasks tasks={tasks} now={now} open={open} />
             </details>
           )}
-          {!tasks.length && !day && (
-            <Note>
-              {today
-                ? "터미널에서 AI에게 일을 시키면 무슨 일을 하고 어떤 얘기를 나눴는지 여기에 쌓입니다."
-                : "이날은 AI가 일한 기록이 없습니다."}
-            </Note>
-          )}
+          {!tasks.length && !day && <Note>기록이 없습니다.</Note>}
         </>
       )}
     </>
@@ -1303,6 +1281,46 @@ function Week({
       : listed.map((day) => day.worked)
   ).reduce((sum, one) => sum + one, 0);
   const projects = useMemo(() => week?.projects || gathered(view?.days || []), [week, view]);
+  const days = weekDates(monday)
+    .filter((date) => date <= index.today)
+    .flatMap((date) => {
+      const found = listed.find((day) => day.date === date);
+      const day = view?.days.find((one) => one.date === date);
+      const name = `${dateOf(date).getDate()}일 ${weekday(date, "short")}`;
+      const project = place ? chosen(day) : undefined;
+      const lines = project
+        ? project.works.map((work) => work.title)
+        : day?.headline.length
+          ? day.headline
+          : [found?.line || ""];
+      // A day without work is here for its button.
+      if (place ? !project : !found && !(lately && actions)) return [];
+      return (
+        <div key={date}>
+          {found ? (
+            <button type="button" onClick={() => go(date === index.today ? "" : date)}>
+              {name}
+            </button>
+          ) : (
+            <span>{name}</span>
+          )}
+          <div>{found && lines.map((line, n) => <p key={n}>{line}</p>)}</div>
+          <small>
+            {found
+              ? spanLabel(project ? spanTime(project.spans) : found.worked)
+              : actions && (
+                  <Act
+                    label="일지 쓰기"
+                    title="이 컴퓨터와 서버에 저장된 대화를 읽고 씁니다."
+                    disabled={!!index.writing}
+                    act={write(journal, actions, date)}
+                    onError={onError}
+                  />
+                )}
+          </small>
+        </div>
+      );
+    });
   return (
     <>
       <header className="journal-title">
@@ -1326,15 +1344,15 @@ function Week({
               week
                 ? writtenAt(week)
                 : current && index.settings.journal
-                  ? `날마다 쓴 것을 모은 것입니다. 일요일 밤에 ${agents[index.settings.tidyProvider]}가 한 장으로 정리합니다.`
-                  : "이 주의 정리는 아직 쓰지 않았습니다."
+                  ? "일요일 밤에 정리합니다."
+                  : unwritten
             }
           />
         )}
       </header>
       {children}
       {!view ? (
-        !journal.error && <Note>불러오는 중입니다.</Note>
+        !journal.error && <Note>불러오는 중…</Note>
       ) : (
         <>
           <Tops
@@ -1344,64 +1362,14 @@ function Week({
                   name: "이 주의 핵심",
                   body: <Lines items={week.headline} />,
                 },
-              {
+              !!days.length && {
                 name: "날마다",
                 wide: true,
-                body: (
-                  <div className="journal-days">
-                    {weekDates(monday)
-                      .filter((date) => date <= index.today)
-                      .map((date) => {
-                        const found = listed.find((day) => day.date === date);
-                        const day = view.days.find((one) => one.date === date);
-                        const name = `${dateOf(date).getDate()}일 ${weekday(date, "short")}`;
-                        const project = place ? chosen(day) : undefined;
-                        const lines = project
-                          ? project.works.map((work) => work.title)
-                          : day?.headline.length
-                            ? day.headline
-                            : [found?.line || ""];
-                        if (place ? !project : !found && !lately) return null;
-                        return (
-                          <div key={date}>
-                            {found ? (
-                              <button
-                                type="button"
-                                onClick={() => go(date === index.today ? "" : date)}
-                              >
-                                {name}
-                              </button>
-                            ) : (
-                              <span>{name}</span>
-                            )}
-                            <div>
-                              {found ? (
-                                lines.map((line, n) => <p key={n}>{line}</p>)
-                              ) : (
-                                <p className="journal-none">기록 없음</p>
-                              )}
-                            </div>
-                            <small>
-                              {found
-                                ? spanLabel(project ? spanTime(project.spans) : found.worked)
-                                : actions && (
-                                    <Act
-                                      label="일지 쓰기"
-                                      title="이 컴퓨터와 서버에 저장된 대화를 읽고 씁니다."
-                                      disabled={!!index.writing}
-                                      act={write(journal, actions, date)}
-                                      onError={onError}
-                                    />
-                                  )}
-                            </small>
-                          </div>
-                        );
-                      })}
-                  </div>
-                ),
+                body: <div className="journal-days">{days}</div>,
               },
             ]}
           />
+          {!days.length && !projects.length && <Note>기록이 없습니다.</Note>}
           {projects
             .filter((project) => !place || project.name === place)
             .map((project) => {
@@ -1507,8 +1475,8 @@ function Place({
       </header>
       {children}
       {!placeView
-        ? !journal.error && <Note>불러오는 중입니다.</Note>
-        : !latest && <Note>이 프로젝트의 일지는 아직 없습니다.</Note>}
+        ? !journal.error && <Note>불러오는 중…</Note>
+        : !latest && <Note>기록이 없습니다.</Note>}
       {latest && (
         <Tops
           cards={[
@@ -1612,7 +1580,7 @@ export function JournalPage({
     return (
       <div className="journal-page" ref={page}>
         <div className="journal-sheet">
-          <Note bad={!!journal.error}>{journal.error || "불러오는 중입니다."}</Note>
+          <Note bad={!!journal.error}>{journal.error || "불러오는 중…"}</Note>
         </div>
       </div>
     );
@@ -1657,10 +1625,7 @@ export function JournalPage({
       )}
       {/* Today is brought up to date again and again; its own page tells that. */}
       {index.writing && index.writing !== (date || key) && index.writing !== index.today && (
-        <Note>
-          {agents[index.settings.tidyProvider]}가 {pageName(index.writing, index.today)} 일지를 쓰고
-          있습니다. 몇 분 걸립니다.
-        </Note>
+        <Note>{pageName(index.writing, index.today)} 일지를 쓰는 중입니다.</Note>
       )}
       {index.problems
         .filter(({ key: of }) => of !== index.writing && of !== index.today && of !== (date || key))
@@ -1736,7 +1701,6 @@ export function JournalPage({
               {actions.openBrowser && (
                 <Act
                   label="브라우저로 열기"
-                  title="Chrome 같은 브라우저에서 같은 화면을 엽니다."
                   act={actions.openBrowser}
                   onError={setFailed}
                 />
@@ -1867,8 +1831,13 @@ export function JournalList({ journal, onPick }: { journal: JournalState; onPick
       >
         <span>오늘</span>
         <span>
-          {working ? `일하는 중인 대화 ${working}개` : now?.line || "아직 시킨 일이 없습니다"}
-          {!!questions && <em>답할 것 {questions}개</em>}
+          {questions ? (
+            <em>답할 것 {questions}개</em>
+          ) : working ? (
+            `작업 중 ${working}개`
+          ) : (
+            now?.line
+          )}
         </span>
       </button>
       {!!places.length && (
@@ -1907,7 +1876,6 @@ export function JournalList({ journal, onPick }: { journal: JournalState; onPick
           <details open={month.weeks.some((week) => week.monday === monday)}>
             <summary className="journal-listed-week">
               <b>{month.name}</b>
-              <small>{month.weeks.length}주</small>
             </summary>
             {month.weeks.map(draw)}
           </details>

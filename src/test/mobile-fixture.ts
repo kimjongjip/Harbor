@@ -239,7 +239,8 @@ export async function mobileFixture() {
       const rel = relative(root, directory);
       if (!rel || rel.startsWith(".."))
         throw new Error("Unsafe fixture directory");
-      await rm(directory, { recursive: true, force: true });
+      // A browser that was just closed can hold a file for a moment longer.
+      await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     },
   };
 }

@@ -16,7 +16,7 @@ export function CliApprovalSettings({ host }: { host: HostView }) {
         type="button"
         className="icon-button"
         aria-label={`${host.name} AI 실행 승인 설정`}
-        title={`서버 CLI 시작 권한 · ${full ? "새 터미널은 승인 생략 · 전체 권한" : "CLI 설정 사용"}`}
+        title={`서버 CLI 시작 권한 · ${full ? "승인 생략" : "CLI 설정 사용"}`}
         onDoubleClick={(event) => event.stopPropagation()}
         onClick={(event) => {
           event.stopPropagation();
@@ -68,20 +68,13 @@ export function CliApprovalSettings({ host }: { host: HostView }) {
                   <option value="full-access">승인 생략 · 전체 권한</option>
                 </select>
               </label>
-              <p>
-                {mode === "full-access"
-                  ? "명령 실행·파일 수정의 승인 대기를 생략합니다. 파일 삭제, 프로젝트 밖 접근, 네트워크 명령도 확인 없이 실행될 수 있습니다. 신뢰하는 작업에만 사용하세요."
-                  : "Codex·Claude에 설정된 승인 방식을 그대로 사용합니다."}
-              </p>
-              <p>
-                저장 후 새로 여는 터미널에 적용됩니다. 대화 기록 이어가기와
-                공동 작업에서 새로 띄우는 AI도 포함합니다. 실행 중인 AI와 기존 tmux
-                세션은 바뀌지 않습니다.
-              </p>
-              <p>
-                로그인·최초 신뢰 확인·작업 방향 질문은 직접 처리합니다. CLI의
-                조직 정책이나 강제 확인을 우회하지 않습니다.
-              </p>
+              {mode === "full-access" && (
+                <p>
+                  파일 삭제, 프로젝트 밖 접근, 네트워크 명령도 확인 없이
+                  실행됩니다.
+                </p>
+              )}
+              <p>실행 중인 AI에는 적용되지 않습니다.</p>
               {error && (
                 <div className="form-error" role="alert">
                   {error}

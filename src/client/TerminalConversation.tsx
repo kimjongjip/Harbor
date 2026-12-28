@@ -18,6 +18,7 @@ import type { HistoryDetail } from "../shared/history";
 import type { RichTerminalBlock } from "../shared/rich-terminal";
 import { api } from "./api";
 import { TranscriptItems, UnsavedQuestion, type TranscriptItemsProps } from "./TranscriptItems";
+import { AnswerTime } from "./AnswerTime";
 import { Markdown } from "./RichMarkdown";
 import { toolArguments, transcriptEntries, transcriptSections } from "./transcript-steps";
 import { typedPrompt } from "./user-origin";
@@ -35,6 +36,7 @@ import { agyWorkSummary } from "./agy-work-summary";
 import { TerminalCompletionCue } from "./terminal-completion-cue";
 import { isLegacyClaudeHistoryLimit } from "./history-errors";
 import {
+  answerEnd,
   askedTurn,
   conversationTurns,
   mergeTimeline,
@@ -131,8 +133,7 @@ const WorkGroup = memo(function WorkGroup({
   props: Omit<TranscriptItemsProps, "items">;
 }) {
   const open = view !== "closed";
-  const saved = useMemo(() => transcriptEntries(items).length, [items]);
-  const count = below.reduce((sum, tool) => sum + tool.count, saved);
+  const working = state === "live" && busy && !reported;
   const summary = useRef<HTMLElement>(null);
   const collapse = () => {
     const node = summary.current;
@@ -164,19 +165,8 @@ const WorkGroup = memo(function WorkGroup({
           );
         }}
       >
-        {state === "live" && busy && !reported && (
-          <span className="conversation-work-spinner" aria-hidden="true" />
-        )}
-        {state === "live"
-          ? reported
-            ? "작업 과정"
-            : busy
-              ? "작업 중"
-              : "작업 기록"
-          : state === "done"
-            ? "작업 과정"
-            : "저장된 작업"}
-        {count ? ` · ${count}개` : ""}
+        {working && <span className="conversation-work-spinner" aria-hidden="true" />}
+        {working ? "작업 중" : "작업 과정"}
       </summary>
       {open && !!items.length && (
         <TranscriptItems
@@ -383,7 +373,7 @@ export function TerminalConversation({
     try {
       if (more && olderCursors.current.has(previous!.nextCursor!))
         throw new Error(
-          "이전 대화의 읽기 위치가 반복되었습니다. 기록을 다시 열어 주세요.",
+          "이전 대화를 읽지 못했습니다. 기록을 다시 열어 주세요.",
         );
       const params = new URLSearchParams({
         provider,
@@ -1342,7 +1332,7 @@ export function TerminalConversation({
         <div className="terminal-conversation-document">
           {pendingHistory && (
             <p className="muted" role="status">
-              대화를 불러오는 중…
+              불러오는 중…
             </p>
           )}
           {detail?.nextCursor && (
@@ -1389,6 +1379,7 @@ export function TerminalConversation({
               ? nativeWorkSummary.get(question.id) : undefined;
             const live = running && turnIndex === shown.turns.length - 1;
             const state = turn.complete ? "done" : live ? "live" : "saved";
+            const end = live ? undefined : answerEnd(turn, turnIndex === shown.turns.length - 1);
             const sections = transcriptSections(
               live && hiddenCalls
                 ? turn.items.filter((item) => !hiddenCalls.has(item.id))
@@ -1453,8 +1444,9 @@ export function TerminalConversation({
                   ) : (
                     <Fragment key={section.key}>
                       <TranscriptItems items={section.items} {...props} />
+                      {end && section.items.includes(end) && <AnswerTime at={end.at!} />}
                       {nativeRows && question && section.items.includes(question) &&
-                        <details open className="conversation-work"><summary>작업 기록 · {nativeRows.length}개</summary>
+                        <details open className="conversation-work"><summary>작업 과정</summary>
                           {nativeRows.map((row,i)=><div key={i} className="agy-work-summary-row">{row}</div>)}
                         </details>}
                     </Fragment>

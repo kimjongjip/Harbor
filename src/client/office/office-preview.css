@@ -74,7 +74,7 @@
   padding: 0 4px;
   background: var(--sheet-head);
   color: var(--sheet-head-text);
-  font: 500 11px/1.6 "Segoe UI", system-ui, sans-serif;
+  font: 500 12px/1.6 "Segoe UI", system-ui, sans-serif;
   text-align: center;
   border-right: 1px solid #d1d5db;
   border-bottom: 1px solid #d1d5db;
@@ -151,7 +151,7 @@
   border-top: 1px solid var(--sheet-grid);
   background: #fffbeb;
   color: #92400e;
-  font-size: 12px;
+  font-size: 13px;
 }
 .sheet-tabs {
   display: flex;
@@ -191,12 +191,6 @@
 }
 
 /* ── Word ──────────────────────────────────────────────── */
-.docx-skipped {
-  flex: none;
-  margin: 0 0 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
 .docx-scroll {
   flex: 1;
   min-height: 0;

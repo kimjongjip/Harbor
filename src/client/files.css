@@ -6,7 +6,7 @@
 .files-page {
   display: flex;
   flex-direction: column;
-  padding: 28px 28px 0;
+  padding: 28px;
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -38,19 +38,6 @@
   border-color: var(--border);
   padding: 7px 12px;
   max-width: 300px;
-}
-.file-transport {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  font-weight: 600;
-  color: var(--muted);
-  border: 0;
-  border-radius: 6px;
-  padding: 3px 6px;
-}
-.file-host-address {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .file-address {
   display: flex;
@@ -88,9 +75,6 @@
   margin: 0 0 12px;
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
-}
-.file-tools > span {
-  margin-left: auto;
 }
 .file-search {
   display: flex;
@@ -300,21 +284,6 @@
   flex: 1;
   min-width: 240px;
 }
-.file-help {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 14px 0;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  color: var(--muted);
-  line-height: 1.7;
-}
-.file-help > span {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
 .file-context-menu {
   position: fixed;
   z-index: 90;
@@ -380,11 +349,6 @@
   font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   font-weight: 500;
 }
-.upload-panel header small {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  color: var(--muted);
-  margin-left: 5px;
-}
 .upload-panel header > button {
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   color: var(--muted);
@@ -439,7 +403,7 @@
   color: var(--muted);
 }
 .upload-item p {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   color: var(--text);
   margin-top: 5px;
   line-height: 1.7;
@@ -567,7 +531,7 @@
 }
 @media (max-width: 1200px) {
   .files-page {
-    padding: 24px 20px 0;
+    padding: 24px 20px;
   }
   .file-table-header,
   .file-row {
@@ -576,17 +540,10 @@
     padding-left: 16px;
     padding-right: 16px;
   }
-  .file-help {
-    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-    gap: 12px;
-  }
-  .file-host-address {
-    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  }
 }
 @media (max-width: 760px) {
   .files-page {
-    padding: 22px 14px 0;
+    padding: 22px 14px;
     overflow: auto;
   }
   .file-heading-actions {
@@ -605,9 +562,6 @@
   .file-connection select {
     max-width: 210px;
     font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  }
-  .file-host-address {
-    display: none;
   }
   .file-address {
     gap: 3px;
@@ -635,9 +589,6 @@
   .hidden-files {
     font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
     gap: 4px;
-  }
-  .file-tools > span {
-    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   }
   .file-table-header,
   .file-row {
@@ -671,12 +622,6 @@
     gap: 5px;
   }
   .file-bottom button {
-    font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  }
-  .file-help {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 5px;
     font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   }
   .file-drop-area {

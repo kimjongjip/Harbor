@@ -113,8 +113,9 @@ const w=new BrowserWindow({show:false,width:1100,height:850,webPreferences:{cont
       // Hover inside the name, after its first space: the whole path is one link.
       const cell = await main.evaluate(() => (window as any).cell());
       const column = line.indexOf("Plan") + 1;
-      const x = cell.left + (column + 0.5) * cell.width;
-      const y = cell.top + 0.5 * cell.height;
+      // In a deep checkout the path wraps, and "Plan" stands on the next row.
+      const x = cell.left + ((column % 120) + 0.5) * cell.width;
+      const y = cell.top + (Math.floor(column / 120) + 0.5) * cell.height;
       await main.mouse.move(x - 4, y);
       await main.mouse.move(x, y);
       await main
@@ -132,7 +133,7 @@ const w=new BrowserWindow({show:false,width:1100,height:850,webPreferences:{cont
         if (message.type() === "error") errors.push(message.text());
       });
       await page
-        .getByText("슬라이드 1 / 2 · 숨김 1장", { exact: true })
+        .getByText("슬라이드 1 / 2", { exact: true })
         .waitFor({ timeout: 20000 });
       const first = page.locator('[data-slide="0"] .pptx-slide');
       await first.getByText("분기 보고 · Q3", { exact: true }).waitFor();
@@ -174,8 +175,9 @@ const w=new BrowserWindow({show:false,width:1100,height:850,webPreferences:{cont
           headerColor: cells[0] && style(cells[0].querySelector("span")!).color,
           cells: cells.map((c) => c.textContent),
           dotWidth: dot?.style.width,
-          chart: slide.textContent?.includes("차트 · 미리보기에서 그리지 않습니다"),
+          chart: slide.textContent?.includes("표시할 수 없는 차트"),
           secondHidden: second.classList.contains("hidden-slide"),
+          captions: [...document.querySelectorAll(".slides-item > figcaption")].map((c) => c.textContent),
           secondBackground: (second.querySelector(".pptx-slide") as HTMLElement | null)?.style.background,
           numbers: [...second.querySelectorAll(".pptx-bullet")].map((b) => b.textContent),
           download: !!document.querySelector('a[download="Quarterly Review – Team + AI Plan (1).pptx"]'),
@@ -203,6 +205,7 @@ const w=new BrowserWindow({show:false,width:1100,height:850,webPreferences:{cont
       assert.equal(facts.dotWidth, "48px");
       assert.equal(facts.chart, true);
       assert.equal(facts.secondHidden, true);
+      assert.deepEqual(facts.captions, ["1", "2 · 숨김 슬라이드"]);
       assert.match(facts.secondBackground || "", /rgb\(17, 24, 39\)/);
       assert.deepEqual(facts.numbers, ["1.", "2."]);
       assert.equal(facts.download, true);
@@ -218,7 +221,7 @@ const w=new BrowserWindow({show:false,width:1100,height:850,webPreferences:{cont
 
       await page.getByRole("button", { name: "다음 슬라이드", exact: true }).click();
       await page
-        .getByText("슬라이드 2 / 2 · 숨김 1장", { exact: true })
+        .getByText("슬라이드 2 / 2", { exact: true })
         .waitFor({ timeout: 5000 });
       await page.screenshot({ path: join(directory, "slides-2.png") });
       assert.deepEqual(errors, []);

@@ -78,8 +78,6 @@ export interface WordDocument {
   notes: { label: string; blocks: Block[] }[];
   page: { width: number; left: number; right: number; top: number; bottom: number };
   base: RunStyle;
-  /** Things in the file the preview does not draw. */
-  skipped: { charts: number; pictures: number };
   dispose(): void;
 }
 
@@ -403,7 +401,6 @@ export async function openDocument(buffer: ArrayBuffer | Uint8Array): Promise<Wo
     return { text, def };
   };
 
-  const skipped = { charts: 0, pictures: 0 };
   // Footnotes and endnotes, read when the body refers to them.
   const noteParts = {
     footnote: pkg.related(rels, "footnotes"),
@@ -427,15 +424,11 @@ export async function openDocument(buffer: ArrayBuffer | Uint8Array): Promise<Wo
     const alt = attr(docPr, "descr") || attr(docPr, "title") || attr(docPr, "name") || "그림";
     const data = path(el, "graphic", "graphicData");
     const uri = attr(data, "uri") || "";
-    if (/chart/i.test(uri)) {
-      skipped.charts++;
-      return { kind: "chart" };
-    }
+    if (/chart/i.test(uri)) return { kind: "chart" };
     const blip = path(kid(data, "pic"), "blipFill", "blip");
     if (!blip) return undefined;
     const target = partRels.get(relId(blip, "embed"));
     const url = target && !target.external ? await pkg.image(target.target) : undefined;
-    if (!url) skipped.pictures++;
     return { kind: "image", url, width, height, alt };
   }
 
@@ -492,7 +485,6 @@ export async function openDocument(buffer: ArrayBuffer | Uint8Array): Promise<Wo
             const target = data && partRels.get(relId(data, "id"));
             if (target && !target.external) {
               const url = await pkg.image(target.target);
-              if (!url) skipped.pictures++;
               const shape = data.parentElement;
               const size = /width:([\d.]+)pt;.*height:([\d.]+)pt/.exec(shape?.getAttribute("style") || "");
               inlines.push({ kind: "image", url, width: size ? (Number(size[1]) * 4) / 3 : 0, height: size ? (Number(size[2]) * 4) / 3 : 0, alt: "그림" });
@@ -659,7 +651,6 @@ export async function openDocument(buffer: ArrayBuffer | Uint8Array): Promise<Wo
       bottom: num(attr(margin, "bottom"), 1440) / TWIP_PX,
     },
     base: paragraphStyle(undefined).run,
-    skipped,
     dispose: () => pkg.dispose(),
   };
 }

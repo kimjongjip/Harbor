@@ -45,7 +45,7 @@ test(
     };
     await build({
       stdin: {
-        contents: `import React,{useState}from'react';import{createRoot}from'react-dom/client';import{TerminalCrew}from'./src/client/TerminalCrew';import'./src/client/themes.css';window.renders=0;window.visibility='visible';Object.defineProperty(document,'visibilityState',{get:()=>window.visibility});function Team({state,active}){const[nativeCrew,setNativeCrew]=useState();window.setNativeCrew=setNativeCrew;const[crew,setCrew]=useState(${JSON.stringify(initial)});window.updateAgent=(id,state)=>setCrew(c=>({...c,updatedAt:Date.now(),agents:c.agents.map(a=>a.id===id?{...a,state}:a)}));window.setCrewSource=source=>setCrew(c=>({...c,source}));return <TerminalCrew provider="codex" mainModel="leader-model" state={state} active={active} crew={crew} nativeCrew={nativeCrew}/>;}function App(){window.renders++;const[state,setState]=useState('idle'),[active,setActive]=useState(true);window.setState=setState;window.setActive=setActive;return <main style={{display:'flex',gap:32,padding:24}}><section style={{flex:1,minWidth:0}}><h2>Harbor Crew · 테스트 화면</h2><textarea aria-label="작성 중 입력" defaultValue="한글 English 작성 중" style={{width:'95%',height:100}}/></section><aside style={{width:320,maxWidth:'50vw'}}><Team state={state} active={active}/></aside></main>}createRoot(document.getElementById('root')).render(<App/>);`,
+        contents: `import React,{useState}from'react';import{createRoot}from'react-dom/client';import{TerminalCrew}from'./src/client/TerminalCrew';import'./src/client/themes.css';window.renders=0;window.visibility='visible';Object.defineProperty(document,'visibilityState',{get:()=>window.visibility});function Team({state,active}){const[nativeCrew,setNativeCrew]=useState();window.setNativeCrew=setNativeCrew;const[crew,setCrew]=useState(${JSON.stringify(initial)});window.updateAgent=(id,state)=>setCrew(c=>({...c,updatedAt:Date.now(),agents:c.agents.map(a=>a.id===id?{...a,state}:a)}));window.setCrewSource=source=>setCrew(c=>({...c,source}));return <TerminalCrew provider="codex" state={state} active={active} crew={crew} nativeCrew={nativeCrew}/>;}function App(){window.renders++;const[state,setState]=useState('idle'),[active,setActive]=useState(true);window.setState=setState;window.setActive=setActive;return <main style={{display:'flex',gap:32,padding:24}}><section style={{flex:1,minWidth:0}}><h2>Harbor Crew · 테스트 화면</h2><textarea aria-label="작성 중 입력" defaultValue="한글 English 작성 중" style={{width:'95%',height:100}}/></section><aside style={{width:320,maxWidth:'50vw'}}><Team state={state} active={active}/></aside></main>}createRoot(document.getElementById('root')).render(<App/>);`,
         resolveDir: process.cwd(),
         sourcefile: "crew-fixture.tsx",
         loader: "tsx",
@@ -96,13 +96,22 @@ test(
         ["키보드 입력과 화면 갱신을 검토해요", "검토 결과를 기다려요"],
       );
       assert.equal(
-        await page.locator(".crew-agent-task").count(),
-        0,
+        await page.locator(".crew-agent").first().getByText("키보드 입력").count(),
+        1,
         "task is the title, not repeated below",
       );
       assert.match(
-        await page.locator(".crew-agent-name > span").first().innerText(),
-        /general-purpose.*synthetic-model/,
+        (await page.locator(".crew-agent-title").first().getAttribute("title"))!,
+        /general-purpose/,
+      );
+      assert.deepEqual(
+        await page.locator(".crew-agent-model").allTextContents(),
+        ["synthetic-model"],
+      );
+      assert.deepEqual(
+        await page.locator(".crew-agent .crew-state").allTextContents(),
+        ["파일 읽기", "입력 대기"],
+        "a helper at work says what it does, once",
       );
       assert.equal(await page.locator(".crew-main .crew-crown").count(), 1);
       assert.equal(await page.locator(".crew-agent .crew-crown").count(), 0);
@@ -116,13 +125,18 @@ test(
         await page.locator(".crew-agent").first().innerText(),
         /키보드 입력.*화면 갱신/s,
       );
-      assert.match(
-        await page.locator(".crew-agent-tokens").first().innerText(),
-        /관측 누적 12k/,
+      assert.deepEqual(
+        await page.locator(".crew-agent-tokens").allTextContents(),
+        ["12k 토큰"],
       );
-      assert.match(
-        await page.locator(".crew-agent-tokens").last().innerText(),
-        /수신 대기/,
+      assert.equal(
+        await page.locator(".crew-agent-tokens").getAttribute("title"),
+        "입력 10,000, 출력 2,000, 캐시 8,000",
+      );
+      assert.equal(
+        await page.locator('[data-agent-id="waiting"] .crew-agent-facts').count(),
+        0,
+        "nothing stands for what is not known",
       );
       const parentRenders = await page.evaluate(() => (window as any).renders);
       const workingPaw = page.locator(
@@ -169,11 +183,13 @@ test(
       await page.evaluate(
         () => ((window as any).inputNode = document.querySelector("textarea")),
       );
-      const demo = page.getByRole("button", { name: "데모", exact: true });
+      const demo = page.getByRole("button", { name: "미리보기", exact: true });
+      assert.equal(await demo.count(), 0, "the preview is one of the settings");
+      await page.getByRole("button", { name: "캐릭터 설정" }).click();
       await demo.click();
-      const dialog = page.getByRole("dialog", { name: "Harbor Crew 미리보기" });
+      const dialog = page.getByRole("dialog", { name: "캐릭터 미리보기" });
       await dialog.waitFor();
-      assert.match(await dialog.innerText(), /샘플 작업 · 가상 토큰/);
+      assert.match(await dialog.innerText(), /예시입니다. 토큰을 쓰지 않습니다./);
       assert.equal(await dialog.locator(".crew-demo-card").count(), 8);
       assert.equal(await dialog.locator(".crew-crown").count(), 1);
       assert.equal(
@@ -241,11 +257,10 @@ test(
       );
       assert.match(
         await page.locator(".crew-agent-tokens").first().innerText(),
-        /관측 누적 12k/,
+        /^12k/,
         "demo never overwrites real counters",
       );
       await page.setViewportSize({ width: 1180, height: 940 });
-      await page.getByRole("button", { name: "캐릭터 설정" }).click();
       for (const [label, character] of [
         ["고양이", "cat"],
         ["로봇", "robot"],
@@ -286,6 +301,7 @@ test(
           .evaluate((e) => getComputedStyle(e).display),
         "none",
       );
+      await page.getByRole("button", { name: "캐릭터 설정" }).click();
       await demo.click();
       assert.equal(await dialog.locator(".crew-cat").count(), 8);
       await page.emulateMedia({ reducedMotion: "reduce" });
@@ -415,14 +431,14 @@ test(
       ]};
       await page.evaluate(data => {const w=window as any;w.setCrewSource("native");w.updateAgent("reviewer","working");w.setNativeCrew(data);}, roster);
       await page.locator(".crew-native-model").getByText("synthetic-model",{exact:true}).waitFor();
-      assert.match(await page.locator(".crew-leader-label").innerText(),/leader-model/);
+      assert.equal(await page.locator(".crew-main").getAttribute("aria-label"), "Codex 작업 중");
       const desks = page.locator(".crew-native-row .crew-art");
       await desks.first().waitFor();
       assert.deepEqual(await desks.locator("[data-scene]").evaluateAll(nodes => nodes.map(n=>n.getAttribute("data-scene"))), ["read","write","test"]);
       await desks.first().evaluate(node => (window as any).originalDesk = node);
       roster.agents[0].tokens = "100k";
       await page.evaluate(data => (window as any).setNativeCrew(data), roster);
-      await page.locator(".crew-native-metrics").getByText("↓ 100k 토큰").waitFor();
+      await page.locator(".crew-native-metrics").getByText("100k 토큰", {exact:true}).waitFor();
       assert.equal(await desks.first().evaluate(node => node === (window as any).originalDesk), true);
       await page.locator(".terminal-crew").screenshot({path:join(directory,"native-workstations.png")});
       await page.evaluate(() => (window as any).setNativeCrew(undefined));

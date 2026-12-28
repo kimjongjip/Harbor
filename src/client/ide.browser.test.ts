@@ -428,7 +428,7 @@ createRoot(document.getElementById('root')).render(<div style={{height:700}}><Id
       assert.equal(await page.getByRole("tab").count(), 0);
       assert.equal(await page.evaluate(() => (window as any).saves.length), 0);
       assert.equal(
-        await page.locator(".ide-root").innerText(),
+        await page.locator(".ide-explorer-title strong").innerText(),
         "/home/fixture",
       );
       await reopen.click();

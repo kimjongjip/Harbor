@@ -39,7 +39,7 @@ export default function ServerTreeHost({
         className="host-reorder-grip"
         draggable
         aria-label={`${host.name} 순서 이동`}
-        title="드래그로 순서 이동 · Alt+↑/↓"
+        title="순서 이동 (Alt+↑/↓)"
         onClick={(event) => event.stopPropagation()}
         onDoubleClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {

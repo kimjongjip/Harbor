@@ -71,7 +71,7 @@ export default function IdeMediaPreview({
   );
   if (kind === "pdf")
     return (
-      <Suspense fallback={<p className="ide-muted">PDF 불러오는 중…</p>}>
+      <Suspense fallback={<p className="ide-muted">불러오는 중…</p>}>
         <PdfDocument
           url={fileUrl(file.hostId, file.path, "pdf")}
           name={name}
@@ -139,7 +139,7 @@ export default function IdeMediaPreview({
               }
             />
           ) : (
-            <p className="ide-muted">이미지 불러오는 중…</p>
+            <p className="ide-muted">불러오는 중…</p>
           )}
         </div>
       )}

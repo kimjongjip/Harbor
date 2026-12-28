@@ -123,6 +123,27 @@ test("mobile activity reads are opt-in, preserve native outcome metadata and do 
   await assert.rejects(service.read("terminal", "session"), /조회 중 대화가 변경/);
 });
 
+test("the phone is told when the AI said something", async () => {
+  const terminal = { id: "terminal", hostId: "host", agentKind: "claude", agentSessionId: "session" } as TerminalInfo;
+  const service = new MobileConversations(
+    () => terminal,
+    async (_host, _provider, _session, _cursor, options) => {
+      assert.equal(options?.times, true);
+      return {
+        thread: { id: "session", hostId: "host" } as HistoryDetail["thread"],
+        items: [
+          { id: "q", kind: "user", text: "질문", at: 1000 },
+          { id: "a", kind: "assistant", text: "답", at: 2000 },
+          { id: "b", kind: "assistant", text: "시각이 없는 답" },
+        ],
+        nextCursor: null,
+      };
+    },
+  );
+  const { items } = await service.read("terminal", "session");
+  assert.deepEqual(items.map((item) => item.at), [undefined, 2000, undefined]);
+});
+
 test("the phone is told what the user did not say, and what was said during work", async () => {
   const user = (id: string, more = {}) => ({ id, kind: "user", text: id, ...more });
   const conversations = new MobileConversations(

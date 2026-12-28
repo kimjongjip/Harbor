@@ -2,16 +2,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { api } from "./api";
 import { providerName, type AgentProvider } from "../shared/agent-provider";
-import {
-  debateEffortLabel,
-  debateEfforts,
-  debateProviderTool,
-  type DebateCatalog,
-} from "../shared/debate";
+import { debateEffortLabel, debateEfforts, type DebateCatalog } from "../shared/debate";
 import "./agent-picker.css";
 
-const catalogs = new Map<string, Promise<DebateCatalog>>();
-/** The models an account on one server can use, asked for once. */
+const catalogs = new Map<string, { at: number; pending: Promise<DebateCatalog> }>();
+/** The models an account on one server can use. Asked for again after ten
+ * minutes, as the server does: an updated CLI may bring new ones. */
 export function useCatalog(hostId: string, provider: AgentProvider) {
   const [state, setState] = useState<{
     key: string;
@@ -23,14 +19,15 @@ export function useCatalog(hostId: string, provider: AgentProvider) {
   useEffect(() => {
     if (!hostId) return;
     let active = true;
-    let pending = catalogs.get(key);
+    const known = catalogs.get(key);
+    let pending = known && Date.now() - known.at < 600_000 ? known.pending : undefined;
     if (!pending || refresh) {
       pending = api<{ catalog: DebateCatalog }>(
         `/hosts/${encodeURIComponent(hostId)}/debate-models?provider=${provider}${refresh ? "&refresh=1" : ""}`,
         undefined,
         "GET",
       ).then((r) => r.catalog);
-      catalogs.set(key, pending);
+      catalogs.set(key, { at: Date.now(), pending });
       pending.catch(() => catalogs.delete(key));
     }
     setState({ key });
@@ -57,8 +54,7 @@ export type AgentChoice = {
 };
 export const agentProviders: readonly AgentProvider[] = ["claude", "codex", "antigravity"];
 
-const effortName = (effort: string) =>
-  debateEffortLabel[effort] ? `${debateEffortLabel[effort]} · ${effort}` : effort;
+const effortName = (effort: string) => debateEffortLabel[effort] || effort;
 /** No model has a name with spaces. */
 const BY_HAND = "by hand";
 
@@ -102,13 +98,7 @@ export function AgentPicker({
   const chooseModel = (id: string) =>
     change({ provider, model: id, effort: effortsOf(id).includes(effort) ? effort : "" });
   const name = (part: string) => (label ? `${label} ${part}` : part);
-  const note = error
-    ? `모델 목록을 확인하지 못했습니다. 모델 이름을 직접 입력할 수 있습니다. (${error})`
-    : !catalog
-      ? "모델 목록을 확인하는 중…"
-      : catalog.verified
-        ? `${debateProviderTool[provider]} 계정에서 모델 ${catalog.models.length}개를 확인했습니다.`
-        : catalog.note;
+  const failure = error && "모델 목록을 불러오지 못했습니다. 이름을 직접 입력하세요.";
   const field = (title: string, control: ReactNode) =>
     compact ? (
       control
@@ -149,12 +139,13 @@ export function AgentPicker({
         ) : (
           <FlatSelect
             label={name("모델")}
-            title={note}
+            title={failure || (catalog?.verified ? undefined : catalog?.note)}
             value={model}
             disabled={disabled}
             onChange={(next) => (next === BY_HAND ? setByHand(true) : chooseModel(next))}
           >
-            <option value="">{`기본 모델${standard ? ` · ${standard.name}` : ""}`}</option>
+            <option value="">{standard ? `기본 (${standard.name})` : "기본 모델"}</option>
+            {!catalog && !error && <option disabled>불러오는 중…</option>}
             {model && !modelOf(model) && <option value={model}>{model}</option>}
             {catalog?.models.map((m) => (
               <option key={m.id} value={m.id}>
@@ -175,7 +166,7 @@ export function AgentPicker({
           onChange={(next) => change({ provider, model, effort: next })}
         >
           <option value="">
-            {`기본 effort${usual ? ` · ${debateEffortLabel[usual] || usual}` : ""}`}
+            {usual ? `기본 (${effortName(usual)})` : "기본 effort"}
           </option>
           {effort && !efforts.includes(effort) && (
             <option value={effort}>{effortName(effort)}</option>
@@ -187,14 +178,12 @@ export function AgentPicker({
           ))}
         </FlatSelect>,
       )}
-      {!compact && (
-        <p role="status">
-          {note}
-          {(catalog || error) && (
-            <button type="button" disabled={disabled} onClick={reload}>
-              <RefreshCw size={12} aria-hidden /> 다시 확인
-            </button>
-          )}
+      {!compact && failure && (
+        <p role="status" title={error}>
+          {failure}
+          <button type="button" disabled={disabled} onClick={reload}>
+            <RefreshCw size={12} aria-hidden /> 다시 확인
+          </button>
         </p>
       )}
     </div>

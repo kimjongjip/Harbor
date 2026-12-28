@@ -154,11 +154,12 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       await open.click();
       const dialog = page.getByRole("dialog", { name: "AI CLI 자동 업데이트" });
       await dialog.getByText("0.179.0", { exact: true }).waitFor();
-      await dialog.getByText("공식 설치 프로그램 · Harbor가 설치").waitFor();
-      await dialog.getByText("npm 전역 설치 · Harbor가 설치").waitFor();
-      await dialog.getByText("CLI가 스스로 업데이트 · 대화만 다시 열기").waitFor();
+      // How each CLI is installed stands in its tooltip.
+      await dialog.getByTitle("공식 설치 프로그램 · Harbor가 설치").waitFor();
+      await dialog.getByTitle("npm 전역 설치 · Harbor가 설치").waitFor();
+      await dialog.getByTitle("CLI가 스스로 업데이트 · 대화만 다시 열기").waitFor();
       await dialog.getByText("지난 결과 · 2026-12-19").click();
-      await dialog.getByText(/"Fixture tab" 대화를 Codex 0\.179\.0\(으\)로 다시 열었습니다/).waitFor();
+      await dialog.getByText(/"Fixture tab" 대화를 Codex 0\.179\.0 버전으로 다시 열었습니다/).waitFor();
       await dialog.getByText("보내지 않은 입력이라 다음 확인 때 다시 엽니다.").waitFor();
       await page.screenshot({ path: join(dir, "dialog.png") });
       await dialog.getByLabel("업데이트 시작 시각").selectOption("1");
@@ -175,7 +176,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       ]);
       // Rolling back Codex to the version before Harbor's update.
       await open.click();
-      const back = dialog.getByRole("button", { name: "0.178.0(으)로 되돌리기" });
+      const back = dialog.getByRole("button", { name: "0.178.0 버전으로 되돌리기" });
       await back.click();
       // Refused: the reason is in sight, also in a dialog taller than the window.
       const refused = dialog.getByRole("alert");
@@ -184,7 +185,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       await page.screenshot({ path: join(dir, "refused.png") });
       assert.equal(await inSight(refused), true);
       await back.click();
-      const done = dialog.getByText("Codex를 0.178.0(으)로 되돌렸습니다.");
+      const done = dialog.getByText("Codex를 0.178.0 버전으로 되돌렸습니다.");
       await done.waitFor();
       assert.equal(await inSight(done), true);
       assert.deepEqual(rollbacks, ["codex", "codex"]);

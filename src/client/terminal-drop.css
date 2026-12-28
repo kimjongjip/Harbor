@@ -1,3 +1,8 @@
+/* What a terminal lacks or how it was started, first in its bottom row. */
+.terminal-footer-note {
+  flex: none;
+  margin-right: 10px;
+}
 .terminal-file-drop {
   position: absolute;
   inset: 28px 8px 8px;
@@ -17,15 +22,6 @@
 }
 .terminal-file-drop svg {
   color: var(--accent);
-}
-.terminal-file-drop span {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
-}
-.terminal-file-drop small {
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .terminal-upload-panel {
   position: absolute;
@@ -53,19 +49,11 @@
   color: var(--muted);
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
-.terminal-upload-destination {
-  padding: 0 10px 7px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-}
 .terminal-upload-advice {
   margin: 0;
   padding: 0 10px 8px;
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   line-height: 1.5;
 }
 .terminal-upload-panel ul {
@@ -102,7 +90,7 @@
   color: var(--red);
 }
 .terminal-upload-panel li p {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   margin: 4px 0 0;
   overflow-wrap: anywhere;
 }

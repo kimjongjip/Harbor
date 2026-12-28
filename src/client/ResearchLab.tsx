@@ -19,28 +19,16 @@ import {
   researchDecisionLabel,
 } from "../shared/research";
 import { api } from "./api";
-import { PreparationPanel } from "./ResearchPreparation";
+import {
+  PreparationPanel,
+  ResearchParticipantRow,
+} from "./ResearchPreparation";
 import { DeleteResearchDialog } from "./ResearchRecords";
-import { ResearchSettingsSummary } from "./ResearchSettings";
 import { ResearchReceive } from "./ResearchReceive";
 import { Markdown } from "./RichMarkdown";
 import { usePreview } from "./ResourcePreview";
+import { when } from "./when";
 import "./research-lab.css";
-
-const connectionLabels = {
-  connecting: "CLI 연결 대기",
-  automatic: "자동 수신 연결",
-  boundary: "기존 대화 · 다음 활동에서 수신",
-  manual: "받은함 확인 필요",
-  offline: "연결 종료",
-  changed: "다른 대화로 변경됨",
-};
-const deliveryLabels = {
-  queued: "전달 대기",
-  offered: "CLI 전달 · AI 확인 대기",
-  consumed: "AI 확인 · 결과 대기",
-  reported: "결과 제출",
-};
 
 export function ResearchSidebar({
   state,
@@ -103,11 +91,6 @@ export function ResearchSidebar({
   }
   return (
     <section className="research-sidebar" aria-label="공동 작업">
-      {!labs.length && (
-        <p className="debate-sidebar-hint">
-          AI 둘이 각자 터미널에서 일하고 서로의 결과를 검토합니다.
-        </p>
-      )}
       <div className="research-list" aria-label="공동 작업 목록">
         {labs.map((item) => (
           <div className="research-room-row" key={item.id}>
@@ -117,8 +100,10 @@ export function ResearchSidebar({
             >
               <span>{item.title}</span>
               <small>
-                {researchStatusLabel[item.status]} ·{" "}
-                {researchPhaseLabel[item.phase]}
+                {researchStatusLabel[item.status]}
+                {item.status !== "completed" &&
+                  item.status !== "preparing" &&
+                  ` · ${researchPhaseLabel[item.phase]}`}
               </small>
             </button>
             <button
@@ -134,25 +119,17 @@ export function ResearchSidebar({
       </div>
       {lab && (
         <div className="research-summary">
-          <div className="research-heading">
-            <b>{lab.title}</b>
-            <span className={`research-status ${lab.status}`}>
-              {researchStatusLabel[lab.status]}
-            </span>
-          </div>
           {lab.manager && (
             <p className="research-caption">
-              관리자 · {lab.manager.name}
+              관리자 {lab.manager.name}
               {managerTerminal && (
                 <button
                   className="research-manager-link"
                   onClick={() => onOpen(managerTerminal.id)}
                 >
-                  관리자 대화 열기
+                  대화 열기
                 </button>
               )}
-              <br />새 Claude·Codex가 참여하며, 아래에서 직접 제어할 수도
-              있습니다.
             </p>
           )}
           {lab.status === "preparing" ? (
@@ -167,21 +144,13 @@ export function ResearchSidebar({
           ) : (
             <>
               <p className="research-goal">{lab.goal}</p>
-              {lab.proposal && (
+              {(lab.proposal?.context || lab.conversation) && (
                 <details className="research-report">
-                  <summary>공유한 준비 맥락</summary>
-                  <p>
-                    {lab.proposal.context ||
-                      "추가 배경 없이 주 대화 기록을 공유했습니다."}
-                  </p>
+                  <summary>공유한 배경</summary>
+                  {lab.proposal?.context && <p>{lab.proposal.context}</p>}
                   {lab.conversation && (
                     <>
-                      <small>
-                        주 대화 기록 · {lab.conversation.items}개 메시지
-                        {lab.conversation.truncated
-                          ? " · 최근 내용만 공유"
-                          : ""}
-                      </small>
+                      <small>주 대화 기록</small>
                       <pre className="research-shared-conversation">
                         {lab.conversation.text}
                       </pre>
@@ -189,52 +158,14 @@ export function ResearchSidebar({
                   )}
                 </details>
               )}
-              <p className="research-caption">
-                {researchPhaseLabel[lab.phase]} · 검토 {lab.cycle + 1}차{" "}
-                <span title="검토 횟수로 자동 종료하지 않습니다.">
-                  · 완료 기준으로 진행
-                </span>
-              </p>
-              <p className="research-caption">
-                후보·연구 방향·다음 실험은 두 AI가 결정합니다. 고정 제약과 실행
-                승인은 유지합니다.
-              </p>
-              {lab.participants.map((p, i) => (
-                <div key={i}>
-                  <button
-                    className="research-participant"
-                    onClick={() => onOpen(p.terminalId)}
-                  >
-                    <span className={`research-dot ${p.connection}`} />
-                    <span>
-                      <b>{p.name}</b>
-                      <small>
-                        {
-                          state.hosts.find(
-                            (h) => h.id === (p.hostId || lab.hostId),
-                          )?.name
-                        }
-                      </small>
-                      <small>
-                        {p.kind === "claude" && p.connection === "automatic"
-                          ? "채널 수신 요청"
-                          : connectionLabels[p.connection]}
-                        {p.activity === "waiting"
-                          ? " · 입력·승인 대기"
-                          : p.activity === "working"
-                            ? " · 작업 중"
-                            : ""}
-                      </small>
-                      <small>{p.delivery && deliveryLabels[p.delivery]}</small>
-                    </span>
-                    <ExternalLink size={13} />
-                  </button>
-                  <ResearchSettingsSummary
-                    kind={p.kind}
-                    settings={p.settings}
-                    onOpen={() => onOpen(p.terminalId)}
-                  />
-                </div>
+              {lab.participants.map((p) => (
+                <ResearchParticipantRow
+                  key={p.terminalId}
+                  state={state}
+                  lab={lab}
+                  participant={p}
+                  onOpen={onOpen}
+                />
               ))}
               <button
                 className="research-details-button"
@@ -261,9 +192,6 @@ export function ResearchSidebar({
                       </p>
                     </div>
                   )}
-                  <p className="research-caption">
-                    두 AI가 검토한 뒤 사용자에게 요청한 결정입니다.
-                  </p>
                   {(() => {
                     const question = state.mailbox?.find(
                       (m) => m.id === lab.pendingDecision!.peerMessageId,
@@ -320,7 +248,7 @@ export function ResearchSidebar({
                 </button>
                 <button
                   disabled={busy || lab.status !== "running"}
-                  title="현재 배정을 다시 알립니다. 완료된 실험을 재실행하는 버튼이 아닙니다."
+                  title="맡은 일을 두 AI에게 다시 알립니다."
                   onClick={() => void control("retry")}
                 >
                   <RotateCcw size={14} /> 배정 알림
@@ -413,9 +341,7 @@ export function ResearchSidebar({
                 }}
               >
                 <label htmlFor="research-directive">
-                  {lab.pendingDecision
-                    ? "사용자 결정에 답변"
-                    : "방향 변경 · 추가 지시"}
+                  {lab.pendingDecision ? "답변" : "추가 지시"}
                 </label>
                 <textarea
                   id="research-directive"
@@ -423,24 +349,13 @@ export function ResearchSidebar({
                   onChange={(e) => setDirective(e.target.value)}
                   maxLength={4000}
                   rows={3}
-                  placeholder={
-                    lab.pendingDecision
-                      ? "두 AI가 이어갈 수 있도록 필요한 결정이나 정보를 입력하세요."
-                      : "예: 후보 B에 집중해줘. 비용 조건을 추가하고 검증 실험까지 진행해줘."
-                  }
                 />
                 <button disabled={busy || !directive.trim()}>
-                  <Send size={14} />{" "}
-                  {lab.pendingDecision ? "답변하고 이어가기" : "두 AI에게 전달"}
+                  <Send size={14} /> 보내기
                 </button>
-                <p className="research-caption">
-                  {lab.pendingDecision
-                    ? "기존 분석과 단계에서 이어갑니다."
-                    : "후보 선택과 일반 질문은 AI끼리 검토합니다. 새 지시는 분석을 갱신합니다."}
-                </p>
                 {lab.directives.length > 0 && (
                   <details>
-                    <summary>전달한 지시 {lab.directives.length}개</summary>
+                    <summary>전달한 지시</summary>
                     {lab.directives.map((d, i) => (
                       <p key={i}>{d}</p>
                     ))}
@@ -482,16 +397,10 @@ function PeerQuestions({ lab, state }: { lab: ResearchLab; state: AppState }) {
           ? m.labRevision === lab.revision
           : m.createdAt >= since),
   );
+  if (!questions.length) return null;
   return (
     <details className="research-report research-peer-questions">
-      <summary>
-        AI끼리 질문·검토 {questions.length > 0 && `(${questions.length})`}
-      </summary>
-      {!questions.length && (
-        <p className="research-caption">
-          각자 분석을 제출한 뒤, 일반 질문을 상대 AI에게 전달합니다.
-        </p>
-      )}
+      <summary>AI끼리 질문·검토</summary>
       {questions.slice(0, 8).map((q) => {
         const reply = state.mailbox?.find(
           (m) => m.id === q.replyMessageId && m.author === "agent",
@@ -501,15 +410,7 @@ function PeerQuestions({ lab, state }: { lab: ResearchLab; state: AppState }) {
             <b>
               {q.sender.title} → {q.recipient.title}
             </b>
-            <small>
-              {reply
-                ? "답변 도착"
-                : q.consumedAt
-                  ? "AI 확인 · 답변 대기"
-                  : q.offeredAt
-                    ? "CLI 전달 · 확인 대기"
-                    : "전달 대기"}
-            </small>
+            {!reply && <small>답변 대기</small>}
             <p>{q.text}</p>
             {reply && (
               <details>
@@ -572,10 +473,6 @@ export function ResearchDetails({
       <div className="research-detail-body">
         {tab === "discussion" && (
           <>
-            <p className="research-caption">
-              각 AI가 실제 제출한 결론과 질문입니다. 원래 대화는 해당 터미널에서
-              이어집니다.
-            </p>
             {lab.assignments
               .filter((a) => a.report)
               .slice()
@@ -642,9 +539,7 @@ export function ResearchDetails({
                       <b>사용자 결정 요청</b>
                       <p>{a.report!.userDecision.question}</p>
                       <p>{a.report!.userDecision.reason}</p>
-                      {a.decisionAnswer && (
-                        <p>사용자 답변: {a.decisionAnswer.text}</p>
-                      )}
+                      {a.decisionAnswer && <p>답변: {a.decisionAnswer.text}</p>}
                     </div>
                   )}
                   <button
@@ -658,7 +553,7 @@ export function ResearchDetails({
               ))}
             {messages.length > 0 && (
               <details className="research-report">
-                <summary>서로 주고받은 질문·답장 ({messages.length})</summary>
+                <summary>주고받은 질문과 답장</summary>
                 {messages
                   .slice()
                   .reverse()
@@ -674,15 +569,6 @@ export function ResearchDetails({
                           cwd: m.sender.cwd || lab.cwd,
                         }}
                       />
-                      <small>
-                        {m.repliedAt
-                          ? "답장 도착"
-                          : m.consumedAt
-                            ? "AI 확인"
-                            : m.offeredAt
-                              ? "CLI 전달 · 확인 대기"
-                              : "전달 대기"}
-                      </small>
                     </article>
                   ))}
               </details>
@@ -694,8 +580,7 @@ export function ResearchDetails({
                 .reverse()
                 .map((e) => (
                   <p key={e.id}>
-                    <small>{new Date(e.at).toLocaleTimeString()}</small>{" "}
-                    {e.text}
+                    <small>{when(e.at)}</small> {e.text}
                   </p>
                 ))}
             </details>
@@ -703,12 +588,8 @@ export function ResearchDetails({
         )}
         {tab === "work" && (
           <>
-            <p className="research-caption">
-              작업 기록은 AI가 보고한 실행 결과입니다. 상대의 검토와 실제 로그를
-              함께 확인하세요.
-            </p>
             {!lab.works.length && (
-              <p className="research-caption">아직 등록된 작업이 없습니다.</p>
+              <p className="research-caption">아직 작업이 없습니다.</p>
             )}
             {lab.works
               .slice()
@@ -721,7 +602,7 @@ export function ResearchDetails({
                     {w.status === "running"
                       ? "실행 중"
                       : w.status === "completed"
-                        ? "결과 기록"
+                        ? "완료"
                         : "실패"}
                   </small>
                   {w.command && <pre>{w.command}</pre>}
@@ -735,7 +616,7 @@ export function ResearchDetails({
                       <small>코드 버전</small> {w.revision}
                     </p>
                   )}
-                  {w.exitCode !== undefined && <p>종료 코드: {w.exitCode}</p>}
+                  {!!w.exitCode && <p>종료 코드: {w.exitCode}</p>}
                   {w.resource && <p>사용 자원: {w.resource}</p>}
                   {w.metrics && <Markdown text={w.metrics} />}
                   {w.result && (
@@ -770,11 +651,6 @@ export function ResearchDetails({
         )}
         {tab === "result" && (
           <>
-            <p className="research-caption">
-              {lab.status === "completed"
-                ? "완료 기준에 따라 상대 AI가 검토한 결과입니다."
-                : "현재까지의 추천안입니다. 추가 작업과 검토에 따라 바뀔 수 있습니다."}
-            </p>
             {lab.bestResult ? (
               <>
                 <button
@@ -805,9 +681,7 @@ export function ResearchDetails({
                 />
               </>
             ) : (
-              <p className="research-caption">
-                첫 결과가 제출되면 여기에 저장됩니다.
-              </p>
+              <p className="research-caption">아직 결과가 없습니다.</p>
             )}
             {lab.workspace && (
               <div className="research-work">
@@ -815,15 +689,11 @@ export function ResearchDetails({
                 <p>기준 버전: {lab.workspace.baseline}</p>
                 {lab.participants.map((p, i) => (
                   <p key={i}>
-                    {p.kind}: {p.cwd}
+                    {p.name}: {p.cwd}
                     <br />
                     <small>{lab.workspace!.branches[i]}</small>
                   </p>
                 ))}
-                <p className="research-caption">
-                  원래 작업 폴더는 덮어쓰지 않습니다. 최종 결과에 적용할 변경과
-                  검증 내용을 기록합니다.
-                </p>
               </div>
             )}
           </>

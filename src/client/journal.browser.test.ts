@@ -174,12 +174,12 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{page?<Journal
       // when their week is open.
       await at_("12월 24일 목요일");
       // Opened, it is brought up to date at once.
-      const busy = sheet.getByText("Claude가 정리하고 있습니다. 몇 분 걸립니다.");
+      const busy = sheet.getByText("정리 중입니다. 몇 분 걸립니다.");
       await busy.waitFor();
       assert.deepEqual(
         (await list.getByRole("button").allInnerTexts()).map((text) => text.replace(/\s+/g, " ")),
         [
-          "오늘 안내 문구 답할 것 1개",
+          "오늘 답할 것 1개",
           "번역 앱 12/23",
           "쇼핑몰 12/22",
           "주간 상품 검색을 0.14초로 줄였습니다",
@@ -192,7 +192,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{page?<Journal
       );
       // Until it is written: what was asked, and where the project stood.
       const shop = page.getByRole("region", { name: "쇼핑몰" });
-      assert.match(await shop.innerText(), /어디까지 왔나\s+검색은 끝났고[^]*다음에 할 것\s+안내 문구 정하기[^]*12월 22일까지의 내용입니다\.[^]*나눈 얘기\s+주문 오류\s+Claude Code[^]*9:00\s+“안내 문구를 넣어줘”/);
+      assert.match(await shop.innerText(), /어디까지 왔나\s+검색은 끝났고[^]*다음에 할 것\s+안내 문구 정하기\s+12월 22일 기준\s+나눈 얘기\s+주문 오류\s+9:00\s+“안내 문구를 넣어줘”/);
       const others = page.getByRole("region", { name: "그 밖에 진행 중인 일" });
       assert.match(await others.innerText(), /^그 밖에 진행 중인 일\s+번역 앱\s+새 모델을 쓰기로 했습니다/);
       await shot("today");
@@ -205,17 +205,20 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{page?<Journal
       assert.match(await sheet.innerText(), /12월 22일 화요일[^]*이날의 핵심\s+상품 검색이 0\.82초에서 0\.14초로[^]*내가 정할 것\s+주문 중복 안내 문구를 무엇으로 할지/);
       // Each project in the same three columns, side by side in the whole width.
       assert.deepEqual(await shop.getByRole("heading", { level: 3 }).allInnerTexts(), ["어디까지 왔나", "나눈 얘기", "한 일과 결과"]);
-      assert.match(await shop.innerText(), /주문 오류\s+Codex, GPU 서버\s+9:10~11:40\s+검색이 느린 이유\s+나\s+상품이 많으면 검색이[^]*AI\s+상품 이름을 매번[^]*정한 것\s+상품 이름 색인을[^]*안 풀린 것\s+상품이 열 배가/);
+      assert.match(await shop.innerText(), /주문 오류\s+9:10~11:40\s+검색이 느린 이유\s+나\s+상품이 많으면 검색이[^]*AI\s+상품 이름을 매번[^]*정한 것\s+상품 이름 색인을[^]*안 풀린 것\s+상품이 열 배가/);
+      // Which AI it was, on which server, shows under the pointer.
+      await shop.getByTitle("Codex, GPU 서버").getByText("주문 오류").waitFor();
       const fills = await shop.evaluate((e) => {
         const page = e.closest(".journal-scroll")!;
         return (e as HTMLElement).offsetWidth / page.clientWidth;
       });
       assert.ok(fills > 0.94, `the page is filled: ${fills}`);
       assert.match(await shop.innerText(), /안 됨[^]*검색 결과 미리 저장[^]*이유\s+저장해 둔 결과가/);
-      assert.match(await shop.innerText(), /검색 시간\s+820 → 140 ms\s+근거: bench\/result\.json/);
+      assert.match(await shop.innerText(), /검색 시간\s+820 → 140 ms/);
+      await shop.getByTitle("근거: bench/result.json").getByText("140 ms").waitFor();
       assert.equal(await shop.locator("figure svg").count(), 2);
       await page.waitForFunction(() => document.querySelector<HTMLImageElement>(".journal-image img")?.naturalWidth === 640);
-      await sheet.getByText("Claude가 12월 22일 23:53에 썼습니다.").waitFor();
+      await sheet.getByText("12월 22일 23:53 작성").waitFor();
       await shot("day");
 
       // Its week, on the same page; a day of it leads back.
@@ -224,7 +227,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{page?<Journal
       await sheet.getByText("상품 검색을 0.14초로 줄였습니다").waitFor();
       assert.match(await shop.innerText(), /안 됨\s+검색 결과 미리 저장\s+재고 변경을 늦게 따라갔습니다/);
       const daysOf = page.getByRole("region", { name: "날마다" });
-      assert.match((await daysOf.innerText()).replace(/\s+/g, " "), /^날마다 21일 월 기록 없음 일지 쓰기 22일 화 .*새 모델을 학습하고 있습니다.* 23일 수 .* 24일 목 안내 문구/);
+      assert.match((await daysOf.innerText()).replace(/\s+/g, " "), /^날마다 21일 월 일지 쓰기 22일 화 .*새 모델을 학습하고 있습니다.* 23일 수 .* 24일 목 안내 문구/);
       await shot("week");
 
       // One project of all; the choice goes along to the day.
@@ -248,9 +251,9 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{page?<Journal
       await at_("12월 둘째 주");
       const trouble = sheet.getByText("최신 내용을 불러오지 못했습니다. 읽지 못했습니다");
       await trouble.waitFor();
-      assert.equal(await sheet.getByText(/아직 쓰지 않았습니다|불러오는 중/).count(), 0);
+      assert.equal(await sheet.getByText(/아직 정리하지 않았습니다|불러오는 중/).count(), 0);
       unread = "";
-      await sheet.getByText("이 주의 정리는 아직 쓰지 않았습니다.").waitFor();
+      await sheet.getByText("아직 정리하지 않았습니다.").waitFor();
       assert.equal(await trouble.count(), 0);
       // It has no text of its own, so its days are put together.
       assert.match(await page.getByRole("region", { name: "번역 앱" }).innerText(), /첫 화면: 첫 화면이 열립니다/);
@@ -340,7 +343,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{page?<Journal
       release();
       await sheet.getByText("안내 문구를 넣었습니다").first().waitFor();
       assert.equal(asked.length, 2);
-      await sheet.getByText("15:00까지 Claude가 정리했습니다.").waitFor();
+      await sheet.getByText("15:00까지 정리").waitFor();
       assert.equal(await sheet.getByRole("button", { name: "지금 정리" }).count(), 0, "there is nothing newer");
       assert.match(await shop.innerText(), /옷을 파는 쇼핑몰[^]*주문 중복이 끝났습니다\s+하는 중\s+안내 문구를 확인하고[^]*안내 문구를 둘 곳[^]*정한 것\s+결제 창 안에 두기로[^]*안 풀린 것\s+영어 문구는/);
       assert.match(await page.getByRole("region", { name: "내가 정할 것" }).innerText(), /영어 문구도 넣을지/);
@@ -362,7 +365,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{page?<Journal
       await sheet.getByRole("button", { name: "다시 쓰기" }).click();
       await busy.waitFor();
       await go("새 모델이 기존보다 정확합니다");
-      const elsewhere = sheet.getByText("Claude가 12월 넷째 주 일지를 쓰고 있습니다. 몇 분 걸립니다.");
+      const elsewhere = sheet.getByText("12월 넷째 주 일지를 쓰는 중입니다.");
       await elsewhere.waitFor();
       release();
       await elsewhere.waitFor({ state: "detached" });

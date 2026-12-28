@@ -42,7 +42,7 @@ export class TerminalNotices extends EventEmitter {
     const opening = tabs.size - restored - failed;
     const body = [
       restored && `대화 ${restored}개를 복구했습니다.`,
-      opening && `${opening}개 탭에서 원래 대화 재개를 요청했습니다.`,
+      opening && `대화 ${opening}개를 복구하는 중입니다.`,
       failed && `${failed}개 탭은 대화 기록을 확인해 주세요.`,
     ]
       .filter(Boolean)
@@ -78,7 +78,7 @@ export class TerminalNotices extends EventEmitter {
       this.notices = [
         {
           id,
-          title: "밤사이 AI CLI 업데이트",
+          title: "CLI 업데이트",
           body,
           terminalId,
           at: Date.now(),
@@ -155,7 +155,7 @@ export class TerminalNotices extends EventEmitter {
           this.push(
             id,
             title,
-            "터미널에서 알림을 보냈습니다. 입력이나 작업 결과를 확인하세요.",
+            "확인이 필요합니다.",
           );
       } else if (parser.mode === "escape") {
         parser.mode = c === "]" ? "osc" : c === "\x1b" ? "escape" : "text";

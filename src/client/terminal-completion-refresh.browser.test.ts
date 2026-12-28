@@ -130,11 +130,11 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         "the footer cannot turn in-progress history into a completed answer",
       );
       // Work before an unverified answer is folded, but as part of the running turn.
-      assert.match(
+      assert.equal(
         await page
           .locator('.conversation-work[data-work-state="live"] > summary')
           .innerText(),
-        /^작업 과정 · 1개$/,
+        "작업 과정",
       );
       assert.ok(
         (await page.locator(".terminal-native-flow").last().innerText()).includes(

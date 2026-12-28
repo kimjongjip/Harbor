@@ -21,11 +21,12 @@ export function mobileActivity(
   if (t.agentKind && !t.agentState) return "unknown";
   return "ready";
 }
+/** Nothing for a session at rest, and none for a CLI that tells no state. */
 export const activityLabel = {
   closed: "종료됨",
   disconnected: "연결 확인 필요",
   waiting: "확인 필요",
   working: "작업 중",
-  unknown: "상태 확인 중",
-  ready: "입력 대기",
+  unknown: "",
+  ready: "",
 } as const;

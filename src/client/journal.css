@@ -45,7 +45,7 @@
   font-size: inherit;
   font-weight: inherit;
 }
-.journal-page :where(small, figcaption, time) {
+.journal-page :where(small, time) {
   color: var(--muted);
   font-size: var(--journal-small);
 }
@@ -74,9 +74,6 @@
 }
 .journal-page .bad {
   color: var(--red);
-}
-.journal-page .journal-none {
-  color: var(--muted);
 }
 
 /* The line above everything: other days, and what can be done with this one. */
@@ -169,11 +166,6 @@
   color: var(--muted);
   font-size: 1.0667em;
   margin-top: 2px;
-}
-.journal-title > p > b {
-  margin-right: 0.6em;
-  font-weight: 700;
-  color: var(--text);
 }
 .journal-title > .journal-by {
   grid-column: 4;
@@ -300,10 +292,6 @@
 }
 .journal-now time {
   white-space: nowrap;
-}
-.journal-now .small {
-  color: var(--journal-soft);
-  font-size: 0.9333em;
 }
 
 /* What waits for the user */
@@ -539,14 +527,8 @@
 .journal-where > :first-child {
   color: var(--text);
 }
-.journal-where small {
-  font-size: inherit;
-}
 .journal-where time {
   margin-left: auto;
-  font-size: inherit;
-}
-.journal-where .journal-state {
   font-size: inherit;
 }
 .journal-where button:hover {
@@ -733,15 +715,6 @@ ul + .journal-work {
 .journal-image.large img {
   max-height: none;
 }
-.journal-files {
-  margin-top: 0.8em;
-  color: var(--muted);
-  font-size: var(--journal-small);
-}
-.journal-files:only-child,
-.journal-columns h3 + .journal-files {
-  margin-top: 0;
-}
 
 /* Lines that lead somewhere: other projects, the days of a week */
 .journal-others h2 {
@@ -830,12 +803,11 @@ ul + .journal-work {
   text-align: right;
   white-space: nowrap;
 }
-.journal-records > summary.journal-row {
-  grid-template: "main end" / minmax(0, 1fr) auto;
+.journal-row > .journal-end time {
+  font-size: inherit;
 }
-.journal-records > summary h2 {
-  display: inline;
-  margin-right: 0.6em;
+.journal-records > summary.journal-row.whole {
+  grid-template: "main end" / minmax(0, 1fr) auto;
 }
 .journal-page summary.journal-row {
   margin: 0 -12px;
@@ -865,10 +837,6 @@ details[open] > summary > .journal-end svg {
 }
 .journal-row.journal-name > .journal-label {
   grid-area: main;
-}
-.journal-row.journal-name > .journal-main {
-  grid-area: main;
-  justify-self: end;
 }
 .journal-row.journal-name > .journal-end {
   padding-right: 20px;

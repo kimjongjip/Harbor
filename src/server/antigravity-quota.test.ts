@@ -31,8 +31,8 @@ test("actual /usage panel retains independent provider groups, exact remaining p
     [
       ["Gemini · 7일", 73.24],
       ["Gemini · 5시간", 100],
-      ["Claude · GPT · 7일", 2],
-      ["Claude · GPT · 5시간", 0],
+      ["Claude·GPT · 7일", 2],
+      ["Claude·GPT · 5시간", 0],
     ],
   );
   assert.equal(q.windows[0].resetsAt, 1000 + (24 * 60 + 2 * 60 + 30) * 60000);

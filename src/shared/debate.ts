@@ -133,9 +133,9 @@ export type DebateStatus =
 export const debateAccesses = ["full", "read", "none"] as const;
 export type DebateAccess = (typeof debateAccesses)[number];
 export const debateAccessLabel: Record<DebateAccess, string> = {
-  full: "모든 권한 · 파일 수정·명령 실행",
-  read: "읽기만 · Claude·Codex",
-  none: "대화 내용만",
+  full: "모든 권한",
+  read: "읽기만",
+  none: "파일 없이",
 };
 /** What the roundtable is for. "ideate" generates ideas without judging
  * first and tests the most promising after; "explore" debates ideas from
@@ -170,7 +170,7 @@ export function debateIdeaStage(maxRounds: number, round: number): DebateIdeaSta
   return divergent === 2 ? "widen" : round === 2 ? "build" : "twist";
 }
 export const debateIdeaStageLabel: Record<DebateIdeaStage, string> = {
-  invent: "각자 아이디어 내기 · 판단 없이",
+  invent: "각자 아이디어 내기",
   build: "남의 아이디어 키우기",
   twist: "아이디어 비틀기·뒤집기",
   widen: "남의 아이디어 키우고 비틀기",

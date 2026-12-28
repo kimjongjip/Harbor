@@ -5,18 +5,14 @@ import { Face, Fold, Name, Ref, Text, Time, useDo, useRoom } from "./team-parts"
 import {
   claimOf,
   gatheringTalk,
+  gatherStages,
   nameOf,
   opinionGroups,
   overLimit,
   sides,
   type OpinionGroup,
 } from "./team-words";
-import {
-  teamGatherRoundNames,
-  type TeamGathering,
-  type TeamOpinion,
-  type TeamStance,
-} from "../shared/team";
+import type { TeamGathering, TeamOpinion, TeamStance } from "../shared/team";
 
 /** Which opinions there are, who is for and against, and why each was kept or
  * dropped. `goal` is one the user came for. */
@@ -35,10 +31,7 @@ export const TeamOpinions = memo(function TeamOpinions({ goal }: { goal?: string
   if (!opinions.length && !gatherings.length)
     return (
       <div className="team-page">
-        <p className="team-none">
-          나온 의견이 없습니다. 팀원이 의견을 내면 누가 왜 찬성하고 반대했는지, 왜 그렇게 정했는지가
-          여기에 모입니다.
-        </p>
+        <p className="team-none">아직 의견이 없습니다.</p>
       </div>
     );
   const columns = [[disputed, open], [kept], [dropped]].filter((groups) =>
@@ -70,9 +63,7 @@ function Group({ group, goal }: { group: OpinionGroup; goal?: string }) {
   if (!group.opinions.length) return null;
   return (
     <section aria-label={group.name} data-group={group.id}>
-      <h2>
-        {group.name} <small>{group.opinions.length}</small>
-      </h2>
+      <h2>{group.name}</h2>
       {group.opinions.map((opinion) => (
         <Opinion key={opinion.id} opinion={opinion} start={opinion.id === goal} />
       ))}
@@ -141,7 +132,6 @@ const Opinion = memo(function Opinion({
         <Fold
           open={start}
           title={stances.length ? sidesTaken : folded || reason ? "자세히" : "결정 바꾸기"}
-          note={!!stances.length && `오간 말 ${stances.length}개`}
         >
           {() => (
             <>
@@ -247,7 +237,7 @@ function Decide({ opinion }: { opinion: TeamOpinion }) {
           <input
             autoFocus
             aria-label="그렇게 정한 이유"
-            placeholder="이유 (안 써도 됩니다)"
+            placeholder="이유 (선택)"
             value={why}
             onChange={(event) => setWhy(event.target.value)}
           />
@@ -271,7 +261,7 @@ const Gathering = memo(function Gathering({
   start: boolean;
 }) {
   const { people } = useRoom();
-  const { id, stage, ready, members, conclusion } = gathering;
+  const { id, stage, members, conclusion } = gathering;
   const over = stage === "over";
   return (
     <section className="team-gathering" data-id={id} aria-label={`모임 ${id}`}>
@@ -279,12 +269,7 @@ const Gathering = memo(function Gathering({
         <b>모임 {id}</b>
         <Face who={gathering.by} />
         <Name who={gathering.by} />
-        <span>{over ? `${members.length}명이 모임` : teamGatherRoundNames[stage]}</span>
-        {(stage === "first" || stage === "answer") && (
-          <span>
-            {members.length}명 중 {ready.length}명 답함
-          </span>
-        )}
+        {!over && <span>{gatherStages[stage]}</span>}
         <Time at={gathering.at} dated />
       </header>
       <Text text={gathering.topic} lines={over ? 2 : 6} />

@@ -1,7 +1,7 @@
 import { spanLabel } from "../shared/journal";
 import { trialOutcomeLabel } from "../shared/notes";
 import {
-  teamCodeWaits,
+  teamGatherRoundNames,
   teamMemberStateNames,
   teamRoleNames,
   type Team,
@@ -16,6 +16,7 @@ import {
   type TeamTurn,
 } from "../shared/team";
 import type { TeamFeed } from "./team-data";
+import { clock } from "./when";
 
 /* What an open team's page says: the log as rows and sentences, tasks and
    opinions in groups. Nothing here knows about the page itself. */
@@ -53,9 +54,7 @@ export function memberStanding(
   if (state !== "asleep" || !waitsFor) return teamMemberStateNames[state];
   if (waitsFor === "user") return "내 답을 기다림";
   if (waitsFor !== "time") return `${nameOf(people, waitsFor)}의 답을 기다림`;
-  if (!wakeAt) return "때를 기다림";
-  const at = new Date(wakeAt);
-  return `${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}에 다시 봄`;
+  return wakeAt ? `${clock(wakeAt)}에 다시 봄` : "때를 기다림";
 }
 
 /* ---- the log as rows ----------------------------------------------------- */
@@ -377,19 +376,12 @@ export function talkWord({ kind, what, ref }: TeamEvent): string {
 
 /** How long something has been going on. */
 export const soFar = (ms: number) => (ms < 60_000 ? "방금 시작" : `${spanLabel(ms)}째`);
-/** "12분 일함 · 파일 3개 고침 · 명령 5번" */
+/** "12분 · 파일 3개 고침" */
 export const didText = (did: TeamEvent["did"], ms?: number) =>
-  facts(
-    ms !== undefined && `${spanLabel(ms)} 일함`,
-    !!did?.files && `파일 ${did.files}개 고침`,
-    !!did?.commands && `명령 ${did.commands}번`,
-    !!did?.searches && `검색 ${did.searches}번`,
-    !!did?.reads && !did.files && !did.commands && `파일 ${did.reads}개 읽음`,
-  );
+  facts(ms !== undefined && spanLabel(ms), !!did?.files && `파일 ${did.files}개 고침`);
 
-/** Whether the result was looked at, by the check and by another AI, and whether
- * its code is still to be taken over. */
-export function resultFacts({ result, status, phase, check, code }: Team): string[] {
+/** Whether the result was looked at, by the check and by another AI. */
+export function resultFacts({ result, status, phase, check }: Team): string[] {
   if (!result) return [];
   const { checked, reviewed } = result;
   const over = status === "done" || status === "stopped";
@@ -405,7 +397,6 @@ export function resultFacts({ result, status, phase, check, code }: Team): strin
         ? "검사 통과"
         : "검사 실패",
     reviewed ? "다른 AI가 확인함" : "다른 AI가 확인하지 않음",
-    ...(over && teamCodeWaits({ code }) ? ["아직 내 폴더에 넣지 않음"] : []),
   ];
 }
 /** How many files are missing: the last line can stand for the rest of them. */
@@ -487,13 +478,11 @@ export function lineOf(event: TeamEvent, team: Team | undefined, turn?: TeamEven
         : { who, text: didText(event.did, event.ms) || "차례가 끝남", more: text };
     case "check": {
       const check = team?.checks.find((one) => one.id === ref);
-      const code = event.code ?? check?.code;
       const ms = event.ms ?? (check?.endedAt ? check.endedAt - check.startedAt : 0);
       const passed = what === "passed";
       return {
         text: facts(
           passed ? "검사 통과" : "검사 실패",
-          !passed && typeof code === "number" && `코드 ${code}`,
           !!ms && spanLabel(ms),
         ),
         more: check?.command || text,
@@ -591,7 +580,8 @@ export function readsWhen(
 
 /* ---- what the user missed -------------------------------------------------- */
 
-export type AwayPart = { text: string; go: "questions" | "tasks" | "opinions" | "checks" | "flow" };
+export type AwayPart = { text: string; go: "tasks" | "opinions" | "checks" };
+/** Without the questions: they stand right below, to be answered. */
 export function awayParts(away: TeamAway): AwayPart[] {
   const { passed, failed } = away.checks;
   const decided = [
@@ -606,10 +596,6 @@ export function awayParts(away: TeamAway): AwayPart[] {
       text: failed ? `검사 ${failed}번 실패` : `검사 ${passed}번 통과`,
       go: "checks",
     },
-    !!away.joined.length && { text: `팀원 ${away.joined.length}명 들어옴`, go: "flow" },
-    !!away.left.length && { text: `팀원 ${away.left.length}명 나감`, go: "flow" },
-    !!away.said && { text: `오간 말 ${away.said}개`, go: "flow" },
-    !!away.questions.length && { text: `답할 질문 ${away.questions.length}개`, go: "questions" },
   ];
   return parts.filter((part): part is AwayPart => !!part);
 }
@@ -664,6 +650,8 @@ export function sides(stances: TeamStance[]) {
   return { for: of("for"), against: of("against"), changed: of("changed") };
 }
 
+/** What a gathering is at, in the words of the user. */
+export const gatherStages = { ...teamGatherRoundNames, first: "의견 모으는 중" };
 /** What each one said in a gathering: first alone, then to the others. */
 export function gatheringTalk(gathering: TeamGathering, log: TeamEvent[]) {
   const said = log.filter((event) => event.kind === "say" && event.ref === gathering.id);
@@ -675,6 +663,17 @@ export function gatheringTalk(gathering: TeamGathering, log: TeamEvent[]) {
 
 /* ---- the turns of one member ------------------------------------------------ */
 
+/** What people call a model: "claude-opus-5-6" is "Opus 5.6". */
+export const modelName = (id: string) =>
+  id.replace(
+    /^(?:claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?|(opus|sonnet|haiku|fable))(?=$|\[)/,
+    (_, family = "", major, minor, alias) => {
+      const name: string = alias || family;
+      const version = [major, minor].filter(Boolean).join(".");
+      return name[0].toUpperCase() + name.slice(1) + (version && ` ${version}`);
+    },
+  );
+
 const endWords: Record<NonNullable<TeamTurn["how"]>, string> = {
   done: "",
   stopped: "멈춤",
@@ -683,8 +682,11 @@ const endWords: Record<NonNullable<TeamTurn["how"]>, string> = {
   login: "로그인이 필요함",
   failed: "실패",
 };
-export const turnText = ({ how, did, startedAt, endedAt }: TeamTurn) =>
-  endedAt ? facts(how && endWords[how], didText(did, endedAt - startedAt)) : "일하는 중";
+export function turnText({ how, did, startedAt, endedAt }: TeamTurn) {
+  if (!endedAt) return "일하는 중";
+  const cut = how && endWords[how];
+  return facts(cut, didText(cut ? undefined : did, endedAt - startedAt));
+}
 
 const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 /** The step in which a turn wrote its last words, which the turn itself has

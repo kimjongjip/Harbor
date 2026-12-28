@@ -1,11 +1,5 @@
 import { memo, useId, useRef, useState } from "react";
-import {
-  DEBATE_MODERATOR_NAME,
-  debateCriticStance,
-  debateIdeaStage,
-  type Debate,
-  type DebateGpu,
-} from "../shared/debate";
+import { DEBATE_MODERATOR_NAME, debateCriticStance, type Debate } from "../shared/debate";
 
 /**
  * The roundtable seen from above: the moderator at the head, the debaters
@@ -126,40 +120,16 @@ function arrowPath(a: Seat, b: Seat) {
   };
 }
 
-function centre(d: Debate) {
+function centre(d: Debate): { big: string; small?: string } {
   const max = d.settings.maxRounds;
-  if (d.status === "draft") return { big: "준비", small: "질문을 기다림" };
-  if (d.status === "framing")
-    return d.topic
-      ? { big: "결과", small: "사회자와 이야기하는 중" }
-      : { big: "주제", small: "사회자와 다듬는 중" };
-  if (d.status === "done") return { big: "완료", small: `${d.round}라운드 · 정리됨` };
+  if (d.status === "draft") return { big: "준비" };
+  if (d.status === "framing") return { big: d.topic ? "결과" : "주제" };
+  if (d.status === "done") return { big: "완료", small: `${d.round}라운드` };
   if (d.status === "stopped") return { big: "멈춤", small: `${d.round}/${max}라운드` };
-  if (d.phase === "opening")
-    return { big: "시작", small: d.settings.goal === "explore" ? "탐색 방향 정하는 중" : "쟁점 정하는 중" };
-  if (d.phase === "summary") return { big: "정리", small: "최종 정리 중" };
-  // An "ideate" room says whether this round generates ideas or tests them.
-  const stage =
-    d.settings.goal === "ideate"
-      ? debateIdeaStage(max, d.round) === "verify"
-        ? " · 후보 검증"
-        : " · 아이디어 내기"
-      : "";
-  return {
-    big: `${d.round}/${max}`,
-    small:
-      d.status === "paused"
-        ? "라운드 · 확인 대기"
-        : d.phase === "moderate"
-          ? "라운드 정리 중"
-          : "라운드" + stage,
-  };
+  if (d.phase === "opening") return { big: "시작" };
+  if (d.phase === "summary") return { big: "정리" };
+  return { big: `${d.round}/${max}`, small: "라운드" };
 }
-
-const gib = (mib: number) =>
-  mib >= 1024 ? `${(mib / 1024).toFixed(1)} GiB` : `${mib} MiB`;
-export const gpuText = (g: DebateGpu) =>
-  `${g.host} · GPU ${g.gpu}${g.memoryMiB ? ` · ${gib(g.memoryMiB)}` : ""}`;
 
 export const DebateTable = memo(function DebateTable({
   debate: d,
@@ -191,13 +161,10 @@ export const DebateTable = memo(function DebateTable({
   const waiting = new Map<string, Edge["kind"]>();
   for (const e of edges(d, "round"))
     if (e.pending && !waiting.has(e.to)) waiting.set(e.to, e.kind);
-  const gpus = all.flatMap((s) =>
-    (d.participantStatus[s.id]?.gpu || []).map((g) => ({ seat: s, g })),
-  );
   const middle = centre(d);
   const max = d.settings.maxRounds;
   const label = [
-    `토론 테이블: ${middle.big} ${middle.small}`,
+    `토론 테이블: ${[middle.big, middle.small].filter(Boolean).join(" ")}`,
     working.length ? `${working.map((s) => s.name).join(", ")} 발언 중` : "",
     list.length ? `질문·과제 ${list.length}개` : "",
   ]
@@ -223,19 +190,27 @@ export const DebateTable = memo(function DebateTable({
           ))}
         </defs>
         <ellipse className="debate-table-top" cx={C.x} cy={C.y} rx={70} ry={42} />
-        <text className="debate-table-big" x={C.x} y={C.y - 3} textAnchor="middle">
+        <text
+          className="debate-table-big"
+          x={C.x}
+          y={middle.small ? C.y - 3 : C.y}
+          dy={middle.small ? undefined : "0.36em"}
+          textAnchor="middle"
+        >
           {middle.big}
         </text>
-        <text className="debate-table-small" x={C.x} y={C.y + 13} textAnchor="middle">
-          {middle.small}
-        </text>
+        {middle.small && (
+          <text className="debate-table-small" x={C.x} y={C.y + 1} dy="1em" textAnchor="middle">
+            {middle.small}
+          </text>
+        )}
         {d.topic > 0 && d.status !== "framing" && (
           <g className="debate-table-rounds" aria-hidden>
             {Array.from({ length: max }, (_, i) => (
               <circle
                 key={i}
                 cx={C.x - ((max - 1) * 9) / 2 + i * 9}
-                cy={C.y + 26}
+                cy={C.y + 29}
                 r={2.8}
                 data-done={i + 1 < d.round || (i + 1 === d.round && d.status === "done") || undefined}
                 data-now={(i + 1 === d.round && d.status !== "done") || undefined}
@@ -258,7 +233,7 @@ export const DebateTable = memo(function DebateTable({
               data-tone={tone}
             >
               <title>
-                {`${from.name} → ${to.name} · ${e.kind === "task" ? "과제" : "질문"}${e.count > 1 ? ` ${e.count}번` : ""}${e.pending ? " · 답 기다리는 중" : ""}`}
+                {`${from.name} → ${to.name} ${e.kind === "task" ? "과제" : "질문"}${e.count > 1 ? ` ${e.count}번` : ""}${e.pending ? ", 답 기다리는 중" : ""}`}
               </title>
               <path
                 d={path}
@@ -291,21 +266,30 @@ export const DebateTable = memo(function DebateTable({
               data-state={status?.state}
               data-seat={s.name}
             >
+              <title>
+                {[
+                  s.name,
+                  s.role === "critic" && "허점 찾기",
+                  wait && (wait === "task" ? "과제 받음" : "질문 받음"),
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+              </title>
               {status?.state === "working" && (
                 <circle className="debate-table-halo" cx={s.x} cy={s.y} r={SEAT + 3} />
               )}
               <circle className="debate-table-chair" cx={s.x} cy={s.y} r={SEAT} />
-              <text className="debate-table-initial" x={s.x} y={s.y + 4.5} textAnchor="middle">
+              <text className="debate-table-initial" x={s.x} y={s.y} dy="0.37em" textAnchor="middle">
                 {s.role === "moderator" ? "사" : s.name.slice(0, 1).toUpperCase()}
               </text>
               <text
                 className="debate-table-name"
                 x={s.x}
-                y={s.below ? s.y + SEAT + 12 : s.y - SEAT - 6}
+                y={s.below ? s.y + SEAT + 3 : s.y - SEAT - 6}
+                dy={s.below ? "0.9em" : undefined}
                 textAnchor="middle"
               >
-                {s.name.length > 9 ? s.name.slice(0, 8) + "…" : s.name}
-                {s.role === "critic" ? " · 허점" : ""}
+                {s.name.length > 7 ? s.name.slice(0, 6) + "…" : s.name}
               </text>
               {wait && (
                 <g className="debate-table-badge" data-kind={wait}>
@@ -315,19 +299,11 @@ export const DebateTable = memo(function DebateTable({
                   </text>
                 </g>
               )}
-              {!!status?.gpu?.length && (
-                <g className="debate-table-gpu">
-                  <rect x={s.x - SEAT - 10} y={s.y + SEAT - 9} width={22} height={11} rx={3} />
-                  <text x={s.x - SEAT + 1} y={s.y + SEAT - 0.5} textAnchor="middle">
-                    GPU
-                  </text>
-                </g>
-              )}
             </g>
           );
         })}
       </svg>
-      <div className="debate-table-bar">
+      {d.topic > 0 && (
         <div className="debate-table-scope" role="group" aria-label="화살표 범위">
           <button type="button" aria-pressed={scope === "round"} onClick={() => setScope("round")}>
             이번 라운드
@@ -336,24 +312,6 @@ export const DebateTable = memo(function DebateTable({
             주제 전체
           </button>
         </div>
-        <span className="debate-table-legend">
-          <i data-kind="question" /> 질문 <i data-kind="task" /> 사회자 과제 <i data-kind="pending" /> 답 기다림
-        </span>
-      </div>
-      {working.length > 0 && (
-        <p className="debate-table-now">
-          <b>{working.map((s) => s.name).join(", ")}</b> 발언 중
-        </p>
-      )}
-      {gpus.length > 0 && (
-        <ul className="debate-table-gpus" aria-label="사용 중인 GPU">
-          {gpus.map(({ seat, g }) => (
-            <li key={`${seat.id}-${g.hostId}-${g.gpu}`} title={g.task || undefined}>
-              <b>{seat.name}</b> {gpuText(g)}
-              {g.task ? <small> · {g.task}</small> : null}
-            </li>
-          ))}
-        </ul>
       )}
     </section>
   );

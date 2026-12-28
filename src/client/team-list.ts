@@ -1,5 +1,6 @@
 import { spanLabel } from "../shared/journal";
 import { teamPhaseNames, teamStatusNames, type TeamSummary } from "../shared/team";
+import { clock, dayStart } from "./when";
 
 /** The lists of teams in words. */
 export const teamIsOver = ({ status }: Pick<TeamSummary, "status">) =>
@@ -19,16 +20,13 @@ export function teamLists(teams: readonly TeamSummary[]) {
   };
 }
 
-const day = (at: number) => new Date(at).setHours(0, 0, 0, 0);
-const time = (at: number) => {
-  const date = new Date(at);
-  return `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
-};
 /** "15:20", "어제 15:20", "12월 21일". */
 export function whenLabel(at: number, now: number) {
-  if (day(at) === day(now)) return time(at);
-  if (day(at) === day(day(now) - 1)) return `어제 ${time(at)}`;
-  if (day(at) === day(day(now) + 26 * 3600_000)) return `내일 ${time(at)}`;
+  const day = dayStart(at);
+  const today = dayStart(now);
+  if (day === today) return clock(at);
+  if (day === dayStart(today - 1)) return `어제 ${clock(at)}`;
+  if (day === dayStart(today + 26 * 3600_000)) return `내일 ${clock(at)}`;
   const date = new Date(at);
   const label = `${date.getMonth() + 1}월 ${date.getDate()}일`;
   return date.getFullYear() === new Date(now).getFullYear()
@@ -46,19 +44,17 @@ export function longSpan(ms: number) {
 export function teamStanding(team: TeamSummary, now: number) {
   const { status, phase, restUntil } = team;
   return {
-    word: teamStatusNames[status],
+    word: status === "working" ? teamPhaseNames[phase] : teamStatusNames[status],
     more:
-      status === "working" && phase !== "work"
-        ? teamPhaseNames[phase]
-        : status === "resting" && restUntil
-          ? `${whenLabel(restUntil, now)}에 이어서`
-          : !teamIsOver(team)
-            ? ""
-            : team.codeWaits
-              ? "아직 내 폴더에 넣지 않음"
-              : team.unseen
-                ? "아직 안 봄"
-                : "",
+      status === "resting" && restUntil
+        ? `${whenLabel(restUntil, now)}에 이어서`
+        : !teamIsOver(team)
+          ? ""
+          : team.codeWaits
+            ? "아직 내 폴더에 넣지 않음"
+            : team.unseen
+              ? "아직 안 봄"
+              : "",
   };
 }
 
@@ -80,18 +76,11 @@ function inOneLine(text = "") {
     .trim();
 }
 
-/** What the team last had to say. */
+/** What the team last had to say; "" when it has not said anything yet. */
 export function teamSays(team: TeamSummary) {
   if (teamIsOver(team)) return inOneLine(team.result) || team.why || inOneLine(team.line);
   if (team.why && !team.asking.length) return team.why;
-  return (
-    inOneLine(team.line) ||
-    (team.status === "starting"
-      ? "폴더와 사본을 준비하고 있습니다."
-      : team.phase === "plan"
-        ? "리더가 프로젝트를 보고 일을 나누고 있습니다."
-        : "")
-  );
+  return inOneLine(team.line);
 }
 
 export const teamPeople = ({ members, working }: TeamSummary) =>

@@ -93,7 +93,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);
       const host = async (id: string) => {
         await page.evaluate((value) => (window as any).setHost(value), id);
         await page
-          .getByText(id === "host-a" ? "Fixture A" : "Fixture B", {
+          .getByTitle(id === "host-a" ? "Fixture A" : "Fixture B", {
             exact: true,
           })
           .waitFor();
@@ -218,7 +218,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);
         .getByRole("button", { name: "작은 변경", exact: true })
         .click();
       await page
-        .getByRole("button", { name: "답변 보내기", exact: true })
+        .getByRole("button", { name: "답 보내기", exact: true })
         .click();
       await page.waitForFunction(() =>
         (window as any).calls.some((call: any) =>
@@ -251,7 +251,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);
       await send.click();
       await page
         .getByRole("status")
-        .filter({ hasText: "전송 확인이 지연" })
+        .filter({ hasText: "전송 확인이 늦습니다" })
         .waitFor();
       assert.equal(await input.inputValue(), "uncertain draft");
       await send.click();
@@ -382,7 +382,10 @@ createRoot(document.getElementById('root')).render(<Fixture/>);
           exact: true,
         })
         .waitFor();
-      await page.getByText("열린 터미널과 연결됨", { exact: true }).waitFor();
+      await page
+        .locator(".ide-chat-live")
+        .getByRole("button", { name: "터미널 보기", exact: true })
+        .waitFor();
       assert.equal(await provider.inputValue(), "codex");
       assert.equal((await posts()).at(-1).body.resumeId, "live-codex");
       await page.evaluate(() => {
@@ -392,14 +395,11 @@ createRoot(document.getElementById('root')).render(<Fixture/>);
         fixture.snapshots["resumed-live-host-codex-live-codex"].revision++;
         fixture.nextStatus = "queued";
       });
-      await page.getByText("Codex가 작업 중입니다.", { exact: true }).waitFor();
+      await page.getByText("작업 중", { exact: true }).waitFor();
+      await page.getByRole("img", { name: "작업 중", exact: true }).waitFor();
       await input.fill("작업 중인 같은 Codex에 질문합니다.");
       await send.click();
-      await page
-        .getByText("열린 대화에 전달했습니다. AI가 순서대로 처리합니다.", {
-          exact: true,
-        })
-        .waitFor();
+      await page.getByText("전달했습니다.", { exact: true }).waitFor();
       assert.equal(await input.inputValue(), "");
       const liveSend = (await messages()).at(-1);
       assert.equal(
@@ -421,7 +421,10 @@ createRoot(document.getElementById('root')).render(<Fixture/>);
 
       // Explicitly choosing New must survive hiding/reopening the same IDE.
       await page.getByRole("button", { name: "새 대화", exact: true }).click();
-      await page.getByText("Codex와 새 대화", { exact: true }).waitFor();
+      await page
+        .locator(".ide-chat-conversation-title")
+        .getByText("새 대화", { exact: true })
+        .waitFor();
       const beforeReopen = (await posts()).length;
       await page.evaluate(() => (window as any).setActive(false));
       await page.evaluate(() => (window as any).setActive(true));
@@ -445,7 +448,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);
           canSend: false,
           canInterrupt: false,
           transport: "unavailable",
-          reason: "이 대화의 입력은 열린 터미널에서 계속할 수 있습니다.",
+          reason: "여기서는 입력할 수 없습니다. 터미널에서 입력하세요.",
         };
         fixture.setTerminal({
           id: "running-claude",

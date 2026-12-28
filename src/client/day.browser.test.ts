@@ -157,12 +157,14 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       // The question is first, and one press answers it.
       const band = page.getByRole("region", { name: "내가 답할 것" });
       await band.getByText("안내 문구를 어디에 보여줄까요?").waitFor();
-      assert.match((await band.textContent())!, /쇼핑몰, 주문 오류, Claude Code.*\d+:\d\d부터/);
+      assert.match((await band.textContent())!, /쇼핑몰, 주문 오류.*\d+:\d\d부터/);
+      assert.doesNotMatch((await band.textContent())!, /Claude Code/);
       const title = page.locator(".journal-title"),
         list = page.getByRole("navigation", { name: "지난 일지" });
       assert.match(await title.innerText(), /^\d+월 \d+일 .요일\s+오늘, /);
-      await title.getByText("내가 답할 것 1개").waitFor();
+      // The list says it for the other pages; here the question itself stands below.
       await list.getByText("답할 것 1개").waitFor();
+      assert.doesNotMatch(await title.innerText(), /답할 것|작업 중/);
       await page.getByText("기록 3개").click();
       const work = page.locator(".journal-task").filter({ hasText: "주문이 두 번" });
       assert.match((await work.textContent())!, /^\s*답 기다림/);
@@ -172,16 +174,21 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       assert.equal(requests.result("t1", ask.id).answer?.text, "알림 줄");
       set("t1", { agentState: "working", screenWorking: true });
       day.watch();
-      await title.getByText("일하는 중인 대화 1개").waitFor();
-      await list.getByText("일하는 중인 대화 1개").waitFor();
-      assert.equal(await band.count(), 0, "nothing to answer, nothing to say about it");
+      await list.getByText("작업 중 1개").waitFor();
+      // Nothing to answer, nothing to say about it.
+      await band.waitFor({ state: "detached" });
       await page.waitForFunction(() => /^\s*진행 중/.test(document.querySelector(".journal-task")?.textContent || ""));
-      // What goes on now, in its AI's words and in mine; a press opens it.
+      // What goes on now, in its AI's words; what I asked is behind them, and a
+      // press opens it.
       const going = page.getByRole("region", { name: "지금 하는 중" }),
         flat = async (of: { innerText(): Promise<string> }) => (await of.innerText()).replace(/\s+/g, " ");
       assert.equal(
         await flat(going),
-        "지금 하는 중 진행 중 주문 번호를 먼저 만들게 고치는 중 “주문이 두 번 들어가는 문제를 고쳐줘” 쇼핑몰, 주문 오류, Claude Code 30분째",
+        "지금 하는 중 진행 중 주문 번호를 먼저 만들게 고치는 중 쇼핑몰, 주문 오류 30분째",
+      );
+      assert.equal(
+        await going.getByTitle("“주문이 두 번 들어가는 문제를 고쳐줘”").innerText(),
+        "주문 번호를 먼저 만들게 고치는 중",
       );
       await going.getByRole("button").click();
       assert.equal(await page.evaluate(() => (window as any).opened), "t1");
@@ -219,11 +226,14 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       await shop.getByRole("img", { name: /^12:00~12:50 일함, 12:50~13:20 일함/ }).waitFor();
       const shopText = await flat(shop);
       for (const text of [
-        "느린 검색 Codex 12:00 “상품 검색이 느린데 원인을 찾아서 빠르게 해줘”",
-        "주문 오류 Claude Code 진행 중 12:50 “주문이 두 번 들어가는 문제를 고쳐줘”",
-        "한 일과 결과 끝남 상품 검색 속도 색인을 새로 만들었습니다 나온 숫자 검색 시간 820 → 140 ms 근거: /work/shop/bench.json",
+        "느린 검색 12:00 “상품 검색이 느린데 원인을 찾아서 빠르게 해줘”",
+        "주문 오류 12:50 “주문이 두 번 들어가는 문제를 고쳐줘”",
+        "한 일과 결과 끝남 상품 검색 속도 색인을 새로 만들었습니다 나온 숫자 검색 시간 820 → 140 ms",
       ])
         assert.ok(shopText.includes(text), `${text} in ${shopText}`);
+      // Which AI it was and where a number comes from show under the pointer.
+      await shop.getByTitle("이 대화 열기 (Codex)").getByText("느린 검색").waitFor();
+      await shop.getByTitle(/^근거: \/work\/shop\/bench\.json/).getByText("140 ms").waitFor();
       await page.evaluate(() => delete (window as any).opened);
       await shop.getByRole("button", { name: "느린 검색" }).click();
       assert.equal(await page.evaluate(() => (window as any).opened), "t2");
@@ -287,8 +297,8 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       await list.getByRole("button", { name: "문서 정리" }).click();
       await page.getByText("세 문서를 하나로 합쳤습니다").first().waitFor();
       assert.equal(await band.count(), 0);
-      assert.doesNotMatch(await title.innerText(), /오늘|일하는 중/);
-      await page.getByText("이날의 일지는 아직 쓰지 않았습니다.").waitFor();
+      assert.doesNotMatch(await title.innerText(), /오늘/);
+      await title.getByText("아직 정리하지 않았습니다.").waitFor();
       await shot("yesterday");
       const write = page.getByRole("button", { name: "지금 쓰기" });
       assert.equal(await write.count(), 1);
@@ -303,7 +313,11 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
       await write.waitFor();
       await page.getByTitle("다음 날").click();
       await page.locator(".journal-page").getByText("상품 검색 속도").first().waitFor();
-      await page.getByText("아직 정리하지 않았습니다. 한 시간 안에 Claude가 씁니다.").waitFor();
+      await title.getByText("아직 정리하지 않았습니다.").waitFor();
+      assert.equal(
+        await title.getByRole("button", { name: "지금 정리" }).getAttribute("title"),
+        "누르지 않아도 한 시간 안에 정리합니다.",
+      );
 
       // Midnight: the page becomes that of the new day, and a half typed answer
       // stays in its field.
@@ -333,15 +347,15 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
         provider: "codex" as const, outcome: "done" as const, files: ["/work/shop/search/index.ts"],
       };
       now = midnight + 30 * MIN;
-      const count = `시킨 일 ${day.view().tasks.length + 1}개`;
+      const count = `기록 ${day.view().tasks.length + 1}개`;
       day.record({ ...team, taskId: "T1", ask: "상품 이름 색인 만들기", result: "이름마다 색인이 있습니다.", startedAt: midnight + 10 * MIN, endedAt: now }, [], goal);
-      await title.getByText(count).waitFor();
+      await page.getByText(count, { exact: true }).waitFor();
       const made = shop.locator(".journal-work").filter({ hasText: "검색을 빠르게" });
       assert.match(await flat(made), /^진행 중 팀 · 검색을 빠르게 나눠 한 일 상품 이름 색인 만들기: 이름마다 색인이 있습니다\.$/);
       assert.match(await flat(going), /진행 중 “검색이 너무 느려\. 빠르게 해 줘” 쇼핑몰, 팀 · 검색을 빠르게 50분째/);
       const { month, day: date } = { month: new Date(goal.at).getMonth() + 1, day: new Date(goal.at).getDate() },
         talked = shop.locator(".journal-chat").filter({ hasText: "팀 · 검색을 빠르게" });
-      assert.equal(await flat(talked), `팀 · 검색을 빠르게 진행 중 ${month}월 ${date}일 “${goal.text}”`);
+      assert.equal(await flat(talked), `팀 · 검색을 빠르게 ${month}월 ${date}일 “${goal.text}”`);
       await shot("team-working");
       now += 5 * MIN;
       day.record({ ...team, taskId: "T2", ask: "자주 찾는 말 먼저 보기", result: "표를 만들었습니다.", startedAt: midnight + 12 * MIN, endedAt: now }, [], goal);
@@ -353,7 +367,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><Fixture/></Th
         "끝남 검색을 빠르게 검색이 40배 빨라졌습니다. 나눠 한 일 상품 이름 색인 만들기: 이름마다 색인이 있습니다. 자주 찾는 말 먼저 보기: 표를 만들었습니다.",
       );
       assert.equal(await going.getByText("검색을 빠르게").count(), 0);
-      await title.getByText(count).waitFor();
+      await page.getByText(count, { exact: true }).waitFor();
       const whole = page.locator(".journal-task").filter({ hasText: "검색을 빠르게" });
       assert.equal(await whole.count(), 1, "one line of the record");
       await page.locator(".journal-records > summary").click();

@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { RefreshCw, RotateCcw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import type { AccountQuota, QuotaWindow } from "../../shared/host-insights";
+import { when } from "../when";
 
 type Provider = AccountQuota["provider"];
 type Kind = "accounts" | "antigravity";
@@ -116,31 +117,30 @@ function level(remaining: number | null | undefined) {
   if (remaining == null) return "unknown";
   return remaining < 10 ? "critical" : remaining < 30 ? "low" : "ok";
 }
-/** "곧 초기화", "40분 뒤", "2시간 13분 뒤", "3일 5시간 뒤". */
+/** "곧 초기화", "40분 뒤", "2시간 뒤", "3일 뒤"; the detail has the exact time. */
 function resetIn(at: number, now: number) {
   const minutes = Math.round((at - now) / 60000);
   if (minutes <= 1) return "곧 초기화";
   if (minutes < 60) return `${minutes}분 뒤`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24)
-    return `${hours}시간${minutes % 60 && hours < 6 ? ` ${minutes % 60}분` : ""} 뒤`;
-  const days = Math.floor(hours / 24);
-  return `${days}일${hours % 24 ? ` ${hours % 24}시간` : ""} 뒤`;
+  const hours = Math.round(minutes / 60);
+  return hours < 24 ? `${hours}시간 뒤` : `${Math.round(hours / 24)}일 뒤`;
 }
-const clock = (at: number) =>
-  new Intl.DateTimeFormat("ko-KR", {
-    month: "numeric",
-    day: "numeric",
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).format(at);
+/** What the tile is about: "7일" and "· 3일 뒤". A limit of one model is told
+ * apart by the model: "Fable" and "5일 뒤". */
+function tileCaption({ label, resetsAt }: QuotaWindow, now: number) {
+  const name = shortLabel(label);
+  if (!resetsAt) return [name];
+  const model = name.replace(/ ?\d+(?:시간|일)$/, "");
+  const reset = resetIn(resetsAt, now);
+  return model ? [model, reset] : [name, `· ${reset}`];
+}
+/** A limit resets within days, so the year says nothing. */
+const resetTime = (at: number) => when(at).replace(/^\d+년 /, "");
+/** "5분 전 확인"; nothing when it was just now. */
 function ago(at: number, now: number) {
   const minutes = Math.floor((now - at) / 60000);
-  if (minutes < 1) return "방금 확인";
-  if (minutes < 60) return `${minutes}분 전 확인`;
-  return `${Math.floor(minutes / 60)}시간 전 확인`;
+  if (minutes < 1) return "";
+  return minutes < 60 ? `${minutes}분 전 확인` : `${Math.floor(minutes / 60)}시간 전 확인`;
 }
 /** The window that runs out first is the one that limits the next request. */
 function binding(windows: QuotaWindow[]) {
@@ -172,9 +172,9 @@ export const MobileQuota = memo(function MobileQuota({
     p === "antigravity" ? !agy.accounts && !agy.failed : !main.accounts && !main.failed;
   const failedFor = (p: Provider) =>
     p === "antigravity" ? agy.failed : main.failed;
-  const updated = quotas.length
-    ? Math.max(...quotas.map((q) => q.updatedAt))
-    : undefined;
+  // Only values that could not be read again say how old they are.
+  const old = quotas.filter((q) => q.stale || failedFor(q.provider));
+  const age = old.length ? ago(Math.min(...old.map((q) => q.updatedAt)), now) : "";
   const loading = main.loading || agy.loading;
   const detail = open && quotas.find((q) => q.provider === open);
   return (
@@ -182,10 +182,7 @@ export const MobileQuota = memo(function MobileQuota({
       <header>
         <div>
           <h2>AI 남은 한도</h2>
-          <small>
-            이 PC 로그인 기준
-            {updated ? ` · ${ago(updated, now)}` : ""}
-          </small>
+          {age && <small>{age}</small>}
         </div>
         <button
           className="icon-button quota-refresh"
@@ -205,11 +202,9 @@ export const MobileQuota = memo(function MobileQuota({
           const quota = quotas.find((q) => q.provider === p);
           const low = quota && binding(quota.windows);
           const state = level(low?.remaining);
-          const caption = low
-            ? shortLabel(low.label)
-            : pendingFor(p)
-              ? "확인 중"
-              : "확인 불가";
+          const [caption, reset] = low
+            ? tileCaption(low, now)
+            : [pendingFor(p) ? "불러오는 중…" : "확인 불가"];
           return (
             <button
               key={p}
@@ -238,18 +233,8 @@ export const MobileQuota = memo(function MobileQuota({
               <span className="quota-meter" aria-hidden="true">
                 <i style={{ width: `${low ? Math.max(2, low.remaining) : 0}%` }} />
               </span>
-              <span className="quota-caption">{caption}</span>
-              <span className="quota-reset">
-                {low?.resetsAt ? (
-                  <>
-                    <RotateCcw size={10} aria-hidden="true" />
-                    {resetIn(low.resetsAt, now)}
-                  </>
-                ) : quota?.stale || (failedFor(p) && quota) ? (
-                  "이전 수치"
-                ) : (
-                  "\u00a0"
-                )}
+              <span className="quota-caption">
+                <span>{caption}</span> {reset && <span>{reset}</span>}
               </span>
             </button>
           );
@@ -267,31 +252,18 @@ export const MobileQuota = memo(function MobileQuota({
                 <span className="quota-meter" aria-hidden="true">
                   <i style={{ width: `${Math.max(2, w.remaining)}%` }} />
                 </span>
-                {w.resetsAt && (
-                  <small>
-                    {clock(w.resetsAt)} 초기화 · {resetIn(w.resetsAt, now)}
-                  </small>
-                )}
+                {w.resetsAt && <small>{resetTime(w.resetsAt)} 초기화</small>}
               </div>
             ))
           ) : (
             <p>
               {detail?.error ||
                 (pendingFor(open)
-                  ? "한도를 확인하고 있습니다."
+                  ? "불러오는 중…"
                   : "이 PC에서 한도를 읽지 못했습니다. 로그인 상태를 확인하세요.")}
             </p>
           )}
-          {detail && (detail.plan || detail.stale) && (
-            <small className="quota-plan">
-              {[detail.plan && `요금제 ${detail.plan}`, detail.stale && "연결 문제로 이전 수치를 보여 줍니다"]
-                .filter(Boolean)
-                .join(" · ")}
-            </small>
-          )}
-          {detail && detail.windows.length > 0 && detail.error && (
-            <small className="quota-plan">{detail.error}</small>
-          )}
+          {detail && detail.windows.length > 0 && detail.error && <p>{detail.error}</p>}
         </div>
       )}
     </section>

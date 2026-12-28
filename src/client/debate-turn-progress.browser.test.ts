@@ -102,12 +102,10 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       await claude.locator(".debate-member-status", { hasText: "파일 읽는 중 · notes.md" }).waitFor();
       assert.equal(
         await claude.locator(".debate-member-warning").innerText(),
-        "CLI 경고 · API 재시도 중 (1/10) · 529 overloaded",
+        "경고: API 재시도 중 (1/10) · 529 overloaded",
       );
-      assert.match(
-        await page.locator(".debate-typing").innerText(),
-        /Claude\s*가 답변을 쓰는 중 · 파일 읽는 중 · notes\.md · \d+초/,
-      );
+      // What it does stands on its card, how long it takes in the talk.
+      assert.match(await page.locator(".debate-typing").innerText(), /\nClaude\s*가 답변을 쓰는 중 · \d+초$/);
       assert.equal(await claude.locator(".debate-member-quiet").count(), 0);
 
       // Codex answers; the round waits for Claude however long it takes.
@@ -120,7 +118,7 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       // Two and a half minutes later the card says the CLI has been quiet.
       await page.clock.setFixedTime(Date.now() + 150000);
       await claude
-        .locator(".debate-member-quiet", { hasText: /2분 \d+초째 새 출력 없음 · CLI 실행 중/ })
+        .locator(".debate-member-quiet", { hasText: /^2분 \d+초째 새 출력 없음$/ })
         .waitFor();
       assert.match(await page.locator(".debate-title .debate-chip").innerText(), /진행 중/);
       await page.screenshot({ path: join(directory, "quiet.png") });

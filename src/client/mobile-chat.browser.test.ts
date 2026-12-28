@@ -202,6 +202,13 @@ test(
       f.gateway.changed();
       await chat.locator(".message-assistant").getByText("질문 12의 답변").waitFor();
       assert.equal(await live.count(), 1);
+      // The AI is named once in a turn: turn 11 has two texts, turn 12 one.
+      assert.deepEqual(
+        await chat
+          .locator(".message-assistant:not(.message-writing)")
+          .evaluateAll((all) => all.slice(-3).map((one) => !!one.querySelector(":scope > header"))),
+        [true, false, true],
+      );
       await page.evaluate(`
         window.gone = new Promise((done) => {
           const from = performance.now();
@@ -223,7 +230,7 @@ test(
       const choice = "\x1b[2J\x1b[HAllow command?\r\n› 1. Yes, proceed\r\n  2. No\r\n\r\n  Press enter to confirm · esc to cancel\r\n";
       f.screen.append(choice);
       f.gateway.output(f.id, choice);
-      await live.getByText(/CLI가 선택을 기다리고 있습니다/).waitFor();
+      await live.getByText("터미널에서 고를 항목이 있습니다.").waitFor();
       await live.getByRole("button", { name: /터미널에서 보기/ }).click();
       await page.locator(".terminal-scroll").waitFor();
       assert.equal(await chat.count(), 0);

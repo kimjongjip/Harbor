@@ -99,7 +99,8 @@ for (const provider of ["codex", "claude"] as const)
           .locator(".terminal-native-row")
           .last()
           .evaluate((e) => parseFloat((e as HTMLElement).style.lineHeight));
-        const barHeight = (await bar.boundingBox())!.height;
+        const screen = pane.locator(".terminal-mount");
+        const screenHeight = (await screen.boundingBox())!.height;
         await page.evaluate((id) => {
           const root = document.querySelector(`[data-terminal-id="${id}"]`)!;
           (window as any).rowHeights = [];
@@ -146,8 +147,8 @@ for (const provider of ["codex", "claude"] as const)
           .click();
         await bar.getByText("이 창에서 제어", { exact: true }).waitFor();
         assert.equal(
-          (await bar.boundingBox())!.height,
-          barHeight,
+          (await screen.boundingBox())!.height,
+          screenHeight,
           "control status must not resize the terminal",
         );
         await pane.locator(".xterm-helper-textarea").focus();

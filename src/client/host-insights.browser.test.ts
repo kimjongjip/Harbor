@@ -66,7 +66,7 @@ test(
         ],
       }),
     );
-    app.get("/api/hosts/fixture/antigravity-quota", (_req,res) => res.json({provider:"antigravity",updatedAt:Date.now(),windows:[{label:"Gemini · 5시간",remaining:65},{label:"Claude · GPT · 7일",remaining:20}]}));
+    app.get("/api/hosts/fixture/antigravity-quota", (_req,res) => res.json({provider:"antigravity",updatedAt:Date.now(),windows:[{label:"Gemini · 5시간",remaining:65},{label:"Claude·GPT · 7일",remaining:20}]}));
     app.get("/api/hosts/fixture/codex-context", (_req, res) =>
       res.json(context),
     );
@@ -150,7 +150,7 @@ test(
         "quota panel must leave room for servers",
       );
       await panel.getByText("Gemini · 5시간",{exact:true}).waitFor();
-      await panel.getByText("Claude · GPT · 7일",{exact:true}).waitFor();
+      await panel.getByText("Claude·GPT · 7일",{exact:true}).waitFor();
       const agy = panel.getByRole("article",{name:"Antigravity"});
       for (const width of [240, 290, 360]) {
         await panel.evaluate((el,w)=>{el.style.width=w+"px";el.style.boxSizing="border-box";},width);
@@ -174,7 +174,7 @@ test(
       includeFable = false;
       await panel.getByRole("button", { name: /사용 한도 새로고침/ }).click();
       await refreshRequest;
-      await panel.getByText("미제공", { exact: true }).waitFor();
+      await panel.getByText("Fable", { exact: true }).waitFor({ state: "detached" });
       assert.equal(
         await panel.locator("progress").count(),
         4,
@@ -189,13 +189,19 @@ test(
       await page.evaluate(() => {
         (window as any).inputNode = document.querySelector("textarea");
       });
+      await page.getByText("fixture-model · 272k", { exact: true }).waitFor();
+      assert.equal(
+        await page.locator(".codex-session-context").count(),
+        0,
+        "the running session already has the limit of the next one",
+      );
       await page
         .getByRole("button", { name: "컨텍스트 최대 확장 · 872k" })
         .click();
-      await page.getByText(/현재 872k \/ 지원 최대 872k/).waitFor();
+      await page.getByText("fixture-model · 872k", { exact: true }).waitFor();
       await page
         .locator(".codex-session-context")
-        .getByText(/적용 대기/)
+        .getByText(/다음 실행부터/)
         .waitFor();
       assert.match(
         await page.locator(".codex-session-context").innerText(),
@@ -207,12 +213,7 @@ test(
         "configuration must not invent a larger live session limit",
       );
       await page.evaluate(() => (window as any).setWindowSize(828400));
-      await page.waitForFunction(
-        () =>
-          !document
-            .querySelector(".codex-session-context")
-            ?.textContent?.includes("적용 대기"),
-      );
+      await page.locator(".codex-session-context").waitFor({ state: "detached" });
       await page.locator(".context-advanced > summary").click();
       await page
         .getByRole("button", { name: "사용량 기준 압축 설정", exact: true })

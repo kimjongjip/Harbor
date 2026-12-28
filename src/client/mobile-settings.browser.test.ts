@@ -184,10 +184,8 @@ test(
       await page
         .getByRole("button", { name: "승인 후 다시 확인", exact: true })
         .click();
-      await page
-        .getByRole("status")
-        .filter({ hasText: "VPN 없는 연결 경로 설정 완료" })
-        .waitFor();
+      const ready = page.getByRole("status").filter({ hasText: "연결 가능" });
+      await ready.waitFor();
       await page
         .getByRole("button", {
           name: "휴대폰 연결 링크 만들기",
@@ -202,11 +200,10 @@ test(
         path: resolve(".cache/mobile-review/funnel-settings.png"),
       });
       await mode.selectOption("private");
+      assert.equal(await ready.count(), 0, "an unsaved change is not ready");
       await save.click();
-      await page
-        .getByRole("status")
-        .filter({ hasText: "개인망 연결 경로 설정 완료" })
-        .waitFor();
+      await ready.waitFor();
+      assert.equal(saves.at(-1).mode, "private");
       // An invalid unsaved draft cannot prevent disabling the current listener.
       await page.getByLabel("모바일 HTTPS 주소").fill("invalid");
       await page.getByRole("button", { name: "끄기", exact: true }).click();
@@ -222,7 +219,7 @@ test(
       await page.reload();
       await page
         .getByRole("alert")
-        .filter({ hasText: "현재 실행 중인 PC 백엔드" })
+        .filter({ hasText: "Harbor를 다시 실행하면" })
         .waitFor();
       assert.equal(await mode.isDisabled(), true);
       await page

@@ -23,6 +23,17 @@
   background: var(--panel);
   box-shadow: 0 0 0 1px var(--border);
 }
+/* The state is in the title row above, but not in a narrow window
+   (harbor.css): then it stands beside the name of the CLI. */
+.terminal-usage-state {
+  display: none;
+}
+@media (max-width: 850px) {
+  .terminal-usage-state {
+    display: inline;
+    margin-right: auto;
+  }
+}
 .terminal-usage-pane[hidden] {
   display: none !important;
 }
@@ -46,28 +57,20 @@
   padding: 16px 14px;
   color: var(--text);
 }
-.terminal-side-shell-start > svg {
-  color: var(--muted);
-}
-.terminal-side-shell-start p,
-.terminal-side-shell-start small {
+.terminal-side-shell-start p {
   margin: 0;
   color: var(--muted);
+  font-size: 13px;
   line-height: 1.5;
-  overflow-wrap: anywhere;
 }
 .terminal-side-shell-start code {
-  color: var(--text);
-  font-size: 0.95em;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 .terminal-side-shell-start .button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-.terminal-side-shell-note {
-  margin: 14px;
-  color: var(--muted);
 }
 .terminal-side-shell-error {
   color: var(--red, #d34a4a) !important;
@@ -113,7 +116,7 @@
   border-radius: 8px;
   background: var(--panel);
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 .terminal-side-shell-ended {
   display: flex;
@@ -124,5 +127,5 @@
   padding: 6px 10px;
   border-top: 1px solid var(--border);
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }

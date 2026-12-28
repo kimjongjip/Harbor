@@ -119,10 +119,13 @@ type View = {
   told?: string;
 };
 const uuid = z.string().uuid();
+/** A CLI paints its screen in small pieces, up to hundreds in a second. Those
+ * of so many ms go to the phones as one message. */
+const gatherMs = 30;
 const teamNotices = {
-  question: ["Harbor · 확인 필요", "팀이 답을 기다립니다. 눌러서 확인하세요."],
-  done: ["Harbor · 팀이 끝났습니다", "눌러서 결과를 확인하세요."],
-  stopped: ["Harbor · 팀이 멈췄습니다", "눌러서 까닭을 확인하세요."],
+  question: ["팀", "답을 기다립니다."],
+  done: ["팀", "끝났습니다."],
+  stopped: ["팀", "멈췄습니다."],
 } as const;
 /** The largest chunk of a phone attachment; a whole chunk is held in
  * memory to check access while it is written. */
@@ -143,6 +146,11 @@ export class MobileGateway {
   private views = new Map<WebSocket, View>();
   private heartbeat?: ReturnType<typeof setInterval>;
   private broadcastTimer?: ReturnType<typeof setTimeout>;
+  /** Output of the last moment, by its terminal. */
+  private gathered = new Map<
+    string,
+    { parts: string[]; timer: ReturnType<typeof setTimeout> }
+  >();
   private receipts = new Map<
     string,
     {
@@ -198,8 +206,8 @@ export class MobileGateway {
       (id, key) => {
         if (this.server?.listening)
           void this.access.notify(
-            "Harbor · 답변 완료",
-            "AI 답변이 완료되었습니다. 눌러서 해당 세션을 확인하세요.",
+            "세션",
+            "답변이 완료되었습니다.",
             id,
             undefined,
             key,
@@ -344,7 +352,21 @@ export class MobileGateway {
     socket.send(typeof event === "string" ? event : JSON.stringify(event));
   }
   output(id: string, data: string) {
-    this.terminalEvent(id, { type: "data", id, data });
+    const gathered = this.gathered.get(id);
+    if (gathered) gathered.parts.push(data);
+    else if ([...this.views.values()].some((view) => view.terminalId === id))
+      this.gathered.set(id, {
+        parts: [data],
+        timer: setTimeout(() => this.flush(id), gatherMs),
+      });
+  }
+  /** Sends the gathered output, before anything that must not overtake it. */
+  private flush(id: string) {
+    const gathered = this.gathered.get(id);
+    if (!gathered) return;
+    clearTimeout(gathered.timer);
+    this.gathered.delete(id);
+    this.terminalEvent(id, { type: "data", id, data: gathered.parts.join("") });
   }
   /** A piece of a text the AI is writing, which neither the screen nor the
    * saved record has yet. */
@@ -357,6 +379,7 @@ export class MobileGateway {
     this.terminalEvent(id, { type: "answers-changed", id });
   }
   resize(id: string, cols: number, rows: number) {
+    this.flush(id);
     this.terminalEvent(id, { type: "resize", id, cols, rows });
   }
   private terminalEvent(id: string, event: unknown) {
@@ -399,16 +422,16 @@ export class MobileGateway {
       for (const r of state.requests)
         if (r.status === "pending" && !this.knownRequests.has(r.id))
           void this.access.notify(
-            "Harbor · 확인 필요",
-            "세션에서 승인 또는 답변을 기다립니다.",
+            "세션",
+            "승인 또는 답변을 기다립니다.",
             r.terminal.terminalId,
           );
       this.knownRequests = new Set(state.requests.map((r) => r.id));
       for (const { id, questions = 0 } of state.terminals)
         if (questions > (this.knownQuestions.get(id) ?? 0))
           void this.access.notify(
-            "Harbor · 질문",
-            "AI가 일하면서 물어본 것이 있습니다. 눌러서 답하세요.",
+            "세션",
+            "AI의 질문이 있습니다.",
             id,
           );
       this.knownQuestions = this.openQuestions(state);
@@ -495,7 +518,7 @@ export class MobileGateway {
       if (!this.operations.desktop) {
         res
           .status(404)
-          .json({ error: "호스트 Harbor를 업데이트한 뒤 정상 재실행하세요." });
+          .json({ error: "호스트 PC의 Harbor를 업데이트한 뒤 다시 실행하세요." });
         return;
       }
       this.operations.desktop.http(req, res, next);
@@ -1112,7 +1135,7 @@ export class MobileGateway {
         this.operations;
       if (!startUpload || !uploadStatus || !writeUpload || !finishUpload || !cancelUpload)
         throw Object.assign(
-          new Error("호스트 Harbor를 업데이트한 뒤 정상 재실행하세요."),
+          new Error("PC Harbor를 업데이트하고 다시 실행하세요."),
           { status: 404 },
         );
       return { startUpload, uploadStatus, writeUpload, finishUpload, cancelUpload };
@@ -1195,7 +1218,7 @@ export class MobileGateway {
     app.get("/mobile-api/quota/:kind", async (req, res) => {
       const kind = z.enum(["accounts", "antigravity"]).parse(req.params.kind);
       if (!this.operations.quota) {
-        res.status(404).json({ error: "호스트 Harbor를 업데이트하세요." });
+        res.status(404).json({ error: "PC Harbor를 업데이트하고 다시 실행하세요." });
         return;
       }
       const accounts = await this.operations.quota(
@@ -1218,7 +1241,7 @@ export class MobileGateway {
       res.json(
         await this.access.notify(
           "Harbor",
-          "테스트 알림입니다. AI 답변이 완료되면 이 기기로 알려드립니다.",
+          "테스트 알림입니다.",
           undefined,
           res.locals.deviceId,
         ),
@@ -1366,6 +1389,8 @@ export class MobileGateway {
               .strict()
               .parse(JSON.parse(raw.toString()));
             const binding = this.readerBinding(message.id);
+            // The snapshot has this output already.
+            this.flush(message.id);
             generation = ++view.generation;
             restoring = true;
             view.subscriptionId = message.subscriptionId;
@@ -1409,6 +1434,7 @@ export class MobileGateway {
               ...snapshot,
               subscriptionId: view.subscriptionId,
             });
+            this.flush(message.id);
             for (const event of view.pending || []) this.send(ws, event);
             view.pending = undefined;
             view.bytes = 0;
@@ -1475,6 +1501,8 @@ export class MobileGateway {
     clearInterval(this.heartbeat);
     clearTimeout(this.broadcastTimer);
     this.broadcastTimer = undefined;
+    for (const { timer } of this.gathered.values()) clearTimeout(timer);
+    this.gathered.clear();
     for (const socket of this.views.keys()) socket.terminate();
     this.views.clear();
     this.sockets?.close();

@@ -63,7 +63,8 @@ interface ReadingSnapshot {
   hidden: boolean[];
 }
 
-/** A phone reading projection of the unchanged local terminal buffer. */
+/** A phone reading projection of the unchanged local terminal buffer. The saved
+ * turns are not repeated above it: its scrollback shows them already. */
 export function MobileTerminalRich({
   term,
   blocks,
@@ -73,8 +74,8 @@ export function MobileTerminalRich({
   hideMods = false,
   preserveModal = false,
   onFlow,
+  onDrawn,
   renderAnswer,
-  onOpenChat,
   onMissingAnswer,
 }: {
   term?: Terminal;
@@ -85,11 +86,8 @@ export function MobileTerminalRich({
   hideMods?: boolean;
   preserveModal?: boolean;
   onFlow(node: HTMLElement | null): void;
+  onDrawn(): void;
   renderAnswer(text: string): ReactNode;
-  /** Opens the saved conversation; offered where the terminal's own
-   * scrollback begins. The saved turns are not repeated above the terminal:
-   * its scrollback already shows them, so they appeared twice. */
-  onOpenChat?(): void;
   onMissingAnswer?(): void;
 }) {
   const [limit, setLimit] = useState(400);
@@ -361,6 +359,7 @@ export function MobileTerminalRich({
         : phoneFlowParts(view.lines, blocks),
     [view, blocks],
   );
+  useLayoutEffect(onDrawn, [parts, onDrawn]);
   const missing = parts
     .flatMap((p) => (p.kind === "answer" && !p.block ? [p.id] : []))
     .join(",");
@@ -373,7 +372,8 @@ export function MobileTerminalRich({
   if (!term || !scroller || !active || !view.width) return null;
   return createPortal(
     <div
-      className="mobile-terminal-flow"
+      // Marked while there are rows above the first one that is drawn.
+      className={`mobile-terminal-flow${view.start > 0 ? " mobile-history-more" : ""}`}
       ref={onFlow}
       style={{
         width: "100%",
@@ -381,18 +381,6 @@ export function MobileTerminalRich({
         fontFamily: view.fontFamily,
       }}
     >
-      {view.start > 0 ? (
-        <div className="mobile-history-more">
-          위로 올리면 이전 출력을 불러옵니다
-        </div>
-      ) : (
-        onOpenChat && (
-          <div className="mobile-history-start">
-            <span>이전 대화는 대화 보기에서 정리된 모습으로 볼 수 있습니다.</span>
-            <button onClick={onOpenChat}>대화 보기</button>
-          </div>
-        )
-      )}
       {parts.map((part) =>
         part.kind === "answer" ? (
           <section
@@ -409,7 +397,7 @@ export function MobileTerminalRich({
               {part.block ? (
                 renderAnswer(part.block.text)
               ) : (
-                <p className="muted">답변을 불러오는 중입니다…</p>
+                <p className="muted">불러오는 중…</p>
               )}
             </div>
           </section>

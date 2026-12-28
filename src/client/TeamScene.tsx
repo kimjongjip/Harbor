@@ -193,7 +193,9 @@ const Seat = memo(function Seat({
   const way = useWay(x, y, group, walks);
   const { id, name, job, animal, outfit, leader, look, scene, doing, since } = member;
   const away = !!group && way !== "walk";
-  const text = (look === "working" && doing) || standingOf(member);
+  // What is true of the whole team stands in the head of its page.
+  const text =
+    look === "done" || look === "paused" ? "" : (look === "working" && doing) || standingOf(member);
   return (
     <button
       type="button"
@@ -225,9 +227,11 @@ const Seat = memo(function Seat({
         <b>{name}</b>
         {job && <span>{job}</span>}
       </span>
-      <span className="team-doing">
-        <span>{text}</span>
-      </span>
+      {text && (
+        <span className="team-doing">
+          <span>{text}</span>
+        </span>
+      )}
     </button>
   );
 });

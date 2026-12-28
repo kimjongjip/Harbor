@@ -662,6 +662,33 @@ test("Codex's working line counts with hints after its timer, as newer versions 
   assert.equal(read(live("• Working (3s) · see (notes) here"), 5), false);
 });
 
+test("Codex that writes a text works, though its working line is gone meanwhile", async () => {
+  const screen = new TerminalScreen(),
+    draw = (hints: string, draft = "Ask Codex to do anything") => {
+      const rows = [
+        "• 첫 문단을 쓰고 있습니다. Working (12s • esc to interrupt)이라는 말도 글에 나옵니다.",
+        "",
+        "",
+        `› ${draft}`,
+        "",
+        "  gpt-6.2 high · ~/project · 합성 대화 · Main [default]",
+        `  ${hints}`,
+      ];
+      screen.append(`\x1b[?1049h\x1b[?2004h\x1b[2J${rows.map((row, i) => `\x1b[${30 - rows.length + i + 1};1H${row}`).join("")}\x1b[27;3H`);
+      return screen.codexScreen();
+    };
+  assert.deepEqual(await draw("← for agents · esc to interrupt"), { alternate: true, status: true, working: true });
+  assert.equal((await draw("esc to interrupt")).working, true);
+  assert.equal((await draw("← for agents · esc to interrupt                ⚠ 1 warning · f2 to view")).working, true);
+  // At rest, also with these words in a draft or in the text above.
+  assert.deepEqual(await draw("← for agents · ? for shortcuts"), { alternate: true, status: true, working: false });
+  assert.equal((await draw("← for agents · ? for shortcuts", "esc to interrupt")).working, false);
+  // The keys of a question end with these words too, in a narrow window alone.
+  screen.append("\x1b[2J\x1b[26;1H  › 1. Red\x1b[27;1H    2. Blue\x1b[29;1H  tab to add notes | enter to submit answer\x1b[30;1H  esc to interrupt\x1b[26;3H");
+  assert.equal((await screen.codexScreen()).working, false);
+  screen.dispose();
+});
+
 test("an unbound Codex with a background terminal turns its tab red while it works", async () => {
   const terminals = new Terminals();
   const screen = new TerminalScreen();

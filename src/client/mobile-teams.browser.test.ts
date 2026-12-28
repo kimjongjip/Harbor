@@ -113,7 +113,8 @@ test(
       const card = cards.first();
       assert.match(
         (await card.textContent())!,
-        /상품 검색 빠르게.*5명\s중\s3명\s일하는\s중 · 할\s일\s2\/5.*바다: 이 명령을 실행해도 될까요\? \(폴더째 지우기\)/s,
+        /상품 검색 빠르게바다: 이 명령을 실행해도 될까요\? \(폴더째 지우기\)/s,
+        "what needs the user takes the place of how it stands",
       );
       assert.match(
         (await cards.last().textContent())!,
@@ -157,11 +158,11 @@ test(
       const [{ part, detail }] = t.busy.questions;
       assert.equal(await talk.locator("pre").textContent(), part);
       const asks = page.getByRole("region", { name: "답할 것" });
-      const held = asks.getByRole("article").filter({ hasText: "허락이 필요한 명령" });
-      const question = asks.getByRole("article").filter({ hasText: "마루의 질문" });
+      const held = asks.getByRole("article", { name: "바다 · 허락이 필요한 명령" });
+      const question = asks.getByRole("article", { name: "마루의 질문" });
       // Of a long command first what was held back; all of it after a tap. The
       // answers are there without scrolling.
-      assert.match((await held.textContent())!, /\(폴더째 지우기\)멈춘 부분rm -rf/);
+      assert.match((await held.textContent())!, /^바다.*\(폴더째 지우기\)rm -rf/);
       assert.deepEqual(await held.locator("pre").allTextContents(), [part, detail]);
       const whole = held.getByText("명령 전체 보기");
       for (const [w, h] of [
@@ -208,7 +209,7 @@ test(
       await keyboard(page);
       await asks.waitFor();
       await held.getByRole("button", { name: "이번만 허용" }).click();
-      await asks.getByText("허락이 필요한 명령").waitFor({ state: "detached" });
+      await held.waitFor({ state: "detached" });
       const last = (what: string) =>
         t.asked
           .filter(([name]) => name === what)
@@ -329,6 +330,8 @@ test(
       }
       // Everything was seen: what comes from now on is not marked as missed.
       await page.getByRole("button", { name: "세션 목록" }).click();
+      // Nothing is asked any more: the card says how the team stands.
+      assert.match((await card.textContent())!, /상품 검색 빠르게마무리하는\s중 · 할\s일\s2\/5/);
       await card.click();
       await talk.getByText("두 개는 어떤 말이었나요?").waitFor();
       t.tell(t.busy.id, { kind: "say", who: "m4", to: "user", text: "'무선'과 '충전기'였습니다." });
@@ -352,7 +355,7 @@ test(
       t.touch(t.done.id);
       await page.getByRole("button", { name: /결제 오류 원인 찾기/ }).click();
       await page.getByRole("main", { name: "결제 오류 원인 찾기" }).waitFor();
-      await page.getByText("다른 AI가 확인함 · 아직 내 폴더에 넣지 않음").waitFor();
+      await page.getByText("검사 통과 · 다른 AI가 확인함", { exact: true }).waitFor();
       const take = page.getByText("PC에서 내 폴더에 넣을 수 있습니다");
       assert.ok(await take.isVisible());
       // What it left open: a question without its answer, a command that never ran.

@@ -1,10 +1,9 @@
 import { providerName as agentLabel } from "../shared/agent-provider";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ChevronRight,
   Columns2,
-  Folder,
   History as HistoryIcon,
   LoaderCircle,
   RefreshCw,
@@ -19,10 +18,13 @@ import type {
 } from "../shared/history";
 import { api } from "./api";
 import { TranscriptItems } from "./TranscriptItems";
-import { expandTimeline } from "./conversation-turns";
+import { AnswerTime } from "./AnswerTime";
+import { answerEnd, expandTimeline } from "./conversation-turns";
 import { conversationSelection } from "./conversation-selection";
 import { richSelectedText } from "./TerminalRich";
 import { isLegacyClaudeHistoryLimit } from "./history-errors";
+import { fileName } from "./ide/state";
+import { when } from "./when";
 import {
   historySnippet,
   newestHistoryTurns,
@@ -97,7 +99,6 @@ export default function CodexHistory({
     () => newestHistoryTurns(detail?.timeline || detail?.items || []),
     [detail],
   );
-  const recentQuestion = recentHistoryQuestion(detail?.items || []);
   useEffect(() => {
     const node = transcript.current;
     setSelectionActive(false);
@@ -308,9 +309,9 @@ export default function CodexHistory({
     return (
       <label
         className={`history-resume-mode ${preview ? "in-preview" : ""}`}
-        title="옆에 열기·드래그에도 적용됩니다. 이미 열린 대화는 기존 연결을 유지합니다."
+        title="이미 열린 대화는 기존 연결을 유지합니다."
       >
-        <span>{preview ? "이어갈 SSH 방식" : "SSH 방식"}</span>
+        <span>SSH 방식</span>
         <select
           aria-label="이어갈 SSH 방식"
           value={sshSessionMode}
@@ -319,16 +320,25 @@ export default function CodexHistory({
             setSshSessionMode(event.target.value as "direct" | "tmux")
           }
         >
-          <option value="tmux">서버에서 세션 유지 (tmux · 기본)</option>
+          <option value="tmux">서버에서 세션 유지 (tmux)</option>
           <option value="direct">일반 SSH</option>
         </select>
-        {preview && (
-          <small>
-            이미 열린 대화는 기존 터미널로 이동하며 연결 방식도 유지합니다.
-          </small>
-        )}
       </label>
     );
+  }
+  function rowPreview(thread: HistoryThread) {
+    const question =
+      recentQuestions[`${provider}:${thread.hostId}:${thread.id}`];
+    if (question) return `최근 질문 · ${historySnippet(question)}`;
+    return thread.preview && thread.preview !== thread.title
+      ? historySnippet(thread.preview)
+      : undefined;
+  }
+  /** The server only where the list holds those of several. */
+  function rowPlace(thread: HistoryThread) {
+    const host =
+      hostId === "all" && hosts.find((h) => h.id === thread.hostId)?.name;
+    return [host, fileName(thread.cwd)].filter(Boolean).join(" · ");
   }
   function closePreview() {
     readingGeneration.current++;
@@ -462,36 +472,13 @@ export default function CodexHistory({
             >
               <button
                 className="history-row-main"
-                title="최근 질문과 답변 미리보기"
+                title={rowPreview(thread)}
                 onClick={() => void read(thread)}
               >
                 <b>{thread.title}</b>
-                {(recentQuestions[
-                  `${provider}:${thread.hostId}:${thread.id}`
-                ] ||
-                  (thread.preview && thread.preview !== thread.title)) && (
-                  <span className="history-row-preview">
-                    {recentQuestions[
-                      `${provider}:${thread.hostId}:${thread.id}`
-                    ]
-                      ? `최근 질문 · ${historySnippet(recentQuestions[`${provider}:${thread.hostId}:${thread.id}`])}`
-                      : historySnippet(thread.preview)}
-                  </span>
-                )}
-                <span className="history-row-folder" title={thread.cwd}>
-                  <Folder size={12} />
-                  <span>{thread.cwd || "폴더 정보 없음"}</span>
-                </span>
-                <span className="history-row-meta">
-                  <span>{hosts.find((h) => h.id === thread.hostId)?.name}</span>
-                  <time>
-                    {new Date(thread.updatedAt).toLocaleString("ko-KR", {
-                      month: "numeric",
-                      day: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </time>
+                <span className="history-row-meta" title={thread.cwd}>
+                  <span>{rowPlace(thread)}</span>
+                  <time>{when(thread.updatedAt)}</time>
                 </span>
               </button>
               {!archived && (
@@ -522,14 +509,13 @@ export default function CodexHistory({
           {busy && (
             <div className="history-loading">
               <LoaderCircle size={18} className="spin" />
-              대화 기록을 불러오는 중…
+              불러오는 중…
             </div>
           )}
           {!busy && !threads.length && !Object.keys(errors).length && (
             <div className="history-empty">
               <HistoryIcon size={20} />
               <b>{query ? "검색 결과가 없습니다" : "저장된 대화가 없습니다"}</b>
-              <p>모든 프로젝트의 {label} 대화가 표시됩니다.</p>
             </div>
           )}
           {Object.values(cursors).some(Boolean) && (
@@ -548,7 +534,9 @@ export default function CodexHistory({
           <div className="history-modal-root">
             <Modal
               title={detail?.thread.title || selected.title}
-              subtitle={`${selectedHost?.name || "서버"} · ${label} · ${detail?.thread.cwd || selected.cwd}`}
+              subtitle={[selectedHost?.name, detail?.thread.cwd || selected.cwd]
+                .filter(Boolean)
+                .join(" · ")}
               onClose={closePreview}
               backdropClassName="history-modal-root"
               wide
@@ -556,7 +544,6 @@ export default function CodexHistory({
               <div className="history-preview">
                 {selectedHost?.kind === "ssh" && modeSelector(true)}
                 <div className="history-preview-actions">
-                  <span>최근 대화부터</span>
                   <button
                     className="button secondary"
                     disabled={reading || resuming || archived}
@@ -615,15 +602,6 @@ export default function CodexHistory({
                     터미널에서 이어가기
                   </button>
                 </div>
-                {recentQuestion && (
-                  <div
-                    className="history-recent-question"
-                    title={historySnippet(recentQuestion, 500)}
-                  >
-                    <span>최근 질문</span>
-                    <p>{historySnippet(recentQuestion)}</p>
-                  </div>
-                )}
                 <div
                   className="history-transcript"
                   ref={transcript}
@@ -658,29 +636,43 @@ export default function CodexHistory({
                   {reading && !detail && (
                     <div className="history-loading">
                       <LoaderCircle size={18} className="spin" />
-                      대화를 읽는 중…
+                      불러오는 중…
                     </div>
                   )}
-                  {turns.map((turn, turnIndex) => (
+                  {turns.map((turn, turnIndex) => {
+                    const end = answerEnd(turn, !turnIndex),
+                      cut = end ? turn.items.indexOf(end) + 1 : turn.items.length;
+                    return (
                     <section
                       className="history-turn"
                       key={turn.id}
                       data-history-turn={turn.id}
                     >
-                      <div className="history-turn-label">
-                        {turnIndex === 0 ? "가장 최근 대화" : "이전 대화"}
-                      </div>
-                      <TranscriptItems
-                        items={turn.items}
-                        provider={label}
-                        hostId={selected.hostId}
-                        cwd={detail?.thread.cwd || selected.cwd}
-                        sessionId={selected.id}
-                        selectionActive={selectionActive}
-                        historical
-                      />
+                      {turnIndex < 2 && (
+                        <div className="history-turn-label">
+                          {turnIndex ? "이전 대화" : "최근 대화"}
+                        </div>
+                      )}
+                      {[turn.items.slice(0, cut), turn.items.slice(cut)].map(
+                        (items, part) =>
+                          !!items.length && (
+                            <Fragment key={part}>
+                              <TranscriptItems
+                                items={items}
+                                provider={label}
+                                hostId={selected.hostId}
+                                cwd={detail?.thread.cwd || selected.cwd}
+                                sessionId={selected.id}
+                                selectionActive={selectionActive}
+                                historical
+                              />
+                              {end && !part && <AnswerTime at={end.at!} />}
+                            </Fragment>
+                          ),
+                      )}
                     </section>
-                  ))}
+                    );
+                  })}
                   {detail?.nextCursor && (
                     <button
                       className="button secondary history-more"
@@ -689,8 +681,8 @@ export default function CodexHistory({
                     >
                       {reading ? (
                         <>
-                          <LoaderCircle size={15} className="spin" /> 이전
-                          대화를 읽는 중…
+                          <LoaderCircle size={15} className="spin" />{" "}
+                          불러오는 중…
                         </>
                       ) : (
                         "이전 대화 더 읽기"
@@ -706,11 +698,12 @@ export default function CodexHistory({
                       </p>
                     )}
                 </div>
-                <footer>
-                  {archived
-                    ? "보관된 대화입니다. Codex에서 보관을 해제하면 이어갈 수 있습니다."
-                    : "기록을 읽는 동안 실행 중인 세션은 그대로 유지됩니다. 이어가기를 누르면 이 대화를 엽니다."}
-                </footer>
+                {archived && (
+                  <footer>
+                    보관된 대화입니다. Codex에서 보관을 해제하면 이어갈 수
+                    있습니다.
+                  </footer>
+                )}
               </div>
             </Modal>
           </div>,

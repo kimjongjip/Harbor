@@ -439,10 +439,11 @@ test("Claude SDK streams a native answer, asks permission in IDE, and resumes it
     done.items.filter((item) => item.kind === "assistant").length,
     1,
   );
-  assert.equal(
-    done.items.find((item) => item.kind === "assistant")?.text,
-    "Rendered answer",
-  );
+  const said = done.items.find((item) => item.kind === "assistant")!;
+  assert.equal(said.text, "Rendered answer");
+  // The time below an answer needs how and when its turn ended.
+  assert.equal(said.turnStatus, "completed");
+  assert.ok(Math.abs(Date.now() - said.at!) < 60000);
   assert.equal(permissionResults[0].behavior, "allow");
   assert.equal(invocations[0].options.permissionMode, "default");
   assert.deepEqual(invocations[0].options.settingSources, [

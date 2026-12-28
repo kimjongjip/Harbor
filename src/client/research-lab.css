@@ -48,31 +48,13 @@
 .research-agent-settings label + label {
   margin-top: 10px;
 }
-.research-agent-settings p,
-.research-settings-summary p {
+.research-agent-settings p {
   color: var(--muted);
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   line-height: 1.65;
   margin: 6px 0;
   overflow-wrap: anywhere;
 }
-.research-settings-summary {
-  margin: 8px 12px 12px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-.research-settings-summary button {
-  text-align: left;
-  color: var(--accent);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  padding: 5px 0;
-}
-.research-settings-summary summary {
-  cursor: pointer;
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-}
-.research-preparation-steps,
 .research-proposal {
   margin: 12px;
   padding: 12px;
@@ -81,16 +63,8 @@
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
-.research-preparation-steps p {
-  color: var(--muted);
-  margin: 4px 0 12px;
-}
 .research-proposal p {
   white-space: pre-wrap;
-}
-.research-status.preparing {
-  color: var(--accent);
-  background: var(--accent-soft);
 }
 .research-checkbox {
   display: flex !important;
@@ -232,17 +206,6 @@
 .research-room small {
   color: var(--muted);
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-}
-.research-status {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  color: var(--muted);
-  white-space: nowrap;
-}
-.research-status.completed {
-  color: var(--accent);
-}
-.research-status.needs-input {
-  color: #ba6b09;
 }
 .research-goal {
   padding: 0 12px;

@@ -92,7 +92,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
                   activity: dot.dataset.activity,
                   fill: style.backgroundColor,
                   size: style.width,
-                  title: tab.querySelector("button")!.title.split(" · ")[0],
+                  title: dot.title,
                 },
               ];
             }),

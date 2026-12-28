@@ -10,9 +10,12 @@ import {
   type RefObject,
 } from "react";
 import type { MobileConversationPage } from "../../shared/mobile";
+import type { MessageItem } from "../../shared/types";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { isLegacyClaudeHistoryLimit } from "../history-errors";
 import { userMessageView, userOriginLabel } from "../user-origin";
+import { AnswerTime } from "../AnswerTime";
+import { answerEnd, conversationTurns } from "../conversation-turns";
 import { heldBack, stillWaiting, type SentMessage } from "./sent-messages";
 import {
   draftDropped,
@@ -34,8 +37,13 @@ const sameItem = (a: Item, b: Item) =>
   a.text === b.text &&
   a.phase === b.phase &&
   a.origin === b.origin &&
+  a.at === b.at &&
   a.imageCount === b.imageCount &&
   a.turnStatus === b.turnStatus;
+/** An answer saved without a word of its turn is taken as the end of it. */
+const isOver = (last?: Item) =>
+  !!last &&
+  !["unknown", "inProgress"].includes(last.turnStatus ?? (last.kind === "user" ? "unknown" : ""));
 /** Merges a page into the shown conversation. Returns `old` itself when the
  * page brings nothing new, so a quiet poll does not re-render the chat. */
 export function mergeConversation(
@@ -88,6 +96,9 @@ const nothing: string[] = [];
 const unlisted: readonly ScreenQuestion[] = [];
 /** So many pages are read at most to join what was said meanwhile. */
 const JOIN_PAGES = 3;
+/** So many of the newest messages are drawn first, and so many more with each
+ * frame. All of them at once hold a slow phone for seconds. */
+const drawnAtOnce = 12;
 function remember(key: string, value: Remembered) {
   remembered.delete(key);
   remembered.set(key, value);
@@ -175,8 +186,8 @@ export function MobileConversation({
   const cursorRef = useRef<string | null>(saved?.cursor ?? null),
     busy = useRef(false),
     loadedOlder = useRef(!!saved?.loadedOlder),
-    shown = useRef(!!saved?.items.length);
-  shown.current = items.length > 0;
+    shown = useRef(loaded);
+  shown.current = loaded;
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const root = useRef<HTMLDivElement>(null);
@@ -262,6 +273,32 @@ export function MobileConversation({
       )
     : -1;
   const visibleItems = firstVisible < 0 ? items : items.slice(0, firstVisible);
+  // The chat is drawn from its end. What is older grows above the reader, whom
+  // it does not move.
+  const [oldest, setOldest] = useState("");
+  const oldestAt = visibleItems.findIndex((item) => itemKey(item) === oldest);
+  const undrawn = embedded
+    ? 0
+    : oldestAt < 0
+      ? Math.max(0, visibleItems.length - drawnAtOnce)
+      : oldestAt;
+  useEffect(() => {
+    // A reader who is further up finds all of it there again.
+    if (!active) return following.current ? setOldest("") : undefined;
+    if (embedded || !visibleItems.length || !oldestAt) return;
+    const next = oldestAt < 0 ? undrawn : Math.max(0, undrawn - drawnAtOnce);
+    const frame = requestAnimationFrame(() => setOldest(itemKey(visibleItems[next])));
+    return () => cancelAnimationFrame(frame);
+  }, [active, embedded, visibleItems, oldestAt, undrawn]);
+  const { starts, ends } = useMemo(() => {
+    const turns = conversationTurns(items as MessageItem[]);
+    return {
+      starts: new Set<object>(turns.slice(1).map((turn) => turn.items[0])),
+      ends: new Set<object | undefined>(
+        turns.map((turn, i) => answerEnd(turn, i === turns.length - 1)),
+      ),
+    };
+  }, [items]);
   const firstBlock = embeddedBefore?.length
     ? historyBlocks.findIndex((block) => embeddedBefore.includes(block.text))
     : -1;
@@ -436,10 +473,7 @@ export function MobileConversation({
         news = told.current !== items;
       told.current = items;
       renderedRef.current?.({
-        ended:
-          news &&
-          !!last &&
-          !["unknown", "inProgress"].includes(last.turnStatus ?? (last.kind === "user" ? "unknown" : "")),
+        ended: news && isOver(last),
         last,
         unread: unread.map((message) => message.text),
         ...(loaded ? { items } : {}),
@@ -475,6 +509,7 @@ export function MobileConversation({
       !cursor ||
       error ||
       loading ||
+      undrawn ||
       historyPaused
     )
       return;
@@ -494,9 +529,25 @@ export function MobileConversation({
       node.removeEventListener("scroll", more);
       cancelAnimationFrame(frame);
     };
-  }, [active, cursor, loaded, loading, error, scroller, historyPaused]);
+  }, [active, cursor, loaded, loading, error, scroller, historyPaused, undrawn]);
   if (!active) return null;
   const question = asked && !questionShown(asked, items, itemKey, unread) ? asked : undefined;
+  // The AI is named once in a turn, and again after a message of the user. A
+  // part of the chat that is not loaded yet can have named it.
+  let named = !!cursor;
+  const rows = visibleItems.flatMap((item, i) => {
+    const view = item.kind === "user" ? userMessageView(item) : undefined;
+    if (starts.has(item)) named = false;
+    if (view?.hidden) return [];
+    const name = view ? userOriginLabel(view) : named ? "" : provider;
+    named = !view || (named && !!view.origin);
+    return i < undrawn ? [] : [{ item, view, name }];
+  });
+  // What is being written can come before the message it answers.
+  // Codex's record calls a turn interrupted as long as it runs.
+  const last = items.at(-1);
+  if (question || unread.some((message) => !message.during) || (last?.turnStatus !== "interrupted" && isOver(last)))
+    named = false;
   const said = (message: { id: string; text: string; during: boolean }) => (
     <article
       className={`conversation-message message-user${message.during ? " message-waiting" : ""}`}
@@ -505,23 +556,17 @@ export function MobileConversation({
     >
       <header>나</header>
       <div className="question-text">{message.text}</div>
-      {message.during && <small>보냄, AI가 아직 읽지 않음</small>}
+      {message.during && <small>아직 읽지 않음</small>}
     </article>
   );
   return (
     <div ref={root} className={embedded ? "terminal-history" : undefined}>
       {legacy && (
         <p className="conversation-notice" role="status">
-          질문이 포함된 대화 기록은 PC Harbor를 업데이트한 뒤 다시 실행하면
-          사용할 수 있습니다. 현재는 수집된 답변을 표시합니다.
+          질문까지 보려면 PC Harbor를 업데이트하고 다시 실행하세요.
         </p>
       )}
-      {!sessionId && (
-        <p className="conversation-notice">
-          이 터미널에서 Codex 또는 Claude 대화가 연결되면 질문과 답변을 볼 수
-          있습니다.
-        </p>
-      )}
+      {!sessionId && <p className="conversation-notice">아직 대화가 없습니다.</p>}
       {error && (
         <p role="alert">
           {error}{" "}
@@ -550,53 +595,45 @@ export function MobileConversation({
           기록 다시 불러오기
         </button>
       )}
-      {!legacy && !historyPaused && sessionId && (
+      {/* Its place is kept while there is more above. */}
+      {!legacy && !historyPaused && sessionId && (loading || cursor) && (
         <p
           className="conversation-boundary"
           aria-live="polite"
           data-loading={loading || undefined}
         >
-          {loading === "first"
-            ? "대화를 불러오는 중…"
-            : loading === "older"
-              ? "이전 대화를 불러오는 중…"
-              : loaded && !cursor
-                ? "대화의 시작"
-                : "위로 올리면 이전 대화를 불러옵니다"}
+          {loading && "불러오는 중…"}
         </p>
       )}
       {!legacy &&
-        visibleItems.map((item) => {
-          const view = item.kind === "user" ? userMessageView(item) : undefined;
-          if (view?.hidden) return null;
-          return (
-            <article
-              className={`conversation-message message-${item.kind}${view?.origin ? " message-generated" : ""}`}
-              key={itemKey(item)}
-              data-message-key={places.get(itemKey(item)) ?? itemKey(item)}
-              data-phase={item.kind === "assistant" ? item.phase : undefined}
-            >
-              <header>{view ? userOriginLabel(view) : provider}</header>
-              {view ? (
-                <div className="question-text">{view.text}</div>
-              ) : (
-                renderText(item.text)
-              )}
-              {!!item.imageCount && (
-                <small>첨부 이미지 {item.imageCount}개</small>
-              )}
-            </article>
-          );
-        })}
+        rows.map(({ item, view, name }) => (
+          <article
+            className={`conversation-message message-${item.kind}${view?.origin ? " message-generated" : ""}`}
+            key={itemKey(item)}
+            data-message-key={places.get(itemKey(item)) ?? itemKey(item)}
+            data-phase={item.kind === "assistant" ? item.phase : undefined}
+          >
+            {name && <header>{name}</header>}
+            {view ? (
+              <div className="question-text">{view.text}</div>
+            ) : (
+              renderText(item.text)
+            )}
+            {!!item.imageCount && (
+              <small>첨부 이미지 {item.imageCount}개</small>
+            )}
+            {ends.has(item) && <AnswerTime at={item.at!} />}
+          </article>
+        ))}
       {question && said({ id: "asked", text: question.text, during: false })}
       {unread.filter((message) => !message.during).map(said)}
-      {writing.map(({ id, blocks }) => (
+      {writing.map(({ id, blocks }, n) => (
         <article
           className="conversation-message message-assistant message-writing"
           key={id}
           data-message-key={id}
         >
-          <header>{provider}</header>
+          {!named && !n && <header>{provider}</header>}
           {blocks.map((block, i) => (
             <Fragment key={i}>{renderText(block)}</Fragment>
           ))}
@@ -611,15 +648,12 @@ export function MobileConversation({
             key={block.id}
             id={`mobile-answer-${block.id}`}
           >
-            <header>AI</header>
             {renderText(block.text)}
           </article>
         ))}
       {loaded && !historyPaused && !items.length && !unread.length && !writing.length && !question && (
         <p className="conversation-notice">
-          {cursor
-            ? "이 구간에는 표시할 질문과 답변이 없습니다. 위로 올려 이전 대화를 계속 불러올 수 있습니다."
-            : "아직 저장된 질문과 답변이 없습니다. 진행 중인 출력은 터미널에서 볼 수 있습니다."}
+          {cursor ? "이 구간에는 대화가 없습니다." : "아직 대화가 없습니다."}
         </p>
       )}
     </div>

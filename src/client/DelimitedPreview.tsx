@@ -57,15 +57,11 @@ export function DelimitedPreview({
         </p>
       )}
       {columnCount > columns && (
-        <p className="preview-data-notice">
-          처음 {columns}개 열을 표시합니다. 전체 열은 원문 보기나 다운로드로
-          확인하세요.
-        </p>
+        <p className="preview-data-notice">처음 {columns}개 열만 표시합니다.</p>
       )}
       {parsed.rowCount > parsed.rows.length && (
         <p className="preview-data-notice">
-          처음 {parsed.rows.length.toLocaleString()}행을 미리 봅니다. 전체 행은
-          원문 보기나 다운로드로 확인하세요.
+          처음 {parsed.rows.length.toLocaleString()}행만 표시합니다.
         </p>
       )}
       <div
@@ -112,8 +108,7 @@ export function DelimitedPreview({
       {pages > 1 && (
         <div className="delimited-pagination">
           <span>
-            {start + 1}–{Math.min(start + pageSize, count)} /{" "}
-            {count.toLocaleString()}행
+            {start + 1}–{Math.min(start + pageSize, count)}행
           </span>
           <button
             className="icon-button"

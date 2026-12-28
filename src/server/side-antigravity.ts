@@ -299,7 +299,7 @@ export async function antigravityCatalog(
           done(m);
         }
       } catch {
-        fail(Error("Gemini ACP 응답 형식을 확인하세요."));
+        fail(Error("Gemini의 응답을 읽지 못했습니다. 다시 시도하세요."));
       }
     });
     reader.once("close", () => fail(Error("Gemini 연결이 종료됐습니다.")));
@@ -314,7 +314,7 @@ export async function antigravityCatalog(
             ? reject(
                 m.error instanceof Error
                   ? m.error
-                  : Error(String(m.error.message || "ACP 오류").slice(0, 300)),
+                  : Error(String(m.error.message || "Gemini 오류").slice(0, 300)),
               )
             : ok(m.result),
         );
@@ -476,12 +476,12 @@ export function acpLink(
         pending = undefined;
         if (m.error)
           target.fail(
-            Error(String(m.error.message || "ACP 오류").slice(0, 600)),
+            Error(String(m.error.message || "Gemini 오류").slice(0, 600)),
           );
         else target.ok(m.result);
       }
     } catch {
-      fail(Error("Gemini ACP 응답 형식을 확인하세요."));
+      fail(Error("Gemini의 응답을 읽지 못했습니다. 다시 시도하세요."));
     }
   });
   return {
@@ -511,7 +511,7 @@ export async function openAcpSession(
     clientCapabilities: {},
     clientInfo: { name: "harbor-side", version: "2" },
   });
-  if (init.protocolVersion !== 1) throw Error("지원하지 않는 ACP 버전입니다.");
+  if (init.protocolVersion !== 1) throw Error("이 Antigravity CLI 버전은 지원하지 않습니다. 업데이트하세요.");
   if (servers.length && !init.agentCapabilities?.mcpCapabilities?.http)
     throw Error("이 Antigravity CLI는 팀 도구를 쓸 수 없습니다. 업데이트해 주세요.");
   const opened = await call("session/new", { cwd, mcpServers: servers });

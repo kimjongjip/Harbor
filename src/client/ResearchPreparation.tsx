@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { MessageSquare, Play, Send } from "lucide-react";
+import { ExternalLink, Play, Send } from "lucide-react";
+import { providerName } from "../shared/agent-provider";
 import type { AppState } from "../shared/types";
 import type {
   ResearchLab,
@@ -13,10 +14,7 @@ import { insertTerminalDraft } from "./terminalDraft";
 import { writeLocalClipboard } from "./terminalSelection";
 import { Modal } from "./Dialogs";
 import { researchEffortsFor } from "../shared/research";
-import {
-  ResearchSettingsFields,
-  ResearchSettingsSummary,
-} from "./ResearchSettings";
+import { ResearchSettingsFields, settingsLine } from "./ResearchSettings";
 
 const criteriaFor = {
   ideas: [
@@ -39,6 +37,46 @@ function available(state: AppState) {
           l.status !== "completed" &&
           l.participants.some((p) => p.terminalId === t.id),
       ),
+  );
+}
+
+type Participant = ResearchLabView["participants"][number];
+const connectionWords: Partial<Record<Participant["connection"], string>> = {
+  connecting: "연결 중",
+  offline: "연결 종료",
+  changed: "대화가 바뀜",
+};
+const activityWords = { waiting: "승인 대기", working: "작업 중", idle: "" };
+
+/** One AI of the work: where it runs and what it does. Opens its terminal. */
+export function ResearchParticipantRow({
+  state,
+  lab,
+  participant: p,
+  onOpen,
+}: {
+  state: AppState;
+  lab: ResearchLabView;
+  participant: Participant;
+  onOpen(id: string): void;
+}) {
+  const facts = [
+    state.hosts.find((h) => h.id === (p.hostId || lab.hostId))?.name,
+    connectionWords[p.connection] || (p.activity && activityWords[p.activity]),
+  ];
+  return (
+    <button
+      className="research-participant"
+      title={settingsLine(p.settings) || undefined}
+      onClick={() => onOpen(p.terminalId)}
+    >
+      <span className={`research-dot ${p.connection}`} />
+      <span>
+        <b>{p.name}</b>
+        <small>{facts.filter(Boolean).join(" · ")}</small>
+      </span>
+      <ExternalLink size={13} />
+    </button>
   );
 }
 
@@ -71,7 +109,7 @@ export function PreparationPanel({
   function insertPlanRequest(messageId: string) {
     if (insertedRequest === messageId) {
       setNotice(
-        "이미 주 대화 입력칸에 추가했습니다. 내용을 확인하고 Enter로 보내세요. 지웠다면 요청문을 복사해 다시 붙여넣을 수 있습니다.",
+        "이미 입력칸에 넣었습니다. 지웠다면 요청문을 복사해 붙여넣으세요.",
       );
       return;
     }
@@ -81,9 +119,7 @@ export function PreparationPanel({
       text: planPrompt,
     });
     setInsertedRequest(messageId);
-    setNotice(
-      "계획 요청문을 주 대화 입력칸에 추가했습니다. 기존 입력은 유지됩니다. 내용을 확인하고 Enter로 보내세요.",
-    );
+    setNotice("");
   }
   useEffect(() => {
     setNotice("");
@@ -92,32 +128,17 @@ export function PreparationPanel({
     setPlanError("");
     setEditing(false);
   }, [lab.id]);
+  const saved = lab.planRequest?.state === "saved";
+  // It takes nothing by itself.
+  const byHand = !saved && ["manual", "boundary"].includes(lead.connection);
   return (
     <div className="research-preparation">
-      <button
-        className="research-participant"
-        onClick={() => onOpen(lead.terminalId)}
-      >
-        <span className={`research-dot ${lead.connection}`} />
-        <span>
-          <b>{lead.name}</b>
-          <small>
-            {
-              state.hosts.find((h) => h.id === (lead.hostId || lab.hostId))
-                ?.name
-            }{" "}
-            · {lead.kind} · 주 대화
-          </small>
-          <small>
-            {connected
-              ? "이 대화에서 주제 준비"
-              : lead.connection === "connecting"
-                ? "CLI 로그인·연결을 기다리는 중"
-                : "원래 대화 연결 필요"}
-          </small>
-        </span>
-        <MessageSquare size={15} />
-      </button>
+      <ResearchParticipantRow
+        state={state}
+        lab={lab}
+        participant={lead}
+        onOpen={onOpen}
+      />
       {!connected && lead.sessionId && (
         <div className="research-controls">
           <button
@@ -162,36 +183,18 @@ export function PreparationPanel({
           )}
         </div>
       )}
-      <ResearchSettingsSummary
-        kind={lead.kind}
-        settings={lead.settings}
-        onOpen={() => onOpen(lead.terminalId)}
-      />
       {lab.attention && (
         <p className="research-attention" role="alert">
           {lab.attention}
         </p>
       )}
-      <div className="research-preparation-steps">
-        <b>1. 주 대화에서 이야기하기</b>
-        <p>“이런 문제를 연구해 보고 싶어. 방향을 같이 정해보자.”</p>
-        <b>2. 계획 정리하기</b>
-        <p>
-          AI에게 지금까지의 대화로 계획을 정리해 달라고 요청하거나 직접 작성할
-          수 있습니다.
-        </p>
-        <b>3. 공동 작업 시작하기</b>
-        <p>
-          공유할 맥락과 지시를 확인한 뒤 추가 AI를 선택합니다. 시작 후 후보·연구
-          방향·다음 실험은 두 AI가 결정하며 고정 제약과 실행 승인은 유지합니다.
-        </p>
-      </div>
       <button
         className="research-details-button"
         disabled={busy || !connected}
         onClick={async () => {
           setBusy(true);
           setPlanError("");
+          setNotice("");
           try {
             const request = await api<ResearchPlanRequest>(
               `/research/${lab.id}/plan-request`,
@@ -203,10 +206,6 @@ export function PreparationPanel({
               (lead.connection === "boundary" && lead.activity !== "working")
             )
               insertPlanRequest(request.messageId);
-            else
-              setNotice(
-                "계획 요청을 저장했습니다. 아래에서 전달·AI 확인·계획 저장 상태를 확인할 수 있습니다.",
-              );
           } catch (e) {
             setPlanError((e as Error).message);
           } finally {
@@ -222,69 +221,44 @@ export function PreparationPanel({
           aria-label="계획 정리 요청 상태"
           role="status"
         >
-          <b>
-            {lab.planRequest.state === "saved"
-              ? "계획 저장 완료"
-              : lab.planRequest.state === "consumed"
-                ? "AI가 요청 확인 · 계획 작성 대기"
-                : lab.planRequest.state === "offered"
-                  ? "CLI 전달 · AI 확인 대기"
-                  : ["manual", "boundary"].includes(lead.connection)
-                    ? lead.connection === "boundary"
-                      ? "다음 활동에서 수신 · 입력 대기 중이면 확인 요청"
-                      : "자동 수신 꺼짐 · 직접 전달 필요"
-                    : "계획 요청 전달 대기"}
-          </b>
-          <p>
-            {lab.planRequest.state === "saved"
-              ? "아래 계획을 확인하고 공동 작업을 시작할 수 있습니다."
-              : ["manual", "boundary"].includes(lead.connection)
-                ? lead.connection === "boundary"
-                  ? "기존 Claude를 종료할 필요가 없습니다. 작업 중이면 다음 도구·응답 완료 때 전달합니다. 이미 입력 대기 중이면 요청문을 확인하고 Enter로 한 번 보내세요."
-                  : "이 Claude·Codex 대화는 요청을 자동으로 받지 않습니다. 요청문을 입력칸에 추가하거나 복사해 붙여넣고 Enter로 보내세요."
-                : lead.activity === "working" && lead.kind === "claude"
-                  ? "Claude의 현재 답변이 끝난 뒤 요청을 전달합니다."
-                  : "전달 알림과 AI의 실제 확인을 구분합니다. 계획은 AI가 저장한 뒤 아래에 나타납니다."}
-          </p>
-          {lab.planRequest.state !== "saved" &&
-            ["manual", "boundary"].includes(lead.connection) && (
-              <div className="research-controls">
-                <button
-                  type="button"
-                  disabled={
-                    busy || insertedRequest === lab.planRequest.messageId
+          <b>{saved ? "계획 저장 완료" : "계획 기다림"}</b>
+          {byHand && lab.planRequest.state !== "consumed" && (
+            <p>요청문을 입력칸에 넣고 Enter로 보내세요.</p>
+          )}
+          {byHand && (
+            <div className="research-controls">
+              <button
+                type="button"
+                disabled={busy || insertedRequest === lab.planRequest.messageId}
+                onClick={async () => {
+                  setPlanError("");
+                  try {
+                    await onOpen(lead.terminalId);
+                    insertPlanRequest(lab.planRequest!.messageId);
+                  } catch (e) {
+                    setPlanError((e as Error).message);
                   }
-                  onClick={async () => {
-                    setPlanError("");
-                    try {
-                      await onOpen(lead.terminalId);
-                      insertPlanRequest(lab.planRequest!.messageId);
-                    } catch (e) {
-                      setPlanError((e as Error).message);
-                    }
-                  }}
-                >
-                  {insertedRequest === lab.planRequest.messageId
-                    ? "입력에 추가됨 · Enter로 전송"
-                    : "계획 요청문 입력에 추가"}
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await writeLocalClipboard(planPrompt);
-                      setNotice(
-                        "계획 요청문을 복사했습니다. 주 대화에 Ctrl+V로 붙여넣고 Enter로 보내세요.",
-                      );
-                    } catch (e) {
-                      setPlanError((e as Error).message);
-                    }
-                  }}
-                >
-                  요청문 복사
-                </button>
-              </div>
-            )}
+                }}
+              >
+                {insertedRequest === lab.planRequest.messageId
+                  ? "입력에 추가됨 · Enter로 전송"
+                  : "계획 요청문 입력에 추가"}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await writeLocalClipboard(planPrompt);
+                    setNotice("복사했습니다.");
+                  } catch (e) {
+                    setPlanError((e as Error).message);
+                  }
+                }}
+              >
+                요청문 복사
+              </button>
+            </div>
+          )}
         </section>
       )}
       {planError && (
@@ -306,12 +280,6 @@ export function PreparationPanel({
               <li key={i}>{c}</li>
             ))}
           </ul>
-          <small>
-            {lab.proposal.source === "agent"
-              ? "주 대화의 AI가 제안"
-              : "사용자가 작성"}{" "}
-            · 공동 작업 시작 전
-          </small>
         </div>
       )}
       <button
@@ -335,13 +303,10 @@ export function PreparationPanel({
         <StartResearchDialog
           state={state}
           lab={lab}
-          onOpen={onOpen}
           onClose={() => setEditing(false)}
           onSaved={() => {
             setEditing(false);
-            setNotice(
-              "작업 계획을 저장했습니다. 아래 준비한 계획을 확인한 뒤 공동 작업을 시작하세요.",
-            );
+            setNotice("계획을 저장했습니다.");
           }}
           onStarted={(started) => {
             setEditing(false);
@@ -358,14 +323,12 @@ function StartResearchDialog({
   lab,
   onClose,
   onStarted,
-  onOpen,
   onSaved,
 }: {
   state: AppState;
   lab: ResearchLabView;
   onClose(): void;
   onStarted(lab: ResearchLab): void;
-  onOpen(id: string): void;
   onSaved(): void;
 }) {
   const [goal, setGoal] = useState(lab.proposal?.goal || ""),
@@ -395,6 +358,9 @@ function StartResearchDialog({
     [error, setError] = useState("");
   const sessions = available(state),
     stale = revision !== lab.revision;
+  const partnerSettings = settingsLine(
+    sessions.find((t) => t.id === partnerTerminalId)?.researchSettings,
+  );
   const connected = ["automatic", "boundary", "manual"].includes(
     lab.participants[0].connection,
   );
@@ -457,19 +423,14 @@ function StartResearchDialog({
                   !partnerCwd.trim()
                 ? "추가 AI 서버의 프로젝트 폴더를 입력하세요."
                 : !manualContext && loading
-                  ? "주 대화 기록을 불러오는 중입니다. 계획만 저장하는 것은 지금도 가능합니다."
+                  ? "대화 기록을 불러오는 중…"
                   : !manualContext && !snapshot
                     ? "대화 기록을 다시 불러오거나, ‘대화 기록 대신 위에 작성한 배경만 공유’를 선택하고 배경을 입력하세요."
                     : manualContext && !context.trim()
                       ? "대화 기록 대신 공유할 배경·결정·조건을 입력하세요."
                       : "");
   return (
-    <Modal
-      title="공동 작업 준비"
-      subtitle="주 대화는 그대로 이어갑니다. 목표·맥락·추가 AI를 확인한 뒤 시작하세요."
-      onClose={onClose}
-      wide
-    >
+    <Modal title="공동 작업 준비" onClose={onClose} wide>
       <form
         className="research-create research-start-form"
         onSubmit={async (e) => {
@@ -507,15 +468,9 @@ function StartResearchDialog({
           }
         }}
       >
-        {!connected && (
-          <p className="research-attention" role="status">
-            주 대화가 연결되지 않아도 계획을 작성하고 저장할 수 있습니다. 공동
-            작업을 시작하려면 원래 대화를 다시 연결하세요.
-          </p>
-        )}
         {stale && (
           <div className="research-attention" role="alert">
-            대화에서 계획이 변경되었습니다. 최신 계획을 확인하세요.
+            대화에서 계획이 바뀌었습니다.
             <button
               type="button"
               onClick={() => {
@@ -541,7 +496,6 @@ function StartResearchDialog({
               value={goal}
               maxLength={8000}
               onChange={(e) => setGoal(e.target.value)}
-              placeholder="예: 방금 논의한 방향으로 연구 아이디어를 만들고 서로 비판해줘. 후보를 비교해 추천안과 검증 실험을 정리해줘."
             />
           </label>
           <label>
@@ -566,7 +520,6 @@ function StartResearchDialog({
               value={context}
               maxLength={16000}
               onChange={(e) => setContext(e.target.value)}
-              placeholder="주 대화에서 정한 방향, 중요한 조건, 아직 결정하지 않은 점"
             />
           </label>
           <label>
@@ -586,17 +539,8 @@ function StartResearchDialog({
             <p>{lab.participants[0].name}</p>
             <small>
               {state.hosts.find((h) => h.id === lab.hostId)?.name} ·{" "}
-              {lab.participants[0].kind}
+              {providerName(lab.participants[0].kind)}
             </small>
-            <p>먼저 나눈 대화에 추가 AI를 참여시킵니다.</p>
-            <ResearchSettingsSummary
-              kind={lab.participants[0].kind}
-              settings={lab.participants[0].settings}
-              onOpen={() => {
-                onClose();
-                onOpen(lab.participants[0].terminalId);
-              }}
-            />
           </div>
           <label>
             추가 AI{" "}
@@ -619,26 +563,14 @@ function StartResearchDialog({
                   <option value="">대화 선택</option>
                   {sessions.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {state.hosts.find((h) => h.id === t.hostId)?.name} ·{" "}
-                      {t.title} · {t.agentKind}
+                      {t.title} ·{" "}
+                      {state.hosts.find((h) => h.id === t.hostId)?.name}
                     </option>
                   ))}
                 </select>
               </label>
-              {sessions.find((t) => t.id === partnerTerminalId) && (
-                <ResearchSettingsSummary
-                  kind={
-                    sessions.find((t) => t.id === partnerTerminalId)!.agentKind!
-                  }
-                  settings={
-                    sessions.find((t) => t.id === partnerTerminalId)!
-                      .researchSettings
-                  }
-                  onOpen={() => {
-                    onClose();
-                    onOpen(partnerTerminalId);
-                  }}
-                />
+              {partnerSettings && (
+                <p className="research-caption">{partnerSettings}</p>
               )}
             </>
           ) : (
@@ -710,22 +642,9 @@ function StartResearchDialog({
             </>
           )}
           <details className="research-conversation-preview">
-            <summary>
-              주 대화 기록 공유{" "}
-              {loading
-                ? "· 불러오는 중"
-                : snapshot
-                  ? `· ${snapshot.items}개 메시지${snapshot.truncated ? " · 최근 내용" : ""}`
-                  : "· 기록 확인 필요"}
-            </summary>
-            <p className="research-caption">
-              시작 시 선택한 주 대화의 사용자·AI 메시지를 읽어 함께 전달합니다.
-              최대 32,000자이며 이전 결정은 위 배경에도 정리하세요.
-            </p>
+            <summary>주 대화 기록 공유{loading && " · 불러오는 중…"}</summary>
+            <p className="research-caption">최근 32,000자까지 전달합니다.</p>
             {snapshot && <pre>{snapshot.text}</pre>}
-            {contextError && (
-              <p className="research-attention">{contextError}</p>
-            )}
           </details>
           <button
             type="button"
@@ -735,10 +654,7 @@ function StartResearchDialog({
             대화 기록 다시 불러오기
           </button>
           {!loading && contextError && (
-            <p className="research-attention">
-              기록을 읽지 못했습니다. 대화를 더 나누고 창을 다시 열거나,
-              아래에서 배경을 직접 공유하도록 선택하세요.
-            </p>
+            <p className="research-attention">{contextError}</p>
           )}
           <label className="research-checkbox">
             <input
@@ -748,15 +664,11 @@ function StartResearchDialog({
             />{" "}
             대화 기록 대신 위에 작성한 배경만 공유
           </label>
-          <p className="research-caption">
-            {kind === "code"
-              ? "주 대화는 현재 작업 폴더에서 수정합니다. 새 추가 AI는 선택한 Git 프로젝트의 깨끗한 기준 버전에서 별도 worktree를 사용합니다. 기존 대화끼리는 서로 다른 작업 폴더가 필요합니다."
-              : "처음에는 각자 판단하고, 이후 결과를 공유하며 검토합니다."}{" "}
-            새 추가 AI는 위에서 선택한 모델·추론 노력으로 실행합니다.
-          </p>
-          {lab.participants[0].activity === "working" && (
-            <p className="research-attention">
-              주 대화의 답변이 끝난 뒤 공동 작업을 시작할 수 있습니다.
+          {kind === "code" && (
+            <p className="research-caption">
+              {mode === "new"
+                ? "추가 AI는 Git 사본에서 따로 고칩니다."
+                : "두 대화의 작업 폴더가 서로 달라야 합니다."}
             </p>
           )}
         </div>

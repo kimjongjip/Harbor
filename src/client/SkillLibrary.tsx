@@ -20,7 +20,6 @@ import {
 } from "../shared/skill-catalog";
 import {
   SKILL_SOURCES,
-  SKILL_CHECKED_AT,
   skillSource,
   skillSourceUrl,
 } from "../shared/skill-sources";
@@ -37,7 +36,7 @@ export function SkillLibraryButton({ host }: { host: HostView }) {
         type="button"
         className="host-skills-button"
         aria-label={`${host.name} 스킬 설치·사용법`}
-        title="한국어 스킬 목록 · Claude·Codex에 설치"
+        title="스킬 설치·사용법"
         onDoubleClick={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation();
@@ -84,7 +83,6 @@ export function SkillLibraryDialog({
     const controller = new AbortController();
     setLoading(true);
     setError("");
-    setStatus(undefined);
     api<SkillLibraryStatus>(
       `/hosts/${encodeURIComponent(host.id)}/skills`,
       undefined,
@@ -93,13 +91,14 @@ export function SkillLibraryDialog({
     )
       .then(setStatus)
       .catch((e) => {
-        if (!controller.signal.aborted)
-          setError(
-            e instanceof SyntaxError ||
-              (e instanceof ApiError && e.status === 404)
-              ? "현재 실행 중인 Harbor 서버에는 스킬 설치 기능이 아직 없습니다. 작업을 마친 뒤 새 버전으로 Harbor를 다시 실행하면 설치할 수 있습니다. 목록과 사용법은 지금 확인할 수 있습니다."
-              : (e as Error).message,
-          );
+        if (controller.signal.aborted) return;
+        setStatus(undefined);
+        setError(
+          e instanceof SyntaxError ||
+            (e instanceof ApiError && e.status === 404)
+            ? "작업을 마친 뒤 Harbor를 다시 실행하면 스킬을 설치할 수 있습니다."
+            : (e as Error).message,
+        );
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -170,12 +169,7 @@ export function SkillLibraryDialog({
             <summary>사용법</summary>
             <div className="skill-help-grid">
               <section>
-                <h4>매번 지정해야 하나요?</h4>
-                <p>
-                  보통은 작업과 스킬 설명이 맞으면 AI가 자동으로 선택합니다.
-                  확실히 사용하고 싶다면 직접 지정하세요. 조직 정책이나 스킬
-                  설정에 따라 자동 선택이 제한될 수 있습니다.
-                </p>
+                <h4>직접 지정</h4>
                 <p>
                   <strong>Claude Code</strong>{" "}
                   <code>/pdf 이 문서의 표를 추출해줘</code>
@@ -184,31 +178,16 @@ export function SkillLibraryDialog({
                   <strong>Codex CLI</strong>{" "}
                   <code>$pdf 이 문서의 표를 추출해줘</code>
                 </p>
-                <p>
-                  Claude는 <code>/</code>, Codex는 <code>/skills</code>에서
-                  목록을 확인하세요. 설치 후 인식되지 않으면 작업을 저장한 뒤 새
-                  CLI 세션을 여세요. Harbor가 실행 중인 세션을 종료하지는
-                  않습니다.
-                </p>
+                <p>설치한 스킬이 보이지 않으면 CLI를 새로 여세요.</p>
               </section>
               <section>
-                <h4>Harbor에서 따로 로그인하나요?</h4>
+                <h4>로그인</h4>
                 <p>
-                  같은 서버·같은 OS 계정에서 로그인한 CLI 인증을 그대로
-                  사용합니다. Harbor에 AI 비밀번호를 등록할 필요는 없습니다.
-                  Claude와 OpenAI 로그인·요금제는 서로 별개입니다.
+                  <strong>Claude Code</strong> <code>claude auth login</code>
                 </p>
                 <p>
-                  처음 쓰는 서버에서는 본인 터미널에서 Claude의{" "}
-                  <code>claude auth login</code>, Codex의{" "}
-                  <code>codex login</code>
-                  으로 각각 로그인합니다. 원격 Codex는{" "}
-                  <code>codex login --device-auth</code>를 사용할 수 있습니다.
-                </p>
-                <p>
-                  다른 사람은 각자의 OS/SSH 계정과 AI 서비스 계정을 사용하세요.
-                  같은 OS 계정을 공유하면 스킬과 CLI 로그인도 공유됩니다. 이
-                  설치는 Claude.ai·ChatGPT 웹 계정에 업로드하는 기능이 아닙니다.
+                  <strong>Codex CLI</strong>{" "}
+                  <code>codex login --device-auth</code>
                 </p>
               </section>
             </div>
@@ -277,9 +256,7 @@ export function SkillLibraryDialog({
                 </code>
               </div>
             ))}
-            <p>
-              이 서버 계정의 모든 프로젝트에 적용됩니다. 기존 폴더는 보존합니다.
-            </p>
+            <p>모든 프로젝트에 적용됩니다.</p>
           </details>
           <button
             className="icon-button"
@@ -309,7 +286,7 @@ export function SkillLibraryDialog({
         {loading && (
           <div className="skill-feedback" role="status">
             <LoaderCircle size={15} className="skill-spinner" />
-            서버의 설치 상태 확인 중…
+            불러오는 중…
           </div>
         )}
         {!!results.length && (
@@ -325,12 +302,12 @@ export function SkillLibraryDialog({
                 className={r.state === "error" ? "skill-result-error" : ""}
               >
                 {r.state === "installed"
-                  ? "✓ 설치 완료"
+                  ? "설치 완료"
                   : r.state === "existing"
                     ? "기존 폴더 보존"
                     : "설치 실패"}{" "}
-                · {r.id} · {agentLabel(r.provider)}
-                {r.message && ` — ${r.message}`}
+                · {r.id} ({agentLabel(r.provider)})
+                {r.message && `: ${r.message}`}
               </div>
             ))}
           </section>
@@ -383,7 +360,6 @@ export function SkillLibraryDialog({
             <option value="stars">저장소 별 수순</option>
             <option value="name">이름순</option>
           </select>
-          <span>{filtered.length}개</span>
         </div>
         <div className="skill-cards">
           {filtered.map((skill) => {
@@ -419,7 +395,6 @@ export function SkillLibraryDialog({
                   <div>
                     <h4>{skill.title}</h4>
                   </div>
-                  <span>{skill.category}</span>
                 </label>
                 <div className="skill-card-source">
                   <a
@@ -429,9 +404,7 @@ export function SkillLibraryDialog({
                   >
                     {origin.name} ↗
                   </a>
-                  <span
-                    title={`저장소 전체 별 수 · 개별 스킬 평가가 아닙니다. ${origin.repo} · ${"checkedAt" in origin ? origin.checkedAt : SKILL_CHECKED_AT} 확인`}
-                  >
+                  <span title="저장소의 별 수">
                     ★{" "}
                     {new Intl.NumberFormat("en", {
                       notation: "compact",
@@ -442,43 +415,31 @@ export function SkillLibraryDialog({
                 <p>{skill.description}</p>
                 <div className="skill-badges">
                   {guide ? (
-                    <span>독립 도구 · 연결 안내</span>
+                    <span>직접 설치</span>
                   ) : (
                     providers.map((provider) => {
                       const state = status?.skills[skill.id]?.[provider];
-                      if (state === "available") return null;
+                      if (state !== "installed" && state !== "existing")
+                        return null;
                       return (
                         <span key={provider} data-state={state}>
                           {state === "installed" && <Check size={12} />}
                           {agentLabel(provider)} ·{" "}
-                          {state === "installed"
-                            ? "설치됨"
-                            : state === "existing"
-                              ? "기존 폴더 있음"
-                              : state === "unavailable"
-                                ? "경로 확인 필요"
-                                : status
-                                  ? "Harbor 업데이트 필요"
-                                  : "확인 전"}
+                          {state === "installed" ? "설치됨" : "기존 폴더 있음"}
                         </span>
                       );
                     })
                   )}
                   {skill.source === "openrig" && (
-                    <span>안내 스킬 · OpenRig 실행 환경은 별도</span>
+                    <span>OpenRig 별도 설치</span>
                   )}
                 </div>
                 <details className="skill-card-details">
-                  <summary>
-                    {guide ? "공식 연결 방법·필요한 환경" : "사용법"}
-                  </summary>
+                  <summary>사용법</summary>
                   <div>
                     {guide ? (
                       <>
-                        <p>
-                          사용할 프로젝트의 터미널에서 아래 공식 명령을 검토해
-                          실행하세요. Harbor는 명령을 자동 실행하지 않습니다.
-                        </p>
+                        <p>프로젝트의 터미널에서 직접 실행하세요.</p>
                         <div className="skill-example">
                           <span>터미널</span>
                           <code>{skill.guideCommands?.join("\n")}</code>
@@ -529,34 +490,18 @@ export function SkillLibraryDialog({
                         </div>
                       ))
                     )}
-                    {skill.requirements && (
-                      <p>
-                        {skill.requirements}{" "}
-                        {!guide &&
-                          "설치 버튼은 이 프로그램들을 자동 설치하지 않습니다."}
-                      </p>
-                    )}
+                    {skill.requirements && <p>{skill.requirements}</p>}
                     {skill.caveat && (
                       <p className="skill-caveat">{skill.caveat}</p>
                     )}
-                    {!guide && (
-                      <p>
-                        양쪽에 같은 원본 파일을 설치합니다. Claude 전용
-                        도구·명령이 포함된 부분은 Codex에서 조정이 필요할 수
-                        있습니다.
-                      </p>
-                    )}
                     <a
                       href={`${skillSourceUrl(skill.source)}/tree/${origin.commit}${guide ? "" : `/${skillFolder(skill)}`}`}
+                      title={`${origin.commit.slice(0, 7)} · ${origin.license}`}
                       target="_blank"
                       rel="noreferrer"
                     >
                       {guide ? "공식 연결 안내" : "원본 지침"} ↗
                     </a>
-                    <span className="skill-origin-version">
-                      {" "}
-                      · {origin.commit.slice(0, 7)} · {origin.license}
-                    </span>
                   </div>
                 </details>
               </article>
@@ -568,18 +513,7 @@ export function SkillLibraryDialog({
         )}
       </div>
       <footer className="modal-footer skill-footer">
-        <div>
-          <strong>
-            {busy
-              ? "선택한 스킬을 설치하고 있습니다…"
-              : `${installable.length}개 스킬 선택`}
-          </strong>
-          <span>
-            {busy
-              ? "파일 다운로드와 서버 복사 중 · 터미널 작업은 계속 실행됩니다."
-              : `대상: ${host.name} · ${providers.map(agentLabel).join(" + ")}`}
-          </span>
-        </div>
+        {!!installable.length && <strong>{installable.length}개 선택</strong>}
         <button className="button ghost" disabled={busy} onClick={onClose}>
           닫기
         </button>

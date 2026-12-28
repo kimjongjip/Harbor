@@ -50,7 +50,7 @@ export class MobileConversations {
       provider,
       sessionId,
       cursor,
-      options,
+      { ...options, times: true },
     )
       .then((detail) => {
         const current = this.terminal(id);
@@ -71,7 +71,7 @@ export class MobileConversations {
           items: detail.items
             .filter((item) => item.kind === "user" || item.kind === "assistant")
             .map(
-              ({ id, turnId, kind, text, imageCount, phase, turnStatus, midTurn, origin, detail, questions }) => ({
+              ({ id, turnId, kind, text, at, imageCount, phase, turnStatus, midTurn, origin, detail, questions }) => ({
                 id,
                 turnId,
                 kind,
@@ -79,6 +79,7 @@ export class MobileConversations {
                 imageCount,
                 phase,
                 turnStatus,
+                ...(at && kind === "assistant" ? { at } : {}),
                 ...(midTurn ? { midTurn } : {}),
                 // Without it a notice reads as something the user said.
                 ...(origin ? { origin } : {}),

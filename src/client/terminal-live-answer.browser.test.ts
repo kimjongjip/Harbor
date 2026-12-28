@@ -517,7 +517,7 @@ for (const script of [meanwhile("claude"), meanwhile("codex")])
         if (script.provider === "claude")
           await page
             .locator(".conversation-unsaved-question")
-            .getByText("보냄, AI가 아직 읽지 않음 · 바로 보내기 ctrl+x ctrl+s", { exact: true })
+            .getByText("아직 읽지 않음 · 바로 보내기 ctrl+x ctrl+s", { exact: true })
             .waitFor({ timeout: 15000 });
         await page.waitForFunction(() => (window as any).finished, null, { timeout: 45000 });
         assert.equal(await page.locator(".conversation-unsaved-question").count(), 0);

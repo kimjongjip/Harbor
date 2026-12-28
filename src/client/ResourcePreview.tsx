@@ -178,7 +178,6 @@ function ResourcePreview({
   const [error, setError] = useState("");
   const [previewCwd, setPreviewCwd] = useState(target.cwd || "~");
   const [folderInput, setFolderInput] = useState(target.cwd || "~");
-  const [resolvedBase, setResolvedBase] = useState("");
   const relativePath =
     !!target.path && !/^(?:[A-Za-z]:[/\\]|[/\\]|~[/\\])/.test(target.path);
   const [zoom, setZoom] = useState(1);
@@ -234,7 +233,6 @@ function ResourcePreview({
         ? await resolvePreviewBase(target.hostId!, previewCwd)
         : previewCwd;
       if (ignore) return null;
-      setResolvedBase(base);
       if (relativePath) setFolderInput(base);
       return readPreview<PreviewData>(
         { hostId: target.hostId!, cwd: base, also: target.also },
@@ -244,10 +242,7 @@ function ResourcePreview({
       .then((d) => {
         if (!ignore && d) {
           setData(d);
-          if (d.resolvedFrom) {
-            setResolvedBase(d.resolvedFrom);
-            setFolderInput(d.resolvedFrom);
-          }
+          if (d.resolvedFrom) setFolderInput(d.resolvedFrom);
         }
       })
       .catch((e) => {
@@ -307,7 +302,8 @@ function ResourcePreview({
       backdropStyle={sizing.style}
       title={data?.name || (target.url ? "이미지 미리보기" : "파일 미리보기")}
       subtitle={
-        target.url || `${host?.name || "서버"} · ${data?.path || target.path}`
+        target.url ||
+        [host?.name, data?.path || target.path].filter(Boolean).join(" · ")
       }
       onClose={onClose}
       wide
@@ -371,32 +367,31 @@ function ResourcePreview({
           { "--document-zoom": documentZoom.percent / 100 } as CSSProperties
         }
       >
-        {relativePath && (
-          <form
-            className="preview-base-folder"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (folderInput.trim()) setPreviewCwd(folderInput.trim());
-            }}
-          >
-            <label>
-              상대경로 기준 폴더
-              <input
-                aria-label="상대경로 기준 폴더"
-                value={folderInput}
-                onChange={(event) => setFolderInput(event.target.value)}
-              />
-            </label>
-            <button className="button secondary small" type="submit">
-              적용
-            </button>
-          </form>
-        )}
-        {relativePath && error && resolvedBase && (
-          <p className="preview-copy-status">
-            기준 폴더: {resolvedBase}. 문서가 다른 프로젝트에 있으면 위 입력란에
-            그 프로젝트의 절대경로를 지정해 주세요.
-          </p>
+        {relativePath && error && (
+          <>
+            <form
+              className="preview-base-folder"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (folderInput.trim()) setPreviewCwd(folderInput.trim());
+              }}
+            >
+              <label>
+                상대경로 기준 폴더
+                <input
+                  aria-label="상대경로 기준 폴더"
+                  value={folderInput}
+                  onChange={(event) => setFolderInput(event.target.value)}
+                />
+              </label>
+              <button className="button secondary small" type="submit">
+                적용
+              </button>
+            </form>
+            <p className="preview-copy-status">
+              다른 프로젝트의 파일이면 그 폴더의 절대경로를 넣으세요.
+            </p>
+          </>
         )}
         {error ? (
           <div className="inline-error" role="alert">
@@ -434,18 +429,15 @@ function ResourcePreview({
                 title="이미지를 클립보드에 복사 · 이미지를 클릭한 뒤 Ctrl+C"
               >
                 <Copy size={14} />
-                {copyState === "copying"
-                  ? "복사 중…"
-                  : copyState === "copied"
-                    ? "복사됨"
-                    : "이미지 복사"}
+                <span role="status">
+                  {copyState === "copying"
+                    ? "복사 중…"
+                    : copyState === "copied"
+                      ? "복사됨"
+                      : "이미지 복사"}
+                </span>
               </button>
             </div>
-            {copyState === "copied" && (
-              <p className="preview-copy-status" role="status">
-                이미지를 복사했습니다. 다른 앱에 붙여넣을 수 있습니다.
-              </p>
-            )}
             {copyError && (
               <p className="preview-copy-error" role="alert">
                 {copyError}
@@ -505,7 +497,7 @@ function ResourcePreview({
             fallback={
               <div className="preview-placeholder" role="status">
                 <LoaderCircle size={25} className="spin" />
-                <p>슬라이드 보기를 준비하고 있습니다…</p>
+                <p>불러오는 중…</p>
               </div>
             }
           >
@@ -518,11 +510,10 @@ function ResourcePreview({
         ) : office && data ? (
           <div className="office-file-preview">
             <div className="document-zoom-toolbar">
-              <span>Ctrl + 마우스 휠로 크기 조절</span>
               <button
                 className="button secondary small"
                 onClick={documentZoom.reset}
-                title="기본 크기로 · Ctrl+0"
+                title="기본 크기로 (Ctrl+0). Ctrl+휠로 조절"
                 aria-label="문서 글자 크기 초기화"
               >
                 {documentZoom.percent}%
@@ -532,7 +523,7 @@ function ResourcePreview({
               fallback={
                 <div className="preview-placeholder" role="status">
                   <LoaderCircle size={25} className="spin" />
-                  <p>미리보기를 준비하고 있습니다…</p>
+                  <p>불러오는 중…</p>
                 </div>
               }
             >
@@ -561,18 +552,7 @@ function ResourcePreview({
         ) : data?.kind === "text" ? (
           <div className="text-file-preview">
             <div className="document-zoom-toolbar">
-              <span>Ctrl + 마우스 휠로 글자 크기 조절</span>
-              <button
-                className="button secondary small"
-                onClick={documentZoom.reset}
-                title="기본 크기로 · Ctrl+0"
-                aria-label="문서 글자 크기 초기화"
-              >
-                {documentZoom.percent}%
-              </button>
-            </div>
-            {(markdown || delimited) && (
-              <div className="preview-markdown-toolbar">
+              {(markdown || delimited) && (
                 <button
                   className="button secondary small"
                   onClick={() => setRenderMarkdown(!renderMarkdown)}
@@ -583,8 +563,16 @@ function ResourcePreview({
                       ? "표로 보기"
                       : "문서 미리보기"}
                 </button>
-              </div>
-            )}
+              )}
+              <button
+                className="button secondary small"
+                onClick={documentZoom.reset}
+                title="기본 크기로 (Ctrl+0). Ctrl+휠로 조절"
+                aria-label="문서 글자 크기 초기화"
+              >
+                {documentZoom.percent}%
+              </button>
+            </div>
             {delimited && renderMarkdown ? (
               <DelimitedPreview
                 text={data.text || ""}
@@ -613,16 +601,11 @@ function ResourcePreview({
                 ))}
               </pre>
             )}
-            {data.truncated && (
-              <p>
-                처음 256KB만 표시합니다. 전체 내용은 다운로드해서 확인하세요.
-              </p>
-            )}
+            {data.truncated && <p>처음 256KB만 표시합니다.</p>}
           </div>
         ) : data?.kind === "directory" ? (
           <div className="preview-placeholder">
             <FolderOpen size={34} />
-            <p>폴더 경로입니다.</p>
             <button
               className="button primary"
               onClick={() => {
@@ -640,16 +623,12 @@ function ResourcePreview({
         ) : data?.kind === "binary" ? (
           <div className="preview-placeholder">
             <File size={34} />
-            <p>
-              {/\.(xls|doc|ppt|hwp)$/i.test(data.name)
-                ? "예전 Office·한글 형식(.xls, .doc, .ppt, .hwp)은 미리볼 수 없습니다. 다운로드해서 열어 주세요."
-                : "이 형식은 다운로드해서 열 수 있습니다."}
-            </p>
+            <p>이 형식은 미리볼 수 없습니다. 다운로드해서 여세요.</p>
           </div>
         ) : (
           <div className="preview-placeholder">
             <LoaderCircle size={25} className="spin" />
-            <p>파일을 불러오고 있습니다…</p>
+            <p>불러오는 중…</p>
           </div>
         )}
       </div>
@@ -678,7 +657,7 @@ function ResourcePreview({
         <button
           className="preview-resize-handle"
           aria-label="미리보기 크기 조절"
-          title="모서리를 드래그해 크기 조절 · 방향키로 조절 · Home으로 초기화"
+          title="드래그해서 크기 조절"
           {...sizing.handlers}
         >
           <Grip size={17} />

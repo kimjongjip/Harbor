@@ -580,7 +580,7 @@ export class TeamStore {
     const issue = saved.error?.issues[0];
     this.problems.push({
       id,
-      error: `읽을 수 없어 ${aside}(으)로 옮겨 두었습니다. ${issue ? `${issue.path.join(".")}: ${issue.message}` : ""}`.trim(),
+      error: `읽을 수 없어 ${aside} 이름으로 옮겨 두었습니다. ${issue ? `${issue.path.join(".")}: ${issue.message}` : ""}`.trim(),
     });
   }
   remove(id: string) {

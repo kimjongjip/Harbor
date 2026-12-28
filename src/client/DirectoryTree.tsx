@@ -325,7 +325,6 @@ export default function DirectoryTree({
     >
       <header className="explorer-header">
         <b>파일 탐색기</b>
-        <span title={host?.name}>{host?.name || "서버 선택"}</span>
         <button
           className="icon-button compact"
           title="파일 업로드"
@@ -420,7 +419,7 @@ export default function DirectoryTree({
         {busy && !root ? (
           <div className="explorer-placeholder">
             <LoaderCircle size={18} className="spin" />
-            폴더를 불러오는 중
+            불러오는 중…
           </div>
         ) : root ? (
           entries(root)
@@ -436,7 +435,7 @@ export default function DirectoryTree({
           ) && (
             <p className="explorer-placeholder">
               {root.entries.length
-                ? "숨김 항목만 있습니다. ‘숨김 파일’을 켜서 확인하세요."
+                ? "숨김 파일만 있습니다."
                 : "빈 폴더입니다."}
             </p>
           )}
@@ -473,10 +472,8 @@ export default function DirectoryTree({
       {uploadJob && (
         <div className="explorer-upload" role="status">
           {uploading && <LoaderCircle size={12} className="spin" />}
-          <span>
-            {uploadJob.hostName} · {uploadSummary(uploadJob)}
-            {uploading ? " → " : " · "}
-            {uploadJob.target}
+          <span title={`${uploadJob.hostName} · ${uploadJob.target}`}>
+            {uploadSummary(uploadJob)}
           </span>
           {uploading ? (
             <button
@@ -499,7 +496,7 @@ export default function DirectoryTree({
       {drop.collecting && (
         <p className="explorer-upload" role="status">
           <LoaderCircle size={12} className="spin" />
-          폴더와 파일 목록을 읽는 중…
+          업로드 준비 중
         </p>
       )}
       <input
@@ -623,7 +620,8 @@ export default function DirectoryTree({
         >
           <div className="modal-body">
             <p>
-              <b>{removing.entry.name}</b>을(를) 삭제할까요?
+              <b>{removing.entry.name}</b>{" "}
+              {removing.entry.kind === "directory" ? "폴더를" : removing.entry.kind === "symlink" ? "링크를" : "파일을"} 삭제할까요?
             </p>
             {removing.entry.kind === "directory" && (
               <p>폴더 안의 모든 파일과 하위 폴더도 함께 삭제됩니다.</p>

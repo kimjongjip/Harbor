@@ -77,7 +77,7 @@ export const MobileTeam = memo(function MobileTeam({
       <main className="page" aria-label="팀">
         <div className="empty-state" role="status">
           <Users size={28} />
-          <p>{problem?.text || "팀을 불러오는 중…"}</p>
+          <p>{problem?.text || "불러오는 중…"}</p>
           {problem && <button onClick={onBack}>세션 목록</button>}
         </div>
       </main>
@@ -155,11 +155,11 @@ function OpenTeam({
   useEffect(() => onTyped(typed), [typed]);
   useEffect(() => () => onTyped(false), []);
 
-  const parts: [id: Part, name: string, count?: number][] = [
+  const parts: [id: Part, name: string][] = [
     ...(over || team.result ? [["result", "결과"] as [Part, string]] : []),
     ["talk", "말"],
-    ["opinions", "의견", team.opinions.length],
-    ["tasks", "할 일", team.tasks.length],
+    ["opinions", "의견"],
+    ["tasks", "할 일"],
   ];
   return (
     <main className="team-page" aria-label={team.title}>
@@ -301,15 +301,17 @@ function Question({
       onWrite("");
     });
   return (
-    <article className="team-question">
-      <small>{permission ? `${who} · 허락이 필요한 명령` : `${who}의 질문`}</small>
+    <article
+      className="team-question"
+      aria-label={permission ? `${who} · 허락이 필요한 명령` : `${who}의 질문`}
+    >
+      <small>{part && detail ? `${who} · 명령의 일부` : who}</small>
       <p>{text}</p>
       <div>
-        {part && <small>멈춘 부분</small>}
         {(part || detail) && <pre>{part || detail}</pre>}
         {part && detail && (
           <details>
-            <summary>명령 전체 보기 · {detail.length.toLocaleString()}자</summary>
+            <summary>명령 전체 보기</summary>
             <pre>{detail}</pre>
           </details>
         )}
@@ -394,7 +396,7 @@ function Crew({
           </span>
         ))}
         <em>
-          {busy.length > 4 ? `${busy.length}명 일하는 중 · ` : ""}팀원 {here.length}명
+          팀원 {here.length}명
           <ChevronDown size={14} aria-hidden="true" />
         </em>
       </summary>
@@ -402,10 +404,7 @@ function Crew({
         {here.map((member) => (
           <li key={member.id} data-state={stateOf(member, live)}>
             <b>{member.name}</b>
-            <small>
-              {teamRoleNames[member.role]}
-              {member.job && ` · ${member.job}`}
-            </small>
+            <small>{member.job || teamRoleNames[member.role]}</small>
             <p>
               {doingOf(member, live, people)}
               {since(member) && ` · ${since(member)}`}
@@ -429,7 +428,7 @@ function Bar({
 }: {
   team: Team;
   over: boolean;
-  parts: [id: Part, name: string, count?: number][];
+  parts: [id: Part, name: string][];
   part: Part;
   onPart(part: Part): void;
   act: Act;
@@ -446,10 +445,9 @@ function Bar({
     <>
       <div className="team-bar">
         <div className="view-switch" role="group" aria-label="보기">
-          {parts.map(([id, name, count]) => (
+          {parts.map(([id, name]) => (
             <button key={id} aria-pressed={part === id} onClick={() => onPart(id)}>
               {name}
-              {!!count && <small>{count}</small>}
             </button>
           ))}
         </div>

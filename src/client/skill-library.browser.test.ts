@@ -240,7 +240,7 @@ test(
         ids: ["pdf"],
         providers: ["claude", "codex"],
       });
-      assert.match(await pdf.innerText(), /설치됨/);
+      await pdf.getByText("설치됨").first().waitFor();
       await page.getByRole("textbox", { name: "스킬 검색" }).fill("워드");
       assert.equal(await dialog.locator(".skill-card").count(), 1);
       fail = true;
@@ -265,14 +265,14 @@ test(
       await page.waitForFunction(() =>
         document
           .querySelector(".skill-results")
-          ?.textContent?.includes("설치 완료 · docx · Codex"),
+          ?.textContent?.includes("설치 완료 · docx (Codex)"),
       );
       assert.deepEqual(mutations[2], { ids: ["docx"], providers: ["codex"] });
       await page.getByRole("textbox", { name: "스킬 검색" }).fill("");
       await dialog.locator(".skill-help > summary").click();
       assert.match(
         await dialog.locator(".skill-help").innerText(),
-        /계정.*별개/,
+        /claude auth login[\s\S]*codex login --device-auth/,
       );
       await page.evaluate(() => (window as any).dark());
       await page.screenshot({ path: join(directory, "skills-dark-help.png") });

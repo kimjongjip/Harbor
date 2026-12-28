@@ -948,6 +948,15 @@ export class IdeChats {
       )
       .finally(() => {
         managed.run = undefined;
+        // How the turn ended, and when: the time below its answer.
+        const from = view.items.findIndex((item) => item.id === input.requestId),
+          turnStatus = view.status === "error" ? "failed" : "completed";
+        if (from >= 0)
+          view.items = view.items.map((item, i) =>
+            i < from
+              ? item
+              : { ...item, turnStatus, ...(item.kind === "assistant" ? { at: Date.now() } : {}) },
+          );
         for (const resolve of managed.pending.values())
           resolve({ approved: false });
         managed.pending.clear();
@@ -962,7 +971,7 @@ export class IdeChats {
     this.sync(managed);
     if (managed.liveBinding)
       throw new IdeChatError(
-        "진행 중인 작업 중단은 연결된 터미널에서 해 주세요.",
+        "터미널에서 중단하세요.",
         409,
       );
     if (managed.view.status !== "running" && managed.view.status !== "waiting")
@@ -991,7 +1000,7 @@ export class IdeChats {
     this.sync(managed);
     if (managed.liveBinding)
       throw new IdeChatError(
-        "승인이나 질문에 대한 응답은 연결된 터미널에서 진행해 주세요.",
+        "터미널에서 승인하거나 답하세요.",
         409,
       );
     this.checkNative(

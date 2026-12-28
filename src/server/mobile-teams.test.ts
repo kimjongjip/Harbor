@@ -291,7 +291,10 @@ test("a team's notice opens the team and tells the lock screen nothing about it"
     // The same news twice replaces itself on the phone; other news does not.
     assert.equal(sent[0].tag, sent[1].tag);
     assert.equal(new Set(sent.map((n) => n.tag)).size, 4);
-    assert.deepEqual([sent[0].title, sent[3].title, sent[4].title], ["Harbor · 확인 필요", "Harbor · 팀이 끝났습니다", "Harbor · 팀이 멈췄습니다"]);
+    assert.deepEqual(
+      [sent[0], sent[3], sent[4]].map(({ title, body }) => `${title}: ${body}`),
+      ["팀: 답을 기다립니다.", "팀: 끝났습니다.", "팀: 멈췄습니다."],
+    );
 
     await f.gateway.stop();
     f.gateway.teamNotice(busy.id, "done", "43");

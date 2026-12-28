@@ -287,7 +287,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         0,
         "a fork ending in the same answer preserves the original CLI",
       );
-      await page.getByText("대화 기록 미연결 · 원문 표시", { exact: true }).waitFor();
+      await page.getByText("원문으로 표시", { exact: true }).waitFor();
       await page.getByRole("button", { name: "터미널 원문", exact: true }).click();
       // Raw view replaces reservation markers with each reply's own text.
       assert.equal(await page.locator(".terminal-rich-layer").getAttribute("data-terminal-source"), "true");

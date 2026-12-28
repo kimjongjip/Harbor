@@ -211,7 +211,7 @@ const NativeAnswer = memo(function NativeAnswer({
           <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{text}</pre>
         ))
       ) : (
-        <span className="muted">답변을 불러오는 중…</span>
+        <span className="muted">불러오는 중…</span>
       )}
     </section>
   );

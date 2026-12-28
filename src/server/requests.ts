@@ -121,7 +121,7 @@ export class Requests extends EventEmitter {
     // Per-terminal credentials do not survive backend restart.
     this.cancelWhere(
       () => true,
-      "앱이 다시 시작되어 이전 질문 연결이 종료되었습니다.",
+      "Harbor가 다시 시작되어 질문이 닫혔습니다.",
     );
   }
   list(): HarborRequest[] {
@@ -146,8 +146,9 @@ export class Requests extends EventEmitter {
       typeof input.description === "string"
         ? z.string().max(8000).parse(input.description)
         : undefined;
+    // The description is the question.
     const detail = command
-      ? description
+      ? undefined
       : z
           .string()
           .max(8000)
@@ -156,8 +157,7 @@ export class Requests extends EventEmitter {
       terminalId,
       {
         title: `${parsed.tool_name.slice(0, 150)} 실행 승인`,
-        question:
-          description || "에이전트가 다음 작업의 실행 승인을 요청했습니다.",
+        question: description || "실행할까요?",
         options: [
           { id: "allow", label: "이번만 허용" },
           { id: "deny", label: "거절" },
@@ -319,11 +319,11 @@ export class Requests extends EventEmitter {
   cancelTerminal(terminalId: string): void {
     this.cancelWhere(
       (request) => request.terminal.terminalId === terminalId,
-      "질문을 보낸 에이전트 연결이 종료되었습니다.",
+      "질문한 AI가 종료되었습니다.",
     );
   }
   shutdown(): void {
-    this.cancelWhere(() => true, "앱 연결이 종료되었습니다.");
+    this.cancelWhere(() => true, "Harbor가 종료되었습니다.");
   }
   private cancelWhere(
     matches: (request: HarborRequest) => boolean,

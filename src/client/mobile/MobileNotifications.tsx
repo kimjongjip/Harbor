@@ -118,7 +118,7 @@ export function MobileNotifications({
       await api("/push", subscription.toJSON());
       setState({ ...remote, enabled: true, delivery: undefined });
       setLocal(true);
-      setMessage("알림을 켰습니다. 테스트 알림으로 휴대폰 수신을 확인하세요.");
+      setMessage("알림을 켰습니다.");
     } catch (e) {
       setFailure((e as Error).message);
     } finally {
@@ -136,9 +136,7 @@ export function MobileNotifications({
         throw new Error(
           "알림 전송에 실패했습니다. 알림을 다시 켜고 PC 인터넷 연결과 iPhone 알림 설정을 확인하세요.",
         );
-      setMessage(
-        "푸시 서비스에 테스트 알림을 전송했습니다. 휴대폰 알림 센터에서 수신을 확인하세요.",
-      );
+      setMessage("테스트 알림을 보냈습니다.");
     } catch (e) {
       setFailure((e as Error).message);
     } finally {
@@ -165,7 +163,7 @@ export function MobileNotifications({
           ?.unsubscribe()
           .catch(() => {});
       }
-      setMessage("이 기기의 알림을 껐습니다.");
+      setMessage("알림을 껐습니다.");
     } catch (e) {
       setFailure((e as Error).message);
     } finally {
@@ -174,55 +172,47 @@ export function MobileNotifications({
   }
   return (
     <article className="card" aria-label="모바일 알림 설정">
-      <h2>답변 완료 알림</h2>
-      <p>
-        Codex·Claude의 답변이 끝나면 이 기기에 알려줍니다. 승인·질문 요청과 팀이
-        묻거나 끝난 것도 알려줍니다. 알림을 누르면 해당 세션이나 팀이 열립니다.
-      </p>
-      <p>
-        <strong>
-          알림:{" "}
+      <h2>
+        알림{" "}
+        <small>
           {busy
             ? "설정 중"
             : !state
-              ? "확인 중"
+              ? ""
               : enabled
                 ? "켜짐"
                 : permission === "denied"
                   ? "휴대폰에서 차단됨"
                   : "꺼짐"}
-        </strong>
-      </p>
+        </small>
+      </h2>
+      <p>답변이 끝나거나 질문·승인이 필요할 때 알립니다.</p>
       <div className="actions">
-        <button disabled={busy || enabled} onClick={() => void enable()}>
-          답변 완료 알림 켜기
-        </button>
-        <button disabled={busy || !enabled} onClick={() => void test()}>
-          테스트 알림 보내기
-        </button>
-        <button
-          disabled={busy || !state?.enabled}
-          onClick={() => void disable()}
-        >
-          알림 끄기
-        </button>
+        {enabled ? (
+          <button disabled={busy} onClick={() => void test()}>
+            테스트 알림 보내기
+          </button>
+        ) : (
+          <button disabled={busy} onClick={() => void enable()}>
+            알림 켜기
+          </button>
+        )}
+        {state?.enabled && (
+          <button disabled={busy} onClick={() => void disable()}>
+            알림 끄기
+          </button>
+        )}
       </div>
       {state?.delivery?.state === "expired" && (
         <p>이 기기의 알림 등록이 만료됐습니다. 알림을 다시 켜주세요.</p>
       )}
-      {state?.delivery?.state === "failed" && (
+      {state?.delivery?.state === "failed" && !failure && (
         <p>
           최근 알림을 전달하지 못했습니다. 테스트 알림으로 연결을 확인하세요.
         </p>
       )}
       {message && <p role="status">{message}</p>}
       {failure && <p role="alert">{failure}</p>}
-      <small>
-        iPhone은 Safari → 공유 → 홈 화면에 추가 후 사용하세요. PC Harbor와 PC
-        인터넷 연결은 유지되어야 합니다. 휴대폰 VPN은 Funnel 사용 시 필요
-        없습니다. 집중 모드·알림 설정에 따라 표시가 늦어질 수 있습니다. 답변
-        내용은 알림에 포함하지 않습니다.
-      </small>
     </article>
   );
 }

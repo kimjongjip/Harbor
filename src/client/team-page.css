@@ -186,16 +186,16 @@
 .teams-field {
   min-width: 0;
 }
-/* Project, server and folder are there or not; what was found about them has
-   the rest of their line. */
-:is(.teams-folder, .teams-place) {
-  grid-column: span 2;
-}
-[data-places="1"] .teams-place {
-  grid-column: span 3;
-}
-[data-places="0"] .teams-place {
+/* Project and server are there or not; the folder has the rest of their line. */
+.teams-folder {
+  position: relative;
   grid-column: span 4;
+}
+[data-places="1"] > .teams-folder {
+  grid-column: span 5;
+}
+[data-places="0"] > .teams-folder {
+  grid-column: span 6;
 }
 .teams-rules {
   grid-column: 1 / -1;
@@ -228,14 +228,18 @@ textarea.flat-input:focus {
   display: block;
   margin-bottom: 4px;
 }
+/* What was found about the folder, at the end of its label's line: nothing
+   moves while a path is typed. */
 .teams-place {
-  display: flex;
-  align-items: center;
-  align-self: end;
-  min-height: 38px;
+  position: absolute;
+  top: 0;
+  right: 0;
+  max-width: calc(100% - 3em);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
-  font-size: 0.9333em;
-  line-height: 1.4;
+  font-size: var(--teams-small);
 }
 .teams-place[data-wrong] {
   color: var(--red);
@@ -372,11 +376,6 @@ textarea.flat-input:focus {
   font-weight: 700;
   letter-spacing: -0.01em;
   font-size: 1.1333em;
-}
-.teams-list > h2 span {
-  margin-left: 0.2em;
-  color: var(--muted);
-  font-weight: 400;
 }
 .teams-rows {
   padding-block: 8px;
@@ -588,15 +587,12 @@ textarea.flat-input:focus {
   [data-places="1"] > :nth-child(-n + 2) {
     grid-column: span 3;
   }
-  .teams-choices > :is(.teams-place, .teams-rules),
+  .teams-choices > .teams-rules,
   :is([data-places="2"], [data-places="0"]) > .teams-folder {
     grid-column: 1 / -1;
   }
   .teams-choices > .teams-until {
     grid-column: 1 / 5;
-  }
-  .teams-place {
-    min-height: 0;
   }
   .teams-crew-head {
     display: none;

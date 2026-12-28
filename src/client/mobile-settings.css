@@ -89,7 +89,12 @@
   color: var(--success, #16794c);
 }
 .mobile-settings details {
-  font-size: 0.9em;
+  font-size: 13px;
+}
+.mobile-settings small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
 }
 .mobile-settings details p {
   margin-top: 12px;

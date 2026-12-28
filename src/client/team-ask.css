@@ -17,12 +17,6 @@
   font-size: 0.8667em;
   font-weight: 600;
 }
-/* What it is about, above a command that is long. */
-.ask-box > small ~ small {
-  margin-top: 0.4em;
-  color: var(--muted);
-  font-weight: 400;
-}
 .ask-box > p {
   font-size: inherit;
   font-weight: 600;
@@ -50,9 +44,8 @@
   overflow-wrap: anywhere;
   user-select: text;
 }
-.ask-box > small + pre {
+.ask-box > pre:has(+ details) {
   max-height: 7.8em;
-  margin-top: 0.1em;
 }
 .ask-box > details {
   margin-top: 0.4em;

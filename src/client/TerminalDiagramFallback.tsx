@@ -127,10 +127,9 @@ export function TerminalDiagramFallback({
       {!collapsed && (
         <div className="terminal-rich-card-body">
           <div className="terminal-rich-loading">
-            {loading
-              ? "저장된 답변에서 그림을 읽는 중…"
-              : "Codex 원문에 있는 Mermaid를 Harbor에서 표시합니다."}
-            {!loading && (
+            {loading ? (
+              "불러오는 중…"
+            ) : (
               <button
                 type="button"
                 className="button secondary small"

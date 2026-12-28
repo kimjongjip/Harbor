@@ -73,9 +73,10 @@ export const TeamPage = memo(function TeamPage({
     { id: "debates", name: "토론방", waiting: 0 },
     ...(labs.length ? [{ id: "labs" as const, name: "지난 공동 작업", waiting: labsWaiting }] : []),
   ];
-  const hostName = (id: string) => hosts.find((h) => h.id === id)?.name || "";
+  /** With one computer its name tells nothing apart. */
+  const hostName = (id: string) => (hosts.length > 1 && hosts.find((h) => h.id === id)?.name) || "";
   const place = ({ hostId, cwd }: TeamPlaceChoice) =>
-    [placeName(cwd), hosts.length > 1 && hostName(hostId)].filter(Boolean).join(" · ");
+    [placeName(cwd), hostName(hostId)].filter(Boolean).join(" · ");
   return (
     <div className="teams-scroll">
       <div className="teams-page">
@@ -139,7 +140,11 @@ export const TeamPage = memo(function TeamPage({
                 title={lab.title}
                 place={place(lab)}
                 says={lab.attention || lab.goal}
-                end={researchPhaseLabel[lab.phase]}
+                end={
+                  lab.status === "completed" || lab.status === "preparing"
+                    ? ""
+                    : researchPhaseLabel[lab.phase]
+                }
                 endMore={whenLabel(lab.updatedAt, now)}
                 onOpen={() => onLab(lab.id)}
                 act={
@@ -209,14 +214,14 @@ function Teams({
         onStarted={onStarted}
       />
       {!!lists.now.length && (
-        <TeamRows title="끝나지 않은 팀" count={lists.now.length}>
+        <TeamRows title="끝나지 않은 팀">
           {lists.now.map((team) => (
             <TeamRow key={team.id} team={team} place={place(team)} now={now} onOpen={onTeam} />
           ))}
         </TeamRows>
       )}
       {!!over.length && (
-        <TeamRows title="끝난 팀" count={lists.over.length}>
+        <TeamRows title="끝난 팀">
           {over.map((team) => (
             <TeamRow key={team.id} team={team} place={place(team)} now={now} onOpen={onTeam} />
           ))}
@@ -230,7 +235,7 @@ function Teams({
       {!!lost?.length && (
         <details className="teams-lost">
           <summary>{`읽지 못한 팀 ${lost.length}개`}</summary>
-          <p>다른 팀에는 영향이 없고, 파일은 지우지 않았습니다.</p>
+          <p>파일은 그대로 있습니다.</p>
           {lost.map(({ id, error }) => (
             <p key={id}>{error}</p>
           ))}
@@ -240,19 +245,9 @@ function Teams({
   );
 }
 
-const TeamRows = ({
-  title,
-  count,
-  children,
-}: {
-  title: string;
-  count: number;
-  children: ReactNode;
-}) => (
+const TeamRows = ({ title, children }: { title: string; children: ReactNode }) => (
   <section className="teams-list" aria-label={title}>
-    <h2>
-      {title} <span>{count}</span>
-    </h2>
+    <h2>{title}</h2>
     <div className="teams-sheet teams-rows">{children}</div>
   </section>
 );
@@ -279,16 +274,13 @@ const TeamRow = memo(function TeamRow({
       more={more}
       waiting={!!team.asking.length}
       title={team.title}
+      about={over ? `${longSpan(to - from)} 걸림` : teamPeople(team)}
       place={place}
       says={teamSays(team)}
       crew={!over && <Faces team={team} />}
       end={team.tasks ? `할 일 ${team.tasksDone}/${team.tasks}` : ""}
       endMore={
-        over
-          ? `${whenLabel(to, Math.max(now, to))} · ${longSpan(to - from)}`
-          : ran < 60_000
-            ? "방금 시작"
-            : `${longSpan(ran)}째`
+        over ? whenLabel(to, Math.max(now, to)) : ran < 60_000 ? "방금 시작" : `${longSpan(ran)}째`
       }
       onOpen={() => onOpen(team.id)}
     >
@@ -304,6 +296,7 @@ function Row({
   more,
   waiting,
   title,
+  about,
   place,
   says,
   crew,
@@ -318,6 +311,8 @@ function Row({
   /** For the user. */
   waiting: boolean;
   title: string;
+  /** Shown while the mouse rests on the row. */
+  about?: string;
   place: string;
   says: string;
   crew?: ReactNode;
@@ -334,12 +329,12 @@ function Row({
         {more && <small>{more}</small>}
       </div>
       <div className="teams-row-name">
-        <button type="button" onClick={onOpen}>
+        <button type="button" title={about} onClick={onOpen}>
           {title}
         </button>
-        <small>{place}</small>
+        {place && <small>{place}</small>}
       </div>
-      <p className="teams-row-says">{says}</p>
+      {says && <p className="teams-row-says">{says}</p>}
       {crew && <div className="teams-row-crew">{crew}</div>}
       <div className="teams-row-end">
         <span>{end}</span>
@@ -355,17 +350,13 @@ function Row({
 function Faces({ team }: { team: TeamSummary }) {
   const people = team.crew.filter((face) => face.state !== "left");
   const shown = people.length > FACES ? people.slice(0, FACES - 1) : people;
-  const label = teamPeople(team);
   return (
-    <>
-      <div className="teams-faces" aria-hidden>
-        {shown.map((face) => (
-          <Face key={face.id} face={face} />
-        ))}
-        {people.length > shown.length && <span>{`+${people.length - shown.length}`}</span>}
-      </div>
-      <small>{label}</small>
-    </>
+    <div className="teams-faces" role="img" aria-label={teamPeople(team)}>
+      {shown.map((face) => (
+        <Face key={face.id} face={face} />
+      ))}
+      {people.length > shown.length && <span>{`+${people.length - shown.length}`}</span>}
+    </div>
   );
 }
 const Face = memo(function Face({ face }: { face: TeamFace }) {
@@ -387,24 +378,19 @@ function Debates({
   hostName(id: string): string;
   onOpen(id: string): void;
 }) {
-  if (!list?.length)
-    return list ? (
-      <p className="teams-none">
-        질문 하나에 여러 AI가 각자 답하고 서로의 답을 따져 보는 곳입니다.
-      </p>
-    ) : null;
+  if (!list?.length) return list ? <p className="teams-none">아직 토론방이 없습니다.</p> : null;
   return (
     <section className="teams-sheet teams-rows" aria-label="토론방">
       {list.map((debate) => (
         <Row
           key={debate.id}
           word={debateStatusText(debate)}
-          more={debate.working ? `${debate.working}명 답하는 중` : ""}
+          more={debate.working && debate.status !== "running" ? "답하는 중" : ""}
           waiting={debate.status === "paused"}
           title={debate.title}
           place={hostName(debate.hostId)}
           says={debate.participants.map((p) => p.name).join(", ")}
-          end={debate.topic ? `주제 ${debate.topic} · ${debate.round}라운드` : ""}
+          end={debate.round ? `${debate.round}라운드` : ""}
           endMore={whenLabel(debate.updatedAt, now)}
           onOpen={() => onOpen(debate.id)}
         />

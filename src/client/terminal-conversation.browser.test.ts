@@ -113,7 +113,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       );
       await liveGroup.waitFor();
       assert.equal(await liveGroup.evaluate((node) => (node as HTMLDetailsElement).open), false);
-      assert.match(await liveGroup.locator(":scope > summary").innerText(), /^작업 과정 · 1개/);
+      assert.equal(await liveGroup.locator(":scope > summary").innerText(), "작업 과정");
       assert.equal(await liveGroup.locator('[data-work-item="tool2"]').count(), 0);
       assert.equal(
         await page
@@ -156,10 +156,11 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       );
       const secondWork = page.locator('[data-work-item="tool2"]');
       // Stale idle keeps the unfinished work as it was, never as done.
-      assert.match(await liveGroup.locator(":scope > summary").innerText(), /^작업 과정 · 1개/);
+      assert.equal(await liveGroup.locator(":scope > summary").innerText(), "작업 과정");
       assert.equal(await liveGroup.locator(".conversation-work-spinner").count(), 0);
       await liveGroup.locator(":scope > summary").click();
       assert.equal(await secondWork.count(), 1);
+      assert.equal(await liveGroup.locator(".transcript-step").count(), 1);
       await liveGroup.locator(":scope > summary").click();
       assert.equal(await secondWork.count(), 0);
       // Only state/API events change here: no scrolling or mouse movement to trigger rendering.
@@ -189,10 +190,10 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       const firstGroup = page.locator('[data-turn-id="one"] > .conversation-work');
       const firstSummary = firstGroup.locator(":scope > summary");
       // The report before the steps stays outside the folded group.
-      assert.match(await firstSummary.innerText(), /184개/);
       assert.equal(await page.getByText("INTERMEDIATE THOUGHT ONE", { exact: true }).isVisible(), true);
       await firstSummary.click();
       assert.equal(await firstSummary.getAttribute("aria-expanded"), "true");
+      assert.equal(await firstGroup.locator(".transcript-step").count(), 184);
       const collapse = firstGroup.getByRole("button", { name: "작업 과정 접기" });
       await collapse.scrollIntoViewIfNeeded();
       await collapse.click();
@@ -325,7 +326,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       await page.waitForTimeout(200);
       // The work of an unverified latest Claude turn is folded, but never as done.
       assert.equal(await page.locator('[data-rich-block="conversation-user-legacy-q"]').count(), 1);
-      assert.match(await legacyGroup.locator(":scope > summary").innerText(), /^작업 과정 · 1개/);
+      assert.equal(await legacyGroup.locator(":scope > summary").innerText(), "작업 과정");
       assert.equal(await legacyWork.count(), 0);
       assert.equal(await doneGroups.count(), 0);
       const nativeRows = () => page.locator(".terminal-native-flow").allInnerTexts();
@@ -400,8 +401,13 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       );
       assert.equal(await page.locator('[data-rich-block="conversation-user-legacy-q"]').count(), 1);
       assert.equal(await page.locator('[data-rich-block="conversation-assistant-legacy-a"]').count(), 1);
-      assert.match(await doneGroups.locator(":scope > summary").innerText(), /^작업 과정 · 1개/);
+      const doneSummary = doneGroups.locator(":scope > summary");
+      assert.equal(await doneSummary.innerText(), "작업 과정");
       assert.equal(await legacyWork.count(), 0, "a folded group keeps no hidden step DOM");
+      await doneSummary.click();
+      assert.equal(await legacyWork.count(), 1);
+      assert.equal(await doneGroups.locator(".transcript-step").count(), 1);
+      await doneSummary.click();
       assert.ok(!(await nativeRows()).join().includes("LEGACY FINAL ANSWER"));
       assert.equal(
         await page.locator(".terminal-conversation").isVisible(),

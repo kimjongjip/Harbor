@@ -86,7 +86,7 @@ export function useTeamFeed(id: string, api: TeamApi, trim: () => boolean) {
         setProblem(
           status === 404
             ? { text: message, gone: true }
-            : { text: "PC와 연결이 끊겼습니다. 다시 잇는 중입니다." },
+            : { text: "다시 연결 중…" },
         );
       }
       clearTimeout(timer);

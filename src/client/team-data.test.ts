@@ -213,9 +213,9 @@ test("every entry of a team has its words", () => {
   }
   const find = (kind: string, what?: string) =>
     log.find((e) => e.kind === kind && (!what || e.what === what))!;
-  assert.equal(lineOf(find("check", "failed"), team).text, "검사 실패 · 코드 1 · 2분");
+  assert.equal(lineOf(find("check", "failed"), team).text, "검사 실패 · 2분");
   assert.equal(lineOf(find("check", "failed"), team).tone, "bad");
-  assert.match(lineOf(find("turn", "over"), team).text, /^\d+분 일함/);
+  assert.match(lineOf(find("turn", "over"), team).text, /^\d+분( · 파일 \d+개 고침)?$/);
   assert.match(
     lineOf(find("merge", "conflict"), team).text,
     /^T7 초성 검색 · 합치다 다른 일과 부딪힘$/,
@@ -568,9 +568,10 @@ test("what was missed is counted in a few words", () => {
     parts.some((text) => /^의견 \d+개 채택, \d+개 버림$/.test(text)),
     parts.join(),
   );
+  // The questions stand below it themselves.
   assert.deepEqual(
     parts.filter((text) => /검사|질문/.test(text)),
-    ["검사 1번 실패", "답할 질문 2개"],
+    ["검사 1번 실패"],
   );
   assert.deepEqual(
     awayParts({

@@ -14,11 +14,13 @@ test(
   async () => {
     const f = await mobileFixture();
     const calls: string[] = [];
-    let agyReady = false;
+    let agyReady = false,
+      stale = false;
     const hour = 3600000;
     f.operations.quota = async (kind, refresh) => {
       calls.push(kind + (refresh ? ":refresh" : ""));
       const now = Date.now();
+      const read = { updatedAt: stale ? now - 2.5 * hour : now, stale };
       if (kind === "accounts")
         return [
           {
@@ -28,7 +30,7 @@ test(
               { label: "codex 5시간 한도", remaining: 72, resetsAt: now + 2 * hour + 13 * 60000 },
               { label: "codex 7일 한도", remaining: 41, resetsAt: now + 3 * 24 * hour },
             ],
-            updatedAt: now,
+            ...read,
           },
           {
             provider: "claude",
@@ -36,7 +38,7 @@ test(
               { label: "7일 한도", remaining: 88, resetsAt: now + 5 * 24 * hour },
               { label: "7일 Fable 한도", remaining: 8, resetsAt: now + 5 * 24 * hour },
             ],
-            updatedAt: now,
+            ...read,
           },
         ] satisfies AccountQuota[];
       // The Antigravity screen is read slowly and may fail the first time.
@@ -126,25 +128,25 @@ test(
       await page.getByRole("button", { name: "이 기기 연결", exact: true }).click();
       const card = page.getByRole("region", { name: "AI 남은 한도" });
       const tile = (name: string) => card.locator(`.quota-tile[data-provider="${name}"]`);
+      const caption = (name: string) => tile(name).locator(".quota-caption").textContent();
       // The window that runs out first stands for each CLI.
       await tile("codex").locator(".quota-percent").getByText("41").waitFor();
       assert.equal(await tile("codex").getAttribute("data-level"), "ok");
-      assert.equal(await tile("codex").locator(".quota-caption").textContent(), "7일");
-      assert.equal(await tile("codex").locator(".quota-reset").textContent(), "3일 뒤");
+      assert.equal(await caption("codex"), "7일 · 3일 뒤");
       assert.equal(await tile("claude").locator(".quota-percent").textContent(), "8%");
       assert.equal(await tile("claude").getAttribute("data-level"), "critical");
-      assert.equal(await tile("claude").locator(".quota-caption").textContent(), "Fable 7일");
+      assert.equal(await caption("claude"), "Fable 5일 뒤");
       await tile("antigravity").locator(".quota-caption").getByText("확인 불가").waitFor();
       assert.equal(await tile("antigravity").getAttribute("data-level"), "unknown");
-      await card.getByText(/이 PC 로그인 기준 · 방금 확인/).waitFor();
+      // Values of just now say nothing of when they were read.
+      assert.equal(await card.locator("header").innerText(), "AI 남은 한도");
       // A tap opens every window of that CLI with its reset time; a second tap closes it.
       await tile("codex").click();
       const detail = page.getByRole("region", { name: "Codex 한도 자세히" });
       const rows = detail.locator(".quota-row");
       assert.equal(await rows.count(), 2);
-      assert.match((await rows.nth(0).textContent()) || "", /^5시간72%.+ 초기화 · 2시간 13분 뒤$/);
-      assert.match((await rows.nth(1).textContent()) || "", /^7일41%.+ 초기화 · 3일 뒤$/);
-      await detail.getByText("요금제 pro").waitFor();
+      assert.match((await rows.nth(0).textContent()) || "", /^5시간72%.*\d+:\d\d 초기화$/);
+      assert.match((await rows.nth(1).textContent()) || "", /^7일41%\d+월 \d+일 \d+:\d\d 초기화$/);
       assert.equal(await tile("codex").getAttribute("aria-expanded"), "true");
       await tile("antigravity").click();
       await page
@@ -153,14 +155,13 @@ test(
         .waitFor();
       assert.equal(await tile("codex").getAttribute("aria-expanded"), "false");
       // Refresh asks the host to read again, past its short-lived cache.
-      agyReady = true;
+      agyReady = stale = true;
       await card.getByRole("button", { name: "한도 새로고침" }).click();
       await tile("antigravity").locator(".quota-percent").getByText("20").waitFor();
       assert.equal(await tile("antigravity").getAttribute("data-level"), "low");
-      assert.equal(
-        await tile("antigravity").locator(".quota-caption").textContent(),
-        "Claude·GPT 7일",
-      );
+      assert.equal(await caption("antigravity"), "Claude·GPT 6일 뒤");
+      // What could not be read again says how old it is.
+      await card.locator("header").getByText("2시간 전 확인").waitFor();
       assert.ok(calls.includes("accounts:refresh") && calls.includes("antigravity:refresh"), calls.join());
       const agyRows = page.getByRole("region", { name: "Antigravity 한도 자세히" }).locator(".quota-row");
       assert.equal(await agyRows.count(), 2);
@@ -180,6 +181,9 @@ test(
                 .filter((e) => e.scrollWidth > e.clientWidth + 1)
                 .map((e) => e.textContent),
             ),
+            lines: tiles.map((t) =>
+              Math.round(t.querySelector(".quota-caption")!.getBoundingClientRect().height / 16.2),
+            ),
             overflow: page.scrollWidth - page.clientWidth,
             search: document.querySelector(".session-search")!.getBoundingClientRect().top,
             card: document.querySelector(".quota-card")!.getBoundingClientRect().bottom,
@@ -187,6 +191,7 @@ test(
         });
         assert.equal(new Set(layout.tops).size, 1, `${width}: one row ${layout.tops}`);
         assert.deepEqual(layout.spill, [], `${width}: clipped text`);
+        assert.deepEqual(layout.lines, [1, 1, 1], `${width}: one line under each limit`);
         assert.ok(layout.overflow <= 0, `${width}: horizontal scroll ${layout.overflow}`);
         assert.ok(layout.search >= layout.card, `${width}: the search stays below the card`);
         await page.screenshot({ path: resolve(`.cache/mobile-quota-review/${width}-detail.png`) });

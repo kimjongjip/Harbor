@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { LoaderCircle, SquareTerminal, X } from "lucide-react";
+import { LoaderCircle, X } from "lucide-react";
 import { api, getToken, hasConnectionMonitoring } from "./api";
 import { desktopClientId, desktopLease, remoteDesktop } from "./desktop-session";
 import { SocketWatchdog } from "./socket-watchdog";
@@ -86,31 +86,23 @@ export function TerminalSideShell({
   };
   if (shell === undefined)
     return (
-      <section className="terminal-side-shell" aria-label="서버 셸" aria-busy="true">
-        <p className="terminal-side-shell-note">셸 상태 확인 중…</p>
-      </section>
+      <section className="terminal-side-shell" aria-label="서버 셸" aria-busy="true" />
     );
   if (!shell)
     return (
       <section className="terminal-side-shell" aria-label="서버 셸">
         <div className="terminal-side-shell-start">
-          <SquareTerminal size={22} aria-hidden="true" />
-          <b>서버 셸</b>
-          <p>
-            이 터미널과 같은 서버의 <code title={cwd}>{cwd}</code>에서 셸을
-            엽니다. git 받아오기·파일 정리처럼 짧은 명령에 쓰세요. AI 대화에는
-            입력되지 않습니다.
-          </p>
+          <code>{cwd}</code>
           <button
             type="button"
-            className="button small"
+            className="button secondary small"
             disabled={busy}
             onClick={() => void open()}
           >
             {busy ? <LoaderCircle size={13} className="spin" /> : null}
             {busy ? "여는 중…" : "셸 열기"}
           </button>
-          <small>터미널을 닫거나 Harbor를 다시 시작하면 함께 닫힙니다.</small>
+          <p>터미널을 닫거나 Harbor를 다시 시작하면 닫힙니다.</p>
           {error && <p className="terminal-side-shell-error" role="alert">{error}</p>}
         </div>
       </section>
@@ -176,7 +168,7 @@ function ShellView({
   const element = useRef<HTMLDivElement>(null);
   const { theme } = useTheme();
   const { settings: typography, fontsReady } = useTypography();
-  const [status, setStatus] = useState("셸에 연결 중…");
+  const [status, setStatus] = useState("연결 중…");
   const termRef = useRef<Terminal | null>(null);
   const resizeRef = useRef<() => void>(() => {});
   const sendRef = useRef<(value: object) => void>(() => {});
@@ -208,6 +200,7 @@ function ShellView({
       generation = 0,
       lastSize = "";
     const end = (reason: string) => {
+      setStatus("");
       if (ended) return;
       ended = true;
       settings.current.onEnded(reason);
@@ -255,7 +248,7 @@ function ShellView({
         watchdog?.dispose();
         restore?.abort();
         connection.close();
-        setStatus("셸 연결을 복구하고 있습니다…");
+        setStatus("다시 연결 중…");
         retry = setTimeout(
           () => {
             // Harbor restarted or the shell was closed elsewhere: say so
@@ -312,7 +305,6 @@ function ShellView({
             })
             .catch(recover);
         } else if (event.type === "terminal-exit" && event.id === shell.id) {
-          term.write(`\r\n\x1b[90m[셸 종료: ${event.exitCode}]\x1b[0m\r\n`);
           end("셸이 종료됐습니다.");
         } else if (event.type === "error") {
           // Input refused (another device controls this terminal, or the

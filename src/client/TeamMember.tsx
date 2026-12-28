@@ -16,7 +16,7 @@ import {
 import { api } from "./api";
 import { AgentPicker, type AgentChoice } from "./AgentPicker";
 import { TeamPortrait } from "./TeamScene";
-import { onStage, sceneMember, standingOf } from "./team-scene-member";
+import { onStage, sceneMember, standingOf, type SceneMember } from "./team-scene-member";
 import { useCrewMotion } from "./crew-motion";
 import { useFeed, useFetched, usePart } from "./team-data";
 import { withoutMarks } from "./team-list";
@@ -34,13 +34,13 @@ import {
   useFollow,
   useRoom,
   useShown,
-  when,
 } from "./team-parts";
 import {
   heardOf,
   isTalk,
   lastWords,
   lineOf,
+  modelName,
   nameOf,
   overLimit,
   rowsOf,
@@ -53,9 +53,9 @@ import {
   turnText,
   type StepGroup,
 } from "./team-words";
+import { when } from "./when";
 import { debateEffortLabel } from "../shared/debate";
 import { providerName } from "../shared/agent-provider";
-import { spanLabel } from "../shared/journal";
 import {
   TEAM_DUTY_SIZE,
   teamRoleNames,
@@ -144,9 +144,8 @@ const Head = memo(function Head({ member, onClose }: { member: Member; onClose()
   );
   const here = !over && state !== "left";
   const ai = [
-    providerName(provider),
-    model || "기본 모델",
-    effort && `effort ${debateEffortLabel[effort] || effort}`,
+    model ? modelName(model) : providerName(provider),
+    effort && (debateEffortLabel[effort] || effort),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -163,12 +162,9 @@ const Head = memo(function Head({ member, onClose }: { member: Member; onClose()
       <div>
         <h2>
           {member.name}
-          <small>
-            {teamRoleNames[role]}
-            {member.job && member.job !== teamRoleNames[role] && ` · ${member.job}`}
-          </small>
+          <small>{member.job || teamRoleNames[role]}</small>
         </h2>
-        <Doing member={member} standing={figure && standingOf(figure)} />
+        <Doing member={member} figure={figure} />
         {member.duty && <p className="team-soft">{member.duty}</p>}
         <p className="team-member-facts">
           {task && <TaskName id={task} onOpen={() => go(task)} />}
@@ -185,11 +181,6 @@ const Head = memo(function Head({ member, onClose }: { member: Member; onClose()
               </button>
             )}
           </span>
-          {!!member.turns && (
-            <span>
-              차례 {member.turns}번{!!member.workedMs && ` · ${spanLabel(member.workedMs)} 일함`}
-            </span>
-          )}
         </p>
       </div>
       {changing && <Change member={member} onClose={() => setChanging(false)} />}
@@ -248,24 +239,25 @@ const TaskName = ({ id, onOpen }: { id: string; onOpen(): void }) => {
 };
 
 /** What it does at this moment. The only part that moves while it works. */
-function Doing({ member, standing }: { member: Member; standing?: string }) {
+function Doing({ member, figure }: { member: Member; figure?: SceneMember }) {
   const { feed } = useRoom();
   const live = useFeed(feed, (feed) => feed.live[member.id]);
   const { error } = member;
   const state = live?.state || member.state;
   const working = state === "working";
+  // That it waits for the user comes before what it does meanwhile.
+  const doing = working && figure?.look !== "calling" && live?.doing;
   return (
     <p
       className="team-standing"
       data-tone={state === "failed" ? "bad" : member.waitsFor === "user" ? "wait" : undefined}
     >
-      <b>{standing}</b>
+      <b>{doing || (figure && standingOf(figure))}</b>
       {working && member.turnStartedAt && (
         <span>
           <Since from={member.turnStartedAt} words={soFar} />
         </span>
       )}
-      {working && live?.doing && <span>{live.doing}</span>}
       {state === "failed" && error && <span>{error}</span>}
       {(live?.warning || member.warning) && (
         <span data-tone="wait">{live?.warning || member.warning}</span>
@@ -452,15 +444,7 @@ const Turn = memo(
           <ChevronRight size={14} aria-hidden="true" />
           <time>{when(turn.startedAt)}</time>
           <b>{turn.why}</b>
-          <small data-tone={bad ? "bad" : undefined}>
-            {turn.endedAt ? (
-              turnText(turn)
-            ) : (
-              <>
-                일하는 중 · <Since from={turn.startedAt} words={soFar} />
-              </>
-            )}
-          </small>
+          <small data-tone={bad ? "bad" : undefined}>{turnText(turn)}</small>
         </button>
         {!open && turn.text && <p>{withoutMarks(turn.text)}</p>}
         {open && <Steps turn={turn} />}

@@ -109,12 +109,6 @@
   font-size: var(--ui-font-size);
   margin-bottom: 10px;
 }
-.typography-settings section > p:not(.typography-document-sample) {
-  font-size: calc(var(--ui-font-size) * 0.9);
-  line-height: 1.65;
-  color: var(--muted);
-  margin: 8px 0;
-}
 .typography-font-label {
   display: grid;
   gap: 6px;

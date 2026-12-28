@@ -68,7 +68,11 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
       };
       if (hold && req.query.sessionId === first) {
         hold = false;
-        release = () => res.json({ usage });
+        // Answered once: the clean-up below only lets go of one still held.
+        release = () => {
+          release = undefined;
+          res.json({ usage });
+        };
       } else res.json({ usage: req.query.sessionId === first ? usage : null });
     });
     app.get("/api/hosts/fixture/files/preview", (_req, res) =>
@@ -125,7 +129,7 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
       );
       assert.equal(
         await page.locator(".terminal-usage-percent").innerText(),
-        "약 4%",
+        "4%",
       );
       assert.match(
         await page.locator(".terminal-usage-cost").innerText(),
@@ -264,7 +268,7 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
       await page.waitForFunction(
         () =>
           document.querySelector(".terminal-usage-percent")?.textContent ===
-          "약 78%",
+          "78%",
       );
       assert.equal(
         await page.evaluate(() => (window as any).renders),
@@ -278,6 +282,11 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
       assert.equal(
         await page.locator(".terminal-usage-meter.warning").count(),
         1,
+      );
+      assert.equal(
+        await page.locator(".terminal-usage-remaining").count(),
+        0,
+        "a word stands under the bar only when there is something to do",
       );
       const warning = await page
         .locator(".terminal-usage-percent")
@@ -337,11 +346,9 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
       );
       await page.screenshot({ path: join(directory, "crew-dark.png") });
       partial = true;
-      await page.waitForFunction(() =>
-        document
-          .querySelector(".terminal-usage-note")
-          ?.textContent?.includes("연결 확인"),
-      );
+      await page
+        .locator('.terminal-usage-context[title*="새 값을 받지 못해"]')
+        .waitFor();
       assert.equal(
         await page.locator(".terminal-usage-tokens").innerText(),
         "42k/1M",
@@ -358,8 +365,8 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
         /\$47\.80/,
       );
       assert.match(
-        await page.locator(".terminal-usage-model").innerText(),
-        /claude-opus.*effort xhigh/,
+        await page.locator(".terminal-usage-session").innerText(),
+        /Claude[^]*Opus 5\.5 · xhigh/,
       );
       staleMetadata = true;
       used = 153000;
@@ -369,12 +376,12 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
           "153k/1M",
       );
       assert.match(
-        await page.locator(".terminal-usage-label").innerText(),
-        /이전 한도/,
+        (await page.locator(".terminal-usage-context").getAttribute("title"))!,
+        /한도와 비용은 .+에 잰 값/,
       );
       assert.match(
-        await page.locator(".terminal-usage-cost").innerText(),
-        /이전값/,
+        (await page.locator(".terminal-usage-cost").getAttribute("title"))!,
+        /이전에 잰 값입니다/,
       );
       await page.evaluate(() => (window as any).setActive(false));
       await page.waitForTimeout(100);
@@ -392,27 +399,29 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
       for (let i = 0; i < 50 && !release; i++) await page.waitForTimeout(20);
       assert.ok(release);
       await page.evaluate((id) => (window as any).setSession(id), second);
-      await page.waitForFunction(
-        () =>
-          document.querySelector(".terminal-usage-tokens")?.textContent ===
-          "사용량 확인 중",
-      );
+      const figures = page.locator(".terminal-usage-context, .terminal-usage-cost");
+      await figures.first().waitFor({ state: "detached" });
       release();
       await page.waitForTimeout(100);
       assert.equal(
-        await page.locator(".terminal-usage-tokens").innerText(),
-        "사용량 확인 중",
-      );
-      assert.equal(
-        await page.locator("[role=progressbar]").getAttribute("aria-valuenow"),
-        null,
-        "missing data is not zero",
+        await figures.count(),
+        0,
+        "missing data is not zero, and nothing stands for it",
       );
       assert.equal(
         await page.locator(".crew-agent").count(),
         0,
         "old-session agents cannot leak into the new conversation",
       );
+      const state = page.locator(".terminal-usage-state");
+      assert.equal(await state.innerText(), "작업 중");
+      await page.setViewportSize({ width: 900, height: 800 });
+      assert.equal(
+        await state.isVisible(),
+        false,
+        "a wide window has the state in the title row",
+      );
+      await page.setViewportSize({ width: 850, height: 800 });
       await page.reload();
       await page.waitForSelector(".crew-main .crew-fox");
       assert.equal(

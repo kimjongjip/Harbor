@@ -89,6 +89,18 @@ export function conversationTurns(
   return result;
 }
 
+/** The last text of a turn that is over, when its record has a time. The turns
+ * before another one are over, whatever their record says. */
+export function answerEnd(
+  turn: { items: MessageItem[]; complete?: boolean },
+  last: boolean,
+): MessageItem | undefined {
+  const status = turn.items.at(-1)?.turnStatus || "";
+  if (last && !turn.complete && !/^(?:completed|failed|interrupted)$/.test(status)) return;
+  const said = turn.items.filter((item) => item.kind === "assistant" && item.text.trim()).at(-1);
+  return said?.at ? said : undefined;
+}
+
 const reports = new WeakMap<object, MessageItem>();
 const report = (source: object, make: () => MessageItem) => {
   let item = reports.get(source);

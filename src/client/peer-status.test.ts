@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { messageDelivery, peerConnection } from "./peer-status.js";
+import { connectionLabel } from "./ConnectionOverview.js";
+import { messageDelivery, peerHint } from "./peer-status.js";
 import type { TerminalInfo } from "../shared/types.js";
 import type { MailboxMessage } from "../shared/mailbox.js";
 
@@ -34,47 +35,56 @@ const message: MailboxMessage = {
 test("offering a native notification never presents it as model receipt", () => {
   assert.equal(
     messageDelivery({ ...message, offeredAt: 2 }, [terminal]),
-    "CLI 알림 전달 · AI 확인 대기",
+    "읽지 않음",
   );
   assert.equal(
     messageDelivery({ ...message, offeredAt: 2, status: "consumed" }, [
       terminal,
     ]),
-    "AI 확인",
+    "읽음",
   );
   assert.equal(
     messageDelivery({ ...message, repliedAt: 3 }, [terminal]),
     "답장 도착",
   );
 });
-test("changing native conversations reports waiting for original context", () => {
+test("a message that nobody will read says why", () => {
   assert.equal(
     messageDelivery({ ...message, offeredAt: 2 }, [
       { ...terminal, agentSessionId: "other" },
     ]),
-    "원래 대화 연결 대기",
+    "대화가 바뀜",
   );
   assert.equal(
     messageDelivery(message, [{ ...terminal, exited: true }]),
-    "세션 종료 · 확인 대기",
+    "세션 종료",
+  );
+  // The server forgets the conversation together with the AI that ended.
+  const ended = { ...terminal, agentConnected: false, agentSessionId: undefined };
+  assert.equal(messageDelivery(message, [ended]), "AI가 꺼져 있음");
+  assert.equal(
+    messageDelivery(
+      { ...message, recipient: { kind: "user", title: "나" } },
+      [ended],
+    ),
+    "",
   );
 });
-test("manual and automatic connections have distinct labels", () => {
-  assert.equal(
-    peerConnection({ ...terminal, agentKind: "codex", peerDelivery: "shared" }),
-    "공유 대기열 수신",
+test("the sender is told only when the other AI does not read by itself", () => {
+  for (const peerDelivery of ["automatic", "shared"] as const)
+    assert.equal(peerHint({ ...terminal, peerDelivery }), "");
+  assert.match(peerHint({ ...terminal, peerDelivery: "hook" }), /다음에 말을 걸 때/);
+  for (const peerDelivery of ["poll", "unavailable", undefined] as const)
+    assert.match(peerHint({ ...terminal, peerDelivery }), /요청해야 읽습니다/);
+  assert.match(
+    peerHint({ ...terminal, agentConnected: false }),
+    /먼저 실행하세요/,
   );
-  assert.equal(peerConnection(terminal), "채널 수신 요청");
-  assert.equal(
-    peerConnection({ ...terminal, agentKind: "codex" }),
-    "자동 수신",
-  );
-  assert.equal(
-    peerConnection({ ...terminal, peerDelivery: "poll" }),
-    "받은함 확인 필요",
-  );
-  assert.equal(
-    peerConnection({ ...terminal, agentConnected: false }),
-    "CLI 실행 대기",
-  );
+});
+
+test("the list names the AI of a terminal, also one only seen on the screen", () => {
+  assert.equal(connectionLabel(terminal), "Claude");
+  const shell = { ...terminal, agentConnected: false, agentKind: undefined };
+  assert.equal(connectionLabel(shell), "");
+  assert.equal(connectionLabel({ ...shell, screenAgent: "codex" }), "Codex");
 });

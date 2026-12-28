@@ -106,6 +106,17 @@ test(
           'button[aria-label="자동 수락 설정: Session a"][aria-pressed="true"]',
         )
         .waitFor();
+      const words = await page
+        .locator('button[aria-label="자동 수락 설정: Session a"] > span')
+        .evaluate((e) => {
+          const box = e.getBoundingClientRect();
+          const button = e.parentElement!.getBoundingClientRect();
+          return { height: box.height, inside: box.right <= button.right };
+        });
+      assert.ok(
+        words.inside && words.height < 25,
+        "the words stand in one line inside the button",
+      );
       assert.equal(requests.result("a", pending.id).answer?.optionId, "allow");
       assert.equal(requests.result("b", neighbor.id).status, "pending");
       await page

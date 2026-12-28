@@ -180,7 +180,7 @@ test("one oversized turn keeps original questions/final answers and recovers ful
       first.items.map((i) => i.text),
       ["Saved question", "Saved final answer"],
     );
-    assert.match(first.notice!, /작업 출력이 매우 큰/);
+    assert.match(first.notice!, /작업 출력이 매우 커서/);
     assert.equal(first.nextCursor, "older");
     assert.equal(first.items.at(-1)?.turnStatus, "completed");
     await read();

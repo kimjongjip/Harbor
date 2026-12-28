@@ -32,6 +32,7 @@ import { usePreview } from "./ResourcePreview";
 import { useFileDrop } from "./useFileDrop";
 import { selectionFromFiles, type UploadSelection } from "./upload-selection";
 import { needsFileAuthentication } from "./file-errors";
+import { when } from "./when";
 import {
   cancelUpload,
   dismissUpload,
@@ -63,6 +64,14 @@ function FileIcon({ entry }: { entry: FileEntry }) {
     <File size={18} />
   );
 }
+const uploadStates = {
+  preparing: "업로드 준비 중",
+  uploading: "업로드 중",
+  done: "업로드 완료",
+  partial: "일부 업로드 실패",
+  cancelled: "업로드 취소",
+  failed: "업로드 준비 실패",
+};
 function remembered(host: HostView | undefined) {
   if (!host) return "";
   try {
@@ -264,15 +273,6 @@ export default function FilesBrowser({
       selection,
     });
   }
-  const uploadNote = !uploadJob
-    ? ""
-    : uploadJob.state === "preparing"
-      ? "폴더와 파일 업로드를 준비하고 있습니다."
-      : uploadJob.state === "uploading"
-        ? `${uploadJob.directoryCount}개 폴더 준비 · 파일 업로드 중`
-        : uploadJob.state === "failed"
-          ? "업로드 준비에 실패했습니다."
-          : `${uploadJob.state === "cancelled" ? "업로드 취소" : uploadJob.state === "partial" ? "일부 파일 업로드 실패" : "업로드 완료"} · ${uploadJob.completed}/${uploads.length}개 파일 · ${uploadJob.directoryCount}개 폴더 · 완료된 항목은 유지됩니다.`;
   const entries = (directory?.entries || [])
     .filter(
       (e) =>
@@ -290,7 +290,6 @@ export default function FilesBrowser({
       <div className="page-heading">
         <div>
           <h1>파일 탐색</h1>
-          <p>서버의 파일을 살펴보고, 내 컴퓨터와 주고받으세요.</p>
         </div>
         <div className="file-heading-actions">
           <button
@@ -361,6 +360,9 @@ export default function FilesBrowser({
         </span>
         <select
           aria-label="파일 탐색 서버"
+          title={
+            host?.kind === "ssh" ? `${host.address}:${host.port}` : undefined
+          }
           value={hostId}
           disabled={uploading}
           onChange={(e) => chooseHost(e.target.value)}
@@ -368,16 +370,9 @@ export default function FilesBrowser({
           {hosts.map((h) => (
             <option key={h.id} value={h.id}>
               {h.name}
-              {h.kind === "ssh" ? " · SSH / SFTP" : " · 로컬"}
             </option>
           ))}
         </select>
-        <span className="file-transport">
-          {host?.kind === "ssh" ? "SFTP" : "LOCAL"}
-        </span>
-        <span className="file-host-address">
-          {host?.kind === "ssh" ? `${host.address}:${host.port}` : "내 컴퓨터"}
-        </span>
       </div>
       <div className="file-address">
         <button
@@ -412,7 +407,7 @@ export default function FilesBrowser({
             onPick={(entry, dir) => void reveal(entry, dir)}
             inputProps={{
               "aria-label": "파일 경로",
-              placeholder: "경로나 이름을 입력하면 아래에 목록이 나옵니다",
+              placeholder: "경로나 이름 입력",
             }}
           />
           <button
@@ -464,7 +459,6 @@ export default function FilesBrowser({
           />
           숨김 파일
         </label>
-        <span>{entries.length}개 항목</span>
       </div>
       {error && (
         <div className="file-error">
@@ -514,19 +508,14 @@ export default function FilesBrowser({
             {busy && !directory ? (
               <div className="file-list-empty">
                 <LoaderCircle size={24} className="spin" />
-                <p>폴더를 열고 있습니다…</p>
+                <p>불러오는 중…</p>
               </div>
-            ) : !entries.length ? (
+            ) : directory && !entries.length ? (
               <div className="file-list-empty">
                 <Folder size={35} />
                 <h3>
-                  {query ? "검색 결과가 없습니다" : "파일을 여기에 놓으세요"}
+                  {query ? "검색 결과가 없습니다" : "표시할 파일이 없습니다"}
                 </h3>
-                <p>
-                  {query
-                    ? "다른 파일 이름으로 검색해 보세요."
-                    : "로컬 파일을 끌어다 놓거나 업로드 버튼을 누르세요."}
-                </p>
               </div>
             ) : (
               entries.map((entry) => (
@@ -593,13 +582,7 @@ export default function FilesBrowser({
                     {entry.kind === "directory" ? "—" : size(entry.size)}
                   </span>
                   <span role="cell" className="file-date">
-                    {new Date(entry.modifiedAt).toLocaleString("ko-KR", {
-                      year: "2-digit",
-                      month: "2-digit",
-                      day: "2-digit",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
+                    {when(entry.modifiedAt)}
                   </span>
                   <button
                     className="icon-button compact"
@@ -624,7 +607,6 @@ export default function FilesBrowser({
           </div>
         </div>
         <div className="file-bottom">
-          <span>더블클릭으로 미리보기 · 우클릭으로 다운로드·삭제</span>
           {selectedEntry &&
             (selectedEntry.kind === "file" ||
               selectedEntry.kind === "directory") && (
@@ -640,7 +622,7 @@ export default function FilesBrowser({
       </div>
       {drop.collecting && (
         <p className="upload-destination" role="status">
-          폴더와 파일 목록을 읽는 중…
+          업로드 준비 중
         </p>
       )}
       {uploadJob && (
@@ -648,13 +630,12 @@ export default function FilesBrowser({
           <header>
             <span>
               <Upload size={14} />
-              <b>{uploading ? "파일·폴더를 올리고 있습니다" : "전송 결과"}</b>
-              {uploads.length > 0 && (
-                <small>
-                  {uploads.filter((u) => u.status === "done").length}/
-                  {uploads.length}
-                </small>
-              )}
+              <b role="status">
+                {uploadStates[uploadJob.state]}
+                {uploads.length > 0 &&
+                  !["preparing", "failed"].includes(uploadJob.state) &&
+                  ` ${uploadJob.completed}/${uploads.length}`}
+              </b>
             </span>
             {uploading ? (
               <button onClick={() => cancelUpload(uploadJob.id)}>취소</button>
@@ -671,11 +652,6 @@ export default function FilesBrowser({
           <div className="upload-destination">
             {uploadJob.hostName} · {uploadJob.target}
           </div>
-          {uploadNote && (
-            <p className="upload-destination" role="status">
-              {uploadNote}
-            </p>
-          )}
           <div className="upload-items">
             {uploads.map((item) => (
               <div key={item.id} className={`upload-item ${item.status}`}>
@@ -715,18 +691,6 @@ export default function FilesBrowser({
           </div>
         </div>
       )}
-      <div className="file-help">
-        <span>
-          <Upload size={13} />
-          크기 제한 없음 · 끊기면 이어서 올립니다 · 같은 이름의 파일은 유지됩니다.
-        </span>
-        <span>
-          <ArrowDownToLine size={13} />
-          {window.harborDesktop
-            ? "저장 창에서 다운로드할 위치를 선택하세요."
-            : "다운로드는 브라우저의 저장 설정을 따릅니다."}
-        </span>
-      </div>
       {menu && (
         <div
           className="file-context-menu"
@@ -810,7 +774,8 @@ export default function FilesBrowser({
         >
           <div className="modal-body">
             <p>
-              <b>{removing.name}</b>을(를) 삭제할까요?
+              <b>{removing.name}</b>{" "}
+              {removing.kind === "directory" ? "폴더를" : removing.kind === "symlink" ? "링크를" : "파일을"} 삭제할까요?
             </p>
             {removing.kind === "directory" && (
               <p>폴더 안의 모든 파일과 하위 폴더도 함께 삭제됩니다.</p>

@@ -148,7 +148,7 @@ test(
 );
 
 test(
-  "what holds Claude up is answered in the same place, also from the chat's card",
+  "what holds Claude up is answered in the same place, and is told there only",
   windows,
   () => {
     const request = (f: PhoneFixture): HarborRequest => ({
@@ -176,8 +176,10 @@ test(
       },
       async (page, f) => {
         const place = page.getByRole("region", { name: "AI가 물어본 것" });
-        await page.locator(".chat-attention").getByRole("button", { name: "답하기" }).click();
+        await page.locator(".chat-content .conversation-message").first().waitFor();
+        await place.locator(".ai-questions-row").click();
         await place.getByText("무슨 색으로 할까요?").waitFor();
+        assert.equal(await page.locator(".chat-attention").count(), 0);
         await place.getByRole("button", { name: "초록" }).click();
         await place.waitFor({ state: "detached" });
         assert.equal(f.state.requests[0].answer?.optionId, "1");

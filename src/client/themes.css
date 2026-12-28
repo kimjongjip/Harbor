@@ -236,11 +236,6 @@ select:focus {
 .message-body {
   color: var(--text);
 }
-.terminal-link-hint {
-  background: var(--panel);
-  color: var(--muted);
-  opacity: 0.9;
-}
 .theme-select {
   padding: 7px 8px;
   width: auto;
@@ -258,7 +253,6 @@ select:focus {
   :is(
     .harbor-sidebar,
     .harbor-topbar,
-    .harbor-statusbar,
     .ide-explorer,
     .ide-tabs,
     .harbor-ide-dock-heading,

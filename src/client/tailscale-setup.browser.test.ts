@@ -103,14 +103,14 @@ test(
       ]);
       connected = true;
       await page
-        .getByRole("button", { name: "설치·로그인 상태 다시 확인" })
+        .getByRole("button", { name: "다시 확인", exact: true })
         .click();
       await page.getByText("연결됨", { exact: true }).waitFor();
       assert.deepEqual(await page.evaluate(() => (window as any).addresses), [
         "https://fixture.example.ts.net",
       ]);
       await page
-        .getByRole("button", { name: "설치·로그인 상태 다시 확인" })
+        .getByRole("button", { name: "다시 확인", exact: true })
         .click();
       assert.deepEqual(actions, ["install", "login"]);
       await page.reload();

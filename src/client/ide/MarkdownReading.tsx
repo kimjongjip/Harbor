@@ -135,7 +135,6 @@ export function MarkdownReading({
         >
           <List size={14} /> 목차
         </button>
-        <span>Ctrl + 휠로 글자 크기 조절</span>
         <button
           aria-label="문서 글자 축소"
           disabled={percent <= 60}
@@ -145,7 +144,7 @@ export function MarkdownReading({
         </button>
         <button
           aria-label="문서 글자 크기 초기화"
-          title="100%로 되돌리기"
+          title="100%로 되돌리기. Ctrl+휠로 조절"
           onClick={() => setPercent(100)}
         >
           {percent}%

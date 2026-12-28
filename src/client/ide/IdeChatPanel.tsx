@@ -3,6 +3,7 @@ import {
   memo,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -38,6 +39,9 @@ import { apiHeaders } from "../api";
 import { Markdown } from "../RichMarkdown";
 import { isLegacyClaudeHistoryLimit } from "../history-errors";
 import { userMessageView, userOriginLabel } from "../user-origin";
+import { AnswerTime } from "../AnswerTime";
+import { when } from "../when";
+import { answerEnd, conversationTurns } from "../conversation-turns";
 import "./chat.css";
 
 export type IdeChatRequest = (
@@ -115,10 +119,13 @@ function displayMessage(item: MessageItem): {
 const ChatItem = memo(
   function ChatItem({
     item,
+    end,
     conversation,
     renderMarkdown,
   }: {
     item: MessageItem;
+    /** The last text of its turn. */
+    end: boolean;
     conversation: IdeChatConversation;
     renderMarkdown?: RenderChatMarkdown;
   }) {
@@ -140,9 +147,9 @@ const ChatItem = memo(
               ? "명령 실행"
               : item.kind === "change"
                 ? "파일 변경"
-                : "작업 기록"}{" "}
-            · {item.text.slice(0, 90)}{" "}
-            {item.status === "inProgress" ? "· 실행 중" : ""}
+                : "작업"}
+            {item.status === "inProgress" ? " 중" : ""} ·{" "}
+            {item.text.slice(0, 90)}
           </summary>
           <pre>
             {item.text}
@@ -177,11 +184,14 @@ const ChatItem = memo(
           </details>
         )}
         {!!item.imageCount && <small>첨부 이미지 {item.imageCount}개</small>}
+        {end && <AnswerTime at={item.at!} />}
       </article>
     );
   },
   (before, after) =>
     before.renderMarkdown === after.renderMarkdown &&
+    before.end === after.end &&
+    before.item.at === after.item.at &&
     before.conversation.hostId === after.conversation.hostId &&
     before.conversation.cwd === after.conversation.cwd &&
     before.conversation.provider === after.conversation.provider &&
@@ -245,6 +255,7 @@ function ApprovalCard({
             </div>
             <input
               aria-label={question.question}
+              placeholder="직접 답하기"
               value={answers[question.id] || ""}
               onChange={(event) =>
                 setAnswers((old) => ({
@@ -283,7 +294,7 @@ function ApprovalCard({
           {busy
             ? "전송 중…"
             : approval.kind === "question"
-              ? "답변 보내기"
+              ? "답 보내기"
               : "이번만 허용"}
         </button>
       </div>
@@ -831,14 +842,13 @@ export default function IdeChatPanel({
       );
       if (receipt.status === "uncertain")
         target.notice =
-          "전송 확인이 지연되고 있습니다. 대화 갱신을 기다려주세요. 같은 내용의 재시도는 중복 전송되지 않습니다.";
+          "전송 확인이 늦습니다. 다시 보내도 중복되지 않습니다.";
       else {
         if (target.draft === draft) target.draft = "";
         if (target.attachment === selection) target.attachment = undefined;
         target.attempt = undefined;
         if (selected.current === target.key) following.current = true;
-        if (receipt.status === "queued")
-          target.notice = "열린 대화에 전달했습니다. AI가 순서대로 처리합니다.";
+        if (receipt.status === "queued") target.notice = "전달했습니다.";
       }
       accept(
         target,
@@ -903,8 +913,12 @@ export default function IdeChatPanel({
       repaint();
     }
   }
-  const conversation = view.conversation,
-    label = agentLabel(provider),
+  const conversation = view.conversation;
+  const ends = useMemo(() => {
+    const turns = conversationTurns(conversation?.items ?? []);
+    return new Set(turns.map((turn, i) => answerEnd(turn, i === turns.length - 1)));
+  }, [conversation?.items]);
+  const label = agentLabel(provider),
     running = conversation?.status === "running",
     live = conversation?.live;
   function showLiveTerminal() {
@@ -917,6 +931,7 @@ export default function IdeChatPanel({
       <header>
         <select
           aria-label="AI 제공자"
+          title={hostName}
           value={provider}
           onChange={(event) =>
             setProvider(event.target.value as IdeChatProvider)
@@ -928,9 +943,6 @@ export default function IdeChatPanel({
             <option value="antigravity">Antigravity</option>
           )}
         </select>
-        <span className="ide-chat-host" title={hostName}>
-          {hostName || "서버 선택"}
-        </span>
         <button
           aria-label="대화 기록"
           title="대화 기록"
@@ -1001,21 +1013,18 @@ export default function IdeChatPanel({
             ? "작업 중"
             : conversation?.status === "waiting"
               ? "확인 필요"
-              : conversation
-                ? ""
-                : "질문을 보내면 시작됩니다"}
+              : ""}
         </span>
       </div>
       {live && (
         <div className="ide-chat-live" role="status">
-          <span>
-            <TerminalSquare size={13} />
-            {view.connectionError
-              ? "대화 갱신 대기 중"
-              : conversation?.status === "offline"
-                ? "저장된 터미널 대화"
-                : "열린 터미널과 연결됨"}
-          </span>
+          {view.connectionError && (
+            <span>
+              <TerminalSquare size={13} />
+              대화 갱신 대기 중
+            </span>
+          )}
+          {live.reason && <small>{live.reason}</small>}
           <button
             type="button"
             onClick={showLiveTerminal}
@@ -1025,7 +1034,6 @@ export default function IdeChatPanel({
               ? "터미널 보기"
               : "터미널에서 입력"}
           </button>
-          {live.reason && <small>{live.reason}</small>}
         </div>
       )}
       {historyOpen && (
@@ -1056,22 +1064,26 @@ export default function IdeChatPanel({
                 key={thread.id}
                 disabled={!!resuming}
                 onClick={() => void resume(thread)}
-                title={`${thread.title}\n${thread.cwd}`}
+                title={[
+                  thread.title,
+                  thread.preview !== thread.title && thread.preview,
+                  thread.cwd,
+                ]
+                  .filter(Boolean)
+                  .join("\n")}
               >
                 <b>
                   {resuming === thread.id
                     ? "대화 여는 중…"
                     : thread.title || "제목 없는 대화"}
                 </b>
-                <span>{thread.preview}</span>
                 <small>
                   {thread.active ? "열려 있음 · " : ""}
-                  {thread.cwd} ·{" "}
-                  {new Date(thread.updatedAt).toLocaleDateString()}
+                  {when(thread.updatedAt)}
                 </small>
               </button>
             ))}
-            {historyBusy && <p>기록 불러오는 중…</p>}
+            {historyBusy && <p>불러오는 중…</p>}
             {historyCursor && (
               <button disabled={historyBusy} onClick={() => void moreHistory()}>
                 기록 더 보기
@@ -1090,15 +1102,6 @@ export default function IdeChatPanel({
           setBottom(following.current);
         }}
       >
-        {!conversation && (
-          <div className="ide-chat-empty">
-            <div className="ide-chat-empty-icon">
-              {provider === "claude" ? "✳" : "⌘"}
-            </div>
-            <strong>{label}와 새 대화</strong>
-            <p>{hostName || "선택한 서버"}에서 질문하거나 작업을 요청하세요.</p>
-          </div>
-        )}
         {conversation?.historyCursor && (
           <button
             className="ide-chat-older"
@@ -1112,14 +1115,18 @@ export default function IdeChatPanel({
           <ChatItem
             key={item.id}
             item={item}
+            end={ends.has(item)}
             conversation={conversation}
             renderMarkdown={renderMarkdown}
           />
         ))}
         {running && (
-          <div className="ide-chat-progress">
+          <div
+            className="ide-chat-progress"
+            role="img"
+            aria-label="작업 중"
+          >
             <LoaderCircle size={14} className="ide-spinner" />
-            {label}가 작업 중입니다.
           </div>
         )}
         {conversation?.approvals.map((approval) => (
@@ -1202,9 +1209,7 @@ export default function IdeChatPanel({
         <textarea
           aria-label="AI에게 보낼 메시지"
           placeholder={
-            live?.canSend === false
-              ? "이 대화의 입력은 열린 터미널에서 계속하세요."
-              : `${label}에게 질문하거나 작업 요청…`
+            live?.canSend === false ? "터미널에서 입력하세요" : "메시지 입력"
           }
           value={view.draft}
           maxLength={32000}
@@ -1240,11 +1245,6 @@ export default function IdeChatPanel({
           >
             <FolderOpen size={14} />
           </button>
-          <small>
-            {live?.canSend === false
-              ? "입력·승인은 열린 터미널에서"
-              : "Enter 전송 · Shift+Enter 줄바꿈"}
-          </small>
           {(running || conversation?.status === "waiting") &&
           live?.canInterrupt !== false ? (
             <button

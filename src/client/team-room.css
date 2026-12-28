@@ -548,9 +548,6 @@
 .team-meets > p > span[data-missing] > .team-face {
   opacity: 0.45;
 }
-.team-meets > p > small {
-  margin-left: auto;
-}
 
 .team-plan {
   padding: 11px 16px;
@@ -1172,6 +1169,7 @@ h3 + .team-task {
 }
 .team-room .team-diff > button {
   border-top: 0;
+  font-size: inherit;
 }
 .team-room :is(.team-output, .team-diff) > button:hover {
   background: var(--surface);
@@ -1391,9 +1389,6 @@ h3 + .team-task {
 .team-by-task section[data-state="dropped"] > button > span {
   color: var(--muted);
   text-decoration: line-through;
-}
-.team-by-task section[data-state="blocked"] i {
-  color: var(--warning);
 }
 .team-by-task section > button > small {
   display: inline-flex;

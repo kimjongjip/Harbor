@@ -38,7 +38,7 @@ export function parseAntigravityQuota(
         group[1] === "GEMINI"
           ? "Gemini"
           : group[1] === "CLAUDE AND GPT"
-            ? "Claude · GPT"
+            ? "Claude·GPT"
             : group[1];
       continue;
     }
@@ -252,13 +252,11 @@ export class AntigravityQuota {
               await this.files.antigravityQuotaConsole(host, cols, rows));
         return await readQuotaConsole(console);
       } catch {
-        const error =
-          "CLI의 /usage 한도를 확인할 수 없습니다. 해당 서버의 설치와 로그인을 확인하세요.";
         return {
           provider: "antigravity" as const,
           windows: [],
           updatedAt: Date.now(),
-          error,
+          error: "한도를 읽지 못했습니다. 설치와 로그인을 확인하세요.",
         };
       }
     })();

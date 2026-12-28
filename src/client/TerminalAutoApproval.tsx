@@ -3,6 +3,7 @@ import { ShieldCheck } from "lucide-react";
 import type { TerminalInfo } from "../shared/types";
 import { api } from "./api";
 import { Modal } from "./Dialogs";
+import "./terminal-control.css";
 
 export default function TerminalAutoApproval({
   terminal,
@@ -33,7 +34,7 @@ export default function TerminalAutoApproval({
   return (
     <>
       <button
-        className="icon-button compact"
+        className="icon-button compact terminal-auto-accept"
         aria-label={`자동 수락 설정: ${terminal.title}`}
         title={`이 세션 자동 수락 ${enabled ? "켜짐" : "꺼짐"}${status?.accepted ? ` · ${status.accepted}건 수락` : ""}`}
         aria-pressed={enabled}
@@ -57,39 +58,26 @@ export default function TerminalAutoApproval({
         >
           <div className="modal-body">
             <p>
-              <b>{enabled ? "켜짐" : "꺼짐"}</b> · 자동 수락{" "}
-              {status?.accepted || 0}건
+              <b>{enabled ? "켜짐" : "꺼짐"}</b>
+              {!!status?.accepted && ` · 자동 수락 ${status.accepted}건`}
             </p>
             <p>
-              이 세션에서 Codex·Claude가 실행 승인을 요청하면 Harbor가 ‘이번만
-              허용’을 자동으로 선택합니다. 지금 받은함에서 대기 중인 실행 승인도
-              포함합니다.
+              명령 실행과 파일 삭제도 묻지 않고 허용합니다. 지금 기다리는
+              승인도 포함합니다.
             </p>
             <p>
-              SSH 터미널에서 실행한 agy는 도구를 실행하기 전에 Harbor에 묻고,
-              켜져 있으면 허용 창 없이 진행합니다. agy에 직접 설정한 거부
-              규칙은 그대로 적용되며, 2.0.49 이후 새로 연 터미널에서 실행한
-              agy에만 해당합니다.
-            </p>
-            <p>
-              명령 실행·파일 삭제 등도 자동 수락됩니다. 다른 세션에는 적용하지
-              않으며, 일반 질문과 계획 확인에는 답하지 않습니다.
-            </p>
-            <p>
-              CLI의 승인 설정을 바꾸지 않습니다. 앱을 완전히 종료하거나 다른
-              대화로 전환하면 다시 켜야 합니다. 최초 신뢰·로그인 등 Harbor로
-              전달되지 않는 확인은 직접 처리합니다.
+              앱을 끄거나 다른 대화로 바꾸면 꺼집니다. 질문과 계획 확인에는
+              답하지 않습니다.
+              {!["claude", "codex"].includes(terminal.agentKind || "") &&
+                " agy는 SSH 터미널에서만 적용됩니다."}
             </p>
             {terminal.cliApprovalMode === "full-access" && (
               <p>
-                이 터미널은 CLI 승인 생략 설정으로 시작했습니다. CLI가 승인
-                요청을 보내지 않으면 자동 수락할 항목도 없습니다.
+                승인 생략으로 시작한 터미널이라 자동 수락할 승인이 없습니다.
               </p>
             )}
             {terminal.integration !== "ready" && (
-              <p role="status">
-                이 터미널은 승인 요청 연결을 사용할 수 없습니다.
-              </p>
+              <p role="status">이 터미널에서는 자동 수락을 쓸 수 없습니다.</p>
             )}
             {status?.detail && <p role="status">{status.detail}</p>}
             {error && (

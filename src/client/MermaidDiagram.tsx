@@ -136,7 +136,7 @@ export function MermaidDiagram({
       ) : error ? (
         <div className="mermaid-error" role="status">
           <b>다이어그램을 그리지 못했습니다.</b>
-          <p>아래 코드를 확인해 주세요. 나머지 문서는 계속 볼 수 있습니다.</p>
+          <p>아래 코드를 확인하세요.</p>
           <pre>{error}</pre>
         </div>
       ) : (

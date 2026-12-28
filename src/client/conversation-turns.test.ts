@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { MessageItem } from "../shared/types";
 import type { RichTerminalBlock } from "../shared/rich-terminal";
 import {
+  answerEnd,
   askedTurn,
   conversationTurns,
   mergeTimeline,
@@ -432,4 +433,22 @@ test("the first answer of a conversation is new before anything is saved", () =>
       ["assistant", "Answer"],
     ],
   );
+});
+
+test("a turn that is over has the time of its last text", () => {
+  const item = (id: string, kind: MessageItem["kind"], more: Partial<MessageItem> = {}) =>
+    ({ id, kind, text: id, at: 1, ...more }) as MessageItem;
+  const question = item("q", "user"),
+    report = item("r", "assistant", { phase: "commentary" }),
+    tool = item("t", "tool"),
+    answer = item("a", "assistant", { phase: "final_answer", turnStatus: "completed" });
+  assert.equal(answerEnd({ items: [question, report, tool, answer], complete: true }, true), answer);
+  // Still at work.
+  assert.equal(answerEnd({ items: [question, report, tool] }, true), undefined);
+  // Stopped, or followed by another question: its last words are the end.
+  assert.equal(answerEnd({ items: [question, report, tool] }, false), report);
+  assert.equal(answerEnd({ items: [question, { ...report, turnStatus: "interrupted" }] }, true)?.id, "r");
+  // A record without times, and a question that got no answer.
+  assert.equal(answerEnd({ items: [{ ...answer, at: undefined }], complete: true }, true), undefined);
+  assert.equal(answerEnd({ items: [question] }, false), undefined);
 });

@@ -4,6 +4,7 @@ import type {
   TerminalAgentState,
 } from "../shared/terminal-agents";
 import { compactTokens } from "../shared/terminal-usage";
+import { modelName } from "./team-words";
 
 export const crewStatus: Record<TerminalAgentState, string> = {
   working: "작업 중",
@@ -12,7 +13,7 @@ export const crewStatus: Record<TerminalAgentState, string> = {
   completed: "완료",
   failed: "실패",
   stopped: "중단",
-  unknown: "상태 미확인",
+  unknown: "",
 };
 const tools: Record<string, string> = {
   Read: "파일 읽기",
@@ -24,65 +25,60 @@ const tools: Record<string, string> = {
   WebSearch: "자료 검색",
   WebFetch: "웹 문서 읽기",
 };
+/** What a helper does at this moment, else its state. The internal name of any
+ * other tool says nothing. */
+export const crewWord = ({ state, activity = "" }: TerminalAgent) =>
+  (state === "working" &&
+    (tools[activity] || (/[가-힣]/.test(activity) && activity))) ||
+  crewStatus[state];
 
+/** "Opus 5.6", without the mark of a longer context ("[1m]"). */
+export const crewModel = (id: string) => modelName(id).replace(/\[\w+\]$/, "");
+
+/** Model, time and tokens in one line. What is not known is left out. */
 export const CrewAgentFacts = memo(function CrewAgentFacts({
-  agent,
-  showTask = true,
+  agent: { model, tokens, workedMs, workingSince },
   sampledAt,
 }: {
   agent: TerminalAgent;
-  showTask?: boolean;
   sampledAt?: number;
 }) {
-  const tokens = agent.tokens;
-  const seconds = agent.workedMs === undefined ? undefined : Math.floor((agent.workedMs +
-    (sampledAt && agent.workingSince !== undefined ? Math.max(0, sampledAt - agent.workingSince) : 0)) / 1000);
-  const detail = tokens
-    ? [
-        tokens.scope === "observed"
-          ? "연결 이후 관측한 응답의 누적 토큰입니다."
-          : "이 에이전트가 보고한 누적 토큰입니다.",
-        "현재 컨텍스트 크기와는 별도입니다.",
-        `전체 ${tokens.total.toLocaleString()}`,
-        tokens.input !== undefined
-          ? `입력 ${tokens.input.toLocaleString()} (캐시 포함)`
-          : "",
-        tokens.output !== undefined
-          ? `출력 ${tokens.output.toLocaleString()}`
-          : "",
-        tokens.cached !== undefined
-          ? `캐시 읽기 ${tokens.cached.toLocaleString()} (입력에 포함)`
-          : "",
-      ]
-        .filter(Boolean)
-        .join("\n")
-    : "CLI가 이 에이전트의 사용량을 아직 제공하지 않았습니다.";
+  const running =
+    sampledAt && workingSince !== undefined ? Math.max(0, sampledAt - workingSince) : 0;
+  const seconds = Math.floor(((workedMs || 0) + running) / 1000);
+  if (!model && !seconds && !tokens) return null;
+  const parts = [
+    ["입력", tokens?.input],
+    ["출력", tokens?.output],
+    ["캐시", tokens?.cached],
+  ] as const;
   return (
     <div className="crew-agent-facts">
-      {showTask && (
-        <p className="crew-agent-task" title={agent.task}>
-          {agent.task || "작업 설명 수신 대기"}
-        </p>
-      )}
-      {seconds !== undefined && <span className="crew-agent-time" title="관측된 작업 구간의 합계">작업 {Math.floor(seconds/60)}분 {seconds%60}초</span>}
-      {agent.activity && agent.state === "working" && (
-        <span className="crew-agent-activity" title={agent.activity}>
-          {tools[agent.activity] || agent.activity}
+      {model && (
+        <span className="crew-agent-model" title={model}>
+          {crewModel(model)}
         </span>
       )}
-      <span
-        className={`crew-agent-tokens${tokens ? "" : " pending"}`}
-        title={detail}
-      >
-        {tokens ? (
-          <>
-            {tokens.scope === "observed" ? "관측 누적" : "누적"}{" "}
-            <strong>{compactTokens(tokens.total)}</strong> 토큰
-          </>
-        ) : (
-          "토큰 수신 대기"
-        )}
-      </span>
+      {seconds > 0 && (
+        <span className="crew-agent-time">
+          {seconds >= 60 && `${Math.floor(seconds / 60)}분 `}
+          {seconds % 60}초
+        </span>
+      )}
+      {tokens && (
+        <span
+          className="crew-agent-tokens"
+          title={
+            parts
+              .flatMap(([name, count]) =>
+                count === undefined ? [] : `${name} ${count.toLocaleString()}`,
+              )
+              .join(", ") || undefined
+          }
+        >
+          {compactTokens(tokens.total)} 토큰
+        </span>
+      )}
     </div>
   );
 });

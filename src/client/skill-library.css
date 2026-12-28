@@ -100,13 +100,6 @@
   font-size: 12px;
   color: var(--accent);
 }
-.skill-help {
-  border: 0;
-  border-radius: 12px;
-  padding: 12px 14px;
-  margin-bottom: 16px;
-  background: var(--panel);
-}
 .skill-help summary,
 .skill-card-details summary {
   cursor: pointer;
@@ -118,7 +111,7 @@
   grid-template-columns: 1fr 1fr;
   gap: 24px;
   line-height: 1.7;
-  font-size: 12px;
+  font-size: 13px;
 }
 .skill-help h4 {
   font-size: 14px;
@@ -160,7 +153,7 @@
 .skill-install-roots {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .skill-install-roots > div {
@@ -221,9 +214,6 @@
   font-size: 12px;
   margin-top: 8px;
 }
-.skill-origin-version {
-  color: var(--muted);
-}
 .skill-card-heading > div {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -236,11 +226,6 @@
 .skill-filters input {
   width: 100%;
   padding: 10px 10px 10px 35px;
-}
-.skill-filters > span {
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
 }
 .skill-cards {
   display: grid;
@@ -279,15 +264,6 @@
   font-size: 12px;
   color: var(--muted);
 }
-.skill-card-heading > span {
-  margin-left: auto;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 12px;
-  padding: 3px 6px;
-  background: var(--panel);
-  border-radius: 6px;
-}
 .skill-card > p {
   font-size: 13px;
   line-height: 1.65;
@@ -297,6 +273,9 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+.skill-badges:empty {
+  display: none;
 }
 .skill-badges > span {
   display: inline-flex;
@@ -359,7 +338,7 @@
   color: var(--muted);
 }
 .skill-results {
-  font-size: 12px;
+  font-size: 13px;
   background: var(--panel);
   border-radius: 12px;
   padding: 12px;
@@ -371,18 +350,12 @@
 .skill-result-error {
   color: var(--red);
 }
-.skill-footer > div {
-  margin-right: auto;
-  min-width: 0;
-  display: grid;
-  gap: 4px;
+.modal-footer.skill-footer {
+  justify-content: flex-end;
 }
 .skill-footer strong {
+  margin-right: auto;
   font-size: 13px;
-}
-.skill-footer span {
-  color: var(--muted);
-  font-size: 12px;
 }
 .skill-empty {
   padding: 35px;
@@ -430,12 +403,6 @@
     flex-wrap: wrap;
   }
   .skill-filters label {
-    flex-basis: 100%;
-  }
-  .skill-footer {
-    flex-wrap: wrap;
-  }
-  .skill-footer > div {
     flex-basis: 100%;
   }
 }

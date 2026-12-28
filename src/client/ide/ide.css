@@ -59,14 +59,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ide-root {
-  padding: 0 10px 7px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  opacity: 0.65;
-  font-size: 12px;
-}
 .ide-path {
   display: flex;
   gap: 2px;
@@ -341,15 +333,6 @@
   flex-shrink: 0;
   background: var(--bg, #f5f7fa);
 }
-.ide-markdown-modes > span {
-  font-size: 12px;
-  color: var(--muted);
-  margin-right: 8px;
-}
-.ide-markdown-modes > small {
-  color: var(--muted);
-  margin-left: auto;
-}
 .ide-markdown-modes button[aria-pressed="true"] {
   background: var(--panel, #fff);
   box-shadow: 0 1px 3px #13233d1a;
@@ -374,11 +357,8 @@
   color: var(--muted, #68748a);
   font-size: 12px;
 }
-.ide-reading-controls > span {
-  flex: 1;
-  text-align: right;
-  margin-right: 8px;
-  font-size: 12px;
+.ide-reading-controls button:first-child {
+  margin-right: auto;
 }
 .ide-reading-controls button {
   white-space: nowrap;
@@ -510,15 +490,6 @@
   color: #102a4c;
 }
 @media (max-width: 1100px) {
-  .ide-reading-controls > span {
-    display: none;
-  }
-  .ide-reading-controls button:first-child {
-    margin-right: auto;
-  }
-  .ide-markdown-modes > small {
-    display: none;
-  }
   .harbor-ide .ide-reading-content {
     padding: 22px 20px 48px;
   }
@@ -533,10 +504,6 @@
   padding: 24px;
   text-align: center;
   color: var(--muted, #68748a);
-}
-.ide-empty span {
-  max-width: 300px;
-  line-height: 1.6;
 }
 .ide-status {
   flex-shrink: 0;
@@ -558,7 +525,7 @@
   flex-wrap: wrap;
   background: var(--error-soft, #fff1f2);
   color: var(--red, #ab2041);
-  font-size: 12px;
+  font-size: 13px;
 }
 .ide-error span,
 .ide-conflict span {
@@ -576,6 +543,7 @@
 .ide-muted {
   padding: 10px;
   color: var(--muted, #68748a);
+  font-size: 13px;
   line-height: 1.6;
 }
 .ide-spinner {

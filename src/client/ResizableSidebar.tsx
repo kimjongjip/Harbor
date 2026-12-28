@@ -148,7 +148,7 @@ export default function ResizableSidebar({
         aria-valuemin={minWidth}
         aria-valuemax={size.max}
         aria-valuenow={size.width}
-        title="드래그해 너비 조절 · 두 번 클릭하면 기본 너비 · 방향키로 조절"
+        title="드래그해 너비 조절, 두 번 클릭하면 기본 너비"
         onPointerDown={(event) => {
           if (event.button !== 0) return;
           event.preventDefault();

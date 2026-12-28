@@ -501,10 +501,9 @@ export class History {
             begun = true;
           }
           if (options.times) {
-            // Codex keeps the time of the turn, not of its items.
-            const at = Number(
-              item.kind === "user" ? turn.startedAt : turn.completedAt || turn.startedAt,
-            );
+            // Codex keeps the time of the turn, not of its items. What it said in
+            // one that still runs, which looks interrupted from here, has none.
+            const at = Number(item.kind === "user" ? turn.startedAt : turn.completedAt);
             if (at) item.at = at < 1e11 ? at * 1000 : at;
           }
           if (["user", "assistant", "notice"].includes(item.kind)) {
@@ -530,7 +529,7 @@ export class History {
         ...(summaryOnly
           ? {
               notice:
-                "작업 출력이 매우 큰 구간은 질문과 답변을 먼저 표시합니다. 일하는 중에 보낸 말은 이 구간에 나오지 않을 수 있습니다. 전체 작업 원문은 Codex 기록에 보존되어 있습니다.",
+                "작업 출력이 매우 커서 이 구간은 질문과 답변만 표시합니다.",
             }
           : {}),
         ...(options.includeActivity ? { timeline: previews } : {}),

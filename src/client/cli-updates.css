@@ -32,15 +32,15 @@
   gap: 8px;
 }
 .cli-updates-list li {
-  display: grid;
-  gap: 4px;
-  justify-items: start;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding: 10px 12px;
   border: 0;
   border-radius: 12px;
   background: var(--panel);
 }
-.cli-updates-list small,
 .cli-updates-muted {
   color: var(--muted);
 }

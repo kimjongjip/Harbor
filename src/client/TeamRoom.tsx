@@ -115,9 +115,7 @@ const OpenTeam = memo(function OpenTeam({
   );
   const goAway = useCallback((to: AwayPart["go"]) => {
     setMember(undefined);
-    if (to === "flow") setFlow({ by: "time", member: "", task: "" });
-    if (to !== "questions")
-      setView(({ tasks: "now", opinions: "opinions", checks: "work", flow: "flow" } as const)[to]);
+    setView(({ tasks: "now", opinions: "opinions", checks: "work" } as const)[to]);
   }, []);
 
   if (missing)
@@ -225,14 +223,7 @@ const Head = memo(function Head({ hosts, onClosed }: { hosts: string; onClosed()
   // Why it does not go on comes before where the work stands. What came out in
   // the end stands with the results.
   const { why } = team;
-  const line =
-    why ||
-    (over ? "" : withoutMarks(team.line || "")) ||
-    (status === "starting"
-      ? "폴더와 사본을 준비하고 있습니다."
-      : status === "working" && team.phase === "plan"
-        ? "리더가 프로젝트를 보고 일을 나누고 있습니다."
-        : "");
+  const line = why || (over ? "" : withoutMarks(team.line || ""));
   return (
     <header className="team-head">
       <Title title={team.title} />
@@ -485,7 +476,6 @@ const Attention = memo(function Attention({ onGo }: { onGo(to: AwayPart["go"]): 
       })),
     [open, people],
   );
-  const box = useRef<HTMLDivElement>(null);
   // Only the oldest at first: the page below is needed to answer it.
   const [all, showAll] = useState(false);
   const others = asks.length - 1;
@@ -493,23 +483,15 @@ const Attention = memo(function Attention({ onGo }: { onGo(to: AwayPart["go"]): 
   const parts = useMemo(() => (away ? awayParts(away) : []), [away]);
   // How long it was stays what it was when the user came.
   const span = useMemo(() => (away ? spanLabel(Date.now() - away.since) : ""), [away]);
-  if (!error && !away && !asks.length) return null;
+  if (!error && !parts.length && !asks.length) return null;
   return (
     <div className="team-attention">
       {error && <p role="status">{error}</p>}
-      {away && (
+      {!!parts.length && (
         <div className="team-away" role="status">
           <b>{span} 동안</b>
           {parts.map((part) => (
-            <button
-              key={part.text}
-              type="button"
-              onClick={() =>
-                part.go === "questions"
-                  ? box.current?.querySelector<HTMLElement>("textarea, button")?.focus()
-                  : onGo(part.go)
-              }
-            >
+            <button key={part.text} type="button" onClick={() => onGo(part.go)}>
               {part.text}
             </button>
           ))}
@@ -521,7 +503,6 @@ const Attention = memo(function Attention({ onGo }: { onGo(to: AwayPart["go"]): 
       {!!asks.length && (
         <div
           className="team-asks"
-          ref={box}
           onClickCapture={(event) => {
             // The second press of a double one: the next question may be there by now.
             if (event.detail < 2) return;

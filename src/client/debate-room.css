@@ -185,26 +185,8 @@
   gap: 14px;
 }
 .debate-intro {
-  max-width: 640px;
-  margin: 12px auto;
-  padding: 22px 24px;
-  border: 0;
-  border-radius: 16px;
+  margin: auto;
   color: var(--muted);
-  line-height: 1.65;
-  background: var(--panel);
-}
-.debate-intro h3 {
-  margin: 0 0 8px;
-  color: var(--text);
-  font-size: calc(var(--ui-font-size, 14px) * 14 / 12);
-}
-.debate-intro ol {
-  margin: 0 0 8px;
-  padding-left: 20px;
-}
-.debate-intro b {
-  color: var(--text);
 }
 .debate-divider {
   display: flex;
@@ -321,10 +303,6 @@
 .debate-message.is-framing > .debate-avatar:not([data-provider]) {
   background: var(--debate-moderator);
 }
-.debate-message.is-framing .debate-tag {
-  color: var(--debate-moderator);
-  background: color-mix(in srgb, var(--debate-moderator) 14%, transparent);
-}
 .debate-divider.is-framing {
   color: var(--debate-moderator);
 }
@@ -372,18 +350,10 @@
 .debate-brief:not([data-active]) {
   opacity: 0.72;
 }
-.debate-brief > header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
+.debate-brief > b {
+  display: block;
   margin-bottom: 6px;
-}
-.debate-brief > header b {
   color: var(--debate-moderator);
-}
-.debate-brief > header small {
-  color: var(--muted);
 }
 .debate-brief textarea {
   width: 100%;
@@ -426,7 +396,6 @@
   border-radius: 999px;
   color: #2f9e6b;
   background: color-mix(in srgb, #2f9e6b 9%, transparent);
-  font-family: var(--mono, ui-monospace, monospace);
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   font-weight: 600;
 }
@@ -635,16 +604,6 @@
   flex-direction: column;
   gap: 6px;
 }
-.debate-goal {
-  flex: none;
-  padding: 2px 8px;
-  border: 0;
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  white-space: nowrap;
-  background: var(--fill);
-}
 .debate-cast {
   min-height: 0;
   overflow-y: auto;
@@ -662,21 +621,10 @@
   gap: 8px;
   color: var(--text);
 }
-.debate-cast-heading small {
-  margin-left: 4px;
-  color: var(--muted);
-  font-weight: 400;
-}
 .debate-cast-heading .button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-.debate-cast-note {
-  margin: 0;
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  line-height: 1.5;
 }
 .debate-member {
   display: flex;
@@ -729,11 +677,6 @@
 }
 .debate-member-tags {
   display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
-}
-.debate-member-tags:empty {
-  display: none;
 }
 .debate-member[data-role="critic"] {
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--debate-critic) 35%, transparent);
@@ -834,36 +777,6 @@
     box-shadow: 0 0 0 6px color-mix(in srgb, var(--success) 6%, transparent);
   }
 }
-.debate-member-facts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  margin: 2px 0 0;
-  padding: 4px 4px 0;
-}
-.debate-member-facts div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0;
-  padding: 0;
-  border-radius: 8px;
-  background: transparent;
-  flex-direction: column;
-}
-.debate-member-facts dt {
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-}
-.debate-member-facts dd {
-  margin: 0;
-  color: var(--text);
-  font-weight: 600;
-}
-.debate-member-reported {
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
 .debate-member-quiet,
 .debate-member-warning {
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
@@ -937,24 +850,15 @@
 }
 .debate-editor label.debate-editor-check {
   flex-direction: row;
-  align-items: flex-start;
+  align-items: center;
   gap: 7px;
   color: var(--text);
   cursor: pointer;
 }
 .debate-editor label.debate-editor-check input {
-  margin: 3px 0 0;
+  margin: 0;
   padding: 0;
   flex: none;
-}
-.debate-editor-check span {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.debate-editor-check small {
-  color: var(--muted);
-  line-height: 1.45;
 }
 .debate-editor-note {
   margin: 0;
@@ -988,12 +892,6 @@
 .debate-sidebar {
   display: flex;
   flex-direction: column;
-}
-.debate-sidebar-hint {
-  margin: 0 17px 8px;
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  line-height: 1.5;
 }
 .debate-list {
   list-style: none;
@@ -1095,16 +993,11 @@
   gap: 4px;
   min-width: 0;
   color: var(--muted);
-  font-family: var(--mono, ui-monospace, monospace);
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   overflow-wrap: anywhere;
 }
 .debate-scribe-file svg {
   flex: none;
-}
-.debate-scribe .debate-member-reported {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  line-height: 1.45;
 }
 
 /* Debate rooms open as tabs and panes beside the terminals. Violet marks
@@ -1225,13 +1118,9 @@
   flex: none;
   color: var(--debate-moderator);
 }
-.debate-moderator .debate-tag {
-  color: var(--debate-moderator-ink);
-  background: color-mix(in srgb, var(--debate-moderator) 14%, transparent);
-}
-/* A dashed line between the moderator and the participants. */
+/* Room between the moderator and the participants. */
 .debate-moderator + .debate-cast-heading,
-.debate-moderator-heading + .debate-cast-note + .debate-cast-heading,
+.debate-moderator-heading + .debate-cast-heading,
 .debate-moderator-heading + .debate-editor + .debate-cast-heading {
   margin-top: 6px;
   padding-top: 10px;
@@ -1240,6 +1129,8 @@
 /* The roundtable from above, on top of the participants: who asked whom,
  * and the round in the middle of the table. */
 .debate-table {
+  /* A narrow panel draws the table at about 0.7 and needs larger letters. */
+  --table-letter: 12px;
   flex: none;
   padding: 6px 6px 8px;
   border: 0;
@@ -1259,12 +1150,12 @@
 }
 .debate-table-big {
   fill: var(--text);
-  font-size: 17px;
+  font-size: calc(var(--table-letter) * 1.4);
   font-weight: 750;
 }
 .debate-table-small {
   fill: var(--muted);
-  font-size: 9.5px;
+  font-size: var(--table-letter);
 }
 .debate-table-rounds circle {
   fill: none;
@@ -1308,13 +1199,13 @@
 }
 .debate-table-initial {
   fill: var(--text);
-  font-size: 12px;
+  font-size: var(--table-letter);
   font-weight: 750;
   pointer-events: none;
 }
 .debate-table-name {
   fill: var(--text);
-  font-size: 9.5px;
+  font-size: var(--table-letter);
   font-weight: 600;
 }
 .debate-table-seat[data-role="critic"] .debate-table-name {
@@ -1344,14 +1235,6 @@
 .debate-table-badge text {
   fill: #fff;
   font-size: 12px;
-  font-weight: 800;
-}
-.debate-table-gpu rect {
-  fill: #2f9e6b;
-}
-.debate-table-gpu text {
-  fill: #fff;
-  font-size: 11px;
   font-weight: 800;
 }
 .debate-table-arrow path {
@@ -1417,7 +1300,7 @@
 }
 .debate-table-count {
   fill: var(--text);
-  font-size: 8.5px;
+  font-size: var(--table-letter);
   font-weight: 750;
   paint-order: stroke;
   stroke: var(--panel);
@@ -1441,17 +1324,10 @@
     display: none;
   }
 }
-.debate-table-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 8px;
-  margin-top: 2px;
-  padding: 0 4px;
-}
 .debate-table-scope {
-  display: inline-flex;
+  display: flex;
+  width: fit-content;
+  margin: 6px 4px 0;
   border: 1px solid var(--border);
   border-radius: 10px;
   overflow: hidden;
@@ -1467,60 +1343,6 @@
   color: var(--text);
   font-weight: 650;
 }
-.debate-table-legend {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-}
-.debate-table-legend i {
-  display: inline-block;
-  width: 14px;
-  height: 0;
-  margin-left: 4px;
-  border-top: 2px solid var(--accent);
-}
-.debate-table-legend i[data-kind="task"] {
-  border-top: 2px dashed var(--debate-moderator);
-}
-.debate-table-legend i[data-kind="pending"] {
-  border-top: 2px dotted var(--text);
-}
-.debate-table-now {
-  margin: 4px 4px 0;
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-}
-.debate-table-now b {
-  color: var(--success);
-}
-.debate-table-gpus {
-  margin: 6px 2px 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.debate-table-gpus li {
-  padding: 2px 7px;
-  border-radius: 8px;
-  background: color-mix(in srgb, #2f9e6b 9%, transparent);
-  color: #2f9e6b;
-  font-family: var(--mono, ui-monospace, monospace);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.debate-table-gpus b {
-  color: var(--text);
-  font-family: inherit;
-}
-.debate-table-gpus small {
-  color: var(--muted);
-}
 /* The table stays in sight above the cards when the panel is tall enough;
  * the small layouts keep only the cards. */
 @media (min-height: 760px) {
@@ -1532,6 +1354,16 @@
     box-shadow:
       0 -13px 0 0 var(--page),
       0 6px 12px -8px var(--shadow-color);
+  }
+}
+@media (max-width: 1050px) {
+  .debate-table {
+    --table-letter: 17.5px;
+  }
+}
+@container (max-width: 900px) {
+  .debate-card .debate-table {
+    --table-letter: 17.5px;
   }
 }
 @media (max-width: 760px) {

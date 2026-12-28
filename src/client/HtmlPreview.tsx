@@ -83,18 +83,15 @@ export function HtmlPreview({
           {error}
         </div>
       ) : !url ? (
-        <p role="status">HTML 문서를 불러오고 있습니다…</p>
+        <p role="status">불러오는 중…</p>
       ) : showSource ? (
         <>
           {source?.truncated && (
             <p className="preview-data-notice" role="status">
-              원문은 처음 512KB만 표시합니다. 웹페이지 보기는 전체 문서를
-              사용하며, 전체 원문은 다운로드할 수 있습니다.
+              처음 512KB만 표시합니다.
             </p>
           )}
-          <pre className="html-source">
-            {source?.text ?? "원문을 불러오고 있습니다…"}
-          </pre>
+          <pre className="html-source">{source?.text ?? "불러오는 중…"}</pre>
         </>
       ) : (
         <iframe

@@ -103,10 +103,9 @@ export default function SlidesPreview({
     return (
       <div className="preview-placeholder" role="status">
         <LoaderCircle size={25} className="spin" />
-        <p>슬라이드를 불러오고 있습니다…</p>
+        <p>불러오는 중…</p>
       </div>
     );
-  const hidden = deck.slides.filter((s) => s.hidden).length;
   return (
     <section
       className="slides-file-preview"
@@ -130,9 +129,11 @@ export default function SlidesPreview({
       }}
     >
       <div className="slides-toolbar">
-        <span role="status">
+        <span
+          role="status"
+          title="미리보기는 PowerPoint와 글꼴·차트·효과가 다를 수 있습니다."
+        >
           슬라이드 {current + 1} / {deck.slides.length}
-          {hidden ? ` · 숨김 ${hidden}장` : ""}
         </span>
         <button
           className="icon-button"
@@ -150,9 +151,6 @@ export default function SlidesPreview({
         >
           <ChevronDown size={16} />
         </button>
-        <span className="slides-note">
-          미리보기는 PowerPoint와 글꼴·차트·효과가 다를 수 있습니다.
-        </span>
       </div>
       <div className="slides-list" ref={list} tabIndex={0}>
         {deck.slides.length === 0 ? (

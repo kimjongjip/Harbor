@@ -14,6 +14,7 @@ import {
 } from "../shared/day";
 import { placeKey, spanLabel, spanTime } from "../shared/journal";
 import type { HarborAnswer } from "../shared/requests";
+import { clock } from "./when";
 
 const MINUTE = 60_000,
   HOUR = 60 * MINUTE;
@@ -22,10 +23,9 @@ export const agents = {
   codex: "Codex",
   antigravity: "agy",
 };
-export const clock = (at: number) => {
-  const d = new Date(at);
-  return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
-};
+/** "쇼핑몰, 주문 오류": the project and the terminal, once when they are called the same. */
+const placed = (group: string, tab: string) =>
+  [...new Set([group, tab])].filter(Boolean).join(", ");
 
 /** One line of the record: how it stands, its name, the text, and what is at
  * its end. Without a name the text takes both places. */
@@ -103,11 +103,7 @@ function Question({
     >
       <h2>{question.title}</h2>
       {question.detail && <pre>{question.detail}</pre>}
-      <small>
-        {[question.group, question.tab, question.provider && agents[question.provider]]
-          .filter(Boolean)
-          .join(", ")}
-      </small>
+      <small>{placed(question.group, question.tab)}</small>
       {state === "sent" ? (
         <p role="status">답을 보냈습니다.</p>
       ) : here ? (
@@ -139,7 +135,7 @@ function Question({
                   value={text}
                   maxLength={4000}
                   aria-label="직접 답하기"
-                  placeholder={question.multi ? "더 적을 말" : "직접 답하기"}
+                  placeholder="직접 답하기"
                   onChange={(e) => setText(e.target.value)}
                 />
               )}
@@ -312,25 +308,12 @@ export function Now({
       <>
         <State state={task.state} />
         <span>
-          {task.doing && <b>{task.doing}</b>}
-          {asked ? (
-            <span className={task.doing ? "journal-said small" : "journal-said"}>“{asked}”</span>
+          {task.doing ? (
+            <b title={asked ? `“${asked}”` : undefined}>{task.doing}</b>
           ) : (
-            !task.doing &&
-            !task.team && <span className="journal-none">무엇을 시켰는지 기록되지 않음</span>
+            asked && <span className="journal-said">“{asked}”</span>
           )}
-          <small>
-            {[
-              ...new Set([
-                task.group,
-                task.tab,
-                task.team ? "" : agents[task.provider],
-                ...(task.hostId === "local" ? [] : [task.host]),
-              ]),
-            ]
-              .filter(Boolean)
-              .join(", ")}
-          </small>
+          <small>{placed(task.group, task.tab)}</small>
         </span>
         <time>{from !== undefined && `${spanLabel(now - from)}째`}</time>
       </>
@@ -410,7 +393,7 @@ function Task({
           ) : task.ask ? (
             <p className="journal-said">“{task.ask}”</p>
           ) : (
-            !name && <p className="journal-none">무엇을 시켰는지 기록되지 않음</p>
+            !name && <p>{task.tab || agents[task.provider]}</p>
           )}
         </div>
         <Opens>
@@ -419,7 +402,7 @@ function Task({
       </summary>
       <Row className="journal-facts">
         <dl>
-          {task.ask && (
+          {task.ask && (result || task.auto || !!task.more.length) && (
             <>
               <dt>{task.auto ? "시작한 알림" : "시킨 말"}</dt>
               <dd>
@@ -540,16 +523,13 @@ export function Tasks({
   }, [tasks]);
   return groups.map(({ key, list }) => {
     const talks = list.filter((task) => task.talk);
-    const files = new Set(list.flatMap((task) => task.files)).size;
     return (
       <Fragment key={key}>
         <Row
           className="journal-name"
           name={<h3>{list[0].group}</h3>}
           end={spanLabel(worked(list, now))}
-        >
-          {!!files && <small>바뀐 파일 {files}개</small>}
-        </Row>
+        />
         {list
           .filter((task) => !task.talk)
           .map((task) => (
@@ -573,23 +553,3 @@ export function Tasks({
 
 export const workingNow = (tasks: DayTaskView[]) =>
   new Set(tasks.filter((task) => task.state === "working").map((task) => task.terminalId)).size;
-/** How today stands: first what waits for the user. */
-export function standing(tasks: DayTaskView[], questions: number) {
-  const working = workingNow(tasks);
-  return (
-    [
-      ...(questions ? [`내가 답할 것 ${questions}개`] : []),
-      ...(working ? [`일하는 중인 대화 ${working}개`] : []),
-    ].join(", ") || (tasks.length ? "지금 일하는 AI는 없습니다." : "아직 시킨 일이 없습니다.")
-  );
-}
-export function recordFacts(tasks: DayTaskView[], now: number) {
-  const files = new Set(
-    tasks.flatMap((task) => task.files.map((file) => `${task.hostId}\n${task.cwd}\n${file}`)),
-  ).size;
-  return [
-    ...(tasks.length ? [`시킨 일 ${tasks.length}개`] : []),
-    ...(files ? [`바뀐 파일 ${files}개`] : []),
-    ...(tasks.length ? [`AI가 일한 시간 ${spanLabel(worked(tasks, now))}`] : []),
-  ].join(", ");
-}

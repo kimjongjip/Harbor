@@ -136,7 +136,7 @@ test("a question that Codex asks while it goes on is told once, and nothing of i
     assert.equal(await show(1), 2, "one was answered");
     assert.equal(await show(), 2);
     assert.equal(await show(1), 3);
-    assert.equal(sent[0].title, "Harbor · 질문");
+    assert.deepEqual([sent[0].title, sent[0].body], ["세션", "AI의 질문이 있습니다."]);
     assert.equal(sent[0].url, `/mobile/?terminal=${f.id}`);
   } finally {
     await f.close();

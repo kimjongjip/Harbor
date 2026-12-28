@@ -224,5 +224,5 @@ export function useSharedInputControl({
     return request.promise;
   }
 
-  return { busy, owner, otherOwner, authorize };
+  return { busy, otherOwner, authorize };
 }

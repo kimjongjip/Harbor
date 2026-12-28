@@ -142,12 +142,10 @@
   overflow: hidden;
 }
 .workspace-inbox > header {
-  padding: 12px 16px 12px;
-}
-.workspace-inbox > header > div {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 12px 16px;
 }
 .workspace-inbox h2 {
   font-size: calc(var(--ui-font-size, 14px) * 17 / 12);
@@ -157,13 +155,6 @@
 .workspace-inbox .inbox-close {
   margin-left: auto;
   color: var(--muted);
-}
-.workspace-inbox > header small {
-  display: block;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  color: var(--muted);
-  margin-top: 4px;
-  line-height: 1.7;
 }
 .inbox-tabs {
   display: flex;
@@ -230,6 +221,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  padding: 0;
   color: var(--accent);
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   overflow-wrap: anywhere;
@@ -253,27 +245,27 @@
   padding: 12px;
   border: 0;
   border-radius: 12px;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   line-height: 1.8;
   background: var(--panel);
 }
-.inbox-permission b {
-  font-weight: 500;
-  color: var(--warning);
+.inbox-permission:empty {
+  display: none;
 }
 .inbox-permission small {
   display: block;
+  margin-bottom: 8px;
   overflow-wrap: anywhere;
   color: var(--muted);
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
-.inbox-permission pre {
+.inbox-permission :is(pre, p) {
+  margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 220px;
   overflow: auto;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  margin-top: 8px;
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   user-select: text;
 }
 .inbox-request form {
@@ -342,7 +334,7 @@
   border-top: 0;
   margin-top: 12px;
   padding-top: 12px;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   color: var(--muted);
   line-height: 1.8;
   border-radius: 12px;
@@ -358,7 +350,7 @@
   overflow-wrap: anywhere;
 }
 .inbox-error {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   color: var(--red);
   margin-top: 8px;
   overflow-wrap: anywhere;
@@ -380,17 +372,14 @@
   color: var(--text);
 }
 .inbox-empty p {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  line-height: 1.85;
-}
-.inbox-empty small {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   line-height: 1.85;
 }
 .inbox-notice-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
+  gap: 12px;
   padding: 13px 17px;
   color: var(--muted);
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
@@ -413,9 +402,22 @@
 .inbox-notice.unread {
   background: var(--bg);
 }
+.inbox-notice > span {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
 .inbox-notice b {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: calc(var(--ui-font-size, 14px) * 12.5 / 12);
   font-weight: 600;
+}
+.inbox-notice time {
+  flex: none;
+  color: var(--muted);
+  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 /* What is new has a dot, not a colour behind it. */
 .inbox-notice.unread b::before {
@@ -429,24 +431,11 @@
   content: "";
 }
 .inbox-notice p {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   line-height: 1.8;
   color: var(--muted);
-  margin-top: 7px;
+  margin-top: 4px;
   overflow-wrap: anywhere;
-}
-.inbox-notice footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  color: var(--muted);
-  margin-top: 12px;
-}
-.inbox-notice footer span {
-  display: flex;
-  align-items: center;
-  gap: 3px;
 }
 .report-notice-content {
   max-height: min(70vh, 900px);
@@ -463,15 +452,6 @@
   max-width: none;
   box-shadow: none;
 }
-.workspace-inbox .session-mailbox > header {
-  padding: 12px 17px;
-}
-.workspace-inbox .session-mailbox > header .icon-button {
-  display: none;
-}
-.workspace-inbox .mailbox-guide {
-  padding: 10px 17px;
-}
 .workspace-inbox .mailbox-compose {
   padding: 12px 15px;
 }
@@ -480,15 +460,9 @@
   max-height: 120px;
 }
 .mailbox-delivery {
-  margin-top: 7px;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   color: var(--muted);
-  line-height: 1.8;
-}
-.mailbox-host-route {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  color: var(--muted);
-  margin-bottom: 9px;
+  line-height: 1.6;
 }
 @media (min-width: 1500px) {
   .harbor-sidebar {

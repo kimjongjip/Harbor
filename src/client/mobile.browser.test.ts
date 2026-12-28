@@ -249,7 +249,7 @@ test(
         .locator(".mobile-terminal-flow")
         .getByText("Native completion status", { exact: true })
         .waitFor({ timeout: 2000 });
-      assert.match(await page.getByRole("status").innerText(), /이전 화면/);
+      assert.match(await page.getByRole("status").innerText(), /불러오는 중/);
       await page
         .getByLabel("터미널에 보낼 입력")
         .fill("preview must be read-only");
@@ -305,10 +305,7 @@ test(
       await page
         .getByRole("button", { name: "여기서 제어", exact: true })
         .click();
-      await page
-        .getByLabel("세션 입력 제어")
-        .getByText("이 기기에서 입력 중", { exact: true })
-        .waitFor();
+      await page.getByLabel("세션 입력 제어").waitFor({ state: "detached" });
       assert.notEqual(f.gateway.controls.view(f.id)?.clientId, otherClient);
       assert.equal(
         await page
@@ -552,7 +549,7 @@ test(
       await page.getByRole("button", { name: "보내기 ↵", exact: true }).click();
       await page
         .getByRole("alert")
-        .filter({ hasText: "자동으로 재전송하지 않습니다" })
+        .filter({ hasText: "쓴 글은 그대로 있습니다" })
         .waitFor();
       assert.equal(f.writes.length, 4);
       assert.equal(
@@ -788,15 +785,16 @@ test(
       await page.screenshot({
         path: resolve(".cache/mobile-review/phone-terminal-ux.png"),
       });
-      // Where the terminal's own scrollback begins, the saved conversation is
-      // one tap away in the chat view. It is not inserted above the terminal:
-      // the scrollback already shows those turns, so they appeared twice, and
-      // pages arriving above a moving reader carried them to the top.
+      // The saved conversation is one tap away in the chat view. It is not
+      // inserted above the terminal: the scrollback already shows those turns,
+      // so they appeared twice, and pages arriving above a moving reader
+      // carried them to the top.
       await scroll.evaluate((el) => {
         el.scrollTop = 0;
       });
-      const start = page.locator(".mobile-history-start");
-      await start.waitFor();
+      await page.waitForFunction(
+        () => !document.querySelector(".mobile-history-more"),
+      );
       const historyPosition = await scroll.evaluate((el) => el.scrollTop);
       await page.waitForTimeout(1500);
       assert.equal(await page.locator(".terminal-history").count(), 0);
@@ -811,7 +809,10 @@ test(
         ) < 2,
         "nothing arrives above the reader at the top",
       );
-      await start.getByRole("button", { name: "대화 보기", exact: true }).click();
+      await page
+        .getByRole("group", { name: "보기 방식" })
+        .getByRole("button", { name: "대화", exact: true })
+        .click();
       await page
         .locator('.chat-scroll [data-message-key="user::question-10"]')
         .waitFor();
@@ -1030,7 +1031,7 @@ test(
         .locator(".mobile-terminal-flow")
         .getByText("LATEST PROMPT >", { exact: true })
         .waitFor({ timeout: 2000 });
-      assert.match(await page.getByRole("status").innerText(), /이전 화면/);
+      assert.match(await page.getByRole("status").innerText(), /불러오는 중/);
       assert.equal(
         await page
           .getByRole("button", { name: "보내기 ↵", exact: true })
@@ -1111,14 +1112,11 @@ test(
         .getByRole("button", { name: "터미널", exact: true })
         .click();
       await page.getByLabel("최신 내용으로 이동").click();
-      await scroll.evaluate((el) => {
-        el.scrollTop = 0;
-      });
       await page
-        .locator(".mobile-history-start")
-        .getByRole("button", { name: "대화 보기", exact: true })
+        .getByRole("group", { name: "보기 방식" })
+        .getByRole("button", { name: "대화", exact: true })
         .click();
-      await page.getByText(/질문이 포함된 대화 기록은 PC Harbor/).waitFor();
+      await page.getByText(/질문까지 보려면 PC Harbor를 업데이트/).waitFor();
       await page.locator(".chat-scroll .markdown table").first().waitFor();
       await page
         .getByRole("group", { name: "보기 방식" })
@@ -1178,19 +1176,19 @@ test(
         .click();
       const notificationSettings = page.getByLabel("모바일 알림 설정");
       await notificationSettings
-        .getByText("알림: 꺼짐", { exact: true })
+        .getByText("꺼짐", { exact: true })
         .waitFor();
       await notificationSettings
-        .getByRole("button", { name: "답변 완료 알림 켜기", exact: true })
+        .getByRole("button", { name: "알림 켜기", exact: true })
         .click();
       await notificationSettings
-        .getByText("알림: 켜짐", { exact: true })
+        .getByText("켜짐", { exact: true })
         .waitFor();
       await notificationSettings
         .getByRole("button", { name: "테스트 알림 보내기", exact: true })
         .click();
       await notificationSettings
-        .getByText(/푸시 서비스에 테스트 알림/)
+        .getByText("테스트 알림을 보냈습니다.", { exact: true })
         .waitFor();
       assert.equal(pushes.length, 1);
       assert.equal(f.access.view().devices[0].notifications, true);
@@ -1201,7 +1199,7 @@ test(
         .getByRole("button", { name: "알림 끄기", exact: true })
         .click();
       await notificationSettings
-        .getByText("알림: 꺼짐", { exact: true })
+        .getByText("꺼짐", { exact: true })
         .waitFor();
       assert.equal(f.access.view().devices[0].notifications, false);
       await page.evaluate(
@@ -1345,7 +1343,7 @@ test(
       });
       await page
         .getByRole("status")
-        .filter({ hasText: "네트워크 연결 대기 중" })
+        .filter({ hasText: "인터넷 연결 없음" })
         .waitFor();
       assert.equal(
         await page

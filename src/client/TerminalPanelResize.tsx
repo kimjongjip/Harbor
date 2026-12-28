@@ -95,7 +95,7 @@ export function TerminalPanelResize({
       aria-label="Harbor 패널 너비 조절"
       aria-controls={controls}
       aria-orientation="vertical"
-      title="드래그해 너비 조절 · 두 번 클릭하면 기본 너비 · 방향키로 조절"
+      title="드래그해 너비 조절, 두 번 클릭하면 기본 너비"
       onPointerDown={(event) => {
         if (event.button !== 0 || !panel.current) return;
         event.preventDefault();

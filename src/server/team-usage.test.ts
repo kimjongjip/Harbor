@@ -251,7 +251,7 @@ test("agy is asked on its own, and its everyday family counts", async () => {
         windows: [
           { label: "Gemini · 7일", remaining: 80 },
           { label: "Gemini · 5시간", remaining: 60 },
-          { label: "Claude · GPT · 7일", remaining: 0 },
+          { label: "Claude·GPT · 7일", remaining: 0 },
         ],
       };
     },

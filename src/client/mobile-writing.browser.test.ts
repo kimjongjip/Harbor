@@ -121,6 +121,35 @@ test(
     ),
 );
 
+test("a text goes on after a touch whose place on the page is gone", windows, () =>
+  onPhone(
+    (f) => {
+      f.state.terminals[0].agentKind = "claude";
+      f.state.terminals[0].agentState = "working";
+    },
+    async (page, f) => {
+      const chat = page.locator(".chat-scroll");
+      const piece = (from: number, text: string) =>
+        f.gateway.writing(f.id, "native-fixture", { answer: "a:0:0:0", from, text });
+      const first = "첫 문단입니다. **굵은 글**이 있습니다.\n\n";
+      piece(0, first);
+      await chat.locator(".message-writing strong").waitFor();
+      // The reader is not at the end, and holds a word that goes meanwhile.
+      await chat.evaluate((el) => el.scrollBy(0, -300));
+      await page.waitForTimeout(400);
+      await page.evaluate(`(() => {
+        const word = document.querySelector(".message-writing strong");
+        const touch = (type, on) => word.dispatchEvent(new TouchEvent(type, { bubbles: true, touches: on ? [new Touch({ identifier: 1, target: word })] : [] }));
+        touch("touchstart", true);
+        word.remove();
+        touch("touchend", false);
+      })()`);
+      piece(first.length, "다음 문단입니다.");
+      await chat.locator(".message-writing").getByText("다음 문단입니다.").waitFor({ timeout: 2000 });
+    },
+  ),
+);
+
 test("a phone that opens in the middle of a text has it from its beginning", windows, () => {
   const half = answer.slice(0, 400);
   return onPhone(
@@ -137,6 +166,47 @@ test("a phone that opens in the middle of a text has it from its beginning", win
       await writing.getByRole("heading", { name: "지어낸 보고서" }).waitFor();
       // Another conversation's text is not this one's.
       assert.equal(await writing.count(), 1);
+    },
+  );
+});
+
+test("a later text of a turn that still runs does not name Codex again, and its time comes at the end", windows, () => {
+  let over = false;
+  return onPhone(
+    (f) => {
+      f.state.terminals[0].agentState = "working";
+      const read = f.operations.conversation!;
+      // Codex's record calls a turn interrupted as long as it runs.
+      f.operations.conversation = async (...args) => {
+        // Codex's record calls a turn interrupted as long as it runs.
+        const turn = { turnId: "t1", turnStatus: over ? ("completed" as const) : ("interrupted" as const) };
+        const said = { ...turn, kind: "assistant" as const, ...(over ? { at: Date.now() } : {}) };
+        return {
+          ...(await read(...args)),
+          items: [
+            { ...turn, id: "q-1", kind: "user", text: "세 가지를 살펴봐 줘" },
+            { ...said, id: "a-1", text: "먼저 파일을 봅니다.", phase: "commentary" },
+            ...(over ? [{ ...said, id: "a-2", text: "다음으로 시험을 돌립니다.", phase: "final_answer" as const }] : []),
+          ],
+          nextCursor: null,
+        };
+      };
+    },
+    async (page, f) => {
+      const chat = page.locator(".chat-scroll");
+      await chat.locator(".message-assistant").getByText("먼저 파일을 봅니다.").waitFor();
+      const data = "\x1b[?2026h\x1b[2J\x1b[H\x1b[48;5;236m› 세 가지를 살펴봐 줘\x1b[K\x1b[0m\r\n\r\n• 먼저 파일을 봅니다.\r\n\r\n• Explored\r\n  └ Read notes.md\r\n\r\n• 다음으로 시험을 돌립니다.\r\n\r\n• Working (3s • esc to interrupt)\r\n\r\n\x1b[48;5;236m› Ask Codex to do anything\x1b[K\x1b[0m\r\n\r\n  gpt-6 high · /fixture\x1b[?2026l";
+      f.screen.append(data);
+      f.gateway.output(f.id, data);
+      await chat.locator(".message-writing").getByText("다음으로 시험을 돌립니다.").waitFor({ timeout: 2000 });
+      assert.deepEqual(await chat.locator(".message-assistant header").allInnerTexts(), ["Codex"]);
+      assert.equal(await chat.locator(".answer-time").count(), 0);
+      over = true;
+      f.state.terminals[0].agentState = "idle";
+      f.gateway.changed();
+      await chat.locator(".message-assistant").last().locator(".answer-time").getByText(/^\d{1,2}:\d\d$/).waitFor();
+      assert.equal(await chat.locator(".answer-time").count(), 1);
+      assert.deepEqual(await chat.locator(".message-assistant header").allInnerTexts(), ["Codex"]);
     },
   );
 });

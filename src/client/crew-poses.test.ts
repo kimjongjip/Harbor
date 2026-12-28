@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { castAgents, crewCharacters } from "./crew-figure";
-import { breakCaption, crewBreaks, idleGroups, idlePose } from "./crew-poses";
+import { crewBreaks, idleGroups, idlePose } from "./crew-poses";
 import { crewDeskScene } from "./CrewCharacter";
 import { crewDemoFrame } from "./CrewDemo";
 
@@ -50,14 +50,6 @@ test("the same figure does the same at the same time, others do other things", (
   assert.equal(idlePose("a", at, "cat"), idlePose("a", at, "cat"));
   const now = new Set(Array.from({ length: 30 }, (_, i) => idlePose(`a${i}`, at, "cat")));
   assert.ok(now.size >= 5, [...now].join());
-});
-test("each pose of a break has a line of its own", () => {
-  for (const kind of crewCharacters) {
-    const lines = crewBreaks.map((pose) => breakCaption(pose, kind));
-    assert.equal(new Set(lines).size, crewBreaks.length);
-    assert.ok(lines.every((line) => /있어요$/.test(line)));
-  }
-  assert.equal(new Set(crewCharacters.map((kind) => breakCaption("habit", kind))).size, 7);
 });
 
 test("at most two groups play, each with people that rest for a while", () => {

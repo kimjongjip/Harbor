@@ -348,7 +348,7 @@ export const COMMUNITY_SKILLS: CatalogSkill[] = [
     requirements:
       "OpenRig 실행에는 macOS/Linux, Node.js 22/24, tmux와 각 CLI 로그인이 필요합니다.",
     caveat:
-      "여기서는 안내 스킬만 설치합니다. OpenRig 설치·실행은 별도이며 사용자 설정·훅·tmux를 변경하고 새 에이전트를 실행할 수 있습니다. 현재 Harbor 세션을 자동 연결하지 않습니다.",
+      "안내 스킬만 설치합니다. OpenRig을 실행하면 사용자 설정·훅·tmux를 바꾸고 새 에이전트를 실행할 수 있습니다.",
   },
   {
     id: "graft",
@@ -363,7 +363,7 @@ export const COMMUNITY_SKILLS: CatalogSkill[] = [
     requirements:
       "독립 CLI 도구입니다. Node.js와 네이티브 모듈 빌드 환경이 필요할 수 있습니다.",
     caveat:
-      "최신 저장소의 SKILL.md는 테스트용 fixture이므로 설치 대상에 넣지 않았습니다. 공식 CLI가 프로젝트에 맞는 연결을 생성합니다. 초기화가 설정·훅·프로젝트 파일을 바꾸므로 공식 안내를 확인하세요.",
+      "초기화가 설정·훅·프로젝트 파일을 바꿉니다. 공식 안내를 먼저 확인하세요.",
     guideCommands: ["npm install -g @trailhq/trail-code", "trail init"],
   },
 ];

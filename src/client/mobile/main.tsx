@@ -16,6 +16,7 @@ import type { HarborAnswer, HarborRequest } from "../../shared/requests";
 import { JournalPage, useJournal, type JournalLoad } from "../Journal";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { restoreTerminalReplay, writeTerminal } from "../terminalReplay";
+import { OutputQueue } from "./output-queue";
 import { terminalClipboardImages, terminalPathForPaste } from "../terminalClipboard";
 import { lighterPicture, readClipboard } from "./clipboard";
 import { uploadInChunks } from "../chunked-upload";
@@ -27,6 +28,7 @@ import { Markdown } from "./MobileMarkdown";
 import { newestMessage } from "./MobileConversation";
 import type { SentMessage } from "./sent-messages";
 import type { TerminalInfo } from "../../shared/types";
+import { providerName } from "../../shared/agent-provider";
 import type { OpenQuestion } from "./ai-questions";
 import { MobileQuestions } from "./MobileQuestions";
 import { MobileScreenCache } from "./screen-cache";
@@ -77,14 +79,18 @@ async function api<T = any>(
   body?: unknown,
   method = body === undefined ? "GET" : "POST",
 ): Promise<T> {
+  // No answer, or the page of a proxy: the browser would say that in English.
+  const lost = (): never => {
+    throw new Error("PC에 연결하지 못했습니다.");
+  };
   const res = await fetch(`/mobile-api${path}`, {
     method,
     credentials: "same-origin",
     headers: { "X-Harbor-Mobile": "1", "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(15000),
-  });
-  const data = await res.json();
+  }).catch(lost);
+  const data = await res.json().catch(lost);
   if (!res.ok)
     throw Object.assign(new Error(data.error || `요청 실패 (${res.status})`), {
       status: res.status,
@@ -174,17 +180,13 @@ function RequestCard({
       });
       done();
     } catch (e) {
-      setError(String(e));
+      setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
   return (
     <article className="card">
-      <small>
-        {item.terminal.title} ·{" "}
-        {item.kind === "permission" ? "승인 요청" : "질문"}
-      </small>
       <h3>{item.title}</h3>
       <p>{item.question}</p>
       {item.permission?.command && <pre>{item.permission.command}</pre>}
@@ -194,12 +196,14 @@ function RequestCard({
           <pre>{item.permission.detail}</pre>
         </details>
       )}
-      <textarea
-        aria-label="요청에 답변"
-        placeholder="답변 또는 의견"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-      />
+      {item.kind !== "permission" && (
+        <textarea
+          aria-label="요청에 답변"
+          placeholder="직접 답하기"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+      )}
       <div className="actions">
         {item.options.map((o) => (
           <button
@@ -221,7 +225,7 @@ function RequestCard({
             disabled={busy || !enabled || !text.trim()}
             onClick={() => void answer()}
           >
-            답변 보내기
+            답 보내기
           </button>
         )}
       </div>
@@ -416,6 +420,7 @@ function App() {
     (node: HTMLElement | null) => viewportRef.current?.setFlow(node),
     [],
   );
+  const terminalDrawn = useCallback(() => viewportRef.current?.drawn(), []);
   const answerSession = terminal?.agentSessionId || terminal?.resumeThreadId;
   const currentAnswers = useMemo(
     () =>
@@ -569,8 +574,9 @@ function App() {
       setPaired(true);
       setError("");
     } catch (e) {
-      setError((e as Error).message);
-      setStatus("접속 확인 필요");
+      const { status: code, message } = e as Error & { status?: number };
+      setError(!paired && code === 401 ? "연결되지 않은 기기입니다." : message);
+      setStatus("연결 확인 필요");
     }
   }
   async function pair() {
@@ -754,9 +760,8 @@ function App() {
       lastMessage = 0,
       generation = 0;
     const controller = new AbortController();
-    let queue = Promise.resolve(),
-      queuedBytes = 0,
-      liveReceived = false;
+    const queue = new OutputQueue();
+    let liveReceived = false;
     const markReady = (value: boolean) => {
       readyRef.current = value;
       setReady(value);
@@ -769,25 +774,23 @@ function App() {
       data: string,
       replay: MobilePreview["replay"] | undefined,
     ) => {
-      queue = queue
-        .then(async () => {
-          if (disposed || liveReceived) return;
-          viewport.beforeReplay();
-          const restored = await restoreTerminalReplay(
-            term,
-            data,
-            replay,
-            () => !disposed,
-            undefined,
-            controller.signal,
-          );
-          if (restored) {
-            viewport.afterReplay();
-            setPreview(true);
-            setStatus("이전 화면 · 최신 내용 확인 중");
-          }
-        })
-        .catch(() => {});
+      queue.add(async () => {
+        if (disposed || liveReceived) return;
+        viewport.beforeReplay();
+        const restored = await restoreTerminalReplay(
+          term,
+          data,
+          replay,
+          () => !disposed,
+          undefined,
+          controller.signal,
+        );
+        if (restored) {
+          viewport.afterReplay();
+          setPreview(true);
+          setStatus("불러오는 중…");
+        }
+      });
     };
     if (cached?.data !== undefined) showPreview(cached.data, cached.replay);
     const prepared = preloader.current.take(cacheKey, controller.signal);
@@ -801,16 +804,12 @@ function App() {
       clearTimeout(retry);
       if (!navigator.onLine) {
         markReady(false);
-        setStatus("네트워크 연결 대기 중");
+        setStatus("인터넷 연결 없음");
         return;
       }
       const current = ++generation;
       markReady(false);
-      setStatus(
-        cached?.data !== undefined
-          ? "이전 화면 · 최신 내용 확인 중"
-          : "다시 연결 중",
-      );
+      setStatus(attempt ? "다시 연결 중…" : "불러오는 중…");
       openedAt = lastMessage = Date.now();
       const previous = socketRef.current;
       const socket =
@@ -826,11 +825,7 @@ function App() {
       socketRef.current = socket;
       const opened = () => {
         if (disposed || current !== generation) return;
-        setStatus(
-          cached?.data !== undefined
-            ? "이전 화면 · 최신 내용 확인 중"
-            : "화면 불러오는 중",
-        );
+        setStatus("불러오는 중…");
         if (selected)
           socket.send(
             JSON.stringify({ type: "subscribe", id: selected, subscriptionId }),
@@ -876,15 +871,40 @@ function App() {
           return;
         }
         if (value.type === "snapshot") liveReceived = true;
-        queuedBytes += event.data.length;
-        if (queuedBytes > 12 * 1024 * 1024) {
+        const size = event.data.length;
+        if (queue.bytes + size > 12 * 1024 * 1024) {
           socket.close();
           return;
         }
-        queue = queue
-          .then(async () => {
+        const own = (task: () => Promise<void>) => async () => {
+          if (disposed || current !== generation) return;
+          try {
+            await task();
+          } catch {
             if (disposed || current !== generation) return;
-            if (value.type === "snapshot") {
+            markReady(false);
+            socket.close();
+          }
+        };
+        if (value.type === "data")
+          queue.write(value.data, size, (data) =>
+            own(async () => {
+              screenCache.current.append(cacheKey, data);
+              await writeTerminal(term, data, controller.signal);
+              viewport.output();
+            })(),
+          );
+        else if (value.type === "resize")
+          queue.add(
+            own(async () => {
+              screenCache.current.resize(cacheKey, value.cols, value.rows);
+              term.resize(value.cols, value.rows);
+            }),
+            size,
+          );
+        else if (value.type === "snapshot")
+          queue.add(
+            own(async () => {
               screenCache.current.snapshot(cacheKey, value.data, value.replay);
               viewport.beforeReplay();
               const restored = await restoreTerminalReplay(
@@ -895,31 +915,15 @@ function App() {
                 undefined,
                 controller.signal,
               );
-              if (restored) {
-                viewport.afterReplay();
-                refreshAnswers.current();
-                markReady(true);
-                setStatus("연결됨");
-                attempt = 0;
-              }
-            } else if (value.type === "data") {
-              screenCache.current.append(cacheKey, value.data);
-              await writeTerminal(term, value.data, controller.signal);
-              viewport.output();
-            } else if (value.type === "resize") {
-              screenCache.current.resize(cacheKey, value.cols, value.rows);
-              term.resize(value.cols, value.rows);
-            }
-          })
-          .catch(() => {
-            if (!disposed && current === generation) {
-              markReady(false);
-              socket.close();
-            }
-          })
-          .finally(() => {
-            queuedBytes -= event.data.length;
-          });
+              if (!restored) return;
+              viewport.afterReplay();
+              refreshAnswers.current();
+              markReady(true);
+              setStatus("연결됨");
+              attempt = 0;
+            }),
+            size,
+          );
       };
       socket.onclose = (e) => {
         if (disposed || current !== generation) return;
@@ -929,7 +933,7 @@ function App() {
           setError("기기 연결이 해제됐습니다. PC에서 다시 등록하세요.");
           return;
         }
-        setStatus("연결 끊김 · 자동 재연결");
+        setStatus("다시 연결 중…");
         retry = setTimeout(
           connect,
           Math.min(15000, 800 * 2 ** Math.min(attempt++, 5)),
@@ -953,7 +957,7 @@ function App() {
       clearTimeout(retry);
       generation++;
       markReady(false);
-      setStatus("네트워크 연결 대기 중");
+      setStatus("인터넷 연결 없음");
       socketRef.current?.close();
     };
     const watchdog = setInterval(() => {
@@ -1199,14 +1203,12 @@ function App() {
       leftOver.current = result.left ? message : undefined;
       if (result.left) {
         setUnsent(target);
-        setError(
-          "글은 입력창에 들어갔지만 아직 전송되지 않았습니다. 다시 쓰지 말고 Enter만 눌러 보내세요.",
-        );
+        setError("아직 전송되지 않았습니다. 글은 입력창에 있으니 Enter만 누르세요.");
       }
       return true;
     } catch (e) {
       setError(
-        `${(e as Error).message} · 전송 여부를 터미널에서 확인하세요. 초안은 남겨두며 자동으로 재전송하지 않습니다.`,
+        `${(e as Error).message.replace(/\.$/, "")}. 보내졌는지 터미널에서 확인하세요. 쓴 글은 그대로 있습니다.`,
       );
       return false;
     } finally {
@@ -1329,6 +1331,14 @@ function App() {
     );
   const sessionStatus = (t: MobileState["terminals"][number]) =>
     activityLabel[activity(t)];
+  // The chat itself shows that the AI works or waits.
+  const shownInChat =
+    showChat &&
+    (activity(terminal) === "waiting" ||
+      (activity(terminal) === "working" && agentWorks(terminal)));
+  const place =
+    terminal &&
+    [selectedHost?.name, shownInChat ? "" : sessionStatus(terminal)].filter(Boolean).join(" · ");
   const composerState =
     !terminal || !ready || control.otherOwner || !inputEnabled
       ? "unavailable"
@@ -1358,10 +1368,7 @@ function App() {
               <strong>
                 {terminal?.title || "세션 선택"} <ChevronDown size={14} />
               </strong>
-              <small>
-                {selectedHost?.name || "내 세션"} ·{" "}
-                {terminal ? sessionStatus(terminal) : "열린 세션을 선택하세요"}
-              </small>
+              {place && <small>{place}</small>}
               <select
                 aria-label="세션 전환"
                 value={selected}
@@ -1377,7 +1384,7 @@ function App() {
                       .filter((t) => t.hostId === host.id)
                       .map((t) => (
                         <option key={t.id} value={t.id}>
-                          {t.title} · {sessionStatus(t)}
+                          {[t.title, sessionStatus(t)].filter(Boolean).join(" · ")}
                         </option>
                       ))}
                   </optgroup>
@@ -1392,8 +1399,14 @@ function App() {
             <b>Harbor</b>
           </div>
         )}
+        {/* Only trouble is for the eye. */}
         <small
-          className={`connection-status ${status === "연결됨" ? "online" : ""}`}
+          className={
+            status === "연결됨" || (!paired && (!!pairCode || status !== "연결 확인 중"))
+              ? "sr-only"
+              : "connection-status"
+          }
+          data-loading={status === "불러오는 중…" || undefined}
           role="status"
         >
           {status}
@@ -1425,10 +1438,7 @@ function App() {
       )}
       {staleApp && backendVersion && (
         <div aria-live="polite" className="notice update-notice">
-          <span>
-            새 버전 {backendVersion}이 있습니다. 앱을 완전히 닫았다가 다시
-            열어도 됩니다.
-          </span>
+          <span>새 버전 {backendVersion}이 있습니다.</span>
           <button onClick={() => void reloadIntoVersion(backendVersion)}>
             새로고침
           </button>
@@ -1437,14 +1447,14 @@ function App() {
       {!paired ? (
         <main className="page">
           <h1>내 Harbor에 연결</h1>
-          <p>PC Harbor의 휴대폰 버튼에서 만든 연결 링크를 이 기기로 여세요.</p>
+          <p>PC Harbor의 휴대폰 버튼에서 연결 링크를 만드세요.</p>
           <label>
-            PC에서 복사한 연결 링크
+            연결 링크
             <input
               aria-label="기기 연결 링크"
               type="url"
               autoComplete="off"
-              placeholder="연결 링크 붙여넣기"
+              placeholder="붙여넣기"
               onChange={(e) => {
                 try {
                   const url = new URL(e.target.value);
@@ -1478,22 +1488,13 @@ function App() {
               </button>
             </div>
           )}
-          <p>
-            Safari 공유 → 홈 화면에 추가하면 앱으로 사용할 수 있습니다. 홈 화면
-            앱이 다시 등록을 요청하면 PC에서 새 연결 링크를 만드세요.
-          </p>
+          <p>홈 화면 앱이 다시 연결을 요청하면 PC에서 새 링크를 만드세요.</p>
           <button onClick={() => void refresh()}>연결 다시 확인</button>
         </main>
       ) : (
         <>
           <main className="page" hidden={tab !== "sessions"}>
-            <div className="page-heading">
-              <div>
-                <h1>내 세션</h1>
-                <p>진행 중인 작업을 이어가세요.</p>
-              </div>
-              <span className="count">{openTerminals.length}개</span>
-            </div>
+            <h1>내 세션</h1>
             <MobileQuota active={tab === "sessions"} />
             <label className="session-search">
               <Search size={18} />
@@ -1516,20 +1517,20 @@ function App() {
                 key={host.id}
                 hidden={!matchingTerminals.some((t) => t.hostId === host.id)}
               >
-                <h2>
-                  {host.name}
-                  <span>
-                    {
-                      matchingTerminals.filter((t) => t.hostId === host.id)
-                        .length
-                    }
-                  </span>
-                </h2>
+                <h2>{host.name}</h2>
                 {matchingTerminals
                   .filter((t) => t.hostId === host.id)
                   .map((t) => {
                     const sessionActivity = activity(t);
                     const toAnswer = asks(t);
+                    const program = t.agentKind
+                      ? providerName(t.agentKind)
+                      : t.program === "antigravity-cli"
+                        ? "Antigravity"
+                        : "셸";
+                    // The badge says already that it waits.
+                    const doing =
+                      toAnswer && sessionActivity === "waiting" ? "" : activityLabel[sessionActivity];
                     return (
                       <button
                         className={`session card ${selected === t.id ? "selected" : ""}`}
@@ -1545,17 +1546,7 @@ function App() {
                         </span>
                         <span className="session-copy">
                           <strong>{t.title}</strong>
-                          <small>
-                            {t.agentKind === "antigravity"
-                              ? "Antigravity"
-                              : t.agentKind === "claude"
-                                ? "Claude"
-                                : t.agentKind === "codex"
-                                  ? "Codex"
-                                  : t.program==="antigravity-cli" ? "Antigravity CLI" : "셸"}{" "}
-                            · {activityLabel[sessionActivity]}
-                          </small>
-                          <span className="session-cwd">{t.cwd}</span>
+                          <small>{[program, doing].filter(Boolean).join(" · ")}</small>
                         </span>
                         {toAnswer ? (
                           <span className="session-asks">답할 것 {toAnswer}</span>
@@ -1606,7 +1597,7 @@ function App() {
             style={{ "--mobile-font-offset": `${font - 14}px` } as CSSProperties}
           >
             <div className="terminal-toolbar">
-              {chatAvailable ? (
+              {chatAvailable && (
                 <div className="view-switch" role="group" aria-label="보기 방식">
                   <button
                     aria-pressed={showChat}
@@ -1621,10 +1612,6 @@ function App() {
                     터미널
                   </button>
                 </div>
-              ) : (
-                <span className="terminal-reading-hint">
-                  위로 올려 이전 내용 보기
-                </span>
               )}
               <button
                 className="type-button"
@@ -1679,42 +1666,29 @@ function App() {
                         setHideClaudeMods(event.target.checked)
                       }
                     />
-                    <span>
-                      Mods 패널 숨기기
-                      <small>
-                        이 휴대폰에서만 적용 · 해제하면 전체 화면 표시
-                      </small>
-                    </span>
+                    Mods 패널 숨기기
                   </label>
                 )}
               </>
             )}
-            {/* Typing takes over by itself, so the banner only shows once a
-                device actually holds the input. */}
-            {sharedControl && terminal && (control.otherOwner || control.owner) && (
+            {sharedControl && terminal && control.otherOwner && (
               <div className="control-banner" aria-label="세션 입력 제어">
-                <span>
-                  {control.otherOwner
-                    ? `${control.otherOwner.deviceName}에서 입력 중 · 읽기 전용`
-                    : "이 기기에서 입력 중"}
-                </span>
-                {control.otherOwner && (
-                  <button
-                    disabled={!ready || busy || control.busy}
-                    onClick={() => {
-                      void control
-                        .authorize(true)
-                        .catch((e) => setError((e as Error).message));
-                    }}
-                  >
-                    여기서 제어
-                  </button>
-                )}
+                <span>{control.otherOwner.deviceName}에서 입력 중</span>
+                <button
+                  disabled={!ready || busy || control.busy}
+                  onClick={() => {
+                    void control
+                      .authorize(true)
+                      .catch((e) => setError((e as Error).message));
+                  }}
+                >
+                  여기서 제어
+                </button>
               </div>
             )}
             {answerError && (
               <div className="answer-notice" role="status">
-                <span>답변 조판을 불러오지 못했습니다.</span>
+                <span>답변을 불러오지 못했습니다.</span>
                 <button onClick={() => refreshAnswers.current()}>
                   다시 불러오기
                 </button>
@@ -1736,7 +1710,7 @@ function App() {
                   renderText={(text) => <Markdown text={text} />}
                   onOpenTerminal={() => setTerminalPeek(selected)}
                   onQuestions={(list) => setAsked({ key: cacheKey, list })}
-                  onAnswer={sessionRequests.length ? () => setAnswering(selected) : undefined}
+                  answerable={!!sessionRequests.length}
                 />
               )}
               <div
@@ -1750,6 +1724,7 @@ function App() {
                 <MobileTerminalRich
                   key={`${selected}:${terminal?.agentSessionId || terminal?.resumeThreadId || ""}`}
                   onFlow={setTerminalFlow}
+                  onDrawn={terminalDrawn}
                   onMissingAnswer={requestMissingAnswer}
                   term={nativeTerminal}
                   blocks={renderableAnswers}
@@ -1762,9 +1737,6 @@ function App() {
                     sessionRequests.length > 0
                   }
                   renderAnswer={(text) => <Markdown text={text} />}
-                  onOpenChat={
-                    chatAvailable ? () => chooseView("chat") : undefined
-                  }
                 />
               </div>
               {!following && !showChat && (
@@ -1806,23 +1778,24 @@ function App() {
             />
             <div className="composer" data-activity={composerState}>
               <div className="keys" hidden={!keysOpen}>
-                {[
-                  "Escape",
-                  "Tab",
-                  "Ctrl+C",
-                  "Up",
-                  "Down",
-                  "Left",
-                  "Right",
-                  "Enter",
-                ].map((k) => (
+                {Object.entries({
+                  Escape: "Esc",
+                  Tab: "Tab",
+                  "Ctrl+C": "Ctrl+C",
+                  Up: "↑",
+                  Down: "↓",
+                  Left: "←",
+                  Right: "→",
+                  Enter: "Enter",
+                }).map(([k, label]) => (
                   <button
+                    aria-label={k}
                     disabled={!inputEnabled}
                     key={k}
                     onPointerDown={(e) => e.preventDefault()}
                     onClick={() => void send(k)}
                   >
-                    {k}
+                    {label}
                   </button>
                 ))}
               </div>
@@ -1877,11 +1850,7 @@ function App() {
                       );
                     setDraft(e.target.value);
                   }}
-                  placeholder={
-                    terminal
-                      ? "메시지 또는 명령 입력…"
-                      : "세션을 먼저 선택하세요"
-                  }
+                  placeholder="메시지 또는 명령 입력…"
                   autoCapitalize="off"
                   autoCorrect="off"
                   spellCheck={false}
@@ -1916,17 +1885,7 @@ function App() {
                     입력만 붙여넣기
                   </button>
                 ) : (
-                  <span>
-                    {busy
-                      ? "처리 중…"
-                      : !ready
-                        ? "연결 확인 중"
-                        : control.otherOwner
-                          ? "보기 전용"
-                          : terminal
-                            ? sessionStatus(terminal)
-                            : "세션 선택"}
-                  </span>
+                  busy && <span>처리 중…</span>
                 )}
                 {keyboardOpen && (
                   <button onClick={() => inputRef.current?.blur()}>
@@ -1937,13 +1896,10 @@ function App() {
             </div>
           </div>
           <main className="page" hidden={tab !== "settings"}>
-            <h1>기기 설정</h1>
-            <article className="card">
+            <h1>설정</h1>
+            <article className="card install-card">
               <h2>홈 화면에 추가</h2>
-              <p>
-                Safari 공유 메뉴 → 홈 화면에 추가. 홈 화면 앱에서 다시 연결이
-                필요하면 PC에서 링크를 새로 만드세요.
-              </p>
+              <p>Safari 공유 메뉴에서 추가합니다.</p>
             </article>
             <MobileNotifications active={tab === "settings"} api={api} />
             <button

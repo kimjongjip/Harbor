@@ -74,7 +74,7 @@ export async function validateResearchSettings(
     models = await load();
   } catch {
     throw new Error(
-      "이 서버의 Codex 모델 목록을 확인하지 못했습니다. CLI 로그인·연결을 확인하고 다시 시도하거나 모델·추론 노력을 CLI 기본 설정으로 선택하세요.",
+      "이 서버의 Codex 모델 목록을 확인하지 못했습니다. CLI 로그인·연결을 확인하고 다시 시도하거나 모델·effort를 CLI 기본 설정으로 선택하세요.",
     );
   }
   const model = settings.model
@@ -84,14 +84,14 @@ export async function validateResearchSettings(
     throw new Error(
       settings.model
         ? `이 서버의 Codex 계정에서 ${settings.model} 모델을 사용할 수 없습니다. 모델 목록이나 CLI의 /model에서 선택하세요.`
-        : "이 서버의 Codex 기본 모델을 확인할 수 없습니다. 모델을 직접 선택하거나 추론 노력을 CLI 기본 설정으로 선택하세요.",
+        : "이 서버의 Codex 기본 모델을 확인할 수 없습니다. 모델을 직접 선택하거나 effort를 CLI 기본 설정으로 선택하세요.",
     );
   if (
     settings.effort !== "default" &&
     !model.efforts?.includes(settings.effort)
   )
     throw new Error(
-      `${model.name}에서 ${settings.effort} 추론 노력을 지원하는지 확인할 수 없거나 지원하지 않습니다. 목록의 지원 값이나 CLI 기본 설정을 선택하세요.`,
+      `${model.name}에서 effort ${settings.effort}를 쓸 수 없습니다. 목록의 값이나 CLI 기본 설정을 선택하세요.`,
     );
   return { ...settings, ...(settings.model ? { model: model.id } : {}) };
 }

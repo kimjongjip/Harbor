@@ -28,9 +28,10 @@ import {
   noteTidyProviders,
   trialOutcomeLabel,
   trialOutcomes,
-  type NoteChange,
+  type NoteAuthor,
   type NoteEntry,
   type NoteKind,
+  type NoteMetric,
   type NoteProblem,
   type NoteSettings,
   type Notebook,
@@ -42,15 +43,41 @@ import {
 import type { HostView } from "../shared/types";
 import { api } from "./api";
 import { Modal } from "./Dialogs";
+import { when } from "./when";
 import "./notes.css";
 
-const when = (at: number) =>
-  new Date(at).toLocaleString("ko-KR", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+/** Who wrote a line, in one part: the talk, or the CLI of one without a name.
+ * noteAuthorLabel has the server and the rest, for the line's `title`. */
+const writer = (author: NoteAuthor) =>
+  author.by === "agent"
+    ? author.title || noteAuthorLabel({ ...author, host: undefined })
+    : noteAuthorLabel(author).replace(/ \(.*/, "");
+/** Whether a result has this number. A short one can stand there for something
+ * else, so its name has to be there too. */
+function named(result: string, { name, value }: NoteMetric) {
+  const number = String(value);
+  return (
+    new RegExp(`(?<![\\d.])${number.replace(/[.+]/g, "\\$&")}(?!\\d|\\.\\d)`).test(
+      result.replace(/(\d),(?=\d{3})/g, "$1"),
+    ) &&
+    (number.length > 2 || result.includes(name))
+  );
+}
+/** A trial's result as it was written, with what it is compared against, and
+ * then the numbers it does not have. */
+function resultLine({ result = "", metrics = [] }: NoteEntry) {
+  const inside = metrics.filter((m) => named(result, m));
+  const against = inside
+    .filter((m) => m.baseline !== undefined)
+    .map(({ name, unit, baseline }) => noteMetricLabel({ name, unit, value: baseline! }))
+    .join(", ");
+  return [
+    result + (against && ` (기준 ${against})`),
+    ...metrics.filter((m) => !inside.includes(m)).map(noteMetricLabel),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 /** A notebook leaves the list; the file with the choices ("state") has only a
  * message to close. */
 const removable = (p: NoteProblem) => !p.restored && p.id !== "state";
@@ -100,27 +127,20 @@ export function NotesSidebar({
         aria-current={n.id === selectedId || undefined}
         onClick={() => onSelect(n.id)}
       >
-        <span>
-          <b title={n.name}>{n.name}</b>
-          {n.work > 0 && <em>{n.work}개 진행 중</em>}
-          {n.conflicts > 0 && (
-            <em className="warn" title="서로 다른 결과가 적힌 항목">
-              확인 {Math.ceil(n.conflicts / 2)}
-            </em>
-          )}
-        </span>
-        <small>
-          {n.kind === "project"
-            ? `사실 ${n.facts} · 시도 ${n.trials} · 글 ${n.posts}`
-            : `사실 ${n.facts}`}
-        </small>
+        <b title={n.name}>{n.name}</b>
+        {n.work > 0 && <em>진행 중</em>}
+        {n.conflicts > 0 && (
+          <em className="warn" title="서로 다른 결과가 적힌 항목">
+            확인 {Math.ceil(n.conflicts / 2)}
+          </em>
+        )}
       </button>
     </li>
   );
   return (
     <div className="notes-sidebar">
       <div className="harbor-side-label">
-        <span>프로젝트 노트</span>
+        <span>프로젝트</span>
         <button
           className="icon-button compact"
           aria-label="새 프로젝트"
@@ -168,10 +188,7 @@ export function NotesSidebar({
         </div>
       ))}
       {!projects.length && !adding && !problems.length && (
-        <p className="notes-muted notes-side-hint">
-          아직 프로젝트가 없습니다. 터미널에서 AI를 켜면 위쪽에 ‘어느
-          프로젝트?’가 나옵니다. 한 번 고르면 AI들이 여기에 스스로 적습니다.
-        </p>
+        <p className="notes-muted notes-side-hint">프로젝트가 없습니다.</p>
       )}
       <ul>{projects.map(row)}</ul>
       {others.length > 0 && (
@@ -355,10 +372,7 @@ function Entry({
           </p>
           {(entry.result || !!entry.metrics?.length) && (
             <p className="notes-detail">
-              <b>결과</b>{" "}
-              {[entry.result, ...(entry.metrics || []).map(noteMetricLabel)]
-                .filter(Boolean)
-                .join(" · ")}
+              <b>결과</b> {resultLine(entry)}
             </p>
           )}
           {entry.reason && (
@@ -374,9 +388,15 @@ function Entry({
               <button onClick={() => onAct("agree")}>둘 다 맞음</button>
             </p>
           )}
-          <small>
-            {when(entry.editedAt || entry.at)}
-            {entry.editedAt ? " 고침" : ""} · {noteAuthorLabel(entry.author)}
+          <small
+            title={
+              noteAuthorLabel(entry.author) +
+              (entry.archived || entry.editedAt ? `\n처음 적음 ${when(entry.at)}` : "")
+            }
+          >
+            {entry.archived
+              ? `${when(entry.archived.at)} 보관${entry.archived.reason ? ` · ${entry.archived.reason}` : ""}`
+              : `${when(entry.editedAt || entry.at)} · ${writer(entry.author)}`}
             {entry.evidence?.map((e) => (
               <span
                 key={e.path}
@@ -389,17 +409,10 @@ function Entry({
                       : "아직 확인하지 못한 파일입니다."
                 }
               >
-                {" · "}근거 {e.path}
-                {e.state === "missing" ? " (없음)" : ""}
+                {e.path}
+                {e.state === "missing" ? " 없음" : ""}
               </span>
             ))}
-            {entry.archived && (
-              <>
-                {" · "}
-                {when(entry.archived.at)} 보관
-                {entry.archived.reason ? `: ${entry.archived.reason}` : ""}
-              </>
-            )}
           </small>
         </div>
       </div>
@@ -443,31 +456,41 @@ function Goal({
   const [goal, setGoal] = useState("");
   const [constraints, setConstraints] = useState("");
   const [error, setError] = useState("");
-  if (!editing)
+  if (!editing) {
+    const written = !!(notebook.goal || notebook.constraints);
+    const edit = (
+      <button
+        className="button small"
+        title="AI는 읽기만 하고 바꾸지 못합니다."
+        onClick={() => {
+          setGoal(notebook.goal);
+          setConstraints(notebook.constraints);
+          setError("");
+          setEditing(true);
+        }}
+      >
+        <Pencil size={13} /> {written ? "고치기" : "목표 적기"}
+      </button>
+    );
+    if (!written) return edit;
     return (
       <section className="notes-goal">
-        <div>
-          <h3>목표</h3>
-          <p>{notebook.goal || <i>아직 없습니다.</i>}</p>
-        </div>
-        <div>
-          <h3>고정 조건</h3>
-          <p>{notebook.constraints || <i>아직 없습니다.</i>}</p>
-        </div>
-        <button
-          className="button small"
-          title="AI는 읽기만 하고 바꾸지 못합니다."
-          onClick={() => {
-            setGoal(notebook.goal);
-            setConstraints(notebook.constraints);
-            setError("");
-            setEditing(true);
-          }}
-        >
-          <Pencil size={13} /> 고치기
-        </button>
+        {notebook.goal && (
+          <div>
+            <h3>목표</h3>
+            <p>{notebook.goal}</p>
+          </div>
+        )}
+        {notebook.constraints && (
+          <div>
+            <h3>고정 조건</h3>
+            <p>{notebook.constraints}</p>
+          </div>
+        )}
+        {edit}
       </section>
     );
+  }
   return (
     <form
       className="notes-form notes-goal-form"
@@ -505,16 +528,6 @@ function Goal({
   );
 }
 
-const actionLabel: Record<NoteChange["action"], string> = {
-  add: "추가",
-  edit: "수정",
-  archive: "보관",
-  restore: "되돌림",
-  settings: "목표·조건",
-  tidy: "밤 정리",
-  undo: "변경 취소",
-};
-
 function History({
   notebook,
   onUndo,
@@ -532,10 +545,12 @@ function History({
         <li key={c.revision} className={c.undone ? "undone" : ""}>
           <details>
             <summary>
-              <span className="notes-topic">{actionLabel[c.action]}</span>
+              {/* The others say themselves what was done. */}
+              {c.action === "add" && <span className="notes-topic">추가</span>}
               <span>{c.summary}</span>
-              <small>
-                {when(c.at)} · {noteAuthorLabel(c.author)}
+              <small title={noteAuthorLabel(c.author)}>
+                {when(c.at)}
+                {c.action === "tidy" ? "" : ` · ${writer(c.author)}`}
               </small>
             </summary>
             {[
@@ -596,8 +611,7 @@ export function NightSettings({
           <span>
             <b>일을 끝낼 때 한 번 더 확인</b>
             <small>
-              실험이나 코드 수정을 한 AI에게 끝내기 전에 남길 것이 있는지 한 번
-              묻습니다. 간단한 질문에는 묻지 않습니다.
+              실험이나 코드 수정을 끝낸 AI에게 노트에 남길 것이 있는지 묻습니다.
             </small>
           </span>
         </label>
@@ -610,9 +624,8 @@ export function NightSettings({
           <span>
             <b>일지 쓰기</b>
             <small>
-              하는 일, 나눈 얘기, 결과를 낮에는 한 시간쯤마다 더하고 밤에 하루치로
-              마무리합니다. 일요일 밤에는 한 주를 한 장으로 씁니다. 쓴 일지는 지우지
-              않습니다. 새로 나눈 얘기가 있을 때마다 고른 AI의 사용량을 씁니다.
+              한 일과 결과를 날마다, 주마다 기록합니다. 새 대화가 있을 때마다 AI
+              사용량을 씁니다.
             </small>
           </span>
         </label>
@@ -625,14 +638,13 @@ export function NightSettings({
           <span>
             <b>밤마다 노트 정리</b>
             <small>
-              그날 일한 프로젝트마다 하루 한 번, 빠진 것을 채우고 겹치는 줄을
-              합칩니다. 고른 AI의 사용량을 조금 씁니다. 지우지 않고 보관함으로
-              옮깁니다.
+              빠진 것을 채우고 겹치는 줄을 보관함으로 옮깁니다. 하루 한 번 AI
+              사용량을 씁니다.
             </small>
           </span>
         </label>
         <div className="notes-tidy-fields">
-          <label>
+          <label title="이 시각 뒤에 한 일은 다음 날 일지에 들어갑니다. PC나 Harbor가 꺼져 있었으면 다음에 켰을 때 합니다.">
             <span>시작 시각</span>
             <input
               type="time"
@@ -646,7 +658,7 @@ export function NightSettings({
             />
           </label>
           <label>
-            <span>쓰고 정리할 AI (이 PC)</span>
+            <span>사용할 AI</span>
             <select
               value={draft.tidyProvider}
               disabled={!draft.tidy && !draft.journal}
@@ -665,10 +677,6 @@ export function NightSettings({
             </select>
           </label>
         </div>
-        <small>
-          이 시각 뒤에 한 일은 다음 날 일지에 들어갑니다. PC나 Harbor가 꺼져 있었으면 다음에
-          켰을 때 합니다.
-        </small>
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -798,20 +806,14 @@ export function NotesPage({
     return (
       <div className="notes-page notes-empty">
         {known ? (
-          <p>노트를 읽는 중…</p>
+          <p>불러오는 중…</p>
         ) : (
           <>
-            <h2>AI들이 함께 쓰는 노트</h2>
+            <h2>프로젝트 노트</h2>
             <p>
-              이 PC와 서버의 Claude Code·Codex·agy가 같은 프로젝트의 노트를 함께
-              읽고 씁니다. 알아낸 것, 해 본 것과 결과, 서로에게 남긴 글이
-              자동으로 쌓입니다.
+              터미널 위쪽의 ‘프로젝트 선택’에서 고르면 그 프로젝트의 AI들이
+              노트를 함께 읽고 씁니다.
             </p>
-            <ol>
-              <li>터미널에서 평소처럼 AI를 켭니다.</li>
-              <li>터미널 위쪽의 ‘어느 프로젝트?’를 눌러 한 번 고릅니다.</li>
-              <li>그 뒤에는 AI가 알아서 읽고 적습니다.</li>
-            </ol>
           </>
         )}
       </div>
@@ -819,22 +821,24 @@ export function NotesPage({
   const count = (kind: NoteKind) =>
     current.entries.filter((e) => !e.archived && e.kind === kind).length;
   const project = current.kind === "project";
-  const tabs: [Tab, string][] = [
-    ["facts", `알아낸 사실 ${count("fact")}`],
+  const tabs: [Tab, string, number?][] = [
+    ["facts", "알아낸 사실", count("fact")],
     ...(project
       ? ([
-          ["trials", `시도 기록 ${count("trial")}`],
-          ["board", `게시판 ${count("post")}`],
-        ] as [Tab, string][])
+          ["trials", "시도 기록", count("trial")],
+          ["board", "게시판", count("post")],
+        ] as [Tab, string, number][])
       : []),
-    ["archive", `보관함 ${current.entries.filter((e) => e.archived).length}`],
+    ["archive", "보관함"],
     ["history", "변경 이력"],
   ];
   const kind: NoteKind = tab === "trials" ? "trial" : tab === "board" ? "post" : "fact";
-  const copies = view?.copies.filter((c) =>
-    current.kind === "project"
-      ? current.folders.some((f) => f.hostId === c.hostId)
-      : current.kind === "common" || current.hostId === c.hostId,
+  const failed = view?.copies.filter(
+    (c) =>
+      c.error &&
+      (current.kind === "project"
+        ? current.folders.some((f) => f.hostId === c.hostId)
+        : current.kind === "common" || current.hostId === c.hostId),
   );
   const report = view?.tidy.reports.find((r) => r.notebookId === id);
   const others = state?.notebooks.some((n) => n.kind === "common");
@@ -928,7 +932,12 @@ export function NotesPage({
           <button
             className="button small"
             disabled={view?.tidy.running}
-            title="빠진 것을 채우고 겹치는 줄을 합칩니다. AI를 한 번 씁니다."
+            title={
+              "빠진 것을 채우고 겹치는 줄을 합칩니다. AI를 한 번 씁니다." +
+              (report?.ok
+                ? `\n마지막 정리 ${when(report.at)}${report.detail ? `\n${report.detail}` : ""}`
+                : "")
+            }
             onClick={() => void act("/tidy", {})}
           >
             <Sparkles size={13} /> {view?.tidy.running ? "정리 중…" : "지금 정리"}
@@ -965,8 +974,8 @@ export function NotesPage({
         ) : (
           <p className="notes-muted">
             {current.kind === "common"
-              ? "노트가 있는 모든 프로젝트의 AI가 읽습니다. 여기에는 직접 적은 것만 들어갑니다."
-              : "이 서버에서 쓰는 프로젝트의 AI가 읽습니다. 서버의 GPU, 폴더, 설치된 버전처럼 이 서버에만 맞는 내용입니다."}
+              ? "모든 프로젝트의 AI가 읽습니다. 직접 적은 것만 들어갑니다."
+              : "이 서버를 쓰는 프로젝트의 AI가 읽습니다."}
           </p>
         )}
         {current.work.length > 0 && (
@@ -976,8 +985,8 @@ export function NotesPage({
               {current.work.map((w) => (
                 <li key={w.id}>
                   <span>{w.text}</span>
-                  <small>
-                    {noteAuthorLabel(w.author)} · {when(w.startedAt)} 시작
+                  <small title={noteAuthorLabel(w.author)}>
+                    {writer(w.author)} · {when(w.startedAt)}
                   </small>
                   <button
                     aria-label={`${w.text} 표시 지우기`}
@@ -992,7 +1001,7 @@ export function NotesPage({
           </section>
         )}
         <div className="notes-tabs" role="tablist">
-          {tabs.map(([key, label]) => (
+          {tabs.map(([key, label, lines]) => (
             <button
               key={key}
               role="tab"
@@ -1004,77 +1013,57 @@ export function NotesPage({
               }}
             >
               {label}
+              {!!lines && ` ${lines}`}
             </button>
           ))}
         </div>
         {body}
         <footer>
-          {project && (
+          {project && current.folders.length > 0 && (
             <section>
               <h3>연결된 폴더</h3>
-              {current.folders.length ? (
-                <ul>
-                  {current.folders.map((f) => (
-                    <li key={f.hostId + f.path}>
-                      <Folder size={13} />
-                      <span>
-                        {hostName(f.hostId)} · {f.path}
-                        {f.exact ? " (이 폴더만)" : ""}
-                      </span>
-                      <button
-                        aria-label={`${f.path} 연결 풀기`}
-                        title="연결 풀기"
-                        onClick={() => void act("/unlink", f)}
-                      >
-                        <X size={13} />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="notes-muted">
-                  아직 없습니다. 터미널 위쪽의 ‘어느 프로젝트?’에서 고르면
-                  연결됩니다.
-                </p>
-              )}
+              <ul>
+                {current.folders.map((f) => (
+                  <li key={f.hostId + f.path}>
+                    <Folder size={13} />
+                    <span>
+                      {hostName(f.hostId)} · {f.path}
+                      {f.exact ? " (이 폴더만)" : ""}
+                    </span>
+                    <button
+                      aria-label={`${f.path} 연결 풀기`}
+                      title="연결 풀기"
+                      onClick={() => void act("/unlink", f)}
+                    >
+                      <X size={13} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
             </section>
           )}
-          {!!copies?.length && (
+          {!!failed?.length && (
             <section>
               <h3>서버 사본</h3>
               <ul>
-                {copies.map((c) => (
+                {failed.map((c) => (
                   <li key={c.hostId}>
                     <span>
-                      {hostName(c.hostId)} ·{" "}
-                      {c.error ? (
-                        <em className="missing">{c.error}</em>
-                      ) : c.syncedAt ? (
-                        `${when(c.syncedAt)}에 맞춤`
-                      ) : (
-                        "연결되면 만듭니다"
-                      )}
+                      {hostName(c.hostId)} · <em className="missing">{c.error}</em>
                     </span>
                   </li>
                 ))}
               </ul>
             </section>
           )}
-          {report && (
-            <section>
-              <h3>최근 정리</h3>
-              <p className="notes-muted">
-                {when(report.at)} ·{" "}
-                {report.ok
-                  ? `추가 ${report.added} · 합침 ${report.merged} · 보관 ${report.retired}`
-                  : "하지 못했습니다"}
-                {report.detail ? ` · ${report.detail}` : ""}
-              </p>
-            </section>
+          {report && !report.ok && (
+            <p className="notes-muted" title={when(report.at)}>
+              정리하지 못했습니다. {report.detail}
+            </p>
           )}
           {!!view?.rejected.length && (
             <section>
-              <h3>서버에서 왔지만 적지 못한 메모</h3>
+              <h3>저장하지 못한 메모</h3>
               <button
                 className="button small"
                 onClick={() =>
@@ -1089,8 +1078,8 @@ export function NotesPage({
                 {view.rejected.map((r) => (
                   <li key={r.id}>
                     <div>
-                      <small>
-                        {hostName(r.hostId)} · {when(r.at)} · {r.reason}
+                      <small title={when(r.at)}>
+                        {hostName(r.hostId)} · {r.reason}
                       </small>
                       <p>{r.text || "(내용을 표시하지 않음)"}</p>
                     </div>
@@ -1137,22 +1126,17 @@ export function NotesPage({
             </section>
           )}
           {!others && (
-            <section>
-              <button
-                className="button small ghost"
-                onClick={() =>
-                  void api<Notebook>("/notes/common", {})
-                    .then((n) => onSelect(n.id))
-                    .catch((e: Error) => onError(e.message))
-                }
-              >
-                <Plus size={13} /> 모든 프로젝트에 적용할 공통 노트 만들기
-              </button>
-              <p className="notes-muted">
-                노트가 있는 모든 프로젝트의 AI가 읽습니다. 프로젝트가 없는
-                대화는 읽지 않습니다.
-              </p>
-            </section>
+            <button
+              className="button small ghost"
+              title="모든 프로젝트의 AI가 읽습니다."
+              onClick={() =>
+                void api<Notebook>("/notes/common", {})
+                  .then((n) => onSelect(n.id))
+                  .catch((e: Error) => onError(e.message))
+              }
+            >
+              <Plus size={13} /> 공통 노트 만들기
+            </button>
           )}
         </footer>
       </div>
@@ -1167,9 +1151,9 @@ export function NotesPage({
         <Modal title="프로젝트 지우기" subtitle={current.name} onClose={() => setRemoving(false)}>
           <div className="modal-body">
             <p>
-              이 프로젝트의 노트를 목록에서 지웁니다. AI들은 더 이상 읽지 않고,
-              서버의 사본도 지웁니다. 프로젝트 폴더의 파일은 그대로입니다. 노트
-              원본 파일은 이 PC의 Harbor 데이터 폴더에 남습니다.
+              노트가 목록에서 없어지고 AI들도 더 이상 읽지 않습니다. 프로젝트
+              파일은 그대로이고 노트 원본은 이 PC의 Harbor 데이터 폴더에
+              남습니다.
             </p>
           </div>
           <footer className="modal-footer">

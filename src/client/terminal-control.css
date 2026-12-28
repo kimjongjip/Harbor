@@ -6,16 +6,12 @@
   min-width: 0;
   padding: 0 12px;
   border-bottom: 0;
-  background: var(--fill);
-  color: var(--muted);
-  font-size: 12px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 13px;
   z-index: 2;
   margin: 0 12px 8px 4px;
   border-radius: 12px;
-}
-.terminal-control-bar.viewing {
-  background: var(--warning-soft);
-  color: var(--warning);
 }
 .terminal-control-mode {
   display: inline-flex;
@@ -23,9 +19,6 @@
   gap: 7px;
   flex-shrink: 0;
   font-size: 13px;
-}
-.terminal-control-bar.controlling .terminal-control-mode {
-  color: var(--muted);
 }
 .terminal-control-description {
   flex: 1;
@@ -76,7 +69,34 @@
   font-size: 12px;
 }
 @media (max-width: 1400px) {
-  .terminal-control-bar.in-toolbar .terminal-control-description {
+  .terminal-control-bar.in-toolbar:not(.failed) .terminal-control-description {
     display: none;
   }
+}
+/* For screen readers only, and no gap for it in the top bar. */
+.terminal-control-bar.quiet {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.terminal-control-slot:has(> .quiet) {
+  position: absolute;
+}
+/* On, the button also has words. The row of a split terminal has no room for
+   them; there the colour says it. */
+button.icon-button.compact.terminal-auto-accept[aria-pressed="true"] {
+  width: auto;
+  gap: 4px;
+  padding: 4px 6px;
+  color: var(--accent);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.terminal-card-header .terminal-auto-accept > span {
+  display: none;
 }

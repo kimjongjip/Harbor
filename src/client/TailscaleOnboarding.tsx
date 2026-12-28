@@ -34,10 +34,11 @@ export function TailscaleOnboarding({
     lastAddress = useRef("");
   const address = useRef(onAddress);
   address.current = onAddress;
-  async function refresh() {
+  /** Only a check the user asked for shows on the button, not the one every 5 s. */
+  async function refresh(asked = false) {
+    if (asked) setChecking(true);
     if (refreshing.current) return;
     refreshing.current = true;
-    setChecking(true);
     try {
       const s = await api<Setup>("/mobile/setup", undefined, "GET");
       if (!alive.current) return;
@@ -97,9 +98,14 @@ export function TailscaleOnboarding({
         <li>
           <b>Tailscale 설치</b>
           <span>
-            {status?.installed ? "설치됨" : status ? "설치 필요" : "확인 중…"}
+            {status
+              ? status.installed
+                ? "설치됨"
+                : "설치 필요"
+              : !error && "확인 중…"}
           </span>
-          {!status?.installed &&
+          {(status || error) &&
+            !status?.installed &&
             (status?.canInstall ? (
               <button disabled={running} onClick={() => void start("install")}>
                 Tailscale 설치
@@ -117,11 +123,12 @@ export function TailscaleOnboarding({
         <li>
           <b>내 계정으로 로그인</b>
           <span>
-            {status?.connected
-              ? "연결됨"
-              : status?.loggedIn
-                ? "로그인됨 · 연결 꺼짐"
-                : "로그인 필요"}
+            {status &&
+              (status.connected
+                ? "연결됨"
+                : status.loggedIn
+                  ? "로그인됨 · 연결 꺼짐"
+                  : "로그인 필요")}
           </span>
           {status?.installed && !status.connected && (
             <button disabled={running} onClick={() => void start("login")}>
@@ -141,12 +148,8 @@ export function TailscaleOnboarding({
           Tailscale 로그인 계속
         </a>
       )}
-      <p>
-        설치는 Windows 확인 창에서 승인하고, 로그인은 공식 Tailscale 화면에서
-        완료하세요. Harbor에 계정 비밀번호를 입력할 필요가 없습니다.
-      </p>
-      <button disabled={checking} onClick={() => void refresh()}>
-        {checking ? "상태 확인 중…" : "설치·로그인 상태 다시 확인"}
+      <button disabled={checking} onClick={() => void refresh(true)}>
+        {checking ? "확인 중…" : "다시 확인"}
       </button>
       {error && <p role="alert">{error}</p>}
     </section>

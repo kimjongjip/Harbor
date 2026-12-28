@@ -123,10 +123,10 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       // picks the moderator.
       await chair.waitFor();
       assert.equal(await everyone.getAttribute("aria-checked"), "true");
-      assert.match(await composer.getAttribute("placeholder") || "", /끼어들기 · 모든 참여자에게 보이고/);
+      assert.equal(await composer.getAttribute("placeholder"), "모두에게 보냅니다. @이름:으로 물으면 그 AI가 답합니다.");
       await chair.click();
       assert.equal(await chair.getAttribute("aria-checked"), "true");
-      assert.match(await composer.getAttribute("placeholder") || "", /사회자에게만 보냅니다 · 참여자는 보지 못하고/);
+      assert.equal(await composer.getAttribute("placeholder"), "사회자에게만 보냅니다");
       const submit = page.getByRole("button", { name: "사회자에게 보내기" });
       assert.equal(await submit.isDisabled(), true, "nothing to send yet");
       await composer.fill(secret);
@@ -135,7 +135,7 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       // The user's message, apart from the debate, then the wait.
       const mine = page.locator('.debate-message.is-aside[data-side="right"]');
       await mine.waitFor();
-      assert.match(await mine.locator("header").innerText(), /나 → 사회자[\s\S]*사회자에게만 · 참여자는 못 봄/);
+      assert.equal(await mine.locator("header").innerText(), "나 → 사회자");
       assert.match(await mine.innerText(), /읽기 경로만 보게 해 줘/);
       assert.equal(await composer.inputValue(), "");
       assert.equal(await composer.getAttribute("placeholder"), "사회자가 답하는 중입니다…");
@@ -148,7 +148,7 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       // The moderator answers the user, and passes on what the debaters need.
       const reply = page.locator('.debate-message.is-aside[data-side="left"]');
       await reply.waitFor({ timeout: 15000 });
-      assert.match(await reply.locator("header").innerText(), /사회자[\s\S]*나에게 답/);
+      assert.match(await reply.locator("header").innerText(), /^사회자 → 나\s+\d+초$/);
       assert.match(await reply.innerText(), /읽기 경로에 집중하도록 전하겠습니다/);
       assert.doesNotMatch(await reply.innerText(), /참여자에게\]|사용자 결정/);
       const relay = page.locator(".debate-message.kind-moderator", { has: page.locator(".debate-tag.is-relay") });
@@ -156,12 +156,12 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       assert.equal(await relay.locator(".debate-tag.is-relay").innerText(), "내 요청 전달");
       assert.match(await relay.innerText(), /사용자 결정: 이번 토론은 읽기 경로만 다룹니다/);
       assert.equal(await relay.getAttribute("data-side"), "center");
-      assert.match(await composer.getAttribute("placeholder") || "", /사회자에게만 보냅니다/);
+      assert.equal(await composer.getAttribute("placeholder"), "사회자에게만 보냅니다");
       await page.screenshot({ path: join(directory, "aside.png") });
 
       // Back to everyone: the usual interjection.
       await everyone.click();
-      assert.match(await composer.getAttribute("placeholder") || "", /끼어들기 · 모든 참여자에게/);
+      assert.equal(await composer.getAttribute("placeholder"), "모두에게 보냅니다. @이름:으로 물으면 그 AI가 답합니다.");
       await page.getByRole("button", { name: "끼어들기" }).waitFor();
 
       release();

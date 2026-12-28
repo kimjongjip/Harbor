@@ -60,7 +60,14 @@ export function useChatPlace() {
     };
     keepPlace.current = keep;
     node.addEventListener("scroll", scroll, { passive: true });
-    const touch = (event: TouchEvent) => void (held.current = event.touches.length > 0);
+    // The end of a touch is told to the element it began on, and to nobody else
+    // when a new text has replaced that element meanwhile.
+    const touch = (event: TouchEvent) => {
+      held.current = event.touches.length > 0;
+      if (event.type !== "touchstart") return;
+      for (const name of ["touchend", "touchcancel"] as const)
+        event.target?.addEventListener(name, touch as EventListener, { once: true, passive: true });
+    };
     const touches = ["touchstart", "touchend", "touchcancel"] as const;
     for (const name of touches) node.addEventListener(name, touch, { passive: true });
     const observer = new ResizeObserver(keep);

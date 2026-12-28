@@ -143,7 +143,7 @@ createRoot(document.getElementById("root")).render(<Fixture/>);`,
       await page.evaluate(async()=>{
         await (window as any).repaint("\x1b[2J\x1b[H────────────────────────\r\n> \r\n────────────────────────\r\nauto · Gemini 4 Carbon · high · 4 task(s) · /tasks");
       });
-      await page.getByText("작업 4개 · /tasks",{exact:true}).waitFor();
+      await page.getByTitle("/tasks로 목록 보기",{exact:true}).filter({hasText:/^작업 4개$/}).waitFor();
       const footer = page.locator(".terminal-conversation .terminal-flow-composer");
       await page.waitForFunction(()=>!document.querySelector(".terminal-conversation .terminal-flow-composer")?.textContent?.includes("/tasks"));
       assert.match(await footer.innerText(), /Gemini 4 Carbon/);

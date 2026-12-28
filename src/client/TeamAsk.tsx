@@ -90,6 +90,8 @@ export const TeamAskBox = memo(function TeamAskBox({
     <div
       className="ask-box"
       data-kind={ask.kind}
+      role="group"
+      aria-label={permission ? `${ask.who} · 허락이 필요한 명령` : `${ask.who}의 질문`}
       ref={box}
       tabIndex={-1}
       onKeyDown={(event) => {
@@ -97,15 +99,14 @@ export const TeamAskBox = memo(function TeamAskBox({
         if (event.repeat && event.target instanceof HTMLButtonElement) event.preventDefault();
       }}
     >
-      <small>{permission ? `${ask.who} · 허락이 필요한 명령` : `${ask.who}의 질문`}</small>
+      <small>{ask.who}</small>
       <p>{withoutMarks(ask.text)}</p>
-      {ask.part && <small>멈춘 부분</small>}
       {(ask.part || ask.detail) && <pre>{ask.part || ask.detail}</pre>}
       {ask.part && ask.detail && (
         <details>
           <summary>
             <ChevronRight size={14} aria-hidden="true" />
-            명령 전체 보기 · {ask.detail.length.toLocaleString()}자
+            명령 전체 보기
           </summary>
           <pre>{ask.detail}</pre>
         </details>

@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from "react";
 import { Activity, ChevronDown, Coffee, Cpu, RefreshCw } from "lucide-react";
 import { api } from "./api";
+import { when } from "./when";
 import type {
   AccountQuota,
   CodexContextSettings as ContextSettings,
@@ -46,7 +47,7 @@ function usePoll<T>(
         } catch {
           if (!disposed)
             setError(
-              "정보를 불러오지 못했습니다. 서버 연결과 Harbor 버전을 확인해주세요.",
+              "불러오지 못했습니다. 서버 연결을 확인하세요.",
             );
         } finally {
           clearTimeout(timeout);
@@ -67,42 +68,34 @@ function usePoll<T>(
     refresh: () => setRefresh((n) => n + 1),
   };
 }
-const tokens = (n: number | null) =>
-  n === null
-    ? "확인 필요"
-    : n >= 1000000
-      ? `${(n / 1000000).toFixed(2)}M`
-      : `${(n / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })}k`;
-function displayedWindows(account: AccountQuota) {
-  if (account.provider !== "claude") return account.windows;
-  return ["7일 한도", "7일 Fable 한도"].map(
-    (label) =>
-      account.windows.find((w) => w.label === label) || {
-        label,
-        remaining: null,
-        resetsAt: undefined,
-      },
+const tokens = (n: number) =>
+  n >= 1000000
+    ? `${(n / 1000000).toFixed(2)}M`
+    : `${(n / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })}k`;
+/** Of Claude the weekly limits, that of Fable last. */
+function displayedWindows({ provider, windows }: AccountQuota) {
+  if (provider !== "claude") return windows;
+  return ["7일 한도", "7일 Fable 한도"].flatMap(
+    (label) => windows.find((w) => w.label === label) ?? [],
   );
 }
+/** A limit resets within days, so the year says nothing. */
+const resetTime = (at: number) => when(at).replace(/^\d+년 /, "");
 function AccountQuotaRow({ account }: { account: AccountQuota }) {
   const name = { codex: "Codex", claude: "Claude", antigravity: "Antigravity" }[account.provider];
   const windows = displayedWindows(account);
-  const measured = new Date(account.updatedAt).toLocaleTimeString("ko-KR");
+  if (!windows.length && !account.error) return null;
+  const measured = `${account.stale ? "이전 수치, " : ""}${when(account.updatedAt)} 기준`;
   return <article className="account-quota" aria-label={name}>
-    <strong className="quota-provider" title={[account.account, account.plan, measured].filter(Boolean).join(" · ")}>
-      {name}{account.stale && <small>이전 수치</small>}
-    </strong>
-    <div className="quota-limits">
+    <strong className="quota-provider" title={[account.account, account.plan, measured].filter(Boolean).join("\n")}>{name}</strong>
+    {windows.length > 0 && <div className="quota-limits">
       {windows.map((w,i) => <div className="quota-window" key={w.label+i}>
         <div><span title={w.label}>{w.label.replace(/^codex\s+/i, "").replace(/ 한도$/, "").replace("7일 Fable","Fable")}</span>
-          <b>{w.remaining === null ? (account.error ? "확인 불가" : "미제공") : Math.round(w.remaining)+"%"}</b></div>
-        {w.remaining !== null && <progress aria-label={w.label+" 남은 비율"} max={100} value={w.remaining} className={w.remaining<10?"critical":w.remaining<30?"low":undefined}/>}
-        {w.resetsAt && <small className="quota-reset" title={new Date(w.resetsAt).toLocaleString("ko-KR")}>
-          {new Intl.DateTimeFormat("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(w.resetsAt)} 초기화
-        </small>}
+          <b>{Math.round(w.remaining)}%</b></div>
+        <progress aria-label={w.label+" 남은 비율"} max={100} value={w.remaining} className={w.remaining<10?"critical":w.remaining<30?"low":undefined}/>
+        {w.resetsAt && <small className="quota-reset">{resetTime(w.resetsAt)} 초기화</small>}
       </div>)}
-      {!windows.length && !account.error && <small>미제공</small>}
-    </div>
+    </div>}
     {account.error && <p className="insights-warning">{account.error}</p>}
   </article>;
 }
@@ -125,19 +118,19 @@ export const AccountUsagePanel = memo(function AccountUsagePanel({
   const accounts = [...(Array.isArray(data?.accounts) ? data.accounts : []), ...(agy.data?.provider==="antigravity" ? [agy.data] : [])];
   if (!hostId || (data && !Array.isArray(data.accounts))) return null;
   return (
-    <section className="account-usage-panel" aria-label="AI 구독 한도">
+    <section className="account-usage-panel" aria-label="AI 남은 한도">
       <header>
         <button
           className="insights-heading"
           onClick={() => setOpen(!open)}
           aria-expanded={open}
         >
-          <ChevronDown size={14} /> AI 잔여 한도
+          <ChevronDown size={14} /> AI 남은 한도
         </button>
         <small className="quota-server" title={hostName}>{hostName}</small>
         <button
           className="icon-button"
-          title="사용 한도 새로고침 (최소 15초 간격, 요청 제한 시 대기)"
+          title="사용 한도 새로고침"
           onClick={() => { refresh(); agy.refresh(); }}
         >
           <RefreshCw size={13} />
@@ -146,7 +139,7 @@ export const AccountUsagePanel = memo(function AccountUsagePanel({
       {open && (
         <>
           {error && <p role="status">{error}</p>}
-          {!data && !error && <p>구독 한도를 확인하고 있습니다…</p>}
+          {!data && !error && <p>불러오는 중…</p>}
           <div className="quota-accounts">
             {accounts.map(account => <AccountQuotaRow key={account.provider} account={account}/>)}
           </div>
@@ -185,10 +178,10 @@ export function CodexContextSettings({
   return (
     <section className={`codex-context-settings${compact ? " compact" : ""}`}>
       <h3>Codex 컨텍스트</h3>
-      <p>
+      <p title={data?.profile && `프로필 ${data.profile}`}>
         {data
-          ? `${data.model}${data.profile ? ` · ${data.profile}` : ""} · 현재 ${tokens(data.current)} / 지원 최대 ${tokens(data.maximum)}`
-          : error || "이 서버의 모델 설정을 확인하고 있습니다…"}
+          ? `${data.model}${data.current ? ` · ${tokens(data.current)}` : ""}`
+          : error || "불러오는 중…"}
       </p>
       <div className="insights-actions">
         <button
@@ -250,33 +243,21 @@ export function CodexSessionContext({
     !data ||
     data.customProvider ||
     !data.current ||
-    (model && data.model !== model)
+    (model && data.model !== model) ||
+    sessionWindow == null ||
+    sessionWindow === data.current ||
+    sessionWindow === data.usable
   )
     return null;
-  const pending =
-    sessionWindow != null &&
-    data.usable != null &&
-    sessionWindow !== data.usable &&
-    sessionWindow !== data.current;
   return (
-    <div className="codex-session-context" role="status">
-      <span>
-        저장된 설정 <b>{tokens(data.current)}</b>
-        {data.usable != null
-          ? ` · 사용 가능 ${(data.usable / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })}k`
-          : ""}
-      </span>
-      {pending && (
-        <p title="Codex를 정상 종료한 뒤 같은 대화를 재개하고 다음 응답에서 한도를 확인하세요.">
-          적용 대기 · 다음 Codex 실행부터
-        </p>
-      )}
-      {data.usable == null &&
-        sessionWindow != null &&
-        sessionWindow !== data.current && (
-          <p>설정 변경은 다음 Codex 실행부터 적용됩니다.</p>
-        )}
-    </div>
+    <p
+      className="codex-session-context"
+      role="status"
+      title="Codex를 정상 종료한 뒤 같은 대화를 재개하고 다음 응답에서 한도를 확인하세요."
+    >
+      다음 실행부터 {tokens(data.current)}
+      {data.usable != null && ` (사용 가능 ${tokens(data.usable)})`}
+    </p>
   );
 }
 
@@ -298,38 +279,33 @@ export const TerminalWorkList = memo(function TerminalWorkList({
     background: "백그라운드",
   };
   const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
-  if (data && !error && !data.error && !jobs.length) return null;
+  const failure = error || data?.error;
+  if (!jobs.length && !failure) return null;
   return (
     <section className="terminal-work-list" aria-label="백그라운드 작업">
       <h4>
         <Activity size={14} /> 백그라운드 작업
       </h4>
-      {(error || data?.error) && (
-        <p className="insights-warning">{error || data?.error}</p>
-      )}
+      {failure && <p className="insights-warning">{failure}</p>}
       {jobs.map((job) => (
         <article key={job.id} className={job.state === "ended" ? "ended" : ""}>
           {job.state === "running" ? (
-            <Cpu size={18} className="work-pulse" />
+            <Cpu size={18} className="work-pulse" role="img" aria-label="실행 중" />
           ) : (
             <Coffee size={18} />
           )}
           <div>
-            <b>
-              {labels[job.kind]} ·{" "}
-              {job.state === "running" ? "실행 중" : "종료"}
-            </b>
-            <p title={job.task}>{job.task}</p>
+            <b title={`${job.task}, PID ${job.pid}`}>{job.task}</b>
             <small>
-              PID {job.pid}
-              {job.memoryMiB !== undefined
-                ? ` · GPU 메모리 ${job.memoryMiB.toLocaleString()} MiB`
-                : ""}
+              {labels[job.kind]}
+              {job.state === "ended"
+                ? " · 종료"
+                : job.memoryMiB !== undefined &&
+                  ` · ${job.memoryMiB.toLocaleString()} MiB`}
             </small>
           </div>
         </article>
       ))}
-      {!data && !error && <p>작업 확인 중…</p>}
     </section>
   );
 });

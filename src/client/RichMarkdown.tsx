@@ -122,7 +122,7 @@ function MarkdownImage({
           <Image size={20} />
           <span>
             <b>{alt || "이미지"}</b>
-            <small>{error || "이미지 불러오는 중…"}</small>
+            <small>{error || "불러오는 중…"}</small>
           </span>
           <ExternalLink size={13} />
         </button>

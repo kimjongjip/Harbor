@@ -221,36 +221,6 @@
   padding: 13px 17px;
   gap: 11px;
 }
-.terminal-command-example {
-  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
-  color: var(--text);
-  font-family: var(--font-mono);
-  display: flex;
-  gap: 18px;
-  margin-top: 8px;
-}
-.terminal-command-example > span {
-  color: var(--muted);
-}
-.terminal-start-guide {
-  display: flex;
-  gap: 11px;
-  padding: 15px;
-  border: 0;
-  border-radius: 14px;
-  background: var(--panel);
-  margin: 15px 0;
-}
-.terminal-start-guide b {
-  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
-  font-weight: 600;
-}
-.terminal-start-guide p {
-  line-height: 1.8;
-  margin-top: 7px;
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
-}
 .directory-explorer {
   min-height: 160px;
   display: flex;
@@ -270,18 +240,9 @@
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .explorer-header b {
+  flex: 1;
   white-space: nowrap;
   font-weight: 650;
-}
-.explorer-header > span {
-  flex: 1;
-  min-width: 0;
-  text-align: right;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .explorer-path {
   display: flex;
@@ -358,7 +319,7 @@
   margin: 0 8px;
   color: var(--red);
   background: var(--error-soft);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -378,7 +339,7 @@
   gap: 10px;
   padding: 24px 15px;
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   text-align: center;
 }
 .explorer-drop-overlay {
@@ -410,8 +371,7 @@
   color: var(--accent);
   overflow-wrap: anywhere;
 }
-.directory-menu-scrim,
-.notification-scrim {
+.directory-menu-scrim {
   position: fixed;
   inset: 0;
   z-index: 80;
@@ -444,105 +404,6 @@
 .directory-context-menu > .danger:hover {
   background: var(--error-soft);
 }
-.notification-center {
-  position: relative;
-}
-.notification-button {
-  position: relative;
-  height: 31px;
-  min-width: 31px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  border-radius: 8px;
-  color: var(--muted);
-}
-.notification-button.has-unread {
-  color: var(--warning);
-  background: var(--warning-soft);
-}
-.notification-button b {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-}
-.notification-panel {
-  position: absolute;
-  z-index: 81;
-  top: 39px;
-  right: 0;
-  width: min(360px, 90vw);
-  border: 0;
-  border-radius: 12px;
-  box-shadow: 0 8px 28px #0000001f;
-  background: var(--bg);
-  overflow: hidden;
-}
-.notification-panel > header {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 8px 12px;
-  border-bottom: 0;
-}
-.notification-panel > header > b {
-  flex: 1;
-}
-.notification-empty {
-  padding: 35px 24px;
-  display: flex;
-  align-items: center;
-  text-align: center;
-  gap: 12px;
-  flex-direction: column;
-  color: var(--muted);
-}
-.notification-empty small {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  line-height: 1.7;
-}
-.notification-list {
-  max-height: 420px;
-  overflow-y: auto;
-}
-.notification-item {
-  text-align: left;
-  width: 100%;
-  padding: 13px 15px;
-  border-bottom: 0;
-}
-.notification-item:hover {
-  background: var(--panel);
-}
-.notification-item.unread {
-  background: var(--warning-soft);
-  border-left: 3px solid var(--warning);
-}
-.notification-item-title {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-weight: 600;
-  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
-}
-.notification-item time {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  font-weight: 400;
-  white-space: nowrap;
-}
-.notification-item p {
-  color: var(--text);
-  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
-  line-height: 1.7;
-  padding: 6px 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.notification-item small {
-  color: var(--accent);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-}
 .terminal-notice-badge {
   background: var(--warning-soft);
   color: var(--warning);
@@ -566,7 +427,7 @@
   display: flex;
   gap: 10px;
   align-items: center;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   flex-shrink: 0;
 }
 .terminal-attention > span {

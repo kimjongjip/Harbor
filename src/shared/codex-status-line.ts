@@ -5,9 +5,10 @@
  * reached Harbor). Only the footer is read, never the transcript or a draft.
  */
 
-/** A row of Codex's footer hints, or its status line. */
+/** A row of Codex's footer hints, or its status line. The keys of a question end
+ * with `esc to interrupt` too, but have bars between them. */
 export const codexFooterRow =
-  /^ {2,}(?:.*(\? for shortcuts|← for agents|tab to queue(?: message)?|\d+% context left)(?:\s+(?:[·•]\s*)?(?:Pursuing goal|Goal(?: [a-z]+){1,3})\s*\([^()]*\))?(?:\s+(?:[·•]\s*)?⚠\s+\d+\s+warnings?(?:\s*[·•]\s*f\d+\s+to view)?)?|gpt-[\w.-]+\b.*)$/i;
+  /^ {2,}(?:(?:.*(\? for shortcuts|← for agents|tab to queue(?: message)?|\d+% context left)|[^|]*esc to interrupt)(?:\s+(?:[·•]\s*)?(?:Pursuing goal|Goal(?: [a-z]+){1,3})\s*\([^()]*\))?(?:\s+(?:[·•]\s*)?⚠\s+\d+\s+warnings?(?:\s*[·•]\s*f\d+\s+to view)?)?|gpt-[\w.-]+\b.*)$/i;
 
 const clippedEnd = /(?:…|\.\.\.)$/;
 const statusModel = String.raw`^ {2,}(?:gpt-[\w.-]+|o\d[\w.-]*|codex[\w.-]*)(?: [\w-]+)? · `;

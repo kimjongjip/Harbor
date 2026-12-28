@@ -3,8 +3,9 @@ import { Check, Copy, File, X } from "lucide-react";
 import { api } from "./api";
 import { usePreview } from "./ResourcePreview";
 import { useFeed, useFetched, type TeamFeed } from "./team-data";
-import { Diff, Files, Fold, Output, Text, Time, useRoom, useShown, when } from "./team-parts";
+import { Diff, Files, Fold, Output, Text, Time, useRoom, useShown } from "./team-parts";
 import { missingCount, nameOf, resultFacts } from "./team-words";
+import { when } from "./when";
 import { spanLabel } from "../shared/journal";
 import {
   teamCodeWaits,
@@ -48,11 +49,7 @@ export const TeamWork = memo(function TeamWork({ goal }: { goal?: string }) {
   return (
     <div className="team-page team-work" data-code={!!code}>
       {nothing && (
-        <p className="team-none">
-          {over
-            ? "나온 것이 없습니다."
-            : "아직 나온 것이 없습니다. 바뀐 코드와 검사, 보고서, 마지막 결과가 여기에 모입니다."}
-        </p>
+        <p className="team-none">{over ? "나온 것이 없습니다." : "아직 나온 것이 없습니다."}</p>
       )}
       <div>
         <Result />
@@ -150,9 +147,7 @@ function Checks({
   if (!checks.length && !command) return null;
   return (
     <section className="team-checks" ref={box} aria-label="검사">
-      <h2>
-        검사 <small>{checks.length || ""}</small>
-      </h2>
+      <h2>검사</h2>
       {command && (
         <p>
           <code>{command}</code>
@@ -181,8 +176,7 @@ const CheckRow = memo(function CheckRow({
   named: boolean;
   open: boolean;
 }) {
-  const { people } = useRoom();
-  const { endedAt, startedAt, code, tail, by, final } = check;
+  const { endedAt, startedAt, code, tail } = check;
   const passed = code === 0;
   const text = !endedAt ? "돌리는 중" : passed ? "통과" : "실패";
   const line = (
@@ -194,11 +188,7 @@ const CheckRow = memo(function CheckRow({
       {endedAt && !passed && typeof code === "number" && ` 코드 ${code}`}
     </>
   );
-  const note = [
-    when(startedAt),
-    endedAt && spanLabel(endedAt - startedAt),
-    final ? "끝내기 전 검사" : by !== "harbor" && nameOf(people, by),
-  ]
+  const note = [when(startedAt), endedAt && spanLabel(endedAt - startedAt)]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -242,9 +232,7 @@ function TeamFiles() {
   const files = value?.files || [];
   return (
     <section className="team-folder" aria-label="파일">
-      <h2>
-        보고서와 결과 파일 <small>{files.length || ""}</small>
-      </h2>
+      <h2>파일</h2>
       {!files.length && (
         <p className="team-none">{error || (value ? "아직 파일이 없습니다." : "불러오는 중…")}</p>
       )}
@@ -376,8 +364,7 @@ const Code = memo(function Code({ code }: { code: TeamCode }) {
         .map((member) => (
           <Fold
             key={member.id}
-            title={`${nameOf(people, member.id)}의 사본에 있는 것`}
-            note={`파일 ${member.changes.length}개 · ${over ? "합치지 않음" : "아직 합치기 전"}`}
+            title={`${nameOf(people, member.id)}: ${over ? "" : "아직 "}합치지 않은 파일 ${member.changes.length}개`}
           >
             {() => (
               <div className="team-changes">
@@ -451,6 +438,7 @@ const Take = memo(function Take({
       <button
         type="button"
         className={upToDate ? undefined : "team-main-button"}
+        title={cwd}
         disabled={writing}
         onClick={async () => {
           setBusy(true);
@@ -475,9 +463,8 @@ const Take = memo(function Take({
         ) : (
           !upToDate && (
             <p>
-              바뀐 파일만 <code>{cwd}</code>에 넣습니다. 커밋은 하지 않습니다. 그사이 고친 곳과
-              부딪히면 아무것도 넣지 않고 알려 줍니다.
-              {live && " 팀이 아직 일하고 있어 지금까지 합친 것만 들어갑니다."}
+              바뀐 파일만 넣고 커밋은 하지 않습니다.
+              {live && " 지금까지 합친 것만 들어갑니다."}
             </p>
           )
         )}

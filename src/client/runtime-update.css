@@ -19,12 +19,6 @@
 .runtime-update-body {
   line-height: 1.7;
 }
-.runtime-update-body p {
-  margin: 0 0 12px;
-}
-.runtime-update-body p:last-child {
-  margin-bottom: 0;
-}
 @media (max-width: 650px) {
   .runtime-update-badge span {
     display: none;

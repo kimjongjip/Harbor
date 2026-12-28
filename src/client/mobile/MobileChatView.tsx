@@ -47,7 +47,7 @@ export function MobileChatView({
   renderText,
   onOpenTerminal,
   onQuestions,
-  onAnswer,
+  answerable,
 }: {
   terminal: TerminalInfo;
   term?: Terminal;
@@ -66,8 +66,8 @@ export function MobileChatView({
   onOpenTerminal(): void;
   /** What the AI asked while it goes on, and nobody has answered. */
   onQuestions(questions: OpenQuestion[]): void;
-  /** Given when what the CLI waits for can be answered below the chat. */
-  onAnswer?: () => void;
+  /** What the CLI waits for is answered below the chat. */
+  answerable: boolean;
 }) {
   const { scroller, content, following, atBottom, keepPlace, moving, toNewest } = useChatPlace();
   const [live, setLive] = useState<string[]>([]);
@@ -219,17 +219,9 @@ export function MobileChatView({
     </button>
   );
   const card =
-    (choice || waiting) && onAnswer ? (
+    (choice || waiting) && answerable ? null : choice ? (
       <div className="chat-live chat-attention" role="status">
-        <p>AI가 답을 기다리고 있습니다.</p>
-        <button className="primary" onClick={onAnswer}>
-          답하기
-        </button>
-        {toTerminal}
-      </div>
-    ) : choice ? (
-      <div className="chat-live chat-attention" role="status">
-        <p>CLI가 선택을 기다리고 있습니다. 터미널 화면에서 고르세요.</p>
+        <p>터미널에서 고를 항목이 있습니다.</p>
         {toTerminal}
       </div>
     ) : working || (ending && !waiting && !stopped) ? (
@@ -250,7 +242,7 @@ export function MobileChatView({
       </div>
     ) : waiting ? (
       <div className="chat-live chat-attention" role="status">
-        <p>입력이나 승인을 기다리고 있습니다.</p>
+        <p>입력이나 승인이 필요합니다.</p>
         {toTerminal}
       </div>
     ) : null;

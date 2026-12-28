@@ -200,7 +200,6 @@ body > .terminal-side-chat.is-wide {
     opacity: 0.25;
   }
 }
-.side-chat-launch-count,
 .terminal-side-chat .side-chat-count {
   min-width: 15px;
   padding: 0 4px;
@@ -211,8 +210,6 @@ body > .terminal-side-chat.is-wide {
   text-align: center;
   color: var(--muted, #616873);
   background: color-mix(in srgb, var(--muted, #616873) 16%, transparent);
-}
-.terminal-side-chat .side-chat-count {
   margin-left: -2px;
 }
 .side-chat-list {
@@ -263,8 +260,7 @@ body > .terminal-side-chat.is-wide {
   font-weight: 600;
 }
 .side-chat-pick small,
-.side-chat-pending small,
-.side-chat-failed small {
+.side-chat-pending small {
   color: var(--muted, #616873);
   font-size: 12px;
 }
@@ -303,6 +299,7 @@ body > .terminal-side-chat.is-wide {
 }
 .side-chat-failed small {
   color: var(--danger, #a13932);
+  font-size: 13px;
 }
 .side-chat-failed span {
   display: inline-flex;
@@ -322,4 +319,5 @@ body > .terminal-side-chat.is-wide {
 .terminal-side-chat > small {
   padding: 0 12px;
   color: var(--muted, #616873);
+  font-size: 13px;
 }

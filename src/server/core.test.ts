@@ -19,6 +19,7 @@ import {
 import {
   normalizeItem,
   appendDelta,
+  turnItems,
   upsertItem,
   transcriptContext,
 } from "./session.js";
@@ -199,6 +200,43 @@ test("completed notifications received before turn/start response cannot leave a
   await hub.send(s.id, "test");
   assert.equal(s.status, "idle");
   assert.equal(s.activeTurnId, undefined);
+});
+test("an answer has the time its turn ended, from the record and live; one that still runs has none", async (t) => {
+  const items = (id: string) => [
+    { id: `q-${id}`, type: "userMessage", content: [{ type: "text", text: "question" }] },
+    { id: `a-${id}`, type: "agentMessage", text: "answer" },
+  ];
+  assert.deepEqual(
+    [
+      { id: "old", status: "completed", startedAt: 1798000000, completedAt: 1798000100, items: items("old") },
+      { id: "now", status: "inProgress", startedAt: 1798000200, completedAt: null, items: items("now") },
+    ]
+      .flatMap(turnItems)
+      .map(({ id, turnStatus, at }) => [id, turnStatus, at]),
+    [
+      ["q-old", "completed", undefined],
+      ["a-old", "completed", 1798000100000],
+      ["q-now", "inProgress", undefined],
+      ["a-now", "inProgress", undefined],
+    ],
+  );
+  const { hub } = fixture(t);
+  const s = session(hub, "timed");
+  for (const id of ["first", "second"])
+    for (const item of items(id)) notify(hub, "local", "item/completed", { threadId: "timed", turnId: id, item });
+  assert.deepEqual(s.items.map((item) => item.at), [undefined, undefined, undefined, undefined]);
+  const before = Date.now();
+  notify(hub, "local", "turn/completed", { threadId: "timed", turn: { id: "first", status: "completed" } });
+  assert.ok(s.items[1].at! >= before && s.items[1].at! <= Date.now());
+  assert.deepEqual(
+    s.items.map(({ at, turnStatus }) => [!!at, turnStatus]),
+    [
+      [false, "completed"],
+      [true, "completed"],
+      [false, undefined],
+      [false, undefined],
+    ],
+  );
 });
 test("approval replies are scoped to their host and session; pending approval survives turn response", async (t) => {
   const { hub } = fixture(t);

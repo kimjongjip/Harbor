@@ -1003,6 +1003,7 @@ const liveIdeChats = new IdeLiveChats({
       await passwordFor(id),
       nativeId,
       cursor,
+      { times: true },
     ),
   codex: codexPeers,
   claude: {
@@ -1095,6 +1096,7 @@ const ideChats = new IdeChats({
       await passwordFor(id),
       nativeId,
       cursor,
+      { times: true },
     ),
   nativeActive: (hostId, provider, nativeId) =>
     teams.ownsSession(hostId, provider, nativeId) ||
@@ -1434,7 +1436,7 @@ app.get("/api/hosts/:id/debate-models", async (req, res) => {
         id,
         name: id[0].toUpperCase() + id.slice(1),
       })),
-      note: "Claude CLI가 받는 모델 별칭입니다. 정확한 모델 ID도 입력할 수 있습니다.",
+      note: "모델 ID를 직접 입력할 수도 있습니다.",
     };
   else if (provider === "codex") {
     const models = (
@@ -2063,7 +2065,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.8.0" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.9.0" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -2936,7 +2938,7 @@ app.get("/api/hosts/:id/history/:threadId", async (req, res) => {
       await passwordFor(host.id),
       sessionId,
       cursor,
-      { includeActivity },
+      { includeActivity, times: true },
     ),
   );
   if (!key) {
@@ -3104,7 +3106,7 @@ function annotationTerminal(id: string) {
     throw new Error("인용을 추가할 실행 중인 AI 터미널을 찾을 수 없습니다.");
   if (!bridge.annotations.isReady(id))
     throw new Error(
-      "번호 인용 연결이 준비되지 않았습니다. Harbor 업데이트 후 Codex를 다시 실행하고 인용 훅을 검토해주세요.",
+      "번호 인용 연결이 준비되지 않았습니다. Harbor 업데이트 후 Codex를 다시 실행하세요.",
     );
   return terminal;
 }
@@ -3130,7 +3132,7 @@ app.post("/api/terminals/:id/annotations", (req, res) => {
     threadId !== snapshot.source.threadId
   )
     throw new Error(
-      "참조를 추가한 뒤 대화가 변경되었습니다. 현재 대화에서 다시 선택해주세요.",
+      "인용한 뒤 대화가 바뀌었습니다. 지금 대화에서 다시 선택하세요.",
     );
   res.json(
     bridge.annotations.capture(terminal.id, {

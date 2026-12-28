@@ -65,27 +65,6 @@ export function idlePose(seed: string, idleMs: number, kind: CrewCharacterKind):
   return tired % cycle < NAP_MS ? "nap" : round[Math.floor(tired / cycle) % 8];
 }
 
-const captions: Record<Exclude<CrewBreak, "habit">, string> = {
-  coffee: "커피 한 잔 하며 기다리고 있어요",
-  stretch: "몸을 풀고 있어요",
-  rope: "줄넘기하고 있어요",
-  dumbbell: "아령을 들고 있어요",
-  read: "책을 읽고 있어요",
-  plant: "화분에 물을 주고 있어요",
-  nap: "잠깐 눈을 붙이고 있어요",
-};
-const habits: Record<CrewCharacterKind, string> = {
-  cat: "앞발을 핥고 있어요",
-  robot: "충전하고 있어요",
-  fox: "꼬리를 빗고 있어요",
-  human: "휴대폰을 보고 있어요",
-  penguin: "뒤뚱뒤뚱 걷고 있어요",
-  dog: "꼬리를 흔들고 있어요",
-  frog: "파리를 잡고 있어요",
-};
-export const breakCaption = (pose: CrewBreak, kind: CrewCharacterKind) =>
-  pose === "habit" ? habits[kind] : captions[pose];
-
 const ROUND_MS = 90_000;
 const plays: readonly CrewPlay[] = ["pingpong", "gym", "chat", "catch"];
 const sizes: Record<CrewPlay, number> = { pingpong: 2, catch: 2, chat: 3, gym: 4 };

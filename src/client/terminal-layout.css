@@ -13,6 +13,10 @@
 .new-terminal-dialog .modal-footer {
   flex: none;
 }
+/* A tick box of its own, not one below an input. */
+.new-terminal-dialog .field > .host-check:first-child {
+  margin-top: 0;
+}
 .new-terminal-dialog .modal-body {
   min-height: 0;
   overflow: auto;
@@ -204,7 +208,7 @@
   flex-wrap: nowrap;
 }
 .terminal-compact .terminal-card-header > svg,
-.terminal-compact .terminal-card-header > button {
+.terminal-compact .terminal-card-header > button:not(.terminal-project) {
   flex-shrink: 0;
 }
 .terminal-compact .terminal-card-header .icon-button.compact,
@@ -214,7 +218,7 @@
   padding: 4px;
 }
 .harbor-app .terminal-compact .terminal-card-title {
-  min-width: 0;
+  min-width: 96px;
   gap: 7px;
 }
 .terminal-compact .terminal-card-title b {
@@ -223,7 +227,7 @@
   text-overflow: ellipsis;
 }
 .terminal-compact .terminal-card-title span {
-  flex-shrink: 2;
+  flex-shrink: 100;
 }
 .terminal-compact .terminal-agent-state {
   padding: 2px 4px;
@@ -420,12 +424,6 @@
 .terminal-usage[data-tone="critical"] {
   --usage-color: var(--red, #d34a4a);
 }
-.terminal-usage-model {
-  margin-top: 10px;
-  color: var(--muted);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
 .terminal-usage-header,
 .terminal-usage-session,
 .terminal-usage-heading,
@@ -459,16 +457,18 @@
   background: var(--bg);
 }
 .terminal-usage-session {
+  flex-wrap: wrap;
+  row-gap: 2px;
   padding: 5px 0 4px;
   border-bottom: 0;
 }
 .terminal-usage-session > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
-}
-.terminal-usage-session > .working {
-  color: var(--text);
 }
 .terminal-usage-context {
   padding: 14px 0;
@@ -491,12 +491,6 @@
   min-width: 2px;
   border-radius: 8px;
 }
-.terminal-usage-meter.unknown > span {
-  min-width: 0;
-}
-.terminal-usage-meter.unknown {
-  opacity: 0.5;
-}
 .terminal-usage-label,
 .terminal-usage-percent,
 .terminal-usage-tokens,
@@ -508,38 +502,28 @@
   color: var(--usage-color);
 }
 .terminal-usage-tokens {
-  display: block;
-  margin-top: 12px;
-  font-size: 20px;
-  font-weight: 700;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.terminal-usage-divider {
+  flex: 1;
   color: var(--muted);
-  font-weight: 400;
+  font-size: 13px;
+}
+/* Terminals side by side leave the panel 160px: the tokens get a row then. */
+.terminal-usage-scroll {
+  container-type: inline-size;
+}
+@container (max-width: 200px) {
+  .terminal-usage-heading {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .terminal-usage-tokens {
+    order: 1;
+    flex-basis: 100%;
+  }
 }
 .terminal-usage-remaining {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: 14px;
+  margin: 8px 0 0;
+  color: var(--red, #d34a4a);
   font-size: 12px;
-  color: var(--muted);
-}
-.terminal-usage-remaining strong {
-  color: color-mix(in srgb, var(--usage-color) 78%, var(--text));
-  background: color-mix(in srgb, var(--usage-color) 12%, transparent);
-  padding: 3px 7px;
-  border-radius: 6px;
-}
-.terminal-usage-caption {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-  margin-top: 5px;
 }
 .terminal-usage-divider {
   padding: 0 3px;
@@ -549,20 +533,13 @@
   padding: 10px 0;
   flex-wrap: wrap;
 }
-.terminal-usage-cost > span,
-.terminal-usage-note {
+.terminal-usage-cost > span {
   color: var(--muted);
 }
 .terminal-usage-cost > strong {
   font-size: 20px;
   color: var(--text);
   font-weight: 700;
-}
-.terminal-usage-note {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
 }
 .terminal-usage.collapsed {
   flex-basis: 36px;

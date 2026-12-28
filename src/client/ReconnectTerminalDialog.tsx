@@ -16,7 +16,7 @@ export function ReconnectTerminalDialog({
   return (
     <Modal
       title="서버 세션 다시 연결"
-      subtitle={`${terminal.title}의 실행 중인 작업에 다시 연결합니다.`}
+      subtitle={terminal.title}
       onClose={() => {
         if (!busy) onClose();
       }}
@@ -40,19 +40,17 @@ export function ReconnectTerminalDialog({
         }}
       >
         <div className="modal-body">
-          <label>
+          <label className="field">
             SSH 비밀번호
             <input
               type="password"
               autoComplete="current-password"
+              placeholder="저장된 로그인·키 인증은 비워두세요"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               disabled={busy}
             />
           </label>
-          <p className="helper">
-            저장된 인증이나 SSH 키를 사용하려면 비워두세요.
-          </p>
           {error && (
             <p className="error" role="alert">
               {error}

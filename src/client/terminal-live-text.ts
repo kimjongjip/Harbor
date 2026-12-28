@@ -846,8 +846,10 @@ export class LiveTexts {
         let most = 0;
         for (const old of earlier) {
           const before = old.keys.join(""),
-            shared = sharedStart(before, text);
-          if (shared > most && continues(before, text, shared)) {
+            shared = sharedStart(before, text),
+            // Codex draws a frame or two without a paragraph it has just ended.
+            cut = shared === text.length && now - old.read < this.missingMs;
+          if (shared > most && (cut || continues(before, text, shared))) {
             known = old;
             most = shared;
           }

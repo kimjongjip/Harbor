@@ -67,7 +67,7 @@ test("the tab 팀 starts a team, keeps what was typed and answers questions", op
     assert.equal(await page.getByText("검사를 돌리는 중").count(), 0);
 
     // Typing goes on while Harbor sends its state again and again.
-    const goal = page.getByLabel("무엇을 함께 할까요?");
+    const goal = page.getByLabel("목표", { exact: true });
     const go = page.getByRole("button", { name: "시작", exact: true });
     assert.equal(await go.isDisabled(), true);
     await goal.click();
@@ -80,9 +80,16 @@ test("the tab 팀 starts a team, keeps what was typed and answers questions", op
     assert.equal(await goal.inputValue(), "첫 줄 0 1 2 3 4");
     assert.equal(await goal.evaluate((field) => field === document.activeElement), true);
 
-    // The folder is looked at, and the settings survive another tab.
-    await page.getByText("Git 프로젝트 · 각자 사본에서 일합니다").waitFor();
+    // The folder is looked at, and the settings survive another tab. Only a
+    // folder without copies of its own for each member needs a word.
     await page.getByText("Claude 62%, Codex 81% 남음").waitFor();
+    const place = page.locator(".teams-place");
+    assert.equal(await place.innerText(), "");
+    const { code } = w.look;
+    w.look.code = null;
+    await page.getByLabel("폴더").fill("C:/work/papers");
+    await place.getByText("Git이 아닙니다. 팀원이 한 폴더를 함께 고칩니다.").waitFor();
+    w.look.code = code;
     // A pasted text that is too long stays whole, and the page says so.
     assert.equal(await go.isEnabled(), true);
     await goal.fill("가".repeat(23_411));
@@ -114,7 +121,7 @@ test("the tab 팀 starts a team, keeps what was typed and answers questions", op
 
     // Members set up by hand: more of them than the limit raise the limit.
     await page.getByRole("button", { name: "팀원 직접 정하기" }).click();
-    await page.getByText("리더만 정하면 나머지 팀원은 리더가 정합니다.").waitFor();
+    await page.getByText("나머지는 리더가 정합니다.").waitFor();
     await page.getByLabel("리더 모델").selectOption("claude-opus-5-6");
     await page.getByLabel("리더 effort").selectOption("max");
     const add = page.getByRole("button", { name: "팀원 더하기" });
@@ -191,7 +198,7 @@ test("the tab 팀 starts a team, keeps what was typed and answers questions", op
     w.push();
     await tab("받은함").click();
     const inbox = page.locator(".workspace-inbox");
-    await inbox.getByText("하람 · 허락이 필요한 명령").waitFor();
+    await inbox.getByRole("group", { name: "하람 · 허락이 필요한 명령" }).waitFor();
     assert.equal(await inbox.locator("pre").innerText(), "rm -r build");
     assert.equal(await inbox.getByRole("tab", { name: "요청" }).locator("b").innerText(), "2");
     await inbox.getByLabel("마루에게 직접 답하기").fill("찾기");
@@ -204,7 +211,7 @@ test("the tab 팀 starts a team, keeps what was typed and answers questions", op
 
     // A notice of a team opens the team and is read with it.
     await inbox.getByRole("tab", { name: "알림" }).click();
-    await inbox.locator(".inbox-notice", { hasText: "팀 열기" }).click();
+    await inbox.locator('.inbox-notice[title="팀 열기"]').click();
     await page.locator(`[data-team-pane="${teamId(2)}"].focused`).waitFor();
     assert.deepEqual(sent("/notices/read")[0].body, { terminalId: teamId(2) });
     assert.deepEqual(w.errors, []);
@@ -249,7 +256,8 @@ test(
       await page.locator(".teams-row-name button", { hasText: "찾기 넣기" }).click();
       await pane(1).getByLabel("팀에게 말하기").fill("잘하고 있어");
       assert.match(await active(), /찾기 넣기/);
-      assert.equal(await page.locator(".harbor-breadcrumb").innerText(), "팀\n/\n찾기 넣기");
+      // Its tab names it; the line at the top names servers only.
+      assert.equal(await page.locator(".harbor-breadcrumb").innerText(), "");
       assert.equal(await page.locator(".team-tab-icon[data-working]").count(), 1);
       await page.locator(".teams-side-list button", { hasText: "말뭉치 고르기" }).click();
       await pane(2).locator("textarea").waitFor();
@@ -305,8 +313,7 @@ test(
       await page.getByRole("button", { name: "IDE 서버 관리" }).click();
       await side("팀").click();
       await page.locator(".teams-row-name button", { hasText: "찾기 넣기" }).click();
-      await page.locator(".teams-alone [data-room]").waitFor();
-      assert.equal(await page.locator(".harbor-breadcrumb").innerText(), "팀\n/\n찾기 넣기");
+      await page.locator(`.teams-alone [data-room="${teamId(1)}"]`).waitFor();
       await page.getByRole("button", { name: "목록으로" }).click();
       await page.locator(".teams-page").waitFor();
       await page.locator(".teams-row-name button", { hasText: "찾기 넣기" }).click();
@@ -382,20 +389,21 @@ test("without teams the tab says what to do, also over an older Harbor", options
   try {
     await page.locator(".harbor-side-switch button", { hasText: "팀" }).click();
     await page.getByText("Harbor를 완전히 껐다 켜면 팀을 쓸 수 있습니다.").waitFor();
-    assert.equal(await page.getByLabel("무엇을 함께 할까요?").count(), 0);
+    const goal = page.getByLabel("목표", { exact: true });
+    assert.equal(await goal.count(), 0);
     // The debates are there all the same.
     await page.locator(".teams-parts").getByRole("button", { name: "토론방" }).click();
     await page.getByRole("button", { name: "새 토론방" }).first().waitFor();
 
-    // After the restart the empty list says what a team is, before the debates.
-    const side = page.locator(".teams-side");
-    const hint = side.getByText("목표를 적으면 여러 AI가 나눠서 함께 합니다.");
-    assert.equal(await hint.count(), 0);
+    // After the restart a team can be started; the empty lists beside it have
+    // nothing but the way to a new one.
     w.state.teams = { revision: 1, teams: [] };
     w.push();
-    await hint.waitFor();
-    await side.getByText("질문 하나에 여러 AI가").waitFor();
+    await page.locator(".teams-parts").getByRole("button", { name: "팀", exact: true }).click();
+    await goal.waitFor();
+    const side = page.locator(".teams-side");
     assert.deepEqual(await side.getByRole("button").allInnerTexts(), ["", ""], "only the two +");
+    assert.deepEqual((await side.innerText()).split(/\s+/).filter(Boolean), ["팀", "토론방"]);
     assert.deepEqual(w.errors, []);
   } finally {
     await w.close();
@@ -430,7 +438,7 @@ test("the page of the teams fits every width", options, async () => {
   try {
     // A team whose file is broken is named, the others stay as they are.
     const error =
-      "읽을 수 없어 C:\\data\\" + "teams".repeat(60) + ".unreadable-1(으)로 옮겨 두었습니다.";
+      "읽을 수 없어 C:\\data\\" + "teams".repeat(60) + ".unreadable-1 이름으로 옮겨 두었습니다.";
     w.state.teams = { ...w.state.teams!, revision: Date.now(), lost: [{ id: teamId(3), error }] };
     w.push();
     await page.locator(".harbor-side-switch button", { hasText: "팀" }).click();

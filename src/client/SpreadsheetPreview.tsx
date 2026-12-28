@@ -361,7 +361,7 @@ export default function SpreadsheetPreview({
     if (!info || info.kind !== "worksheet") {
       setSheet({
         index,
-        error: info?.kind === "chartsheet" ? "차트 시트는 미리보기에서 그리지 않습니다." : "이 시트는 미리볼 수 없습니다.",
+        error: info?.kind === "chartsheet" ? "차트 시트는 미리볼 수 없습니다." : "이 시트는 미리볼 수 없습니다.",
       });
       return;
     }
@@ -381,7 +381,7 @@ export default function SpreadsheetPreview({
   const value = sheet?.index === index ? sheet.value : undefined;
   const notes = value
     ? [
-        value.drawings ? `그림·차트 ${value.drawings}개는 미리보기에 그리지 않습니다.` : "",
+        value.drawings ? `그림·차트 ${value.drawings}개는 표시하지 않습니다.` : "",
         value.truncatedColumns ? `${columnName(SHEET_COLUMN_LIMIT - 1)}열 뒤는 표시하지 않습니다.` : "",
       ].filter(Boolean)
     : [];
@@ -401,7 +401,7 @@ export default function SpreadsheetPreview({
       ) : !book || !sheet || sheet.index !== index || (!sheet.value && !sheet.error) ? (
         <div className="preview-placeholder" role="status">
           <LoaderCircle size={25} className="spin" />
-          <p>{book ? "시트를 읽고 있습니다…" : "통합 문서를 읽고 있습니다…"}</p>
+          <p>불러오는 중…</p>
         </div>
       ) : sheet.error ? (
         <div className="preview-placeholder" role="status">

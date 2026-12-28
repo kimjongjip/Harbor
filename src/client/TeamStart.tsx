@@ -298,13 +298,14 @@ export function TeamStart({
       }}
     >
       <div className="teams-goal">
-        <label htmlFor={id}>무엇을 함께 할까요?</label>
+        <label htmlFor={id}>새 팀</label>
         <textarea
           id={id}
           ref={goalField}
+          aria-label="목표"
           rows={3}
           value={goal}
-          placeholder="끝났을 때 무엇이 되어 있어야 하는지 적어 주세요. 일은 리더가 나눕니다."
+          placeholder="목표. 끝났을 때 되어 있어야 할 것"
           onChange={(event) => setDraft((now) => ({ ...now, goal: event.target.value }))}
         />
       </div>
@@ -380,20 +381,23 @@ export function TeamStart({
               },
             }}
           />
-        </Field>
-        <p className="teams-place" role="status" data-wrong={(look && !look.exists) || undefined}>
-          {!place.cwd.trim()
-            ? "프로젝트 폴더를 고르세요."
-            : found?.error
-              ? `폴더를 확인하지 못했습니다. ${found.error}`
-              : !look
-                ? "폴더를 확인하는 중…"
-                : !look.exists
+          <p
+            className="teams-place"
+            role="status"
+            title={found?.error}
+            data-wrong={(look && !look.exists) || undefined}
+          >
+            {!place.cwd.trim()
+              ? "프로젝트 폴더를 고르세요."
+              : found?.error
+                ? `폴더를 확인하지 못했습니다. ${found.error}`
+                : look && !look.exists
                   ? "그 폴더가 없습니다."
-                  : look.code
-                    ? "Git 프로젝트 · 각자 사본에서 일합니다"
-                    : "Git이 아니어서 한 폴더에서 함께 일합니다"}
-        </p>
+                  : look && !look.code
+                    ? "Git이 아닙니다. 팀원이 한 폴더를 함께 고칩니다."
+                    : ""}
+          </p>
+        </Field>
         <Field title="인원">
           <FlatSelect
             label="인원"
@@ -537,7 +541,7 @@ export function TeamStart({
                     <input
                       className="flat-input"
                       aria-label={`${name} 맡을 일`}
-                      placeholder="비워 두면 리더가 정합니다"
+                      placeholder="리더가 정함"
                       value={row.duty}
                       onChange={(event) => change({ duty: event.target.value })}
                     />
@@ -577,7 +581,7 @@ export function TeamStart({
               <Plus size={14} aria-hidden />
               팀원 더하기
             </button>
-            {crew.length === 1 && <small>리더만 정하면 나머지 팀원은 리더가 정합니다.</small>}
+            {crew.length === 1 && <small>나머지는 리더가 정합니다.</small>}
           </p>
         </div>
       )}
@@ -617,7 +621,7 @@ export function TeamStart({
       </div>
       {first && (
         <div className="teams-examples">
-          <p>아직 팀이 없습니다. 이런 일을 맡겨 보세요.</p>
+          <p>예시</p>
           <ul>
             {examples.map((example) => (
               <li key={example.kind}>

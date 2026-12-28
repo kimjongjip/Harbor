@@ -14,18 +14,8 @@ import type {
   TerminalAgentState,
 } from "../shared/terminal-agents";
 
-const jobs = [
-  "전체 작업을 나누고 결과를 모아요",
-  "프롬프트 입력 지연을 분석해요",
-  "테스트를 실행하고 결과를 확인해요",
-  "에이전트 상태 연결을 검토해요",
-  "캐릭터의 움직임을 다듬어요",
-  "작업 설명과 토큰 표시를 정리해요",
-  "좁은 IDE 화면을 확인해요",
-  "변경 내용을 문서에 정리해요",
-];
 const roles = [
-  "메인 · 작업 조율",
+  "작업 조율",
   "입력 성능 분석",
   "테스트 실행",
   "상태 연결 검토",
@@ -42,7 +32,7 @@ export function crewDemoFrame(
   leader: boolean;
   pose?: CrewBreak;
 })[] {
-  return jobs.map((task, index) => {
+  return roles.map((name, index) => {
     const tick = frame + index * 2,
       phase = tick % 12,
       cycle = Math.floor(tick / 12);
@@ -60,14 +50,13 @@ export function crewDemoFrame(
       id: `demo-${index}`,
       character,
       leader: index === 0,
-      name: roles[index],
+      name,
       state,
       // Each break of each one is another.
       pose:
         state === "idle"
           ? crewBreaks[(index * 3 + cycle) % crewBreaks.length]
           : undefined,
-      task,
       activity: ["코드 검토", "명령 실행", "파일 수정"][index % 3],
       tokens: {
         total,
@@ -116,8 +105,7 @@ export function CrewDemo({
     .map((kind) => ({ id: kind, kind }));
   return (
     <Modal
-      title="Harbor Crew 미리보기"
-      subtitle="캐릭터들이 함께 일하고 쉬는 모습을 둘러보세요."
+      title="캐릭터 미리보기"
       onClose={onClose}
       wide
       isolateEvents
@@ -128,16 +116,8 @@ export function CrewDemo({
         data-motion={playing ? "on" : "off"}
         data-frame={frame}
       >
-        <div className="crew-demo-notice">
-          <strong>DEMO</strong>
-          <span>
-            샘플 작업 · 가상 토큰
-            <br />
-            실제 에이전트 실행이나 토큰 사용 없이 재생됩니다.
-          </span>
-        </div>
         <div className="crew-demo-toolbar">
-          <span>메인 + 7명 · 작업 / 대기 / 완료</span>
+          <span>예시입니다. 토큰을 쓰지 않습니다.</span>
           <div>
             <button
               type="button"
@@ -183,7 +163,7 @@ export function CrewDemo({
         </div>
         <div className="crew-demo-breaks">
           {crewDemoPlays(frame).map((play, nth) => (
-            <figure key={nth}>
+            <figure key={nth} aria-label={playNames[play]}>
               <CrewScene
                 play={play}
                 members={
@@ -192,15 +172,9 @@ export function CrewDemo({
                     : others.slice(0, 2)
                 }
               />
-              <figcaption>{playNames[play]}</figcaption>
             </figure>
           ))}
         </div>
-        <p className="crew-demo-footnote">
-          실제 화면에서도 같은 캐릭터가 CLI가 알려준 상태에 맞춰 움직입니다.
-          커피, 운동, 책, 낮잠은 할 일이 없을 때이고, 손을 들면 답을 기다리는
-          것입니다. 함께 노는 모습은 팀 화면에서 볼 수 있습니다.
-        </p>
       </div>
     </Modal>
   );

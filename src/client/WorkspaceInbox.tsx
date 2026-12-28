@@ -18,8 +18,15 @@ import SessionMessages from "./SessionMessages";
 import { useNotifications } from "./Notifications";
 import { ReportNoticeDialog } from "./ReportNotifications";
 import { TeamAskBox } from "./TeamAsk";
+import { when } from "./when";
 
 export type InboxTab = "requests" | "messages" | "notifications";
+const noticeAction = {
+  report: "보고서 읽기",
+  team: "팀 열기",
+  terminal: "터미널 열기",
+  session: "터미널 열기",
+};
 function RequestCard({
   request,
   onOpen,
@@ -36,8 +43,9 @@ function RequestCard({
   return (
     <article className={`inbox-request ${pending ? "pending" : "resolved"}`}>
       <div className="inbox-source">
-        <span>{request.terminal.hostName}</span>
-        <span> / </span>
+        {request.terminal.hostName && (
+          <span>{request.terminal.hostName} /</span>
+        )}
         <button
           onClick={() =>
             request.terminal.terminalId && onOpen(request.terminal.terminalId)
@@ -50,7 +58,6 @@ function RequestCard({
       <h3>{request.title}</h3>
       {request.kind === "permission" && (
         <div className="inbox-permission">
-          <b>실행 승인 요청 · {request.permission?.toolName}</b>
           {request.permission?.cwd && <small>{request.permission.cwd}</small>}
           {request.permission?.command && (
             <pre>{request.permission.command}</pre>
@@ -117,19 +124,18 @@ function RequestCard({
               ))}
             </fieldset>
           )}
-          <textarea
-            rows={3}
-            value={text}
-            disabled={busy}
-            maxLength={16000}
-            onChange={(e) => setText(e.target.value)}
-            aria-label={`${request.title} 답변`}
-            placeholder={
-              request.kind === "permission"
-                ? "추가 설명 (선택 사항)"
-                : "직접 답변하거나 선택지에 설명을 더하세요"
-            }
-          />
+          {/* An approval is answered by its two options alone. */}
+          {request.kind !== "permission" && (
+            <textarea
+              rows={3}
+              value={text}
+              disabled={busy}
+              maxLength={16000}
+              onChange={(e) => setText(e.target.value)}
+              aria-label={`${request.title} 답변`}
+              placeholder="직접 답하기"
+            />
+          )}
           {error && (
             <p className="inbox-error" role="alert">
               {error}
@@ -168,19 +174,20 @@ function RequestCard({
               ) : (
                 <Send size={13} />
               )}
-              {request.kind === "permission" ? "선택 적용" : "답변 보내기"}
+              {request.kind === "permission" ? "선택 적용" : "답 보내기"}
             </button>
           </div>
         </form>
       ) : (
         <div className="inbox-request-result">
           <b>
-            {request.answeredBy === "automatic" && "Harbor 자동 수락 · "}
-            {request.status === "consumed"
-              ? "세션에서 답변을 확인했습니다"
-              : request.status === "answered"
-                ? "답변 전송 · 세션 확인 대기"
-                : "요청 종료"}
+            {request.answeredBy === "automatic"
+              ? "자동 수락"
+              : request.status === "consumed"
+                ? "전달됨"
+                : request.status === "answered"
+                  ? "전달 중"
+                  : "요청 종료"}
           </b>
           <p>{request.answer?.text || request.cancellationReason}</p>
         </div>
@@ -223,18 +230,15 @@ export default function WorkspaceInbox({
   return (
     <section className="workspace-inbox" aria-label="왼쪽 받은함">
       <header>
-        <div>
-          <Inbox size={17} />
-          <h2>받은함</h2>
-          <button
-            className="icon-button inbox-close"
-            aria-label="받은함 닫기"
-            onClick={onClose}
-          >
-            <X size={16} />
-          </button>
-        </div>
-        <small>질문에 답하고, 세션 사이의 전달을 확인하세요</small>
+        <Inbox size={17} />
+        <h2>받은함</h2>
+        <button
+          className="icon-button inbox-close"
+          aria-label="받은함 닫기"
+          onClick={onClose}
+        >
+          <X size={16} />
+        </button>
       </header>
       <div className="inbox-tabs" role="tablist" aria-label="받은함 종류">
         <button
@@ -279,8 +283,7 @@ export default function WorkspaceInbox({
                 className="inbox-request pending"
               >
                 <div className="inbox-source">
-                  <span>팀</span>
-                  <span> / </span>
+                  <span>팀 /</span>
                   <button title="팀 열기" onClick={() => onOpenTeam(team.id)}>
                     {team.title}
                     <ArrowUpRight size={12} />
@@ -298,17 +301,13 @@ export default function WorkspaceInbox({
                 <b>
                   {state.requests
                     ? "대기 중인 요청이 없습니다"
-                    : "요청 기능 업데이트 대기"}
+                    : "Harbor를 다시 시작해야 합니다"}
                 </b>
-                <p>
-                  {state.requests
-                    ? "팀과 Codex의 질문, Codex·Claude의 실행 승인 요청을 여기에서 처리합니다. Claude의 일반 질문은 알림에서 해당 터미널로 이동해 답변하세요."
-                    : "열려 있는 작업을 마친 뒤 Harbor를 완전히 종료하고 다시 실행하면, 이곳에서 질문과 실행 승인을 처리할 수 있습니다."}
-                </p>
-                {state.requests && (
-                  <small>
-                    터미널에서 “질문은 Harbor로 보내줘”라고 요청할 수 있습니다.
-                  </small>
+                {!state.requests && (
+                  <p>
+                    진행 중인 작업을 마친 뒤 Harbor를 완전히 종료하고 다시
+                    실행하세요.
+                  </p>
                 )}
               </div>
             )}
@@ -321,17 +320,15 @@ export default function WorkspaceInbox({
           terminals={state.terminals}
           hosts={state.hosts}
           messages={state.mailbox || []}
-          onClose={() => onTab("requests")}
           onError={onError}
-          onOpen={onOpen}
         />
       )}
       {tab === "notifications" && (
         <>
           <div className="inbox-notice-toolbar">
-            <span>조사 보고서, 터미널, 팀 알림</span>
             <button
               aria-label="조사 알림 새로고침"
+              title="새로고침"
               onClick={() =>
                 window.dispatchEvent(new Event("harbor-reports-refresh"))
               }
@@ -348,6 +345,7 @@ export default function WorkspaceInbox({
               <button
                 className={`inbox-notice ${notice.read ? "" : "unread"}`}
                 key={notice.id}
+                title={noticeAction[notice.target]}
                 onClick={() => {
                   read(notice.targetId);
                   if (notice.target === "report" && notice.report)
@@ -357,38 +355,25 @@ export default function WorkspaceInbox({
                   else onOpen(notice.targetId);
                 }}
               >
-                <b>{notice.title}</b>
-                <p>{notice.body}</p>
-                <footer>
+                <span>
+                  <b>{notice.title}</b>
                   <time>
-                    {new Date(notice.at).toLocaleString(
-                      "ko-KR",
-                      notice.target === "report"
-                        ? { year: "numeric", month: "numeric", day: "numeric" }
-                        : {
-                            month: "numeric",
-                            day: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          },
-                    )}
-                  </time>
-                  <span>
+                    {/* A report belongs to a day. */}
                     {notice.target === "report"
-                      ? "보고서 읽기"
-                      : notice.target === "team"
-                        ? "팀 열기"
-                        : "터미널 열기"}{" "}
-                    <ArrowUpRight size={12} />
-                  </span>
-                </footer>
+                      ? new Date(notice.at).toLocaleDateString("ko-KR", {
+                          month: "long",
+                          day: "numeric",
+                        })
+                      : when(notice.at)}
+                  </time>
+                </span>
+                <p>{notice.body}</p>
               </button>
             ))}
             {!notices.length && (
               <div className="inbox-empty">
                 <Bell size={27} />
                 <b>아직 알림이 없습니다</b>
-                <p>조사 보고서, 입력 요청, 작업 완료 알림을 이곳에 모읍니다.</p>
               </div>
             )}
           </div>

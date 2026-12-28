@@ -114,16 +114,12 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       page.on("pageerror", (error) => errors.push(error.message));
 
       // A new debate gives every permission, and the settings say what that means.
-      await page.locator(".debate-where-note", { hasText: "모든 권한 · 파일 수정·명령 실행" }).waitFor();
+      await page.locator(".debate-where-note", { hasText: "모든 권한" }).waitFor();
       await page.getByRole("button", { name: "진행 설정" }).click();
       const access = page.getByLabel("참여자 권한");
       assert.equal(await access.inputValue(), "full");
-      assert.deepEqual(await access.locator("option").allInnerTexts(), [
-        "모든 권한 · 파일 수정·명령 실행",
-        "읽기만 · Claude·Codex",
-        "대화 내용만",
-      ]);
-      assert.match(await page.locator(".debate-settings p").innerText(), /명령·시뮬레이터를 실행할 수 있습니다/);
+      assert.deepEqual(await access.locator("option").allInnerTexts(), ["모든 권한", "읽기만", "파일 없이"]);
+      assert.match(await page.locator(".debate-settings p").innerText(), /파일을 고치고 명령을 실행합니다/);
       await page.getByRole("button", { name: "진행 설정" }).click();
 
       // Add a Codex scribe with the suggested record file.
@@ -138,14 +134,15 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       const card = page.locator(".debate-scribe");
       await card.waitFor();
       assert.match(await card.innerText(), /서기\s*Codex CLI/);
-      assert.match(await card.locator(".debate-scribe-file").innerText(), new RegExp(suggested!.replace(/[.]/g, "\\.") + "\\s*· 첫 기록 때 정해짐"));
-      assert.equal(await card.locator(".debate-member-status").innerText(), "라운드가 끝나면 기록합니다");
+      assert.equal((await card.locator(".debate-scribe-file").innerText()).trim(), suggested);
+      assert.equal(await card.locator(".debate-member-status").innerText(), "아직 기록 전");
       assert.equal(await page.getByRole("button", { name: "지금 기록" }).isDisabled(), true);
 
       // The round ends; the scribe writes while the summary goes on.
       await page.getByLabel("토론 입력").fill("기록할 질문");
       await page.getByRole("button", { name: "토론 시작" }).click();
-      await card.locator(".debate-member-status", { hasText: /파일 쓰는 중 · record\.md · \d+초/ }).waitFor();
+      await card.locator(".debate-member-status", { hasText: /^파일 쓰는 중 · \d+초$/ }).waitFor();
+      assert.equal(await card.locator(".debate-member-status span").getAttribute("title"), "파일 쓰는 중 · record.md");
       assert.equal(await card.getAttribute("data-state"), "working");
       await page.waitForFunction(
         () => document.querySelector(".debate-title .debate-chip")?.textContent?.includes("정리 완료"),
@@ -158,12 +155,12 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       // Stopping the update is not a failure, and nothing more runs until
       // the next round or "지금 기록", which records everything missing.
       await page.getByRole("button", { name: "서기 기록 멈추기" }).click();
-      await card.locator(".debate-member-status", { hasText: "아직 기록 전 · 새 내용 있음" }).waitFor();
+      await card.locator(".debate-member-status", { hasText: "아직 기록 전" }).waitFor();
       assert.equal(await card.getAttribute("data-state"), "idle");
       assert.equal(scribeCalls, 1);
       await page.getByRole("button", { name: "지금 기록" }).click();
       await card.locator(".debate-member-status", { hasText: /\d{1,2}:\d{2}에 기록함$/ }).waitFor();
-      assert.equal(await card.locator(".debate-member-reported").innerText(), "1라운드와 정리를 기록했습니다.");
+      assert.equal(await card.locator(".debate-member-status span").getAttribute("title"), "1라운드와 정리를 기록했습니다.");
       assert.match(await card.locator(".debate-scribe-file").innerText(), /기록-시험\.md$/);
       assert.equal(await page.getByRole("button", { name: "지금 기록" }).isDisabled(), true);
       assert.equal(await page.locator(".debate-notice", { hasText: "서기" }).count(), 0);

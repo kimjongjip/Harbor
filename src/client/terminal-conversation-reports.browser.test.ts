@@ -29,13 +29,14 @@ const tool=(n,cmd)=>[m('c'+n,'command','Bash',{status:'started',detail:'command:
 const stages=[
  [m('q','user','합성 실험을 돌리고 정리해 주세요'),...tool(1,'ls synthetic'),...tool(2,'cat synthetic.json')],
  // Claude's text in a running turn has no phase yet.
- [m('report1','assistant','첫 보고: 1차 합성 실험이 끝났고 A안이 12% 빠릅니다. 이제 2차를 돌립니다.',{turnStatus:'unknown'}),...tool(3,'python synthetic_bench.py')],
+ [m('report1','assistant','첫 보고: 1차 합성 실험이 끝났고 A안이 12% 빠릅니다. 이제 2차를 돌립니다.',{turnStatus:'unknown',at:Date.now()-60000}),...tool(3,'python synthetic_bench.py')],
  [...tool(4,'tail synthetic.log'),...tool(6,'wc -l synthetic.log'),...tool(7,'python synthetic_plot.py --title "'+'a very long title '.repeat(12)+'"')],
  // Codex marks its progress messages as commentary.
  [m('report2','assistant','둘째 보고: 큰 입력에서는 차이가 4%로 줄었습니다.',{phase:'commentary',turnStatus:'inProgress'}),...tool(5,'free -m')],
  [m('report3','assistant','셋째 보고: 메모리도 충분합니다.',{turnStatus:'unknown'}),...tool(8,'df -h')],
  // What the user says meanwhile belongs to the same turn.
  [m('added','user','B안의 메모리 사용량도 함께 적어 주세요',{midTurn:true}),...tool(9,'cat synthetic_memory.json')],
+ [m('final','assistant','마지막 답: 두 안의 차이는 작습니다.',{phase:'final_answer',turnStatus:'completed',at:Date.now()})],
 ];
 window.stage=0;
 window.fetch=async()=>{const timeline=stages.slice(0,window.stage+1).flat();
@@ -86,6 +87,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       const step = (n: number) => page.locator(`.transcript-step[data-work-item="r${n}"]`);
       const opened = (n: number) => step(n).evaluate((node) => (node as HTMLDetailsElement).open);
       const summary = (index: number) => groups.nth(index).locator(":scope > summary").innerText();
+      const steps = (index: number) => groups.nth(index).locator(".transcript-step").count();
       const advance = async (stage: number, ready: string) => {
         await page.evaluate((value) => (window as any).advance(value), stage);
         await page.locator(ready).waitFor({ timeout: 10000 });
@@ -96,7 +98,8 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       // result, does not push the page around.
       await step(2).waitFor({ timeout: 15000 });
       assert.equal(await groups.count(), 1);
-      assert.match(await summary(0), /^작업 중 · 2개/);
+      assert.equal(await summary(0), "작업 중");
+      assert.equal(await steps(0), 2);
       const lineHeight = (n: number) => step(n).evaluate((node) => Math.round(node.getBoundingClientRect().height));
       const oneLine = await lineHeight(1);
       assert.ok(oneLine > 10 && oneLine < 40, String(oneLine));
@@ -109,15 +112,17 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       // and the next run begins.
       await advance(1, '.transcript-step[data-work-item="r3"]');
       assert.equal(await groups.count(), 2);
-      assert.match(await summary(0), /^작업 과정 · 2개/);
+      assert.equal(await summary(0), "작업 과정");
       assert.equal(await groups.nth(0).evaluate((node) => (node as HTMLDetailsElement).open), false);
       assert.equal(await groups.nth(0).locator(".conversation-work-spinner").count(), 0);
-      assert.match(await summary(1), /^작업 중 · 1개/);
+      assert.equal(await summary(1), "작업 중");
+      assert.equal(await steps(1), 1);
       assert.match(await page.locator('[data-history-message="report1"]').innerText(), /첫 보고: 1차 합성 실험이 끝났고/);
       assert.equal(await opened(3), false);
       // Opened by the reader, a folded run shows every step like a finished
       // one; the reader then closes one of them.
       await groups.nth(0).locator(":scope > summary").click();
+      assert.equal(await steps(0), 2);
       assert.equal(await opened(1), true);
       assert.equal(await opened(2), true);
       await step(1).locator(":scope > summary").click();
@@ -128,7 +133,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       await step(3).locator(":scope > summary").dispatchEvent("click");
       assert.equal(await opened(3), true);
       await advance(2, '.transcript-step[data-work-item="r7"]');
-      assert.match(await summary(1), /^작업 중 · 4개/);
+      assert.equal(await summary(1), "작업 중");
       assert.equal(await opened(3), true);
       await step(3).locator(":scope > summary").dispatchEvent("click");
       await step(3).waitFor({ state: "detached" });
@@ -136,6 +141,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       const earlier = groups.nth(1).getByRole("button", { name: "… 앞의 작업 1개 더 보기" });
       await earlier.dispatchEvent("click");
       await step(3).waitFor();
+      assert.equal(await steps(1), 4);
       assert.equal(await earlier.count(), 0);
       assert.equal(await opened(3), false);
       // What the reader chose stays as it was.
@@ -147,11 +153,13 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       // Codex-style commentary also closes the run before it.
       await advance(3, '.transcript-step[data-work-item="r5"]');
       assert.equal(await groups.count(), 3);
-      assert.match(await summary(1), /^작업 과정 · 4개/);
+      assert.equal(await summary(1), "작업 과정");
+      assert.equal(await steps(1), 4);
       // The reader has opened this run and closes it.
       await groups.nth(1).getByRole("button", { name: "작업 과정 접기" }).dispatchEvent("click");
       assert.equal(await groups.nth(1).evaluate((node) => (node as HTMLDetailsElement).open), false);
-      assert.match(await summary(2), /^작업 중 · 1개/);
+      assert.equal(await summary(2), "작업 중");
+      assert.equal(await steps(2), 1);
       // Following the bottom, both reports are in view above the running work.
       const body = page.locator(".terminal-conversation-body");
       await body.evaluate((node) => (node.scrollTop = node.scrollHeight));
@@ -169,21 +177,24 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       await step(5).locator(":scope > summary").dispatchEvent("click");
       assert.equal(await opened(5), true);
       await advance(4, '.transcript-step[data-work-item="r8"]');
-      assert.match(await summary(2), /^작업 과정 · 1개/);
+      assert.equal(await summary(2), "작업 과정");
+      assert.equal(await steps(2), 1);
       assert.equal(
         await step(5).getByText("synthetic output 5.0").evaluate((node) => node.checkVisibility()),
         true,
       );
-      assert.match(await summary(3), /^작업 중 · 1개/);
+      assert.equal(await summary(3), "작업 중");
+      assert.equal(await steps(3), 1);
       await page.screenshot({ path: join(directory, "reports.png") });
 
       // Words of the user in the middle of the work are not a step of it: they
       // stay in view, between the run they ended and the one that goes on.
       await advance(5, '.transcript-step[data-work-item="r9"]');
       assert.equal(await groups.count(), 5);
-      assert.match(await summary(3), /^작업 과정 · 1개/);
+      assert.equal(await summary(3), "작업 과정");
       assert.equal(await groups.nth(3).evaluate((node) => (node as HTMLDetailsElement).open), false);
-      assert.match(await summary(4), /^작업 중 · 1개/);
+      assert.equal(await summary(4), "작업 중");
+      assert.equal(await steps(4), 1);
       const added = page.locator('[data-history-message="added"]');
       assert.match(await added.innerText(), /B안의 메모리 사용량도 함께 적어 주세요/);
       assert.equal(await added.evaluate((node) => !!node.closest(".conversation-work")), false);
@@ -192,6 +203,19 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       await page.waitForTimeout(150);
       assert.equal(await inView("added"), true);
       await page.screenshot({ path: join(directory, "added.png") });
+
+      // The time comes when the turn is over, once, below its last text.
+      assert.equal(await page.locator(".answer-time").count(), 0);
+      await advance(6, '[data-history-message="final"]');
+      await page.locator(".answer-time").waitFor();
+      assert.match(await page.locator(".answer-time").innerText(), /^\d{1,2}:\d\d$/);
+      assert.equal(
+        await page.locator(".answer-time").evaluate((time) => {
+          const said = document.querySelector('[data-history-message="final"]')!.getBoundingClientRect();
+          return Math.round(time.getBoundingClientRect().top - said.bottom) >= 0;
+        }),
+        true,
+      );
       assert.deepEqual(errors, []);
     } finally {
       await desktop?.close();

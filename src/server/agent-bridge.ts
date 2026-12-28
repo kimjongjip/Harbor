@@ -379,7 +379,7 @@ export class AgentBridge {
         const questions = input?.questions;
         if (event.tool_name === "ExitPlanMode")
           day.asking(terminalId, sessionId, {
-            text: "세운 계획대로 진행할지 묻습니다.",
+            text: "계획대로 진행할까요?",
             options: [],
           });
         else if (questions)
@@ -1463,7 +1463,7 @@ export class AgentBridge {
     const close = () => {
       controller.abort();
       if (requestId)
-        this.cancelQuietly(requestId, "실행 승인 연결이 종료되었습니다.");
+        this.cancelQuietly(requestId, "승인 요청이 닫혔습니다.");
     };
     res.once("close", close);
     try {
@@ -1491,7 +1491,7 @@ export class AgentBridge {
         if (answer.status === "pending")
           requests.cancel(
             requestId,
-            "승인 응답 시간이 지나 CLI의 기본 승인 화면으로 돌아갑니다.",
+            "시간이 지났습니다. 터미널에서 답하세요.",
           );
         res.json({});
         return;
@@ -1512,7 +1512,7 @@ export class AgentBridge {
       if (requestId)
         this.cancelQuietly(
           requestId,
-          "승인 연결을 처리하지 못해 Codex의 기본 승인 화면으로 돌아갑니다.",
+          "요청을 처리하지 못했습니다. 터미널에서 답하세요.",
         );
       if (!res.destroyed) res.json({});
     } finally {
@@ -2064,7 +2064,7 @@ export class AgentBridge {
             controller.abort();
             this.cancelQuietly(
               requestId,
-              "질문을 기다리던 연결이 종료되었습니다.",
+              "질문이 닫혔습니다.",
             );
           };
           res.once("close", closed);

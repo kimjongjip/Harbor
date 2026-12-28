@@ -97,9 +97,16 @@ interface TransferItem {
   status: "queued" | "uploading" | "done" | "error" | "cancelled";
   path?: string;
   pathInserted?: boolean;
-  pathAcknowledged?: boolean;
   error?: string;
 }
+const transferWord = ({ status, percent, pathInserted }: TransferItem) =>
+  ({
+    queued: "",
+    uploading: `${percent}%`,
+    done: pathInserted ? "입력됨" : "저장됨",
+    error: "실패",
+    cancelled: "취소됨",
+  })[status];
 
 function mergeRichBlocks(
   previous: RichTerminalBlock[],
@@ -177,7 +184,7 @@ export default function TerminalPane({
   const [mirroredCrew, setMirroredCrew] = useState<string>();
   const [connected, setConnected] = useState(false);
   const [viewEpoch, setViewEpoch] = useState(0);
-  const [connectionStatus, setConnectionStatus] = useState("터미널 연결 중…");
+  const [connectionStatus, setConnectionStatus] = useState("연결 중…");
   const [inputError, setInputError] = useState("");
   const [controlReason, setControlReason] = useState("");
   const readOnlyRef = useRef(remoteDesktop);
@@ -347,9 +354,7 @@ export default function TerminalPane({
     });
     const bell = term.onBell(() => {
       if (Date.now() - lastOscNoticeAt >= 1000)
-        localNotice(
-          "터미널에서 알림을 보냈습니다. 입력이나 작업 결과를 확인하세요.",
-        );
+        localNotice("확인이 필요합니다.");
     });
     let retry: ReturnType<typeof setTimeout>;
     const send = (data: unknown) => {
@@ -373,7 +378,7 @@ export default function TerminalPane({
       push({
         target: "terminal",
         targetId: info.id,
-        title: error ? "파일 전송 확인" : "파일 전송 · 경로 붙여넣기",
+        title: error ? "파일 전송 확인" : "파일 전송",
         body: message,
       });
     };
@@ -391,6 +396,17 @@ export default function TerminalPane({
     const agentPasteReady = () =>
       term.modes.bracketedPasteMode ||
       (infoRef.current.agentKind !== "claude" && !bracketedPasteSeen);
+    // A Codex that Harbor does not hear from may take an image for a text.
+    const imageAdvice = (paths: string[]) => {
+      const { agentConnected, agentKind, screenAgent, program = "" } =
+        infoRef.current;
+      return !agentConnected &&
+        ([agentKind, screenAgent].includes("codex") ||
+          ["codex", "resume"].includes(program)) &&
+        paths.some(terminalImageFile)
+        ? "경로만 넣었습니다. Codex에 [Image #1]이 보이는지 확인하세요."
+        : "";
+    };
     const pastePath = (path: string, image: boolean) => {
       if (!terminalReady()) return false;
       const nativeAgent = !!infoRef.current.agentConnected;
@@ -471,13 +487,18 @@ export default function TerminalPane({
       const update = () => {
         if (!stopped) setTransfers(items.map((item) => ({ ...item })));
       };
+      // What went wrong stands beside the button that copies the paths.
+      const advise = (message: string) => {
+        if (!stopped) setUploadAdvice(message);
+        imageNotice(message, true);
+      };
       update();
       setCopied(false);
       setUploadAdvice("");
       setUploading(true);
-      setUploadDestination("첨부 저장 폴더 확인 중…");
+      setUploadDestination("");
       clearTimeout(statusTimeout);
-      setImageStatus("파일 업로드 중…");
+      setImageStatus("");
       try {
         const target = await resolveTerminalUploadTarget(
           snapshot,
@@ -506,9 +527,8 @@ export default function TerminalPane({
             item.status = "done";
           } catch (error) {
             item.status = controller.signal.aborted ? "cancelled" : "error";
-            item.error = controller.signal.aborted
-              ? "취소됨"
-              : (error as Error).message;
+            if (!controller.signal.aborted)
+              item.error = (error as Error).message;
           }
           update();
         }
@@ -525,18 +545,16 @@ export default function TerminalPane({
               item.status = "cancelled";
             });
           update();
-          imageNotice(
-            `${cancellationReason || "터미널 상태가 바뀌어 전송을 중단했습니다."} ${saved.length ? `${saved.length}개는 저장되었으며 경로를 복사할 수 있습니다.` : ""} 입력창에는 경로를 넣지 않았습니다.`,
-            true,
+          advise(
+            `${cancellationReason || "터미널 상태가 바뀌어 전송을 중단했습니다."}${saved.length ? ` 저장된 ${saved.length}개의 경로는 복사할 수 있습니다.` : ""}`,
           );
           return;
         }
         const waitingForComposer =
           infoRef.current.agentConnected && !agentPasteReady();
         if (waitingForComposer && saved.length) {
-          imageNotice(
-            `${saved.length}개 파일을 저장했습니다. AI 입력창이 준비되면 아래에서 경로를 복사해 붙여넣으세요.${failed.length ? ` ${failed.length}개 전송 실패.` : ""}`,
-            true,
+          advise(
+            `파일 ${saved.length}개를 저장했습니다. AI 입력창이 준비되면 아래에서 경로를 복사해 붙여넣으세요.${failed.length ? ` ${failed.length}개는 올리지 못했습니다.` : ""}`,
           );
           return;
         }
@@ -563,12 +581,13 @@ export default function TerminalPane({
         const stopBatch = () => {
           if (stopped) return;
           const remaining = saved.filter((item) => !item.pathInserted).length;
-          const message = `${saved.length}개 파일은 저장했습니다. Codex 입력 확인을 기다리다 경로 입력을 멈췄습니다. 이미 보낸 경로는 다시 보내지 않았습니다.${remaining ? ` 남은 ${remaining}개 경로를 아래에서 복사할 수 있습니다.` : " 입력창의 첨부 표시를 확인하세요."}`;
-          setUploadAdvice(message);
-          imageNotice(message, true);
+          advise(
+            remaining
+              ? `파일은 저장했지만 ${remaining}개를 입력창에 넣지 못했습니다. 아래에서 경로를 복사하세요.`
+              : "입력창에 첨부가 보이는지 확인하세요.",
+          );
           update();
         };
-        if (acknowledgeBatch) setImageStatus("Codex 첨부 확인 중…");
         for (const item of saved) {
           // Codex coalesces adjacent paste events into one burst. Giving each
           // event its own turn lets its image detector examine one path at a time.
@@ -581,9 +600,8 @@ export default function TerminalPane({
             !batchReady() ||
             (infoRef.current.agentConnected && !agentPasteReady())
           ) {
-            imageNotice(
-              `${saved.length}개 파일은 저장했습니다. 경로 입력을 중단했습니다.${inserted ? ` ${inserted}개 경로는 이미 입력되어 있습니다.` : " 입력창에는 경로를 넣지 않았습니다."}`,
-              true,
+            advise(
+              "파일은 저장했지만 입력창에 모두 넣지 못했습니다. 아래에서 경로를 복사하세요.",
             );
             return;
           }
@@ -625,26 +643,15 @@ export default function TerminalPane({
               stopBatch();
               return;
             }
-            item.pathAcknowledged = true;
             lastComposerPaste = Date.now();
-            update();
           }
         }
-        const hasImages = saved.some((item) => terminalImageFile(item.path!));
-        const advice = !saved.length
-          ? ""
-          : hasImages
-            ? infoRef.current.agentKind === "claude"
-              ? "Claude 입력창에 저장된 이미지 경로를 넣었습니다. 경로와 질문을 확인한 뒤 Enter를 누르세요."
-              : infoRef.current.agentConnected
-                ? "Codex 입력창에 [Image #숫자]가 표시되면 이미지가 첨부된 것입니다. 표시를 확인한 뒤 Enter를 누르세요."
-                : "이미지는 저장되었지만 Codex 연결을 확인하지 못했습니다. 지금은 경로만 입력했습니다. Codex에서 [Image #숫자] 표시를 확인하세요."
-            : "내용을 확인하고 직접 Enter를 눌러 전송하세요.";
+        const advice = imageAdvice(saved.map((item) => item.path!));
         setUploadAdvice(advice);
         imageNotice(
           saved.length
-            ? `${saved.length}개 파일 저장 · 경로 입력 완료${failed.length ? ` · ${failed.length}개 실패` : ""}. ${advice}`
-            : `파일을 올리지 못했습니다. 아래 실패 원인을 확인하세요.`,
+            ? `${advice || `파일 ${saved.length}개를 입력창에 넣었습니다.`}${failed.length ? ` ${failed.length}개는 올리지 못했습니다.` : ""}`
+            : "파일을 올리지 못했습니다.",
           failed.length > 0,
         );
         if (saved.length === files.length && inserted === saved.length) {
@@ -661,15 +668,14 @@ export default function TerminalPane({
           )
           .forEach((item) => {
             item.status = controller.signal.aborted ? "cancelled" : "error";
-            item.error = controller.signal.aborted
-              ? "취소됨"
-              : (error as Error).message;
+            if (!controller.signal.aborted)
+              item.error = (error as Error).message;
           });
         update();
         imageNotice(
           controller.signal.aborted
             ? cancellationReason || "파일 전송이 취소되었습니다."
-            : (error as Error).message || "파일 업로드에 실패했습니다.",
+            : (error as Error).message || "파일을 올리지 못했습니다.",
           true,
         );
       } finally {
@@ -750,7 +756,7 @@ export default function TerminalPane({
       setCopyStatus(
         failed
           ? "복사하지 못했습니다. 창을 활성화한 뒤 다시 시도해 주세요."
-          : "선택한 내용을 로컬 클립보드에 복사했습니다.",
+          : "복사했습니다.",
       );
       clearTimeout(copyStatusTimeout);
       copyStatusTimeout = setTimeout(
@@ -771,7 +777,7 @@ export default function TerminalPane({
       if (annotationRegistering || annotationInserting) {
         if (external)
           throw new Error(
-            "인용 연결을 확인 중입니다. 잠시 뒤 다시 시도해주세요.",
+            "앞의 인용을 넣는 중입니다. 잠시 뒤 다시 시도해 주세요.",
           );
         return;
       }
@@ -787,7 +793,7 @@ export default function TerminalPane({
           throw new Error(annotationUnavailable);
         if ((annotationRef.current?.length || 0) >= annotationLimit)
           throw new Error(
-            `인용은 한 번에 ${annotationLimit}개까지 가능합니다. 일부 참조를 삭제해주세요.`,
+            `인용은 한 번에 ${annotationLimit}개까지 가능합니다. 일부를 지워 주세요.`,
           );
         const snapshot =
           external ||
@@ -798,7 +804,7 @@ export default function TerminalPane({
             threadId: thread,
             cwd: infoRef.current.cwd,
           });
-        setCopyStatus("인용 번호를 연결하고 있습니다…");
+        setCopyStatus("인용을 넣는 중…");
         let registered: {
           number: number;
           displayNumber?: number;
@@ -816,7 +822,7 @@ export default function TerminalPane({
           releaseAnnotations([registered.number]);
           if (external)
             throw new Error(
-              "인용 연결 중 대화가 변경되었습니다. 다시 선택해주세요.",
+              "대화가 바뀌어 인용하지 못했습니다. 다시 선택해 주세요.",
             );
           return;
         }
@@ -828,7 +834,7 @@ export default function TerminalPane({
         ) {
           releaseAnnotations([registered.number]);
           throw new Error(
-            "인용 연결 중 대화나 연결이 변경되었습니다. 다시 선택해주세요.",
+            "대화나 연결이 바뀌어 인용하지 못했습니다. 다시 선택해 주세요.",
           );
         }
         if (
@@ -888,7 +894,7 @@ export default function TerminalPane({
     );
     insertAnnotationRef.current = async (references) => {
       if (annotationInserting || annotationRegistering)
-        return "인용 연결을 확인 중입니다. 잠시 기다려주세요.";
+        return "앞의 인용을 넣는 중입니다. 잠시 뒤 다시 눌러 주세요.";
       if (
         references.some((item) => item.snapshot.source.terminalId !== info.id)
       )
@@ -903,7 +909,7 @@ export default function TerminalPane({
             item.snapshot.source.threadId !== threadId,
         )
       )
-        return "참조를 추가한 뒤 대화가 변경되었습니다. 참조를 삭제하고 현재 대화에서 다시 선택해주세요.";
+        return "인용한 뒤 대화가 바뀌었습니다. 인용을 지우고 지금 대화에서 다시 선택해 주세요.";
       if (!terminalReady())
         return "터미널 연결이 끊겨 입력하지 못했습니다. 질문은 그대로 유지됩니다.";
       if (!infoRef.current.agentConnected || !term.modes.bracketedPasteMode) {
@@ -945,7 +951,7 @@ export default function TerminalPane({
           threadId !==
             (infoRef.current.agentSessionId || infoRef.current.resumeThreadId)
         )
-          return "확인 중 입력이나 연결이 변경되어 추가하지 않았습니다. 질문은 유지됩니다. 다시 눌러주세요.";
+          return "입력이나 연결이 바뀌어 넣지 않았습니다. 다시 눌러 주세요.";
         composerInputGeneration++;
         term.paste(prompt);
         for (const item of references)
@@ -956,9 +962,7 @@ export default function TerminalPane({
         requestAnimationFrame(() => {
           if (!stopped) term.focus();
         });
-        setCopyStatus(
-          "인용문과 질문·주석을 번호에 담았습니다. 입력창에서 Enter로 보내세요.",
-        );
+        setCopyStatus("인용을 입력창에 넣었습니다.");
         clearTimeout(copyStatusTimeout);
         copyStatusTimeout = setTimeout(() => setCopyStatus(""), 4000);
         return null;
@@ -1078,11 +1082,7 @@ export default function TerminalPane({
           if (infoRef.current.agentConnected && !agentPasteReady())
             throw new Error("AI 입력창이 준비된 뒤 파일을 놓아 주세요.");
           pastePath(path, terminalImageFile(path));
-          imageNotice(
-            terminalImageFile(path) && infoRef.current.agentKind !== "claude"
-              ? "이미지 경로를 입력했습니다. Codex 입력창의 [Image #숫자] 표시를 확인한 뒤 Enter를 누르세요."
-              : "파일 경로를 입력했습니다. 내용을 확인하고 직접 Enter를 눌러 전송하세요.",
-          );
+          imageNotice(imageAdvice([path]) || "경로를 넣었습니다.");
         } else void pasteFiles(droppedTerminalFiles(transfer));
       } catch (error) {
         imageNotice((error as Error).message, true);
@@ -1161,7 +1161,6 @@ export default function TerminalPane({
     };
     const connect = () => {
       setConnected(false);
-      setConnectionStatus("터미널 화면에 연결 중…");
       const connection = new WebSocket(
         `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?token=${getToken()}`,
       );
@@ -1181,11 +1180,10 @@ export default function TerminalPane({
         clearTimeout(repaintTimer);
         repaintTimer = undefined;
         repaintTarget = undefined;
-        cancellationReason =
-          "터미널 화면 연결이 끊겨 파일 전송을 중단했습니다.";
+        cancellationReason = "연결이 끊겨 전송을 중단했습니다.";
         imageUpload?.abort();
         setConnected(false);
-        setConnectionStatus("화면 연결을 복구하고 있습니다…");
+        setConnectionStatus("다시 연결 중…");
         reportViewConnection(info.id, reason, code);
         connection.close();
         const delay = Math.min(
@@ -1226,7 +1224,6 @@ export default function TerminalPane({
       connection.onopen = () => {
         if (!current()) return;
         watchdog?.opened();
-        setConnectionStatus("터미널 화면 복원 중…");
         setConnected(false);
         replayReceived = false;
         notificationsReady = false;
@@ -1330,13 +1327,13 @@ export default function TerminalPane({
         }
         if (event.type === "terminal-exit" && event.id === info.id) {
           terminalEnded = true;
-          cancellationReason = "터미널이 종료되어 파일 전송을 중단했습니다.";
+          cancellationReason = "터미널이 종료되어 전송을 중단했습니다.";
           imageUpload?.abort();
           const ended =
             event.persistent === false &&
             event.connectionIssue &&
             event.connectionIssue !== "remote-exit"
-              ? "SSH 연결 끊김 · 원격 종료 상태 미확인"
+              ? "SSH 연결 끊김"
               : `터미널 종료: ${event.exitCode}`;
           output(`\r\n\x1b[90m[${ended}]\x1b[0m\r\n`);
         }
@@ -1537,6 +1534,29 @@ export default function TerminalPane({
       ()=>new Terminal({allowProposedApi:true,scrollback:0}),
       ()=>reconnectViewRef.current?.("restore-failed"));
   }, [nativeTerminal,active,rawOutput,connected,info.id,info.exited,info.agentKind,info.agentSessionId]);
+  // The upload panel says its advice itself; any other message still shows.
+  const uploadNote =
+    transfers.length && uploadAdvice && imageStatus.startsWith(uploadAdvice)
+      ? ""
+      : imageStatus;
+  // What this connection lacks; its title says what that means.
+  const lacks =
+    info.persistent === false
+      ? "일반 SSH"
+      : info.persistent &&
+          info.connectionState === "connected" &&
+          info.integration === "unavailable"
+        ? "AI 연동 안 됨"
+        : "";
+  const withoutRecord =
+    !rawOutput &&
+    canSwitchView &&
+    !historySessionId &&
+    !info.exited &&
+    info.connectionState === "connected";
+  // A plain SSH terminal says it in a notice of its own.
+  const ended =
+    info.exited && info.persistent !== false ? info.disconnectReason : "";
   return (
     <div
       ref={container}
@@ -1600,44 +1620,33 @@ export default function TerminalPane({
       )}
       <div className="terminal-footer">
         {info.cliApprovalMode === "full-access" && (
-          <span title="이 터미널은 Codex·Claude 승인 생략·전체 권한으로 시작하도록 설정됐습니다. 이후 CLI에서 직접 바꾼 모드는 CLI에서 확인하세요.">
-            시작 설정: 승인 생략 · 전체 권한
+          <span
+            className="terminal-footer-note"
+            title="이 터미널은 승인 없이 명령을 실행하도록 시작했습니다."
+          >
+            승인 생략
+          </span>
+        )}
+        {lacks && !info.exited && (
+          <span className="terminal-footer-note" title={info.persistenceDetail}>
+            {lacks}
           </span>
         )}
         <span
           className="terminal-footer-status"
-          role={imageStatus || copyStatus ? "status" : undefined}
+          role={uploadNote || copyStatus ? "status" : undefined}
           title={
             copyStatus ||
-            imageStatus ||
+            uploadNote ||
             linkHint ||
-            info.persistenceDetail ||
-            info.disconnectReason ||
+            (withoutRecord ? "대화 기록을 찾지 못했습니다." : ended) ||
             undefined
           }
         >
           {copyStatus ||
-            imageStatus ||
+            uploadNote ||
             linkHint ||
-            (!rawOutput &&
-              canSwitchView &&
-              !historySessionId &&
-              !info.exited &&
-              info.connectionState === "connected" &&
-              "대화 기록 미연결 · 원문 표시") ||
-            (info.exited
-              ? info.disconnectReason || "터미널이 종료됐습니다."
-              : info.connectionState === "disconnected"
-                ? info.connectionIssue === "remote-missing"
-                  ? "서버 세션 없음"
-                  : "서버 세션 상태 확인 필요"
-                : info.connectionState === "reconnecting"
-                  ? "원래 서버 세션에 다시 연결 중…"
-                  : info.persistent
-                    ? "서버에서 세션 유지"
-                    : info.persistent === false
-                      ? "일반 SSH 연결"
-                      : "")}
+            (withoutRecord ? "원문으로 표시" : ended)}
         </span>
         {side && <TerminalSideChat key={info.id} scope={info.id} active={active} binding={side} disabled={!connected}
           renderAnswer={text=><SideMarkdown text={text}/>}
@@ -1652,7 +1661,7 @@ export default function TerminalPane({
             if(!term || !connected || !visibilityRef.current.active || readOnlyRef.current ||
                 insetChoiceDialog(term.buffer.active) || term.options.disableStdin || term.options.ignoreBracketedPasteMode || !term.modes.bracketedPasteMode ||
                 JSON.stringify(sideBinding(infoRef.current))!==JSON.stringify(side))
-              throw Error("원래 AI 터미널의 입력 연결을 확인하세요. 대화는 옆창에 보관됩니다.");
+              throw Error("지금은 입력창에 넣을 수 없습니다. 터미널을 확인한 뒤 다시 시도하세요.");
             validateSidePaste(text);
             term.paste(text);
             term.focus();
@@ -1666,7 +1675,6 @@ export default function TerminalPane({
               setRawOutput((value) => !value);
               termRef.current?.focus();
             }}
-            title={rawOutput ? "기본 보기로 전환합니다." : "터미널 원문으로 전환합니다."}
           >
             {rawOutput ? "기본 표시로" : "터미널 원문"}
           </button>
@@ -1676,7 +1684,7 @@ export default function TerminalPane({
             type="button"
             className="terminal-footer-button"
             aria-label="선택한 터미널 텍스트 복사"
-            title="선택한 내용을 이 컴퓨터의 클립보드에 복사합니다 (Ctrl+C / Ctrl+Shift+C)."
+            title="Ctrl+C"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => copySelectionRef.current?.()}
           >
@@ -1688,7 +1696,6 @@ export default function TerminalPane({
             type="button"
             className="terminal-footer-button"
             aria-label="선택한 내용 인용하여 질문"
-            title="선택한 내용을 번호가 붙은 참조로 추가합니다."
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => quoteSelectionRef.current?.()}
           >
@@ -1699,7 +1706,6 @@ export default function TerminalPane({
           type="button"
           className="terminal-footer-button"
           aria-label="터미널에 파일 올리기"
-          title="세션 전용 첨부 폴더에 저장합니다. 경로 입력 후 Enter는 직접 누르세요."
           disabled={!connected || info.exited || uploading}
           onClick={() => imageInput.current?.click()}
         >
@@ -1747,11 +1753,10 @@ export default function TerminalPane({
         info.connectionState || "",
       ) && (
         <div className="terminal-lifetime-notice" role="status">
-          <span>
+          <span title={info.persistenceDetail}>
             {info.connectionState === "reconnecting"
-              ? "원래 서버 세션에 다시 연결 중…"
-              : info.disconnectReason ||
-                "세션에 연결할 수 없습니다. 서버 작업 상태를 확인해야 합니다."}
+              ? "다시 연결 중…"
+              : info.disconnectReason || "서버 세션에 연결할 수 없습니다."}
           </span>
           <button
             className="button secondary small"
@@ -1787,11 +1792,6 @@ export default function TerminalPane({
               ? "현재 파일 전송이 끝나면 놓아 주세요"
               : "이 터미널에 파일 놓기"}
           </b>
-          <span>저장 위치 · 세션 전용 첨부 폴더</span>
-          <small>
-            첨부 폴더에 저장하고 경로를 입력합니다. 내용을 확인한 뒤 Enter를
-            누르세요.
-          </small>
         </div>
       )}
       {transfers.length > 0 && (
@@ -1800,13 +1800,16 @@ export default function TerminalPane({
           aria-label="터미널 파일 전송"
         >
           <header>
-            <b>
+            <b
+              role="status"
+              title={uploadDestination && `저장 위치: ${uploadDestination}`}
+            >
               {uploading
                 ? transfers.every(
                     (item) =>
                       item.status !== "queued" && item.status !== "uploading",
                   )
-                  ? "Codex 첨부 확인 중"
+                  ? "입력창에 넣는 중"
                   : "파일 전송 중"
                 : "파일 전송"}
             </b>
@@ -1825,35 +1828,17 @@ export default function TerminalPane({
               <X size={14} />
             </button>
           </header>
-          <div
-            className="terminal-upload-destination"
-            title={`첨부 저장 폴더: ${uploadDestination}`}
-          >
-            저장 위치 · {uploadDestination}
-          </div>
           {uploadAdvice && (
-            <p className="terminal-upload-advice">{uploadAdvice}</p>
+            <p className="terminal-upload-advice" role="status">
+              {uploadAdvice}
+            </p>
           )}
           <ul>
             {transfers.map((item) => (
               <li key={item.id} className={`transfer-${item.status}`}>
                 <div>
                   <span title={item.path || item.name}>{item.name}</span>
-                  <small>
-                    {item.status === "uploading"
-                      ? `${item.percent}%`
-                      : item.status === "done"
-                        ? item.pathAcknowledged
-                          ? "입력 확인됨"
-                          : item.pathInserted
-                            ? "저장됨 · 경로 보냄"
-                            : "저장됨"
-                        : item.status === "error"
-                          ? "실패"
-                          : item.status === "cancelled"
-                            ? "취소됨"
-                            : "대기"}
-                  </small>
+                  <small>{transferWord(item)}</small>
                 </div>
                 {item.status === "uploading" && (
                   <progress

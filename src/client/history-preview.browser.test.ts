@@ -34,7 +34,7 @@ if(url.pathname.endsWith('/resume'))return response({id:'resumed-terminal',hostI
 if(url.pathname.endsWith('/history'))return response({data:[thread(hostId)],nextCursor:null});
 const base={thread:thread(hostId),items:[],nextCursor:null};
 if(hostId==='local')return response({...base,items:[{id:'local-q',kind:'user',text:'LOCAL QUESTION'}]});
-if(provider==='codex')return response({...base,items:[{id:'codex-q',kind:'user',text:'CODEX QUESTION'},{id:'codex-a',kind:'assistant',text:'CODEX ANSWER'}]});
+if(provider==='codex')return response({...base,items:[{id:'codex-q',kind:'user',text:'CODEX QUESTION'},{id:'codex-a',kind:'assistant',text:'CODEX ANSWER',at:Date.now()},{id:'codex-meanwhile',kind:'user',text:'SAID MEANWHILE',midTurn:true}].map(item=>({...item,turnId:'stopped',turnStatus:'interrupted'}))});
 if(!cursor)return response({...base,nextCursor:'latest-bounded-page'});
 if(cursor==='latest-bounded-page')return response({...base,items:[{id:'q2',kind:'user',text:'PREVIOUS QUESTION'},{id:'a2',kind:'assistant',text:'PREVIOUS COMPLETE ANSWER'},{id:'q3',kind:'user',text:'LATEST QUESTION'},{id:'a3',kind:'assistant',text:'LATEST COMPLETE ANSWER'+('\\n\\nMore explanation to exercise a long readable conversation.').repeat(22)}],activity:[{id:'old-work',kind:'tool',text:'Interacted with peer',detail:'ORIGINAL PEER RESULT\\nUnmodified historical output',turnStatus:'unknown'},{id:'new-work',kind:'command',text:'Ran rg --files',detail:'FIRST ORIGINAL TOOL',activityRef:'a'.repeat(64),activityTruncated:true}],timelineIds:['user:q2','tool:old-work','assistant:a2','user:q3','command:new-work','assistant:a3'],nextCursor:'older-page'});
 if(cursor==='older-page')return response({...base,items:[{id:'q1',kind:'user',text:'EARLIEST QUESTION'},{id:'a1',kind:'assistant',text:'EARLIEST ANSWER'},{id:'a3',kind:'assistant',text:'STALE PARTIAL ANSWER'}]});
@@ -106,11 +106,15 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         "a2",
       ]);
       assert.equal(
-        (await page.locator(".history-recent-question").innerText()).replace(
-          /\s+/g,
-          " ",
-        ),
-        "최근 질문 LATEST QUESTION",
+        await page
+          .locator(".history-transcript .conversation-question")
+          .first()
+          .innerText(),
+        "LATEST QUESTION",
+      );
+      assert.deepEqual(
+        await page.locator(".history-turn-label").allInnerTexts(),
+        ["최근 대화", "이전 대화"],
       );
       assert.equal(
         await page
@@ -279,10 +283,10 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       await page.getByRole("button", { name: "창 닫기", exact: true }).click();
       assert.equal(
         await page
-          .locator(".history-row-preview")
-          .filter({ hasText: "최근 질문 · LATEST QUESTION" })
-          .count(),
-        1,
+          .locator(".history-row-main")
+          .filter({ hasText: "Investigate task" })
+          .getAttribute("title"),
+        "최근 질문 · LATEST QUESTION",
       );
       // Same native ID on a different host must stay a different conversation.
       await page
@@ -353,6 +357,13 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         .filter({ hasText: "Investigate task" })
         .click();
       await page.locator('[data-history-message="codex-a"]').waitFor();
+      // The time of a stopped turn is that of its last text, not of what came after.
+      assert.deepEqual(
+        await page
+          .locator(".history-turn [data-history-message], .history-turn .answer-time")
+          .evaluateAll((elements) => elements.map((element) => (element as HTMLElement).dataset.historyMessage || "time")),
+        ["codex-q", "codex-a", "time", "codex-meanwhile"],
+      );
       assert.equal(
         await page.getByRole("dialog").getByRole("combobox").inputValue(),
         "tmux",

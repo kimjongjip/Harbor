@@ -163,7 +163,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       await page.locator(".files-page").getByText("notes.md").waitFor();
       await page.getByTestId("file-upload-input").setInputFiles(files("first.bin", "second.bin"));
       await until(() => started.includes("first.bin"), "첫 파일 시작");
-      await page.locator(".upload-panel").getByText("파일·폴더를 올리고 있습니다").waitFor();
+      await page.locator(".upload-panel").getByText(/^업로드 중 \d\/2$/).waitFor();
       await show("other", "other");
       await page.getByText("다른 페이지").waitFor();
       // Off screen, the upload goes on and the tray shows it.
@@ -182,7 +182,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       await show("files", "other");
       await page
         .locator(".upload-panel")
-        .getByText(/^업로드 완료 · 2\/2개 파일/)
+        .getByText("업로드 완료 2/2", { exact: true })
         .waitFor();
       assert.equal(await tray.count(), 0);
       await page.locator(".file-table").getByText("second.bin").waitFor();
@@ -216,7 +216,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       await show("other", "other");
       await tray.getByRole("button", { name: "취소" }).click();
       await until(() => cancelled.includes("fourth.bin"), "넷째 파일 취소");
-      await tray.getByText(/^업로드 취소 · 0\/2개 파일 완료/).waitFor();
+      await tray.getByText("업로드 취소 · 2개 중 0개 완료", { exact: true }).waitFor();
       assert.equal(started.includes("fifth.bin"), false);
       await tray.getByRole("button", { name: "2개 파일 올리기 알림 닫기" }).click();
       assert.equal(await tray.count(), 0);

@@ -32,7 +32,7 @@ export default function DesktopConnectGate({
           const value = await response.json().catch(() => ({}));
           setError(
             value.error ||
-              "호스트 PC의 Harbor를 업데이트한 뒤 정상 재실행하세요.",
+              "호스트 PC의 Harbor를 업데이트한 뒤 다시 실행하세요.",
           );
         }
       })
@@ -59,84 +59,77 @@ export default function DesktopConnectGate({
   return (
     <main className="desktop-connect">
       <section>
-        <h1>
-          Harbor <small>다른 PC 연결</small>
-        </h1>
+        <h1>Harbor</h1>
         {checking ? (
           <p role="status">기기 연결 확인 중…</p>
         ) : (
-          <>
+          <form
+            onSubmit={async (event) => {
+              event.preventDefault();
+              setBusy(true);
+              setError("");
+              try {
+                const response = await fetch("/mobile-api/pair", {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    "X-Harbor-Mobile": "1",
+                  },
+                  body: JSON.stringify({
+                    code: code.trim(),
+                    name: name.trim(),
+                  }),
+                });
+                const value = await response.json();
+                if (!response.ok)
+                  throw new Error(value.error || "PC 연결에 실패했습니다.");
+                const check = await fetch("/api/bootstrap");
+                if (!check.ok)
+                  throw new Error(
+                    (await check.json()).error ||
+                      "PC용 연결 링크로 등록하세요.",
+                  );
+                restoreDesktopAppearance((await check.json()).workspace);
+                setCode("");
+                setReady(true);
+              } catch (e) {
+                setError((e as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
             <h2>이 PC 연결</h2>
-            <p>
-              호스트와 같은 Harbor 화면에서 기존 터미널과 IDE를 이어서
-              사용합니다.
-            </p>
-            <form
-              onSubmit={async (event) => {
-                event.preventDefault();
-                setBusy(true);
-                setError("");
-                try {
-                  const response = await fetch("/mobile-api/pair", {
-                    method: "POST",
-                    headers: {
-                      "Content-Type": "application/json",
-                      "X-Harbor-Mobile": "1",
-                    },
-                    body: JSON.stringify({
-                      code: code.trim(),
-                      name: name.trim(),
-                    }),
-                  });
-                  const value = await response.json();
-                  if (!response.ok)
-                    throw new Error(value.error || "PC 연결에 실패했습니다.");
-                  const check = await fetch("/api/bootstrap");
-                  if (!check.ok)
-                    throw new Error(
-                      (await check.json()).error ||
-                        "PC용 연결 링크로 등록하세요.",
-                    );
-                  restoreDesktopAppearance((await check.json()).workspace);
-                  setCode("");
-                  setReady(true);
-                } catch (e) {
-                  setError((e as Error).message);
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              <label>
-                기기 이름
-                <input
-                  value={name}
-                  maxLength={80}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-              </label>
-              <label>
-                연결 코드
-                <input
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  required
-                  autoComplete="off"
-                />
-              </label>
+            <label>
+              기기 이름
+              <input
+                value={name}
+                maxLength={80}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+            </label>
+            <label>
+              연결 코드
+              <input
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                required
+                autoComplete="off"
+              />
+            </label>
+            {!code && (
               <p className="muted">
-                호스트 PC의 ‘휴대폰 · 다른 PC 연결’에서 만든 PC 연결 링크를 이
-                브라우저로 여세요.
+                호스트 PC에서 만든 PC 연결 링크를 열면 코드가 채워집니다.
               </p>
-              <button
-                className="primary"
-                disabled={busy || !code.trim() || !name.trim()}
-              >
-                {busy ? "등록 중…" : "등록하고 세션 보기"}
-              </button>
-            </form>
-          </>
+            )}
+            <button
+              className="button primary"
+              disabled={busy || !code.trim() || !name.trim()}
+            >
+              {busy ? "등록 중…" : "등록하고 세션 보기"}
+            </button>
+          </form>
         )}
         {error && <p role="alert">{error}</p>}
       </section>

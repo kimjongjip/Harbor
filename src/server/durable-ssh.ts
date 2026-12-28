@@ -134,7 +134,7 @@ export class DurableRegistry {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT")
         throw new Error(
-          "장기 SSH 세션 목록을 읽지 못했습니다. 개인 데이터 폴더의 durable-terminals.json을 확인하세요.",
+          "유지 중인 SSH 세션 목록을 읽지 못했습니다. Harbor 데이터 폴더의 durable-terminals.json을 확인하세요.",
         );
     }
   }
@@ -316,13 +316,13 @@ export function execRemote(
       finish(
         new DurableSshError(
           "transport",
-          "SSH 연결이 끊겼습니다. 재연결 후 서버 작업 상태를 확인합니다.",
+          "SSH 연결이 끊겼습니다.",
         ),
       );
     const timer = setTimeout(
       () =>
         finish(
-          new DurableSshError("timeout", "SSH 세션 확인 시간이 초과됐습니다."),
+          new DurableSshError("timeout", "서버가 응답하지 않습니다."),
         ),
       20000,
     );
@@ -351,28 +351,28 @@ export function execRemote(
           finish(
             new DurableSshError(
               "capability",
-              "장기 SSH 세션에는 서버의 tmux가 필요합니다. 서버에서 tmux를 설치한 뒤 다시 연결하세요. 일반 SSH로 조용히 대체하지 않습니다.",
+              "서버에 tmux가 필요합니다. 설치한 뒤 다시 연결하세요.",
             ),
           );
         else if (code === 73)
           finish(
             new DurableSshError(
               "capability",
-              "장기 SSH 세션에는 서버의 bash가 필요합니다.",
+              "서버에 bash가 필요합니다.",
             ),
           );
         else if (code === 74)
           finish(
             new DurableSshError(
               "remote-missing",
-              "서버의 유지 세션을 찾을 수 없습니다. 서버 재부팅 또는 외부 종료 여부를 확인하세요. CLI를 자동 재실행하지 않습니다.",
+              "서버에서 이 세션을 찾을 수 없습니다. 서버가 재부팅됐는지 확인하세요.",
             ),
           );
         else if (code !== 0)
           finish(
             new DurableSshError(
               "management",
-              "서버의 유지 세션을 확인하지 못했습니다.",
+              "서버의 세션을 확인하지 못했습니다.",
             ),
           );
         else finish();
@@ -511,7 +511,7 @@ ${record.session}
   if (dead !== "0" && dead !== "1")
     throw new DurableSshError(
       "management",
-      "서버의 유지 세션 상태 응답을 확인하지 못했습니다.",
+      "서버의 세션을 확인하지 못했습니다.",
     );
   let agySession: string | null | undefined;
   if (foreground) {
@@ -553,7 +553,7 @@ export async function restoreDurableSecrets(
   if (!token)
     throw new DurableSshError(
       "forwarding",
-      "기존 세션의 Harbor 인증 연결을 복구하지 못했습니다. 세션은 서버에 유지되며 자동 재실행하지 않습니다.",
+      "세션에 다시 연결하지 못했습니다. 서버의 작업은 유지됩니다.",
     );
   let peerRuntime: PeerRuntime | undefined;
   const encoded = output.match(

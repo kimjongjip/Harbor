@@ -29,6 +29,8 @@ import {
   type SideBinding,
   type SideChat,
 } from "../shared/side-question";
+import { crewModel } from "./CrewAgentFacts";
+import { when } from "./when";
 import "./terminal-side-chat.css";
 
 /** The server keeps side chats; the panel only shows and edits them. */
@@ -94,19 +96,6 @@ function store(key: string, value: string | undefined) {
 }
 const newest = (chats: SideChat[]) =>
   [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
-function when(time: number) {
-  const date = new Date(time),
-    now = new Date();
-  const minutes = Math.floor((now.getTime() - time) / 60000);
-  if (minutes < 1) return "방금";
-  if (minutes < 60) return minutes + "분 전";
-  if (date.toDateString() === now.toDateString())
-    return date.toLocaleTimeString("ko-KR", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  return date.getMonth() + 1 + "월 " + date.getDate() + "일";
-}
 
 export function TerminalSideChat({
   scope,
@@ -460,11 +449,6 @@ export function TerminalSideChat({
         onClick={() => (open ? close() : setOpen(true))}
       >
         <MessageCircle size={15} />옆 대화
-        {count > 0 && (
-          <span className="side-chat-launch-count" aria-hidden="true">
-            {count}
-          </span>
-        )}
       </button>
       {active &&
         open &&
@@ -548,7 +532,7 @@ export function TerminalSideChat({
               <strong>옆 대화</strong>
               <small>
                 {name}
-                {selected?.model && " · " + selected.model}
+                {selected?.model && " · " + crewModel(selected.model)}
               </small>
               <button
                 type="button"
@@ -633,7 +617,7 @@ export function TerminalSideChat({
                               ? "보내지 못함"
                               : memory.unread.has(chat.id)
                                 ? "새 답변"
-                                : `질문 ${chat.messages.filter((m) => m.role === "user").length}개 · ${when(chat.updatedAt)}`}
+                                : when(chat.updatedAt)}
                         </small>
                       </button>
                       {confirm === chat.id ? (
@@ -669,13 +653,6 @@ export function TerminalSideChat({
             ) : (
               <>
                 <div className="side-chat-log" role="log" ref={log}>
-                  {!selected?.messages.length && !selected?.pending && !failed && (
-                    <p>
-                      {binding.sessionId
-                        ? "본 대화의 최근 기록을 참고합니다."
-                        : "최근 터미널 출력에서 문맥을 확인합니다."}
-                    </p>
-                  )}
                   {selected?.messages.map((m, i) => (
                     <article
                       key={i}
@@ -689,7 +666,7 @@ export function TerminalSideChat({
                     <>
                       <article data-speaker="user">{selected.pending.text}</article>
                       <div className="side-chat-pending">
-                        <small role="status">{name} 답변 중…</small>
+                        <small role="status">답변 중…</small>
                         <button
                           type="button"
                           disabled={busy}
@@ -731,7 +708,7 @@ export function TerminalSideChat({
                   )}
                 </div>
                 {selected?.contextMissing && (
-                  <small>본 대화 문맥을 읽을 수 없어 옆 대화만 참고했습니다.</small>
+                  <small>본 대화를 읽지 못하고 답했습니다.</small>
                 )}
                 {error && <p role="alert">{error}</p>}
                 <form

@@ -128,10 +128,6 @@
   gap: 5px;
   margin: 0;
 }
-.terminal-annotation-label {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  color: var(--muted);
-}
 .terminal-annotation-question textarea {
   width: 100%;
   min-height: 56px;
@@ -163,9 +159,6 @@
   gap: 6px;
   flex-shrink: 0;
 }
-.terminal-annotation-footer > span {
-  margin-right: auto;
-}
 .terminal-annotation-footer .button {
   min-height: 29px;
   padding: 5px 9px;
@@ -175,8 +168,5 @@
   .terminal-annotation-form {
     gap: 7px;
     padding: 8px;
-  }
-  .terminal-annotation-footer > span {
-    display: none;
   }
 }

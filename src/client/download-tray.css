@@ -76,13 +76,6 @@
 .download-card.is-failed .download-card-status {
   color: var(--red);
 }
-.download-card-path {
-  overflow: hidden;
-  color: var(--dim);
-  font-size: 0.85em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .download-card-bar {
   position: relative;
   height: 4px;

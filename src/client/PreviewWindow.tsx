@@ -48,7 +48,7 @@ export default function PreviewWindow() {
     };
   }, []);
   if (error) return <p role="alert">{error}</p>;
-  if (!ready) return <p role="status">파일을 불러오는 중…</p>;
+  if (!ready) return <p role="status">불러오는 중…</p>;
   return (
     <PreviewProvider
       hosts={ready.hosts}

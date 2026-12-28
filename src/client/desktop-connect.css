@@ -15,11 +15,6 @@
 .desktop-connect h1 {
   margin-top: 0;
 }
-.desktop-connect h1 small {
-  font-size: 13px;
-  color: var(--muted);
-  font-weight: normal;
-}
 .desktop-connect p {
   line-height: 1.7;
 }

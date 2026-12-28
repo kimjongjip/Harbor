@@ -287,10 +287,9 @@ async function run(job: UploadJob, selection: UploadSelection, signal: AbortSign
 /** One line on where the upload stands, for the tray and the explorer. */
 export function uploadSummary(job: UploadJob) {
   const total = job.items.length;
-  const folders = job.directoryCount ? ` · ${job.directoryCount}개 폴더` : "";
   switch (job.state) {
     case "preparing":
-      return "폴더와 파일 업로드 준비 중";
+      return "업로드 준비 중";
     case "uploading": {
       const index = job.items.findIndex((item) => item.status === "uploading");
       const current = job.items[index];
@@ -299,14 +298,14 @@ export function uploadSummary(job: UploadJob) {
         : `${job.completed}/${total} · 올리는 중`;
     }
     case "done":
-      return `${job.completed}개 파일${folders} 업로드 완료`;
+      return total ? `${job.completed}개 파일 업로드 완료` : "폴더 업로드 완료";
     case "partial": {
       const failed = job.items.find((item) => item.status === "error");
-      return `일부 파일 업로드 실패 · ${job.completed}/${total}개 파일 완료${folders}${failed?.error ? ` · ${failed.name}: ${failed.error}` : ""}`;
+      return `${total}개 중 ${job.completed}개 완료${failed?.error ? ` · ${failed.name}: ${failed.error}` : ""}`;
     }
     case "failed":
       return `업로드 준비 실패 · ${job.error || ""}`.trim();
     case "cancelled":
-      return `업로드 취소 · ${job.completed}/${total}개 파일 완료`;
+      return `업로드 취소 · ${total}개 중 ${job.completed}개 완료`;
   }
 }

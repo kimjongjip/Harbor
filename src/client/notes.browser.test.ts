@@ -137,7 +137,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
       page.setDefaultTimeout(8000);
 
       // Files that could not be read are said once, and kept.
-      await page.getByText("AI들이 함께 쓰는 노트").waitFor();
+      await page.getByRole("heading", { name: "프로젝트 노트" }).waitFor();
       const problems = page.locator(".notes-problem");
       const restored = problems.filter({ has: page.getByRole("button", { name: "확인" }) });
       const unreadable = problems.filter({ has: page.getByRole("button", { name: "목록에서 빼기" }) });
@@ -165,7 +165,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
       const latePlace = holdNext("/terminals/t1", { hostId: "gpu", path: "/srv/late" });
       await ask.click();
       const dialog = page.getByRole("dialog");
-      await dialog.getByText("이 폴더는 어느 프로젝트인가요?").waitFor();
+      await dialog.getByRole("heading", { name: "프로젝트 선택" }).waitFor();
       await latePlace.waiting;
       await dialog.getByText("서버 1 · 폴더 확인 중…").waitFor();
       await dialog.getByLabel("새 프로젝트 이름").fill("모델");
@@ -282,12 +282,12 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
       await page.getByRole("button", { name: "모두 지우기" }).click();
       await rejected.first().waitFor({ state: "detached" });
       assert.deepEqual(notes.view().rejected, []);
-      await page.getByText("프로젝트가 없는 대화는 읽지 않습니다.").waitFor();
+      await page.getByRole("button", { name: "공통 노트 만들기" }).waitFor();
 
       // One conversation can stay out.
       holdNext("/terminals/t1", { hostId: "gpu", path: "/home/demo", home: true }).release();
       await page.locator(".terminal-project").first().click();
-      await page.getByRole("dialog").getByText("홈 폴더라서 이 폴더 자체에만").waitFor();
+      await page.getByRole("dialog").getByText("안쪽 폴더에는 적용되지 않습니다.").waitFor();
       await page.getByRole("dialog").getByRole("button", { name: "이 대화만" }).click();
       await page.getByRole("dialog").getByRole("button", { name: "이 대화는 노트 쓰지 않기" }).click();
       await page.locator(".terminal-project.none").first().waitFor();
@@ -295,7 +295,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
 
       await page.getByRole("button", { name: "프로젝트 지우기" }).click();
       await page.getByRole("dialog").getByRole("button", { name: "지우기", exact: true }).click();
-      await page.getByText("AI들이 함께 쓰는 노트").waitFor();
+      await page.getByRole("heading", { name: "프로젝트 노트" }).waitFor();
       assert.deepEqual(notes.store.list().map((n) => n.id), [backedUp]);
       assert.deepEqual(errors, []);
       assert.equal(await page.evaluate(() => (window as { lastError?: string }).lastError), undefined);

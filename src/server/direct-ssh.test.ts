@@ -178,7 +178,7 @@ test("SSH disconnect without remote exit is unknown status, emits once and remai
     await until(() => info.exited === true);
     assert.equal(info.exitCode, -1);
     assert.equal(info.connectionIssue, "transport");
-    assert.match(info.disconnectReason!, /종료 여부는 확인되지/);
+    assert.match(info.disconnectReason!, /종료됐을 수 있습니다/);
     await pause(100);
     assert.equal(exits, 1);
     assert.equal(

@@ -58,7 +58,7 @@ function useFullText(item: MessageItem | undefined, context: WorkContext) {
         page.offset !== offset ||
         (page.nextOffset !== null && page.nextOffset <= offset)
       )
-        throw new Error("작업 원문의 읽기 위치가 올바르지 않습니다.");
+        throw new Error("작업 내용을 읽지 못했습니다.");
       setState({
         scope,
         text: (offset ? current?.text || "" : "") + page.text,
@@ -261,7 +261,7 @@ export const WorkStep = memo(function WorkStep({
       target = "";
       body = <Markdown text={item.text} location={{ hostId: context.hostId, cwd: context.cwd }} />;
     } else {
-      name = item.text.split("\n", 1)[0] || "작업 기록";
+      name = item.text.split("\n", 1)[0] || "작업";
       target = "";
       body = <OutputBlock text={detail || ""} />;
     }
@@ -352,12 +352,12 @@ export const WorkStep = memo(function WorkStep({
       {open && <div className="transcript-step-body">{body}</div>}
       {open && fullText.unavailable && (
         <small className="transcript-work-status">
-          이 항목은 저장된 원문이 커서 일부만 표시됩니다.
+          내용이 커서 일부만 표시합니다.
         </small>
       )}
       {fullText.loading && (
         <small className="transcript-work-status" role="status">
-          원문을 읽는 중…
+          불러오는 중…
         </small>
       )}
       {fullText.error && (
@@ -392,8 +392,7 @@ export function LiveSteps({
   reported?: boolean;
 }) {
   const [chosen, setChosen] = useState<boolean>();
-  const count = tools.reduce((sum, tool) => sum + tool.count, 0),
-    open = chosen ?? !reported;
+  const open = chosen ?? !reported;
   return (
     <details className="conversation-work live" data-work-state="live" open={open}>
       <summary
@@ -404,7 +403,7 @@ export function LiveSteps({
         }}
       >
         {!reported && <span className="conversation-work-spinner" aria-hidden="true" />}
-        {reported ? "작업 과정" : "작업 중"} · {count}개
+        {reported ? "작업 과정" : "작업 중"}
       </summary>
       {tools.map((tool, index) => {
         const [, name, target] = /^([^\s(][^(]*)(\(.*)$/.exec(tool.title) ?? [];
@@ -487,7 +486,6 @@ export const SystemLine = memo(function SystemLine({
     .map((entry) => userMessageView(entry).text)
     .filter(Boolean)
     .join("\n");
-  const label = userOriginLabel(view);
   const text =
     view.origin === "interrupt"
       ? /tool use/.test(view.text)
@@ -504,7 +502,9 @@ export const SystemLine = memo(function SystemLine({
       data-rich-block={`conversation-system-${item.id}`}
       data-terminal-rich="true"
     >
-      <span className="transcript-system-label">{label}</span>
+      {view.origin !== "interrupt" && view.origin !== "command" && (
+        <span className="transcript-system-label">{userOriginLabel(view)}</span>
+      )}
       <span className="transcript-system-text">{text}</span>
       {extra &&
         (long ? (

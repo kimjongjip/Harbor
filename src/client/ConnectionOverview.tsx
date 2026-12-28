@@ -1,32 +1,28 @@
 import { providerName as agentLabel } from "../shared/agent-provider";
 import { ArrowRight, Network, Terminal } from "lucide-react";
 import type { AppState, TerminalInfo } from "../shared/types";
-import { peerConnection } from "./peer-status";
 
+/** What stands beside a terminal's name: what is wrong with it, or its CLI.
+ * Nothing for a plain shell. */
 export function connectionLabel(terminal: TerminalInfo) {
-  if (terminal.connectionState === "reconnecting") return "서버 재연결 중";
-  if (
-    terminal.connectionState === "disconnected" &&
-    terminal.connectionIssue === "remote-missing"
-  )
-    return "서버 세션 없음";
-  if (terminal.connectionState === "disconnected") return "세션 연결 확인 필요";
-  if (!terminal.exited && terminal.program === "antigravity-cli") return "Antigravity · 기본 CLI";
-  if (
-    terminal.exited &&
-    terminal.persistent === false &&
-    terminal.connectionIssue &&
-    terminal.connectionIssue !== "remote-exit"
-  )
-    return "SSH 연결 끊김";
-  return terminal.exited
-    ? "종료"
-    : terminal.agentConnected
-      ? `${agentLabel(terminal.agentKind || "codex")} · ${peerConnection(terminal)}`
-      : terminal.integration === "ready"
-        ? "셸 · AI 실행 대기"
-        : "셸만 연결";
+  if (terminal.connectionState === "reconnecting") return "다시 연결 중…";
+  if (terminal.connectionState === "disconnected")
+    return terminal.connectionIssue === "remote-missing"
+      ? "서버 세션 없음"
+      : "연결 확인 필요";
+  if (terminal.exited)
+    return terminal.persistent === false &&
+      terminal.connectionIssue &&
+      terminal.connectionIssue !== "remote-exit"
+      ? "SSH 연결 끊김"
+      : "종료됨";
+  if (terminal.program === "antigravity-cli") return agentLabel("antigravity");
+  const agent = terminal.agentConnected
+    ? terminal.agentKind || "codex"
+    : terminal.screenAgent;
+  return agent ? agentLabel(agent) : "";
 }
+
 export default function ConnectionOverview({
   state,
   terminal,

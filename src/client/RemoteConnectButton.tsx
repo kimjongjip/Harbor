@@ -31,7 +31,7 @@ export function RemoteConnectButton() {
       <button
         className="icon-button"
         aria-label="다른 Harbor 연결"
-        title="다른 PC의 Harbor 이어 쓰기"
+        title="다른 PC의 Harbor 연결"
         onClick={() => setOpen(true)}
       >
         <MonitorUp size={17} />
@@ -39,27 +39,29 @@ export function RemoteConnectButton() {
       {open && (
         <Modal
           title="다른 PC의 Harbor 연결"
-          subtitle="호스트 PC에서 열어 둔 세션을 그대로 이어 씁니다."
+          subtitle="호스트 PC의 ‘휴대폰 · 다른 PC 연결’에서 만든 링크를 붙여 넣으세요."
           onClose={() => setOpen(false)}
         >
-          <p>
-            호스트 PC의 연결 아이콘 → PC 연결 링크 만들기를 누른 뒤 링크를
-            이곳에 붙여 넣으세요. 등록 후에는 같은 주소로 다시 연결할 수
-            있습니다.
-          </p>
-          <label>
-            PC 연결 링크
-            <input
-              style={{ width: "100%" }}
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://my-pc.example.ts.net/desktop/#pair=…"
-            />
-          </label>
-          {error && <p role="alert">{error}</p>}
-          <button className="button primary" onClick={connect}>
-            연결 창 열기
-          </button>
+          <div className="modal-body">
+            <label className="field">
+              PC 연결 링크
+              <input
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://my-pc.example.ts.net/desktop/#pair=…"
+              />
+            </label>
+            {error && (
+              <div className="form-error" role="alert">
+                {error}
+              </div>
+            )}
+          </div>
+          <footer className="modal-footer">
+            <button className="button primary" onClick={connect}>
+              연결 창 열기
+            </button>
+          </footer>
         </Modal>
       )}
     </>

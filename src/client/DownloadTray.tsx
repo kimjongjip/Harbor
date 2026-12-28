@@ -41,18 +41,14 @@ function status(item: DownloadView, now: number) {
   switch (item.state) {
     case "preparing":
       return now - item.requestedAt > SLOW_START_MS
-        ? "서버가 아직 보내기 시작하지 않았습니다. 큰 폴더는 시간이 걸릴 수 있습니다."
+        ? "서버가 아직 보내지 않았습니다."
         : item.folder
-          ? "서버에서 폴더를 압축하는 중…"
-          : "서버에서 파일을 여는 중…";
+          ? "폴더 압축 중"
+          : "준비 중";
     case "choosing":
       return "저장할 위치를 고르세요";
     case "progressing":
-      if (item.resuming)
-        return `연결이 끊겨 이어 받는 중… (${item.resuming}/5) · ${size(item.received)}${item.total > 0 ? ` / ${size(item.total)}` : ""}`;
-      return item.total > 0
-        ? `받는 중 · ${size(item.received)} / ${size(item.total)} · ${Math.floor((item.received / item.total) * 100)}%`
-        : `받는 중 · ${size(item.received)}`;
+      return `${item.resuming ? "다시 연결 중 · " : ""}${size(item.received)}${item.total > 0 ? ` / ${size(item.total)}` : ""}`;
     case "completed":
       return `다운로드 완료 · ${size(item.received)}`;
     case "cancelled":
@@ -104,11 +100,6 @@ function DownloadCard({ item, now }: { item: DownloadView; now: number }) {
           >
             <i style={percent === undefined ? undefined : { width: `${percent}%` }} />
           </div>
-        )}
-        {item.state === "completed" && item.savePath && (
-          <span className="download-card-path" title={item.savePath}>
-            {item.savePath}
-          </span>
         )}
       </div>
       <div className="download-card-actions">
@@ -177,7 +168,9 @@ function UploadCard({ job }: { job: UploadJob }) {
   const name =
     job.items.length === 1
       ? job.items[0].name
-      : `${job.items.length}개 파일 올리기`;
+      : job.items.length
+        ? `${job.items.length}개 파일 올리기`
+        : "폴더 올리기";
   let total = 0,
     loaded = 0;
   for (const item of job.items) {
@@ -197,7 +190,7 @@ function UploadCard({ job }: { job: UploadJob }) {
     >
       <Icon size={18} className={running ? "spin" : undefined} aria-hidden />
       <div className="download-card-body">
-        <b title={name}>{name}</b>
+        <b title={`${name} · ${job.hostName} · ${job.target}`}>{name}</b>
         <span className="download-card-status">{status}</span>
         {running && (
           <div
@@ -215,9 +208,6 @@ function UploadCard({ job }: { job: UploadJob }) {
             <i style={percent === undefined ? undefined : { width: `${percent}%` }} />
           </div>
         )}
-        <span className="download-card-path" title={`${job.hostName} · ${job.target}`}>
-          {job.hostName} · {job.target}
-        </span>
       </div>
       <div className="download-card-actions">
         {running ? (

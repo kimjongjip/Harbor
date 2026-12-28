@@ -340,7 +340,8 @@ function FileTree({
         >
           <div className="modal-body">
             <p>
-              <b>{removing.entry.name}</b>을(를) 삭제할까요?
+              <b>{removing.entry.name}</b>{" "}
+              {removing.entry.kind === "directory" ? "폴더를" : removing.entry.kind === "symlink" ? "링크를" : "파일을"} 삭제할까요?
             </p>
             {removing.entry.kind === "directory" && (
               <p>폴더 안의 모든 파일과 하위 폴더도 함께 삭제됩니다.</p>
@@ -467,9 +468,6 @@ function EditorPane({
         <div className="ide-empty">
           <FileCode2 size={30} />
           <strong>파일을 선택하세요</strong>
-          <span>
-            같은 서버의 파일을 편집하고, 열린 세션에서 작업을 이어갑니다.
-          </span>
         </div>
       )}
     </div>
@@ -574,7 +572,7 @@ export default function IdeWorkspace({
     const ticket = generation.current;
     setError("");
     setFileIssue(null);
-    setStatus("파일 불러오는 중…");
+    setStatus("불러오는 중…");
     try {
       const retainedEncoding = documentsRef.current.find(
         (doc) => doc.file.hostId === sourceHost && doc.file.path === path,
@@ -796,7 +794,7 @@ export default function IdeWorkspace({
     try {
       selectionText(value);
       await onQuote(value);
-      setStatus("AI 대화에 인용을 준비했습니다. 질문을 적고 보내세요.");
+      setStatus("AI 대화에 인용했습니다.");
     } catch (error) {
       setError((error as Error).message);
     } finally {
@@ -830,7 +828,7 @@ export default function IdeWorkspace({
     >
       <ResizableSidebar className="ide-explorer" variant="ide">
         <div className="ide-explorer-title">
-          <strong title={tree?.root}>{hostLabel || "파일"}</strong>
+          <strong title={tree?.root}>{tree?.root || "작업 폴더"}</strong>
           <button
             title="작업 폴더 새로고침"
             aria-label="작업 폴더 새로고침"
@@ -839,9 +837,6 @@ export default function IdeWorkspace({
           >
             <RefreshCw size={14} />
           </button>
-        </div>
-        <div className="ide-root" title={tree?.root}>
-          {tree?.root || "작업 폴더 연결 중…"}
         </div>
         <form
           className="ide-path"
@@ -879,7 +874,7 @@ export default function IdeWorkspace({
         </form>
         <div className="ide-tree-scroll">
           {busy ? (
-            <p className="ide-muted">파일 목록 불러오는 중…</p>
+            <p className="ide-muted">불러오는 중…</p>
           ) : tree ? (
             <FileTree
               tree={tree}
@@ -931,9 +926,7 @@ export default function IdeWorkspace({
           ))}
         </div>
         <div className="ide-toolbar">
-          <span title={active?.file.path}>
-            {active?.file.path || "파일을 열어 편집하세요"}
-          </span>
+          <span title={active?.file.path}>{active?.file.path}</span>
           <button
             title="저장 (Ctrl+S)"
             aria-label="파일 저장"
@@ -1027,7 +1020,6 @@ export default function IdeWorkspace({
             role="group"
             aria-label="Markdown 보기 방식"
           >
-            <span>Markdown</span>
             {(
               [
                 ["preview", "읽기"],
@@ -1046,9 +1038,6 @@ export default function IdeWorkspace({
                 {label}
               </button>
             ))}
-            {dirtyFile(active.file, active.model.getValue()) && (
-              <small>저장하지 않은 편집 내용 미리보기</small>
-            )}
           </div>
         )}
         {active?.kind === "text" && active.conflict && (
@@ -1079,9 +1068,7 @@ export default function IdeWorkspace({
               disabled={active.saving}
               onClick={() => {
                 if (
-                  window.confirm(
-                    "비교한 서버 버전을 현재 편집 내용으로 덮어쓸까요? 이후 서버 변경이 있으면 다시 확인합니다.",
-                  )
+                  window.confirm("서버 파일을 내 편집 내용으로 덮어쓸까요?")
                 )
                   void save(active, active.conflict);
               }}
@@ -1195,10 +1182,10 @@ export default function IdeWorkspace({
         <div className="ide-status" role="status">
           {status ||
             (active?.kind === "media"
-              ? `${active.media === "pdf" ? "PDF" : "이미지"} · 읽기 전용`
+              ? "읽기 전용"
               : active
-                ? `${active.model.getLanguageId()} · ${(active.file.encoding || "utf-8").toUpperCase()}${active.file.bom ? " BOM" : ""}${dirtyFile(active.file, active.model.getValue()) ? " · 저장하지 않은 변경" : ""}`
-                : "파일은 선택한 터미널의 서버에서 열립니다.")}
+                ? `${(active.file.encoding || "utf-8").toUpperCase()}${active.file.bom ? " BOM" : ""}${dirtyFile(active.file, active.model.getValue()) ? " · 저장하지 않은 변경" : ""}`
+                : "")}
         </div>
       </div>
     </section>

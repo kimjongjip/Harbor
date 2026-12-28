@@ -297,7 +297,7 @@ test("Claude sends only through the existing automatic channel; hook-only remain
   h.channel(false);
   const view = await h.open();
   assert.equal(view.live?.canSend, false);
-  assert.match(view.live?.reason || "", /연결된 터미널/);
+  assert.match(view.live?.reason || "", /터미널에서 입력하세요/);
   const input = {
     runtimeId: view.runtimeId,
     requestId: randomUUID(),
@@ -305,7 +305,7 @@ test("Claude sends only through the existing automatic channel; hook-only remain
   };
   await assert.rejects(
     h.chats.send(view.id, input, "desktop", noop),
-    /IDE 입력 채널/,
+    /터미널에서 입력하세요/,
   );
   assert.equal(h.sent.length, 0);
   h.channel(true);
@@ -590,7 +590,7 @@ test("waiting or disconnected native sessions remain readable and require their 
   assert.deepEqual(view.approvals, []);
   await assert.rejects(
     h.chats.interrupt(view.id, view.runtimeId, noop),
-    /연결된 터미널/,
+    /터미널에서/,
   );
   await assert.rejects(
     h.chats.answer(
@@ -599,7 +599,7 @@ test("waiting or disconnected native sessions remain readable and require their 
       { runtimeId: view.runtimeId, approved: true },
       noop,
     ),
-    /연결된 터미널/,
+    /터미널에서/,
   );
   h.terminal.connectionState = "reconnecting";
   const offline = await h.chats.read(view.id, noop);

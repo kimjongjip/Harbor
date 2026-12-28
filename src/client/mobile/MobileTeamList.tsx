@@ -1,16 +1,14 @@
 import { memo } from "react";
 import { ChevronLeft, Users } from "lucide-react";
 import type { TeamsState, TeamSummary } from "../../shared/team";
-import { teamIsOver, teamLists, teamPeople, teamSays, teamStanding } from "../team-list";
+import { teamIsOver, teamLists, teamStanding } from "../team-list";
 
-/** "5명 중 3명 일하는 중 · 할 일 2/5", "계획 짜는 중", "끝남 · 아직 안 봄" */
+/** "일하는 중 · 할 일 2/5", "계획 짜는 중", "끝남 · 아직 안 봄" */
 function factsOf(team: TeamSummary) {
   const { word, more } = teamStanding(team, Date.now());
-  const facts =
-    team.status === "working" ? [more || (team.working ? teamPeople(team) : word)] : [word, more];
-  if (!teamIsOver(team) && team.tasks) facts.push(`할 일 ${team.tasksDone}/${team.tasks}`);
+  const tasks = !teamIsOver(team) && team.tasks ? `할 일 ${team.tasksDone}/${team.tasks}` : "";
   // A line breaks between two facts, not inside of one.
-  return facts
+  return [word, more || tasks]
     .filter(Boolean)
     .map((fact) => fact.replaceAll(" ", "\u00a0"))
     .join(" · ");
@@ -38,9 +36,7 @@ export const TeamList = memo(function TeamList({
   if (!teams.length) return null;
   return (
     <section className="host-group" aria-label="팀">
-      <h2>
-        팀<span>{teams.length}</span>
-      </h2>
+      <h2>팀</h2>
       {teams.map((team) => {
         const [ask] = team.asking;
         return (
@@ -55,10 +51,11 @@ export const TeamList = memo(function TeamList({
             </span>
             <span className="session-copy">
               <strong>{team.title}</strong>
-              <small>{factsOf(team)}</small>
-              <span className="session-cwd">
-                {ask ? `${ask.who}: ${ask.text}` : teamSays(team)}
-              </span>
+              {ask ? (
+                <small className="team-asking">{`${ask.who}: ${ask.text}`}</small>
+              ) : (
+                <small>{factsOf(team)}</small>
+              )}
             </span>
             {ask ? (
               <span className="request-dot" aria-label="답할 질문 있음" />

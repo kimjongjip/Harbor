@@ -77,7 +77,7 @@ export default function TerminalProject({
   const label = current
     ? `프로젝트 노트: ${current.name}`
     : question
-      ? "이 폴더는 어느 프로젝트인가요?"
+      ? "프로젝트 선택"
       : "프로젝트 노트를 쓰지 않는 대화";
   return (
     <>
@@ -95,12 +95,12 @@ export default function TerminalProject({
         {current ? (
           <span>{current.name}</span>
         ) : question ? (
-          <span>어느 프로젝트?</span>
+          <span>프로젝트 선택</span>
         ) : null}
       </button>
       {open && (
         <Modal
-          title={question && !own ? "이 폴더는 어느 프로젝트인가요?" : "프로젝트 노트"}
+          title={question ? "프로젝트 선택" : "프로젝트 노트"}
           subtitle={[hostName, folder].filter(Boolean).join(" · ")}
           isolateEvents
           onClose={() => {
@@ -108,16 +108,6 @@ export default function TerminalProject({
           }}
         >
           <div className="modal-body notes-choice">
-            <p>
-              같은 프로젝트의 AI들은 노트를 함께 읽고 씁니다. 서버가 달라도
-              됩니다.
-              {current && (
-                <>
-                  {" "}
-                  지금은 <b>{current.name}</b>입니다.
-                </>
-              )}
-            </p>
             <div className="segmented" role="group" aria-label="적용 범위">
               <button
                 aria-pressed={!own}
@@ -137,8 +127,8 @@ export default function TerminalProject({
             {!own && (
               <p className="notes-muted">
                 {place?.home
-                  ? "홈 폴더라서 이 폴더 자체에만 적용됩니다. 안쪽 폴더는 따로 묻습니다."
-                  : "한 번 고르면 이 폴더와 안쪽 폴더에서 계속 적용됩니다."}
+                  ? "안쪽 폴더에는 적용되지 않습니다."
+                  : "안쪽 폴더에도 적용됩니다."}
               </p>
             )}
             <ul>
@@ -156,11 +146,7 @@ export default function TerminalProject({
                       onClick={() => void pick(n.id)}
                     >
                       <b>{n.name}</b>
-                      <small>
-                        {n.id === suggested
-                          ? "같은 저장소를 쓰는 프로젝트"
-                          : `사실 ${n.facts} · 시도 ${n.trials}`}
-                      </small>
+                      {n.id === suggested && <small>같은 저장소</small>}
                     </button>
                   </li>
                 ))}

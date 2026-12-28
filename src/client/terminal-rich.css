@@ -140,7 +140,7 @@
   top: 3px;
   z-index: 2;
   opacity: 0;
-  font: 11px/1.4 var(--font-ui, sans-serif);
+  font: 12px/1.4 var(--font-ui, sans-serif);
   padding: 2px 5px;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -162,17 +162,13 @@
   border-radius: 6px;
   background: var(--warning-soft);
   color: var(--warning);
-  font-size: 12px;
+  font-size: 13px;
   display: flex;
   gap: 10px;
   align-items: center;
 }
 .terminal-lifetime-notice > span {
   flex: 1;
-}
-.terminal-persistence-note {
-  font-size: 11px;
-  color: var(--muted);
 }
 .terminal-rich-card {
   position: absolute;

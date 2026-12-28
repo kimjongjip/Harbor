@@ -104,7 +104,7 @@ test("what cannot be read is named and leaves the others alone", (t) => {
   assert.deepEqual(names(), [one]);
   const problems = new Map(store.problems.map((p) => [p.id, p.error]));
   assert.deepEqual([...problems.keys()].sort(), [two, three, "team-five-5", "team-four-4"].sort());
-  assert.match(problems.get(two)!, /읽을 수 없어 .*team\.json\.unreadable-\d+\(으\)로 옮겨 두었습니다/);
+  assert.match(problems.get(two)!, /읽을 수 없어 .*team\.json\.unreadable-\d+ 이름으로 옮겨 두었습니다/);
   assert.match(problems.get(three)!, /더 새로운 Harbor/);
   // Set aside, not deleted; the one of a newer Harbor stays where it is.
   assert.match(readdirSync(join(directory, two)).join(), /team\.json\.unreadable-/);

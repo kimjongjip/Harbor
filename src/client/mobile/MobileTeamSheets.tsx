@@ -1,7 +1,6 @@
 import { memo } from "react";
 import {
   teamCodeWaits,
-  teamGatherRoundNames,
   teamTaskStateNames,
   type Team,
   type TeamGathering,
@@ -10,6 +9,7 @@ import {
 import { teamIsOver } from "../team-list";
 import {
   claimOf,
+  gatherStages,
   nameOf,
   opinionGroups,
   resultFacts,
@@ -35,19 +35,17 @@ export const Opinions = memo(function Opinions({
   const groups = opinionGroups(opinions).filter((group) => group.opinions.length);
   return (
     <div className="team-sheet">
-      {!groups.length && !gatherings.length && <p className="team-none">나온 의견이 없습니다.</p>}
+      {!groups.length && !gatherings.length && <p className="team-none">아직 의견이 없습니다.</p>}
       {groups.map((group) => (
         <section key={group.id} aria-label={group.name}>
-          <h2>
-            {group.name} <small>{group.opinions.length}</small>
-          </h2>
+          <h2>{group.name}</h2>
           {group.opinions.map(({ id, by, title, text, reason, stances, decision, decidedBy }) => {
             const claim = claimOf({ title, text });
             return (
               <article key={id}>
                 {claim.title && <b>{claim.title}</b>}
                 <small>
-                  {id} · {nameOf(people, by)}
+                  {id} {nameOf(people, by)}
                 </small>
                 {claim.more && (
                   <Words text={claim.more} lines={claim.title ? 4 : 8} renderText={renderText} />
@@ -62,9 +60,7 @@ export const Opinions = memo(function Opinions({
                 )}
                 {(reason || !!stances.length) && (
                   <details open={group.id === "disputed"}>
-                    <summary>
-                      {stances.length ? `오간 말 ${stances.length}개` : "의견을 낸 이유"}
-                    </summary>
+                    <summary>{stances.length ? "오간 말" : "의견을 낸 이유"}</summary>
                     {reason && <Words text={reason} lines={8} renderText={renderText} />}
                     {stances.map((stance, n) => (
                       <div key={n} data-stance={stance.stance}>
@@ -83,16 +79,12 @@ export const Opinions = memo(function Opinions({
       ))}
       {!!gatherings.length && (
         <section aria-label="모임">
-          <h2>
-            모임 <small>{gatherings.length}</small>
-          </h2>
-          {[...gatherings].reverse().map(({ id, by, stage, topic, conclusion, members, ready }) => (
+          <h2>모임</h2>
+          {[...gatherings].reverse().map(({ id, by, stage, topic, conclusion }) => (
             <article key={id}>
               <small>
-                {id} · {nameOf(people, by)}
-                {stage !== "over" && ` · ${teamGatherRoundNames[stage]}`}
-                {(stage === "first" || stage === "answer") &&
-                  ` · ${members.length}명 중 ${ready.length}명 답함`}
+                {id} {nameOf(people, by)}
+                {stage !== "over" && ` · ${gatherStages[stage]}`}
               </small>
               <Words text={topic} lines={6} renderText={renderText} />
               {conclusion && (
@@ -132,22 +124,16 @@ export const Tasks = memo(function Tasks({
           </article>
         </section>
       )}
-      {!tasks.length && (
-        <p className="team-none">
-          {plan ? "아직 나눈 할 일이 없습니다." : "리더가 계획을 세우면 할 일이 여기에 나옵니다."}
-        </p>
-      )}
+      {!tasks.length && <p className="team-none">아직 할 일이 없습니다.</p>}
       {taskGroups(tasks).map((group) => (
         <section key={group.id} aria-label={group.name} data-group={group.id}>
-          <h2>
-            {group.name} <small>{group.tasks.length}</small>
-          </h2>
+          <h2>{group.name}</h2>
           {group.tasks.map(({ id, title, state, owner, why, result }) => (
             <article key={id}>
               <b>{title}</b>
               <small>
                 {id}
-                {owner && ` · ${nameOf(people, owner)}`}
+                {owner && ` ${nameOf(people, owner)}`}
                 {(state === "merging" || state === "dropped") && ` · ${teamTaskStateNames[state]}`}
               </small>
               {(why || result) && <Words text={why || result!} lines={3} renderText={renderText} />}
@@ -195,7 +181,6 @@ export const Result = memo(function Result({
           <p className="team-files">{result.files.join("\n")}</p>
         </>
       )}
-      {result && <p className="team-none">파일과 바뀐 코드는 PC에서 볼 수 있습니다.</p>}
     </div>
   );
 });

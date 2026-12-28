@@ -136,7 +136,7 @@ export function MobileQuestions({
                   ref={(field) => grow(field)}
                   rows={1}
                   aria-label={`직접 답하기: ${title}`}
-                  placeholder={options.length ? "직접 적기" : "답 적기"}
+                  placeholder="직접 답하기"
                   value={text}
                   readOnly={busy}
                   onChange={(event) => write(id, { text: event.target.value })}
@@ -174,8 +174,7 @@ export function MobileQuestions({
           )}
           {!requests.length && !asked.length && (
             <p role="status">
-              질문을 불러오고 있습니다. 계속 나오지 않으면 대화에서 질문을 읽고 아래 입력칸에 답을
-              적어 보내세요.
+              질문을 불러오는 중입니다. 나오지 않으면 아래 입력칸에 답을 적어 보내세요.
             </p>
           )}
         </div>

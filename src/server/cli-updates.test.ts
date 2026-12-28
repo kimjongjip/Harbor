@@ -42,6 +42,31 @@ test("the update window follows the PC's clock and may cross midnight", () => {
   assert.equal(updateNight(night, at(3)), "2026-12-20");
 });
 
+test("the notice names the versions, then what became of the tabs", () => {
+  const night = "2026-12-19";
+  const versions = [
+    { at: 1, kind: "codex", type: "updated", from: "0.179.0", to: "0.180.0" },
+    { at: 2, kind: "claude", type: "updated", from: "2.1.352", to: "2.1.353" },
+  ] as const;
+  assert.equal(
+    reportSummary({ night, events: [...versions] }),
+    "Codex 0.179.0 → 0.180.0, Claude Code 2.1.352 → 2.1.353",
+  );
+  const tabs = [
+    { at: 3, kind: "codex", type: "restarted", terminalId: "a" },
+    { at: 4, kind: "claude", type: "restart-failed", terminalId: "b" },
+    { at: 5, kind: "claude", type: "deferred", terminalId: "c" },
+  ] as const;
+  assert.equal(
+    reportSummary({ night, events: [...versions, ...tabs] }),
+    "Codex 0.179.0 → 0.180.0, Claude Code 2.1.352 → 2.1.353. 대화 1개를 다시 열었습니다. 1개 탭은 다시 열지 못했습니다.",
+  );
+  assert.equal(
+    reportSummary({ night, events: [...tabs] }),
+    "대화 1개를 다시 열었습니다. 1개 탭은 다시 열지 못했습니다.",
+  );
+});
+
 test("only a plain release out for a day is installed, never past latest", () => {
   const now = Date.parse("2026-12-20T03:00:00Z");
   const times = {
@@ -257,7 +282,7 @@ test("at night a pinned release is installed and idle conversations on the old v
     "deferred:jobs",
   ]);
   assert.equal(view.report!.events.at(-1)!.detail, "백그라운드 작업 중이라 다음 확인 때 다시 엽니다.");
-  assert.match(h.notified.at(-1)!, /Codex 0\.179\.0 → 0\.180\.0 · 대화 1개를 새 버전으로 다시 열었습니다 · 사용 중인 대화 5개는 다음 밤에 다시 시도합니다/);
+  assert.equal(h.notified.at(-1), "Codex 0.179.0 → 0.180.0. 대화 1개를 다시 열었습니다.");
   // The next pass the same night: nothing installed again, deferrals not repeated.
   h.log.length = 0;
   await h.updates.tick();
@@ -331,7 +356,7 @@ test("npm replaces files in place: Claude installs only when every running Claud
     both.log.map((line) => line.replace(/:.*/, "")),
     ["suspend a", "suspend b", "install claude 2.1.353", "resume a thread-a", "resume b thread-b"],
   );
-  assert.match(both.log[3], /2\.1\.353\(으\)로 이 대화를 다시 엽니다/);
+  assert.match(both.log[3], /2\.1\.353 버전으로 이 대화를 다시 엽니다/);
 
   // A failed install reopens the conversations on the old version.
   const failing = harness({
@@ -446,7 +471,7 @@ test("a rollback waits for nothing: a running update or a team at work refuses i
   const { updates, log, rows, outside, rest, work, over } = teamAtWork(t);
   const pass = updates.tick();
   assert.equal(await over(pass, 5000), false);
-  await assert.rejects(updates.rollback("claude"), /^Error: 지금 업데이트하고 있습니다\. 끝난 뒤 다시 눌러 주세요\.$/);
+  await assert.rejects(updates.rollback("claude"), /^Error: 업데이트 중입니다\. 끝난 뒤 다시 누르세요\.$/);
   rest();
   assert.equal(await over(pass, 5000), true);
   work();

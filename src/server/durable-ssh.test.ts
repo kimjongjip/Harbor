@@ -527,7 +527,7 @@ test(
       assert.equal(fixture.job?.pid, pid);
       assert.throws(
         () => terminals.write(terminal.id, "must-not-queue"),
-        /자동 재전송하지/,
+        /연결된 뒤 다시 입력/,
       );
       await until(
         () => terminal.connectionState === "connected",
@@ -832,7 +832,7 @@ test(
       assert.equal(info.exited, false);
       fixture.allowForward = true;
       fixture.missing = true;
-      await assert.rejects(terminals.reconnect(info.id), /유지 세션/);
+      await assert.rejects(terminals.reconnect(info.id), /세션을 찾을 수 없습니다/);
       assert.equal(info.exited, false);
       assert.equal(fixture.sessions, 1);
       assert.equal(new DurableRegistry(directory).list().length, 1);

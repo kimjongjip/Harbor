@@ -53,14 +53,25 @@ export function mobileTerminalViewport(
   const refresh = () => {
     if (!frame && !disposed) frame = requestAnimationFrame(layout);
   };
+  /** What is drawn has changed. Output that gets shorter makes the browser move
+   * the view up; with the end shown again at once, that is never taken for the
+   * reader. */
+  const keepEnd = () => {
+    if (!following || paused || disposed || !scroller.clientHeight) return;
+    scroller.scrollTop = scroller.scrollHeight;
+    previousTop = scroller.scrollTop;
+  };
   const scroll = () => {
     if (paused || transitioning || !scroller.clientHeight) return;
-    const movingDown = scroller.scrollTop > previousTop + 1;
-    previousTop = scroller.scrollTop;
-    const atBottom =
-      scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 24;
-    if (!atBottom) following = false;
-    else if (movingDown) following = true;
+    const top = scroller.scrollTop,
+      atBottom = scroller.scrollHeight - scroller.clientHeight - top < 24;
+    // Only a move up leaves the end: the output can have grown since the move
+    // that this event tells of.
+    if (following) {
+      if (!atBottom && top < previousTop - 1) following = false;
+    } else if (atBottom && top > previousTop + 1) following = true;
+    // The small steps of a slow move add up, so the end stays the measure.
+    if (!following || top > previousTop) previousTop = top;
     if (following) unread = false;
     position();
     report();
@@ -100,8 +111,10 @@ export function mobileTerminalViewport(
   };
   const touchMove = (event: TouchEvent) => {
     const y = event.touches[0]?.clientY;
-    if (y !== undefined && touchY !== undefined && y > touchY + 2)
-      pauseFollowing();
+    if (y === undefined || touchY === undefined) return;
+    // The small steps of a slow finger add up.
+    if (y > touchY + 2) pauseFollowing();
+    else if (y > touchY) return;
     touchY = y;
   };
   scroller.addEventListener("wheel", wheel, { capture: true, passive: false });
@@ -117,13 +130,18 @@ export function mobileTerminalViewport(
   for (const type of ["wheel", "touchstart", "touchmove"])
     host.addEventListener(type, gesture, { capture: true, passive: true });
   const listeners = [term.onRender(refresh), term.onResize(refresh)];
-  const resize = new ResizeObserver(refresh);
+  const drawn = () => {
+    keepEnd();
+    refresh();
+  };
+  const resize = new ResizeObserver(drawn);
   resize.observe(screen);
   resize.observe(scroller);
   refresh();
   report();
   return {
     refresh,
+    drawn,
     setFlow(node: HTMLElement | null) {
       if (disposed || node === flow) return;
       if (flow) resize.unobserve(flow);

@@ -220,6 +220,24 @@ test("a frame without one of the rows is not taken over, unless it stays so", as
   assert.deepEqual(later.blocks, ["첫째 줄입니다.", "- 셋째 줄입니다."]);
 });
 
+test("a paragraph that Codex leaves out for a frame stays", async () => {
+  const texts = new LiveTexts(),
+    text = ["• 보고서를 씁니다.", "", "  100번째 문단은 여기까지입니다."];
+  const [whole] = texts.update([{ rows: await drawn(text), whole: true }], codex(), 1000);
+  // The next one has begun, and the one before it is not drawn yet.
+  const cut = await drawn(["• 보고서를 씁니다.", "", "  1"]);
+  const [held] = texts.update([{ rows: cut, whole: true }], codex(), 1040);
+  assert.equal(held.id, whole.id);
+  assert.deepEqual(held.blocks, whole.blocks);
+  assert.equal(held.retry, 80);
+  const [next] = texts.update([{ rows: await drawn([...text, "  101번째"]), whole: true }], codex(), 1080);
+  assert.equal(next.id, whole.id);
+  assert.match(next.blocks.join("\n"), /100번째 문단은 여기까지입니다\.[^]*101번째/);
+  // What stays away is gone.
+  const [later] = texts.update([{ rows: cut, whole: true }], codex(), 1300);
+  assert.deepEqual(later.blocks, ["보고서를 씁니다.", "1"]);
+});
+
 test("a new width keeps what has left the screen", async () => {
   const texts = new LiveTexts();
   const sentence = (index: number) =>

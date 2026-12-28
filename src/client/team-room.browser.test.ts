@@ -343,10 +343,7 @@ test(
         .click();
       const member = window.locator(".team-member");
       await member.locator(".team-turn[data-open] .team-step").first().waitFor();
-      assert.match(
-        await member.innerText(),
-        /라온[\s\S]*일하는 중[\s\S]*search\.test\.ts 고치는 중/,
-      );
+      assert.match(await member.innerText(), /라온[\s\S]*search\.test\.ts 고치는 중/);
       const open = member.locator(".team-turn[data-open]");
       assert.match(
         await open.innerText(),
@@ -358,7 +355,7 @@ test(
       await member.getByRole("button", { name: "바꾸기", exact: true }).click();
       await member.getByRole("combobox", { name: /모델/ }).selectOption("opus");
       await member.getByRole("button", { name: "바꾸기", exact: true }).last().click();
-      await until(window, `/opus/.test(document.querySelector('.team-member-facts').textContent)`);
+      await until(window, `/Opus/.test(document.querySelector('.team-member-facts').textContent)`);
       assert.equal((sent("/members/m4")[0] as { model: string }).model, "opus");
       await member.locator(".team-turn > button", { hasText: "일하는 중" }).click();
       const running = fixture.turns.find((one) => one.member === "m4" && !one.endedAt)!;
@@ -389,8 +386,9 @@ test(
       await code.getByText("파일 13개").waitFor();
       assert.match(
         await take.innerText(),
-        /아직 내 폴더에 넣지 않음\s+바뀐 파일만 \/work\/shop에 넣습니다\. 커밋은 하지 않습니다/,
+        /아직 내 폴더에 넣지 않음\s+바뀐 파일만 넣고 커밋은 하지 않습니다/,
       );
+      assert.equal(await button("내 폴더에 넣기").getAttribute("title"), "/work/shop");
       await code.locator(".team-change", { hasText: "typo.ts" }).first().click();
       await code.locator(".team-file-diff .team-diff").waitFor();
       fixture.applied = { ok: false, files: 0, conflicts: ["src/search/search-products.ts"] };
@@ -522,18 +520,19 @@ test("a team from its first minute to its result", windows, async () => {
   const says = window.locator(".team-says");
   try {
     // Nothing is there yet but what the user asked for.
-    await head.getByText("폴더와 사본을 준비하고 있습니다.").waitFor();
+    await head.getByText("준비 중").waitFor();
     assert.match(await says.innerText(), /나\s*→ 모두\s*목표[\s\S]*오타나 초성으로 쳐도/);
-    assert.match(await window.locator(".team-tasks").innerText(), /할 일이 여기에 나옵니다/);
+    assert.match(await window.locator(".team-tasks").innerText(), /아직 할 일이 없습니다/);
     assert.equal(await window.getByRole("button", { name: "멈춤" }).count(), 0);
 
     // They talk over how to do it.
     become(gatheringTeam());
     const meeting = window.getByRole("region", { name: "모임 G1" });
-    await meeting.getByText("4명 중 2명 답함").waitFor();
-    assert.match(await head.innerText(), /계획 짜는 중[\s\S]*일을 나누고 있습니다/);
-    assert.match(await meeting.innerText(), /각자 생각하는 중[\s\S]*새 검색을 무엇으로 만들까요\?/);
-    assert.deepEqual(await meeting.locator("[data-missing]").allInnerTexts(), ["새벽", "초롱"]);
+    await meeting.waitFor();
+    assert.match(await head.innerText(), /계획 짜는 중/);
+    assert.match(await meeting.innerText(), /의견 모으는 중[\s\S]*새 검색을 무엇으로 만들까요\?/);
+    const missing = meeting.locator('[data-missing][title="아직 답하지 않음"]');
+    assert.deepEqual(await missing.allInnerTexts(), ["새벽", "초롱"]);
     const plan = window.locator(".team-plan");
     await plan.getByRole("button", { name: /^계획/ }).click();
     assert.match(await plan.innerText(), /끝났다고 볼 조건: 상품 5만 개에서 95%/);
@@ -559,7 +558,8 @@ test("a team from its first minute to its result", windows, async () => {
     await window.locator(".team-result").getByText("다른 AI가 확인함").waitFor();
     assert.equal(await current.innerText(), "결과물");
     const card = await window.locator(".team-result").innerText();
-    assert.match(card, /검사 통과\s+다른 AI가 확인함\s+아직 내 폴더에 넣지 않음/);
+    assert.match(card, /검사 통과\s+다른 AI가 확인함/);
+    await window.locator(".team-take").getByText("아직 내 폴더에 넣지 않음").waitFor();
     assert.match(card, /써 보려면[\s\S]*끝까지 남은 반대[\s\S]*4%입니다/);
     // What nobody answered is not lost with the boxes that asked.
     assert.match(card, /답을 받지 않고 끝남\s+검색 결과에서 품절 상품을 뒤로 보낼까요/);
@@ -727,7 +727,7 @@ test("the user's words stay whole, and the focus goes on by itself", windows, as
     await field.fill("");
 
     // Nobody reads while the team stands still.
-    assert.match((await field.getAttribute("placeholder"))!, /일하는 팀원도 바로 읽습니다/);
+    assert.equal(await field.getAttribute("placeholder"), "모두에게 말하기");
     await button("멈춤").click();
     await window.getByPlaceholder("모두에게 말하기. 이어서를 누르면 읽습니다.").waitFor();
     await field.fill("검색부터 끝내 줘");
@@ -748,7 +748,7 @@ test("the user's words stay whole, and the focus goes on by itself", windows, as
     const member = window.locator(".team-member");
     await member.waitFor();
     assert.equal(await focused(), "팀원 닫기");
-    assert.match(await member.locator(".team-member-head").innerText(), /일하는 중\s+방금 시작/);
+    assert.match(await member.locator(".team-member-head").innerText(), /중\s+방금 시작/);
     assert.doesNotMatch(await member.locator(".team-member-head").innerText(), /차례 \d/);
     const words = member.getByRole("textbox");
     await words.fill("잘 되고 있나요?");
@@ -796,10 +796,7 @@ test(
     const box = window.locator(".ask-box");
     try {
       await box.waitFor();
-      assert.match(
-        await box.innerText(),
-        /멈춘 부분\s+rm -rf "\$d"\s+명령 전체 보기 · 1,\d{3}자\s+이번만 허용/,
-      );
+      assert.match(await box.innerText(), /rm -rf "\$d"\s+명령 전체 보기\s+이번만 허용/);
       for (const width of [1360, 760]) {
         await room.resize(width, 900);
         await until(window, `innerWidth === ${width}`);
@@ -889,10 +886,7 @@ test("a wide flow fills two columns, and a finished task is one entry", windows,
     server.event({ kind: "merge", what: "merged", who: "m5", ref: "T8", task: "T8", files: ["a"] });
     server.event(done("m5", "T8", "두 글자 오타까지 찾습니다. 시험 14개 통과."));
     await ended.getByText("시험 14개 통과").waitFor();
-    assert.match(
-      await ended.innerText(),
-      /T8 .+ · 끝남\s*1분 일함 · 파일 2개 고침 · 명령 3번\s+두 글자 오타까지/,
-    );
+    assert.match(await ended.innerText(), /T8 .+ · 끝남\s*1분 · 파일 2개 고침\s+두 글자 오타까지/);
     assert.equal(await window.locator(".team-line", { hasText: "합침" }).count(), 0);
     // Names of files are no Markdown.
     server.event({ kind: "merge", what: "left", who: "m5", ref: "T8", files: ["app/__init__.py"] });

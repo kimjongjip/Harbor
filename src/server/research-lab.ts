@@ -883,7 +883,7 @@ export class ResearchLabs extends EventEmitter {
         lab.status = "paused";
         this.suppressUnsent(lab);
       }
-      lab.attention = `${lab.participants[index].name}: ${notice.slice(0, 800)}${lab.status === "preparing" ? " 오류를 수정한 뒤 주 대화를 이어가세요." : " 오류를 수정한 뒤 계속 진행 → 배정 알림으로 현재 미완료 배정을 다시 보내세요. 대화·단계·기존 결과는 유지합니다."}`;
+      lab.attention = `${lab.participants[index].name}: ${notice.slice(0, 800)}${lab.status === "preparing" ? " 오류를 수정한 뒤 주 대화를 이어가세요." : " 오류를 수정한 뒤 계속 진행 → 배정 알림으로 현재 미완료 배정을 다시 보내세요."}`;
       this.event(lab, lab.attention, index);
       changed = true;
     }

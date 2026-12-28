@@ -108,6 +108,20 @@ export function normalizeItem(item: any, turnId?: string): MessageItem | null {
       return null;
   }
 }
+/** What a turn of Codex's record holds, with how it ended and when. */
+export const turnItems = (turn: any): MessageItem[] =>
+  (turn.items || []).flatMap((raw: any) => {
+    const item = normalizeItem(raw, turn.id),
+      at = Number(turn.completedAt);
+    if (!item) return [];
+    return [
+      {
+        ...item,
+        turnStatus: turn.status,
+        ...(at && item.kind === "assistant" ? { at: at < 1e11 ? at * 1000 : at } : {}),
+      },
+    ];
+  });
 export function upsertItem(session: SessionView, item: MessageItem) {
   const index = session.items.findIndex((i) => i.id === item.id);
   if (index < 0) session.items.push(item);

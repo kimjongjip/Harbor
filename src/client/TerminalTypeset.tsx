@@ -267,10 +267,10 @@ function TypesetBlock({
               {visible && !terminalSource && (
                 <button
                   className="terminal-rich-source-toggle"
-                  title={raw ? "수식·표 조판 보기" : "이 답변 원문 보기"}
+                  title={raw ? "서식 적용해 보기" : "원문 보기"}
                   onClick={() => setRaw((value) => !value)}
                 >
-                  {raw ? "조판" : "원문"}
+                  {raw ? "서식" : "원문"}
                 </button>
               )}
             </article>
@@ -304,7 +304,7 @@ function AnswerCard({
   return (
     <section
       className={`terminal-rich-card ${collapsed ? "collapsed" : ""}`}
-      aria-label="완료 답변 조판 보기"
+      aria-label="완료 답변"
       data-terminal-rich="true"
       style={hidden ? { display: "none" } : undefined}
     >
@@ -314,11 +314,11 @@ function AnswerCard({
           aria-expanded={!collapsed}
           onClick={() => setCollapsed((value) => !value)}
         >
-          {collapsed ? "▸" : "▾"} 완료 답변 조판 보기
+          {collapsed ? "▸" : "▾"} 완료 답변
         </button>
         {!collapsed && (
           <select
-            aria-label="조판할 완료 답변"
+            aria-label="답변 선택"
             value={selected.id}
             onChange={(event) => setSelectedId(event.target.value)}
           >

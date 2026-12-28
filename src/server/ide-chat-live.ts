@@ -119,17 +119,13 @@ export class IdeLiveChats {
       providerOf(terminal) !== binding.provider ||
       nativeOf(terminal) !== binding.nativeId
     )
-      return unavailable(
-        "이 터미널의 대화가 바뀌었습니다. 저장된 대화는 계속 볼 수 있습니다.",
-      );
+      return unavailable("터미널의 대화가 바뀌었습니다.");
     if (
       terminal.exited ||
       terminal.connectionState !== "connected" ||
       !terminal.agentConnected
     )
-      return unavailable(
-        "터미널 연결을 기다리고 있습니다. 저장된 대화는 계속 볼 수 있습니다.",
-      );
+      return unavailable("터미널에 연결되어 있지 않습니다.");
     const status =
       terminal.agentState === "working"
         ? "running"
@@ -137,10 +133,7 @@ export class IdeLiveChats {
           ? "waiting"
           : "idle";
     if (status === "waiting")
-      return unavailable(
-        "승인이나 질문에 대한 응답은 연결된 터미널에서 진행해 주세요.",
-        status,
-      );
+      return unavailable("터미널에서 승인하거나 답하세요.", status);
     const codex =
       binding.provider === "codex" &&
       this.operations.codex.available(terminal.id) &&
@@ -150,11 +143,7 @@ export class IdeLiveChats {
       this.operations.claude.available(terminal.id, binding.nativeId);
     if (!codex && !claude)
       return unavailable(
-        binding.provider === "antigravity"
-          ? "Antigravity 입력 연결을 준비하고 있습니다. 같은 터미널에서 연결 상태를 확인하세요."
-          : binding.provider === "claude"
-            ? "이 Claude 세션은 IDE 입력 채널이 연결되지 않았습니다. 답변은 여기서 보고, 입력은 연결된 터미널에서 계속할 수 있습니다."
-            : "이 Codex 세션은 IDE 입력 채널이 연결되지 않았습니다. 답변은 여기서 보고, 입력은 연결된 터미널에서 계속할 수 있습니다.",
+        "여기서는 입력할 수 없습니다. 터미널에서 입력하세요.",
         status,
       );
     return {

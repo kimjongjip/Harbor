@@ -56,13 +56,14 @@ input.flat-input:focus {
   gap: 4px 0.8em;
   min-width: 0;
 }
-.agent-picker small,
-.agent-picker p {
+.agent-picker small {
   color: var(--muted);
-  font-size: 0.8667em;
+  font-size: max(12px, 0.8667em);
 }
 .agent-picker > p {
   grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: max(13px, 0.93em);
 }
 .agent-picker > p > button {
   display: inline-flex;

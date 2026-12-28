@@ -850,6 +850,8 @@ test("the panel for an answer is whole, wherever the arrows and the text are", (
     ["#  1 of 2", "#  Which color?", "#", "#    1. Red", "#  › 2. blue 3", "#", keys],
     ["#  What name?", "#", "#  Type your answer", "#", "#  enter submit   ctrl+] skip   shift+→ main prompt"],
     ["#  What name?", "#", "#  harbor", "#", "#  enter submit   ctrl+] skip   shift+→ main prompt"],
+    ["#  Question 1/1 (1 unanswered)", "#  Which color?", "#", "#  › 1. Red", "#    2. Blue", "#", "#  tab to add notes | enter to submit answer | esc to interrupt"],
+    ["#  Question 1/2 (2 unanswered)", "#  Which color?", "#", "#    1. Red", "#  › 2. Blue", "#", "#  tab to add notes | enter to submit answer", "#  ←/→ to navigate questions | esc to interrupt"],
     ["#  Would you like to run the following command?", "#", "#  $ npm test", "#", "#› 1. Yes, proceed (y)", "#  2. No (esc)", "#", "#  Press enter to confirm or esc to cancel"],
   ];
   for (const panel of panels) {

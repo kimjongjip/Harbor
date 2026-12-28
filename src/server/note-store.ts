@@ -1092,7 +1092,7 @@ export class NoteStore {
       id,
       "edit",
       { by: "user" },
-      keep ? `${upper}이(가) 맞다고 정리` : `${upper}의 '결과가 다름' 표시 해제`,
+      keep ? `${upper} 쪽이 맞다고 정리` : `${upper}의 '결과가 다름' 표시 해제`,
       (draft) => {
         const entry = draft.find(upper);
         const others = entry.conflicts || [];
@@ -1103,7 +1103,7 @@ export class NoteStore {
           const found = draft.entries.find((e) => e.id === other);
           if (!found) continue;
           settle(found, [upper]);
-          if (keep) this.putAway(draft, found, "user", `${upper}이(가) 맞음`);
+          if (keep) this.putAway(draft, found, "user", `${upper} 쪽이 맞음`);
           else {
             found.conflicts = (found.conflicts || []).filter((c) => c !== upper);
             if (!found.conflicts.length) delete found.conflicts;

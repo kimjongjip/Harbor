@@ -27,7 +27,7 @@ async function reportJson(hostId: string, path: string, signal: AbortSignal) {
     preview.truncated ||
     typeof preview.text !== "string"
   )
-    throw new Error("조사 알림 파일을 온전히 읽지 못했습니다.");
+    throw new Error("보고서를 읽지 못했습니다.");
   return JSON.parse(preview.text);
 }
 
@@ -93,7 +93,7 @@ export function ReportNoticeDialog({
       .then((value) => {
         const next = reportSchema.parse(value);
         if (next.id !== target.id)
-          throw new Error("보고서 식별자가 일치하지 않습니다.");
+          throw new Error("보고서를 읽지 못했습니다.");
         if (!abort.signal.aborted) setReport(next);
       })
       .catch((reason) => {
@@ -110,7 +110,13 @@ export function ReportNoticeDialog({
     <Modal
       title={report?.title || "조사 보고서"}
       subtitle={
-        report ? new Date(report.at).toLocaleDateString("ko-KR") : undefined
+        report
+          ? new Date(report.at).toLocaleDateString("ko-KR", {
+              year: "numeric",
+              month: "long",
+              day: "numeric",
+            })
+          : undefined
       }
       onClose={onClose}
       wide
@@ -122,7 +128,7 @@ export function ReportNoticeDialog({
         ) : report ? (
           <Markdown text={report.markdown} />
         ) : (
-          <p role="status">보고서를 불러오는 중…</p>
+          <p role="status">불러오는 중…</p>
         )}
       </div>
     </Modal>

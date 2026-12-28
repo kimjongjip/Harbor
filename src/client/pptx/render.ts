@@ -1125,11 +1125,7 @@ async function renderPicture(pic: El, layers: Layers, scope: Scope, part: Part, 
   const blipFill = kid(pic, "blipFill");
   const url = await scope.pkg.image(part, relId(kid(blipFill, "blip"), "embed"));
   if (!url) {
-    const rel = part.rels.get(relId(kid(blipFill, "blip"), "embed") || relId(kid(blipFill, "blip"), "link"));
-    const ext = rel?.target.split(".").pop()?.toUpperCase();
-    target.append(
-      unsupported(doc, box, rel?.external ? "연결된 그림 · 미리보기에서 불러오지 않습니다" : `그림 · ${ext || "알 수 없는"} 형식은 미리볼 수 없습니다`),
-    );
+    target.append(unsupported(doc, box, "표시할 수 없는 그림"));
     return;
   }
   const holder = doc.createElement("div");
@@ -1308,10 +1304,10 @@ async function renderTree(
               target.ownerDocument,
               box,
               /chart/.test(uri)
-                ? "차트 · 미리보기에서 그리지 않습니다"
+                ? "표시할 수 없는 차트"
                 : /diagram/.test(uri)
-                  ? "SmartArt · 미리보기에서 그리지 않습니다"
-                  : "개체 · 미리보기에서 그리지 않습니다",
+                  ? "표시할 수 없는 SmartArt"
+                  : "표시할 수 없는 개체",
             ),
           );
         break;

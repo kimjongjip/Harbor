@@ -5,6 +5,7 @@ import { memo, useEffect, useId, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api, ApiError } from "./api";
 import { TerminalPanelResize } from "./TerminalPanelResize";
+import { crewModel } from "./CrewAgentFacts";
 import { TerminalCrew } from "./TerminalCrew";
 import { TerminalSideShell } from "./TerminalSideShell";
 import { TerminalWorkList, CodexSessionContext } from "./HostInsights";
@@ -15,8 +16,8 @@ import {
   type TerminalUsage,
   type TerminalUsageResponse,
 } from "../shared/terminal-usage";
-
 import { nativeCrewFooter, type NativeCrewFooter } from "./native-crew-footer";
+import { clock, when } from "./when";
 
 interface Props {
   onRosterShown?(key: string | undefined): void;
@@ -220,25 +221,33 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
   if (!shown) return null;
   const usage = current?.usage;
   const percent = usage?.usedPercent ?? null;
+  const used = usage?.usedTokens ?? null;
+  const limit = usage?.contextWindow ?? null;
+  const cost = usage?.costUsd ?? null;
+  const older = usage?.metadataUpdatedAt;
   const title = [
-    usage?.metadataUpdatedAt
-      ? `사용 토큰은 최신 대화 기록입니다. 한도·비용은 ${new Date(usage.metadataUpdatedAt).toLocaleString()}에 측정한 이전 값입니다.`
-      : usage?.contextEstimated
-        ? "Claude 엔진이 로컬에서 추정한 현재 컨텍스트입니다."
-        : "마지막 API 응답 기준 컨텍스트 사용량입니다. 입력 중인 글자는 아직 포함되지 않을 수 있습니다.",
-    usage?.source === "history"
-      ? "저장 기록에서 확인한 값입니다. 한도·비용은 제공된 경우에만 표시합니다."
-      : "CLI가 제공한 한도와 사용량입니다.",
-    usage
-      ? `갱신 ${new Date(usage.updatedAt).toLocaleTimeString()}`
-      : "사용량 수신 대기 중입니다.",
+    usage && `갱신 ${clock(usage.updatedAt)}`,
     current?.unavailable
-      ? "연결을 확인 중입니다. 마지막 수치를 유지합니다."
-      : "",
+      ? "새 값을 받지 못해 마지막 값을 표시합니다."
+      : older && `한도와 비용은 ${when(older)}에 잰 값`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const costTitle = [
+    provider === "codex"
+      ? "API 단가로 환산한 금액입니다. 구독 청구액이 아닙니다."
+      : provider === "antigravity"
+        ? "이 대화의 비용입니다."
+        : "예상 금액입니다. 실제 청구액과 다를 수 있습니다.",
+    older && "이전에 잰 값입니다.",
+    ["loading", "partial"].includes(usage?.costStatus || "") &&
+      "일부만 더한 값입니다.",
   ]
     .filter(Boolean)
     .join("\n");
   const providerName = agentLabel(provider);
+  const model = nativeFooter?.model || usage?.model;
+  const effort = nativeFooter?.effort || usage?.effort;
   const tone =
     percent === null
       ? "unknown"
@@ -247,10 +256,6 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
         : percent >= 60
           ? "warning"
           : "healthy";
-  const remaining =
-    usage?.contextWindow != null && usage.usedTokens !== null
-      ? Math.max(0, usage.contextWindow - usage.usedTokens)
-      : null;
   return (
     <aside
       ref={panel}
@@ -272,8 +277,8 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
         {!collapsed && (
           <div className="terminal-usage-views" role="tablist" aria-label="Harbor 패널 보기">
             {([
-              ["status", "상태", "컨텍스트·비용·에이전트"],
-              ["shell", "셸", "같은 서버의 셸: git·파일 정리 같은 짧은 명령"],
+              ["status", "상태"],
+              ["shell", "셸", "이 서버의 셸"],
             ] as const).map(([value, label, title]) => (
               <button
                 key={value}
@@ -302,149 +307,87 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
         </button>
       </header>
       {collapsed ? (
-        <span className="terminal-usage-compact" title={title}>
-          {percent === null ? "상태" : `${Math.round(percent)}%`}
-        </span>
+        percent !== null && (
+          <span className="terminal-usage-compact" title={title}>
+            {Math.round(percent)}%
+          </span>
+        )
       ) : (
         <div className="terminal-usage-scroll terminal-usage-pane" hidden={view !== "status"}>
           <div className="terminal-usage-session">
             <strong>{providerName}</strong>
-            <span className={working ? "working" : ""}>
-              {waiting ? "입력 대기" : working ? "작업 중" : "대기"}
+            {/* Seen only in a window so narrow that the title row has no room for it. */}
+            <span className="terminal-usage-state">
+              {waiting ? "승인 대기" : working ? "작업 중" : "입력 대기"}
             </span>
-          </div>
-          {provider && <div className="terminal-usage-model">
-            <span>{nativeFooter?.model || usage?.model || "모델 미확인"}</span>
-            <span className="terminal-usage-effort"> · effort {nativeFooter?.effort || usage?.effort || "미확인"}</span>
-          </div>}
-          <section className="terminal-usage-context" title={title}>
-            <div className="terminal-usage-heading">
-              <span
-                className="terminal-usage-label"
-                title={
-                  usage?.metadataUpdatedAt
-                    ? `한도 측정: ${new Date(usage.metadataUpdatedAt).toLocaleString()}`
-                    : undefined
-                }
-              >
-                컨텍스트{usage?.metadataUpdatedAt ? " · 이전 한도" : ""}
+            {model && (
+              <span title={model}>
+                {crewModel(model)}
+                {effort && ` · ${effort}`}
               </span>
-              <strong className="terminal-usage-percent">
-                {percent === null
-                  ? usage
-                    ? "미수집"
-                    : "대기"
-                  : `약 ${Math.round(percent)}%`}
-              </strong>
-            </div>
-            <span
-              className={`terminal-usage-meter ${tone}`}
-              role="progressbar"
-              aria-label="컨텍스트 사용률"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={
-                percent === null ? undefined : Math.min(100, percent)
-              }
-              aria-valuetext={
-                percent === null
-                  ? "사용률 확인 중"
-                  : `약 ${Math.round(percent)}%`
-              }
-            >
-              <span
-                style={{
-                  width: `${percent === null ? 0 : Math.min(100, percent)}%`,
-                }}
-              />
-            </span>
-            <span
-              className="terminal-usage-tokens"
-              title={
-                usage?.usedTokens != null && usage.contextWindow != null
-                  ? `${usage.usedTokens.toLocaleString()} / ${usage.contextWindow.toLocaleString()} 토큰`
-                  : undefined
-              }
-            >
-              {usage?.usedTokens == null ? (
-                !sessionId ? (
-                  "대화 확인 중"
-                ) : (
-                  "사용량 확인 중"
-                )
-              ) : (
-                <>
-                  {compactTokens(usage.usedTokens)}
-                  {usage.contextWindow == null ? (
-                    " 사용"
-                  ) : (
-                    <>
-                      <span className="terminal-usage-divider">/</span>
-                      {compactTokens(usage.contextWindow)}
-                    </>
-                  )}
-                </>
-              )}
-            </span>
-            <span className="terminal-usage-caption">
-              {usage?.usedTokens == null
-                ? ""
-                : usage.contextWindow == null
-                  ? "한도 미수집"
-                  : `사용 / ${usage.metadataUpdatedAt ? "이전 측정 한도" : "현재 세션 한도"}${usage.contextEstimated ? " · 로컬 추정" : ""}`}
-            </span>
-            {remaining !== null && (
-              <div className="terminal-usage-remaining">
-                <span>{compactTokens(remaining)} 남음</span>
-                <strong>
-                  {tone === "critical"
-                    ? "압축 권장"
-                    : tone === "warning"
-                      ? "주의"
-                      : "여유"}
-                </strong>
-              </div>
             )}
-            {provider === "codex" && hostId && (
-              <CodexSessionContext
-                hostId={hostId}
-                model={usage?.model}
-                sessionWindow={usage?.contextWindow ?? null}
-                active={active && !collapsed}
-              />
-            )}
-          </section>
-          <div
-            className="terminal-usage-cost"
-            title={
-              provider === "codex"
-                ? "모델별 누적 토큰을 공식 API 표준 단가로 환산합니다. 캐시 쓰기는 기본 30분 단가를 적용합니다. 구독 청구액·잔여 사용량과 별개이며 빠른 처리·도구 요금·계약 할인은 포함하지 않습니다."
-                : provider === "antigravity"
-                  ? "Antigravity가 ACP로 보고한 세션 비용(USD)입니다."
-                  : "Claude /cost와 같은 세션 누적 예상 비용(USD)입니다. 실제 청구액과 다를 수 있습니다."
-            }
-          >
-            <span>
-              {provider === "codex"
-                ? "API 환산 비용"
-                : `세션 누적 비용${usage?.metadataUpdatedAt ? " · 이전값" : ""}`}
-              {usage?.costStatus === "loading" ||
-              usage?.costStatus === "partial"
-                ? " · 소계"
-                : ""}
-            </span>
-            <strong>
-              {usage?.costUsd == null
-                ? usage?.costStatus === "unpriced"
-                  ? "단가 미등록"
-                  : usage?.costStatus === "loading"
-                    ? "계산 중"
-                    : "미수집"
-                : `$${usage.costUsd.toFixed(2)}`}
-            </strong>
           </div>
+          {(percent !== null || used !== null) && (
+            <section className="terminal-usage-context" title={title}>
+              <div className="terminal-usage-heading">
+                <span className="terminal-usage-label">컨텍스트</span>
+                {used !== null && (
+                  <span
+                    className="terminal-usage-tokens"
+                    title={
+                      limit === null
+                        ? undefined
+                        : `${used.toLocaleString()} / ${limit.toLocaleString()} 토큰`
+                    }
+                  >
+                    {compactTokens(used)}
+                    {limit !== null && (
+                      <>
+                        <span className="terminal-usage-divider">/</span>
+                        {compactTokens(limit)}
+                      </>
+                    )}
+                  </span>
+                )}
+                {percent !== null && (
+                  <strong className="terminal-usage-percent">
+                    {Math.round(percent)}%
+                  </strong>
+                )}
+              </div>
+              {percent !== null && (
+                <span
+                  className={`terminal-usage-meter ${tone}`}
+                  role="progressbar"
+                  aria-label="컨텍스트 사용률"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.min(100, percent)}
+                  aria-valuetext={`${Math.round(percent)}%`}
+                >
+                  <span style={{ width: `${Math.min(100, percent)}%` }} />
+                </span>
+              )}
+              {tone === "critical" && (
+                <p className="terminal-usage-remaining">압축 권장</p>
+              )}
+              {provider === "codex" && hostId && (
+                <CodexSessionContext
+                  hostId={hostId}
+                  model={usage?.model}
+                  sessionWindow={limit}
+                  active={active && !collapsed}
+                />
+              )}
+            </section>
+          )}
+          {cost !== null && (
+            <div className="terminal-usage-cost" title={costTitle}>
+              <span>비용</span>
+              <strong>${cost.toFixed(2)}</strong>
+            </div>
+          )}
           <TerminalCrew
-            mainModel={nativeFooter?.model || usage?.model}
             key={scope}
             provider={provider}
             state={waiting ? "waiting" : working ? "working" : "idle"}
@@ -457,11 +400,6 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
             terminalId={terminalId}
             active={active && !collapsed}
           />
-          {current?.unavailable && (
-            <p className="terminal-usage-note" role="status">
-              사용량 연결 확인 중
-            </p>
-          )}
         </div>
       )}
       {(view === "shell" || shellFocus > 0) && (

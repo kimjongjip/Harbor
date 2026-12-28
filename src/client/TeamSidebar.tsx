@@ -71,15 +71,10 @@ const TeamList = memo(function TeamList({
           <Plus size={14} />
         </button>
       </div>
-      {teams && !teams.length && (
-        <p className="debate-sidebar-hint">목표를 적으면 여러 AI가 나눠서 함께 합니다.</p>
-      )}
       <ul>
         {[...now, ...over.slice(0, OVER)].map((team) => {
           const { word, more } = teamStanding(team, Date.now());
-          const does = team.asking.length
-            ? `${team.asking[0].who}의 질문에 답해 주세요`
-            : teamSays(team);
+          const does = team.asking.length ? `${team.asking[0].who}의 질문` : teamSays(team);
           return (
             <li key={team.id}>
               <button

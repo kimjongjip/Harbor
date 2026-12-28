@@ -38,7 +38,10 @@ export default function MobileSettings({ onClose }: { onClose: () => void }) {
       (supportsNetwork && mode !== value.mode));
   const approvalPending = !!network?.approvalUrl && !network.connected;
   const routeReady =
-    !!network?.connected && network.mode === value?.mode && !dirty;
+    !!value?.listening &&
+    !!network?.connected &&
+    network.mode === value.mode &&
+    !dirty;
   async function detect() {
     setBusy(true);
     setError("");
@@ -128,21 +131,12 @@ export default function MobileSettings({ onClose }: { onClose: () => void }) {
         </label>
         <p>
           {mode === "funnel"
-            ? "iPhone은 VPN이나 Tailscale 앱 없이 Safari·홈 화면 앱으로 접속합니다. PC에는 Tailscale을 설치하고 로그인해 두세요."
-            : "PC와 iPhone에 Tailscale을 설치하고 같은 계정으로 로그인한 뒤 양쪽 연결을 켜세요."}{" "}
-          PC Harbor와 PC Tailscale은 켜둔 상태로 사용합니다.
+            ? "주소는 인터넷에 공개되고, 등록한 기기만 볼 수 있습니다."
+            : "iPhone에도 Tailscale을 설치하고 같은 계정으로 로그인하세요."}
         </p>
-        {mode === "funnel" && (
-          <p>
-            주소는 인터넷에서 접속할 수 있습니다. 터미널·대화는 PC에서 일회용
-            링크로 등록한 기기만 볼 수 있습니다.
-          </p>
-        )}
         {value && !supportsNetwork && (
           <p role="alert">
-            현재 실행 중인 PC 백엔드는 VPN 없는 연결을 지원하지 않습니다. 작업을
-            정리한 뒤 Harbor 1.12.6 이상으로 다시 실행하세요. 새로고침만으로는
-            적용되지 않습니다.
+            VPN 없는 연결은 Harbor를 다시 실행하면 쓸 수 있습니다.
           </p>
         )}
         <label>
@@ -165,7 +159,7 @@ export default function MobileSettings({ onClose }: { onClose: () => void }) {
           </button>
         )}
         <label>
-          기기 연결 전용 로컬 포트
+          포트
           <input
             type="number"
             value={port}
@@ -198,33 +192,31 @@ export default function MobileSettings({ onClose }: { onClose: () => void }) {
             끄기
           </button>
         </div>
-        <div>
-          상태:{" "}
-          {value?.listening
-            ? approvalPending
-              ? "Tailscale 승인 대기"
-              : routeReady
-                ? "외부 연결 준비 완료"
-                : "PC 내부 준비 완료 · 외부 연결 미확인"
-            : value?.enabled
-              ? "실행 실패"
-              : "꺼짐"}
-          {value?.error && <p role="alert">{value.error}</p>}
-        </div>
-        {network?.connected &&
-          value?.listening &&
-          !dirty &&
-          network.mode === value.mode && (
-            <p role="status">
-              {network.mode === "funnel"
-                ? "VPN 없는 연결 경로 설정 완료. iPhone의 VPN을 꺼도 접속할 수 있습니다."
-                : "개인망 연결 경로 설정 완료. iPhone의 Tailscale을 켜고 접속하세요."}
-            </p>
-          )}
+        {value && (
+          <div>
+            상태:{" "}
+            {routeReady ? (
+              <span role="status">연결 가능</span>
+            ) : value.listening ? (
+              approvalPending ? (
+                "Tailscale 승인 대기"
+              ) : network && !network.connected ? (
+                "켜짐 · 외부 연결 안 됨"
+              ) : (
+                "켜짐"
+              )
+            ) : value.enabled ? (
+              "실행 실패"
+            ) : (
+              "꺼짐"
+            )}
+            {value.error && <p role="alert">{value.error}</p>}
+          </div>
+        )}
         {network?.conflict && (
           <p role="alert">
-            PC의 HTTPS 443에 다른 서비스가 설정되어 있어 자동으로 바꾸지
-            않습니다.
+            PC의 HTTPS 443을 다른 서비스가 사용 중입니다. Tailscale 설정을 먼저
+            확인하세요.
           </p>
         )}
         {network?.approvalUrl && (
@@ -243,13 +235,10 @@ export default function MobileSettings({ onClose }: { onClose: () => void }) {
             </button>
           </div>
         )}
-        {dirty && <p>변경한 설정을 저장한 뒤 기기 연결 링크를 만드세요.</p>}
+        {dirty && <p>저장한 뒤 연결 링크를 만드세요.</p>}
         <details>
           <summary>직접 설정 · PowerShell 명령</summary>
-          <p>
-            모바일 전용 포트만 연결합니다. PC용 4317 포트는 연결하지 마세요.
-            다른 서비스가 HTTPS 443을 사용 중이라면 해당 설정을 먼저 확인하세요.
-          </p>
+          <p>PC용 4317 포트는 연결하지 마세요.</p>
           <pre style={{ whiteSpace: "pre-wrap", userSelect: "text" }}>
             {`& "$env:ProgramFiles\\Tailscale\\tailscale.exe" ${supportsNetwork && mode === "funnel" ? "funnel" : "serve"} --bg --https=443 http://127.0.0.1:${port}`}
           </pre>
@@ -285,7 +274,7 @@ export default function MobileSettings({ onClose }: { onClose: () => void }) {
           PC 연결 링크 만들기
         </button>
         {invite && (
-          <div>
+          <>
             <label>
               10분 동안 유효 · 한 기기만 등록
               <input
@@ -305,69 +294,46 @@ export default function MobileSettings({ onClose }: { onClose: () => void }) {
             </button>
             <p>
               {invite.kind === "desktop"
-                ? "다른 PC의 Harbor 상단 ‘다른 Harbor 연결’에 붙여 넣거나 브라우저에서 여세요. 같은 터미널과 IDE를 사용할 수 있습니다."
-                : "iPhone Safari에서 링크를 열고 연결하세요. 공유 → 홈 화면에 추가하면 앱 아이콘이 생깁니다."}{" "}
-              연결 링크는 해당 기기를 사용할 사람에게만 전달하세요.
+                ? "다른 PC의 브라우저에서 이 링크를 여세요."
+                : "iPhone Safari에서 열고 공유 → 홈 화면에 추가를 누르세요."}
             </p>
-          </div>
+          </>
         )}
         <h3>연결된 기기</h3>
-        {value?.devices.length ? (
-          <p>
-            같은 HTTPS 주소를 사용하면 연결 방식을 바꿔도 기존 기기는 다시
-            등록할 필요가 없습니다.
-          </p>
-        ) : null}
-        {value?.devices.length ? (
-          value.devices.map((d) => (
-            <div
-              key={d.id}
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
+        {value?.devices.map((d) => (
+          <div
+            key={d.id}
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <span title={d.notifications ? "알림 켜짐" : "알림 꺼짐"}>
+              {d.name} · {d.kind === "desktop" ? "PC" : "모바일"}
+              <small>만료 {new Date(d.expiresAt).toLocaleDateString()}</small>
+            </span>
+            <button
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                void api<Settings>(
+                  `/mobile/devices/${d.id}`,
+                  undefined,
+                  "DELETE",
+                )
+                  .then(setValue)
+                  .catch((e) => setError(e.message))
+                  .finally(() => setBusy(false));
               }}
             >
-              <span>
-                {d.name} · {d.kind === "desktop" ? "PC" : "모바일"} ·{" "}
-                {d.notifications ? "알림 켜짐" : "알림 꺼짐"}
-                <small style={{ display: "block" }}>
-                  만료 {new Date(d.expiresAt).toLocaleDateString()}
-                </small>
-              </span>
-              <button
-                disabled={busy}
-                onClick={() => {
-                  setBusy(true);
-                  void api<Settings>(
-                    `/mobile/devices/${d.id}`,
-                    undefined,
-                    "DELETE",
-                  )
-                    .then(setValue)
-                    .catch((e) => setError(e.message))
-                    .finally(() => setBusy(false));
-                }}
-              >
-                연결 해제
-              </button>
-            </div>
-          ))
-        ) : (
-          <p>등록된 기기가 없습니다.</p>
-        )}
+              연결 해제
+            </button>
+          </div>
+        ))}
+        {value && !value.devices.length && <p>등록된 기기가 없습니다.</p>}
         {error && !approvalPending && <p role="alert">{error}</p>}
-        <p>
-          휴대폰이 잠겨도 PC 작업은 계속됩니다. PC Harbor 종료·PC 전원 종료 후
-          독립 실행은 후속 단계입니다.
-        </p>
-        <a
-          href="https://tailscale.com/download"
-          target="_blank"
-          rel="noreferrer"
-        >
-          Tailscale 다운로드
-        </a>
+        <p>PC와 Harbor가 켜져 있어야 연결됩니다.</p>
       </div>
     </Modal>
   );

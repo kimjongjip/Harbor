@@ -82,8 +82,9 @@ export function agyTimelineStep(line: string): MessageItem[] {
   let r;
   try { r = JSON.parse(line); } catch { return []; }
   if (!r || !Number.isSafeInteger(r.step_index) || r.step_index < 0) return [];
-  const message = speaker(r);
-  const items = message ? [message] : [];
+  const message = speaker(r),
+    at = Date.parse(r.created_at);
+  const items = message ? [at ? { ...message, at } : message] : [];
   if (r.source !== "MODEL") return items;
   const id = "agy-step-" + r.step_index;
   if (r.type === "PLANNER_RESPONSE" && r.status === "DONE") {

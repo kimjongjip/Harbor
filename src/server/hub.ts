@@ -23,6 +23,7 @@ import { validateImages } from "./images.js";
 import {
   appendDelta,
   normalizeItem,
+  turnItems,
   statusOf,
   transcriptContext,
   upsertItem,
@@ -499,9 +500,7 @@ export class Hub extends EventEmitter {
     return s;
   }
   private hydrateTurns(s: SessionView, turns: any[]) {
-    const loaded = turns.flatMap((t) =>
-      (t.items || []).map((i: any) => normalizeItem(i, t.id)).filter(Boolean),
-    );
+    const loaded = turns.flatMap(turnItems);
     const ids = new Set(loaded.map((i) => i.id));
     s.items = [...loaded, ...s.items.filter((i) => !ids.has(i.id))].slice(-600);
     const active = turns.find((t) => t.status === "inProgress");
@@ -519,9 +518,7 @@ export class Hub extends EventEmitter {
     });
     const older = [...(page.data || [])]
       .reverse()
-      .flatMap((t) =>
-        (t.items || []).map((i: any) => normalizeItem(i, t.id)).filter(Boolean),
-      );
+      .flatMap(turnItems);
     const ids = new Set(s.items.map((i) => i.id));
     s.items = [...older.filter((i) => !ids.has(i.id)), ...s.items];
     s.historyCursor = page.nextCursor;
@@ -680,6 +677,15 @@ export class Hub extends EventEmitter {
         s.status = p.turn.status === "failed" ? "error" : "idle";
         if (p.turn.error) s.error = p.turn.error.message;
         s.approvals = [];
+        s.items = s.items.map((item) =>
+          item.turnId !== p.turn.id
+            ? item
+            : {
+                ...item,
+                turnStatus: p.turn.status,
+                ...(item.kind === "assistant" ? { at: Date.now() } : {}),
+              },
+        );
         for (const [key, owner] of this.requestOwners)
           if (owner.sessionId === s.id) this.requestOwners.delete(key);
         s.updatedAt = Date.now();

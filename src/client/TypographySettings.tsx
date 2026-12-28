@@ -15,6 +15,7 @@ export default function TypographySettingsDialog({
   const { settings, updateSettings, resetSettings } = useTypography();
   function slider(
     key: keyof typeof typographyBounds,
+    name: string,
     label: string,
     unit: string,
   ) {
@@ -28,7 +29,7 @@ export default function TypographySettingsDialog({
           </output>
         </span>
         <input
-          aria-label={label}
+          aria-label={name}
           type="range"
           {...typographyBounds[key]}
           value={settings[key]}
@@ -62,15 +63,13 @@ export default function TypographySettingsDialog({
                 })
               }
             >
-              <option value="d2coding">
-                D2Coding · 한글·영문 고정폭 (앱 포함)
-              </option>
+              <option value="d2coding">D2Coding</option>
               <option value="cascadia">Cascadia Code · 설치된 경우</option>
               <option value="consolas">Consolas · 설치된 경우</option>
             </select>
           </label>
-          {slider("terminalSize", "터미널 글자 크기", "px")}
-          {slider("terminalLineHeight", "터미널 줄 간격", "배")}
+          {slider("terminalSize", "터미널 글자 크기", "글자 크기", "px")}
+          {slider("terminalLineHeight", "터미널 줄 간격", "줄 간격", "배")}
           <pre
             className="typography-terminal-sample"
             style={{
@@ -85,21 +84,16 @@ export default function TypographySettingsDialog({
         </section>
         <section>
           <h3>문서·답변</h3>
-          <p>
-            앱에 포함된 Pretendard를 사용합니다. 문서 창의 Ctrl+휠 확대는 별도로
-            유지됩니다.
-          </p>
-          {slider("documentSize", "문서 글자 크기", "px")}
-          {slider("documentLineHeight", "문서 줄 간격", "배")}
+          {slider("documentSize", "문서 글자 크기", "글자 크기", "px")}
+          {slider("documentLineHeight", "문서 줄 간격", "줄 간격", "배")}
           <p className="typography-document-sample">
-            조금 긴 설명도 편하게 읽을 수 있도록 글자 크기와 줄 사이의 여백을
-            조절하세요. 글자를 선택하고 복사하는 방식은 그대로입니다.
+            한글과 English가 함께 보이는 문서입니다. 두 줄이 넘는 문장으로 글자
+            크기와 줄 간격을 확인합니다. 숫자는 0123456789입니다.
           </p>
         </section>
         <section>
           <h3>메뉴·목록</h3>
-          {slider("uiSize", "메뉴·목록 글자 크기", "px")}
-          <p>터미널과 문서의 글자 크기에는 영향을 주지 않습니다.</p>
+          {slider("uiSize", "메뉴·목록 글자 크기", "글자 크기", "px")}
         </section>
       </div>
       <footer className="modal-footer">

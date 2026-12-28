@@ -272,6 +272,41 @@ test("what the user sent while Codex worked is marked, and only that", async () 
     history.shutdown();
   }
 });
+test("what Codex said has the time its turn ended, and none while the turn runs", async () => {
+  const turn = (id: string, times: object, status: string) => ({
+    id,
+    status,
+    ...times,
+    items: [
+      { type: "userMessage", id: `ask-${id}`, content: [{ type: "text", text: "Synthetic question" }] },
+      { type: "agentMessage", id: `say-${id}`, text: "Synthetic answer" },
+    ],
+  });
+  const reader = new History(async () => ({
+    alive: true,
+    stop() {},
+    async call(method) {
+      if (method === "thread/read") return { thread: { id: threadId, status: { type: "idle" } } };
+      if (method !== "thread/turns/list") throw Error("Unexpected method");
+      // Newest first. A turn that another process still runs looks interrupted.
+      return {
+        data: [
+          turn("runs", { startedAt: 1_798_000_300 }, "interrupted"),
+          turn("done", { startedAt: 1_798_000_000, completedAt: 1_798_000_120 }, "completed"),
+        ],
+        nextCursor: null,
+      };
+    },
+  }));
+  try {
+    const at = async (options: object) =>
+      (await reader.read(host, undefined, threadId, undefined, options)).items.map((item) => item.at);
+    assert.deepEqual(await at({ times: true }), [1_798_000_000_000, 1_798_000_120_000, 1_798_000_300_000, undefined]);
+    assert.deepEqual(await at({}), [undefined, undefined, undefined, undefined]);
+  } finally {
+    reader.close(host.id);
+  }
+});
 test("history supports old Codex read methods and disposes only its own reader after idle", async () => {
   let stops = 0,
     starts = 0;

@@ -24,18 +24,26 @@ const plain = new RegExp(
   "i",
 );
 
+// Codex 0.180 takes that row away while it writes a text, and says so among the
+// hints on the last row instead: "← for agents · esc to interrupt".
+const hinted = /(?:^|[·•]\s*)esc to interrupt(?=\s*(?:$|[·•])|\s{2,})/i;
+/** Keys of a question, wrapped in a narrow window: `tab to add notes | enter to
+ * submit answer`, then `esc to interrupt` alone. */
+const questionKeys = /^(?:tab|enter|ctrl|←\/→)\s/i;
+
 // Read the live cursor area even when the reader is looking back through history.
 export function codexWorkingFooter(b: CursorRows, rows: number) {
+  const row = (i: number) =>
+    b.getLine(b.baseY + i)?.translateToString(true).trim() || "";
+  for (let i = rows - 1; i > Math.max(b.cursorY, rows - 4); i--)
+    // Below the keys of a question it is one of them, and Codex waits.
+    if (hinted.test(row(i)) && !questionKeys.test(row(i - 1))) return true;
   for (
     let i = Math.min(rows - 1, b.cursorY + 2);
     i >= Math.max(0, b.cursorY - 12);
     i--
   ) {
-    const line =
-      b
-        .getLine(b.baseY + i)
-        ?.translateToString(true)
-        .trim() || "";
+    const line = row(i);
     if (
       /^(?:[•◦·]\s*)?(?:Worked for\s+\d|Conversation interrupted\b)/i.test(line)
     )

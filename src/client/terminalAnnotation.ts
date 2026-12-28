@@ -136,7 +136,7 @@ export function buildAnnotationAttachments(
   });
   if (total > 64_000)
     throw new Error(
-      "인용문과 질문·주석은 합쳐서 64,000자까지 가능합니다. 일부 참조를 삭제하거나 내용을 줄여주세요.",
+      "인용문과 질문·주석은 합쳐서 64,000자까지 가능합니다. 일부 인용을 지우거나 내용을 줄이세요.",
     );
   return attachments;
 }

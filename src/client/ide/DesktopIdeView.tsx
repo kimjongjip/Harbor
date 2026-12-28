@@ -141,7 +141,7 @@ export default function DesktopIdeView({
         {chatLoaded && (
           <Suspense
             fallback={
-              <div className="harbor-ide-loading">AI 채팅을 불러오는 중…</div>
+              <div className="harbor-ide-loading">불러오는 중…</div>
             }
           >
             <IdeChatPanel

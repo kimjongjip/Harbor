@@ -118,7 +118,7 @@ export function parseClaudeHistory(hostId: string, id: string, text: string, mod
   return {
     thread: { id, hostId, provider: 'claude', title: title.slice(0, 180), cwd: rows.find(r => typeof r.cwd === 'string')?.cwd || '', preview, updatedAt: modified, source: 'claude', active: false },
     ...messages, nextCursor: null,
-    ...(activityOmitted ? { notice: '개별 기록 하나의 작업 항목이 2,048개를 넘어 일부를 표시하지 않았습니다. 원본 기록은 유지됩니다.' } : {}),
+    ...(activityOmitted ? { notice: '작업 항목이 많아 일부를 표시하지 않았습니다.' } : {}),
   };
 }
 const titleFields = { 'agent-name': 'agentName', 'custom-title': 'customTitle', 'ai-title': 'aiTitle', summary: 'summary' } as const;
@@ -390,8 +390,8 @@ export class ClaudeHistory {
       }
       const waiting = cursor ? [] : claudeWaiting(queue);
       const notice = [
-        scanned.oversized ? '8 MB를 넘는 개별 기록 항목은 표시하지 않았습니다. 원본 파일은 유지되며 이전 대화를 계속 불러올 수 있습니다.' : '',
-        activityOmitted ? '개별 기록 하나의 작업 항목이 2,048개를 넘어 일부를 표시하지 않았습니다. 원본 기록은 유지됩니다.' : '',
+        scanned.oversized ? '8 MB를 넘는 항목은 표시하지 않았습니다.' : '',
+        activityOmitted ? '작업 항목이 많아 일부를 표시하지 않았습니다.' : '',
       ].filter(Boolean).join(' ');
       return {
         thread: { ...thread, updatedAt: current.modified, cwd: thread.cwd || fallbackCwd, title: Object.keys(titleFields).map(type => combined[type as keyof Titles]).find(Boolean) || thread.title },

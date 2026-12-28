@@ -122,9 +122,7 @@ const ByTask = memo(function ByTask({ member, task }: { member: string; task: st
       {!groups.length && <p className="team-none">아직 할 일이 없습니다.</p>}
       {groups.map((group) => (
         <div key={group.id}>
-          <h3>
-            {group.name} <small>{group.tasks.length}</small>
-          </h3>
+          <h3>{group.name}</h3>
           {group.tasks.map((one) => (
             <TaskFlow key={one.id} task={one} start={one.id === first} asked={one.id === task} />
           ))}
@@ -163,7 +161,9 @@ const TaskFlow = memo(function TaskFlow({
               {people[task.owner].name}
             </>
           )}
-          <i>{teamTaskStateNames[task.state]}</i>
+          {(task.state === "merging" || task.state === "dropped") && (
+            <i>{teamTaskStateNames[task.state]}</i>
+          )}
         </small>
       </button>
       {open && <TaskLog task={task.id} />}

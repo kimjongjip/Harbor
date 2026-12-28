@@ -175,6 +175,7 @@ export function NewTerminalDialog({
   antigravityIntegration = false,
   hosts,
   initialHostId,
+  initialCwd,
   onClose,
   onCreated,
   credentialStorageAvailable,
@@ -208,7 +209,6 @@ export function NewTerminalDialog({
   return (
     <Modal
       title="새 터미널"
-      subtitle="서버를 고르면 홈 디렉터리(~)에서 터미널을 시작합니다."
       backdropClassName="new-terminal-dialog"
       onClose={onClose}
     >
@@ -246,12 +246,11 @@ export function NewTerminalDialog({
             세션 이름
             <input
               aria-label="세션 이름"
-              placeholder="예: 프론트엔드, 백엔드, 리뷰"
+              placeholder="예: 백엔드"
               maxLength={100}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
-            <small>다른 Codex에서 이 이름으로 메시지를 보낼 수 있습니다.</small>
           </label>
           <label className="field">
             서버
@@ -268,10 +267,12 @@ export function NewTerminalDialog({
             >
               {hosts.map((h) => (
                 <option key={h.id} value={h.id}>
-                  {h.name} · {h.kind === "local" ? "로컬" : h.address}
+                  {h.name}
+                  {h.kind === "ssh" && h.address && ` · ${h.address}`}
                 </option>
               ))}
             </select>
+            {initialCwd && <small>홈 폴더에서 시작합니다. 열린 뒤 cd로 이동하세요.</small>}
           </label>
           {host?.kind === "ssh" && (
             <label className="field">
@@ -285,13 +286,13 @@ export function NewTerminalDialog({
                   setSshSessionMode(event.target.value as "direct" | "tmux")
                 }
               >
-                <option value="tmux">서버에서 세션 유지 (tmux · 기본)</option>
+                <option value="tmux">서버에서 세션 유지 (tmux)</option>
                 <option value="direct">일반 SSH</option>
               </select>
               <small id="ssh-session-mode-help">
                 {sshSessionMode === "tmux"
-                  ? "Harbor를 종료해도 서버 작업을 유지하고 재실행 시 다시 연결합니다. 터미널 탭의 X → 터미널 종료는 서버 작업도 종료합니다. 서버에 tmux와 bash가 필요합니다."
-                  : "tmux 없이 연결합니다. SSH 연결이나 Harbor가 종료되면 원격 작업도 종료될 수 있습니다."}
+                  ? "Harbor를 꺼도 작업이 계속됩니다. 서버에 tmux가 필요합니다."
+                  : "Harbor를 끄거나 연결이 끊기면 서버 작업도 끝날 수 있습니다."}
               </small>
             </label>
           )}
@@ -323,19 +324,6 @@ export function NewTerminalDialog({
             </label>
           )}
           <label className="field">
-            시작 폴더
-            <input
-              aria-label="시작 폴더"
-              value="~ (홈 디렉터리)"
-              readOnly
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <small>
-              항상 해당 계정의 홈에서 시작합니다. 이후 cd 명령으로 이동하세요.
-            </small>
-          </label>
-          <label className="field">
             시작할 프로그램
             <select
               aria-label="시작할 프로그램"
@@ -359,18 +347,11 @@ export function NewTerminalDialog({
               )}
               {claudeIntegration && (
                 <option value="claude-resume">
-                  Claude · 대화 선택해 이어가기
+                  Claude · 이전 대화 이어하기
                 </option>
               )}
               <option value="resume">Codex · 이전 대화 이어하기</option>
             </select>
-            <small>
-              {launch === "shell"
-                ? "셸에서 원하는 명령을 직접 실행합니다."
-                : launch === "antigravity-cli"
-                  ? "Google의 기본 터미널 화면으로 엽니다."
-                  : "선택한 CLI를 실행하고 작업 상태와 알림을 연결합니다."}
-            </small>
           </label>
           <label className="field">
             <span className="host-check">
@@ -380,18 +361,18 @@ export function NewTerminalDialog({
                 disabled={busy || launch.startsWith("antigravity")}
                 onChange={(event) => setAutoApprove(event.target.checked)}
               />
-              이 세션의 실행 승인 요청을 Harbor가 자동 수락
+              실행 승인 자동 수락
             </span>
             {autoApprove && (
-              <small>
-                명령 실행·파일 삭제도 자동 허용합니다. 다른 세션과 일반 질문에는
-                적용하지 않습니다.
-              </small>
+              <small>명령 실행과 파일 삭제도 묻지 않고 허용합니다.</small>
             )}
           </label>
           {claudeIntegration &&
             (launch === "shell" || launch.startsWith("claude")) && (
-              <label className="field">
+              <label
+                className="field"
+                title="Claude를 열 때 허용할지 묻습니다."
+              >
                 <span className="host-check">
                   <input
                     type="checkbox"
@@ -400,25 +381,8 @@ export function NewTerminalDialog({
                   />
                   Claude 대기 중에도 세션 메시지 받기
                 </span>
-                <small>Claude를 열 때 Harbor 채널 사용을 요청합니다.</small>
               </label>
             )}
-          <div className="terminal-start-guide">
-            <Terminal size={17} />
-            <div>
-              <b>익숙한 셸에서 시작합니다</b>
-              <p>
-                <code>cd</code>로 이동하고 <code>codex</code>를 실행하세요. 이전
-                대화는 <code>codex resume</code>으로 이어갈 수 있습니다.
-              </p>
-              {host?.kind === "ssh" && (
-                <p>
-                  저장된 로그인 정보로 접속합니다. 같은 서버에도 여러 세션을 열
-                  수 있습니다.
-                </p>
-              )}
-            </div>
-          </div>
           {error && (
             <div className="form-error" role="alert">
               {error}
@@ -483,16 +447,17 @@ export type RoomTab = {
   /** It waits for the user's answer. */
   waiting?: boolean;
 };
+/** Its name in full, and what the colour of its sign means. */
 const roomTitle = ({ key, title, working, waiting }: RoomTab) =>
   [
-    roomOf(key)?.kind === "team" ? "팀" : "토론",
     title,
-    waiting && "답을 기다립니다",
-    working && `${working}명 ${roomOf(key)?.kind === "team" ? "일하는" : "답하는"} 중`,
-    "끌어서 분할 창에 놓기",
+    waiting
+      ? "답을 기다립니다"
+      : working &&
+        `${working}명 ${roomOf(key)?.kind === "team" ? "일하는" : "답하는"} 중`,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join("\n");
 
 export default function TerminalWorkspace({
   terminals,
@@ -870,6 +835,8 @@ export default function TerminalWorkspace({
     const index = shownIds.indexOf(focusId);
     focusPane(shownIds[(index + 1) % shownIds.length]);
   }
+  const placeOf = (t: TerminalInfo) =>
+    [hosts.find((h) => h.id === t.hostId)?.name, t.cwd].filter(Boolean).join(", ");
   const renderActions = (info: TerminalInfo) => (
     <>
       <TerminalProject
@@ -877,50 +844,32 @@ export default function TerminalWorkspace({
         hostName={hosts.find((h) => h.id === info.hostId)?.name}
       />
       <TerminalAutoApproval terminal={info} />
-      {info.exited && (
-        <span className="terminal-ended" title={info.disconnectReason}>
-          {info.persistent === false &&
-          info.connectionIssue &&
-          info.connectionIssue !== "remote-exit"
-            ? "SSH 연결 끊김"
-            : "종료됨"}
-        </span>
-      )}
-      {!info.exited && info.connectionState === "reconnecting" && (
-        <span className="terminal-ended">재연결 중</span>
-      )}
-      {!info.exited && info.connectionState === "disconnected" && (
-        <span className="terminal-ended" title={info.disconnectReason}>
-          {info.connectionIssue === "remote-missing"
-            ? "서버 세션 없음"
-            : "세션 상태 확인 필요"}
-        </span>
+      {/* A lost connection and its reason stand in the terminal itself. */}
+      {info.exited && !info.disconnectReason && (
+        <span className="terminal-ended">종료됨</span>
       )}
       {!info.exited &&
         !["disconnected", "reconnecting"].includes(
           info.connectionState || "",
-        ) && (
+        ) &&
+        (info.agentConnected || info.screenAgent) && (
           <span
             className={`terminal-agent-state ${info.agentConnected ? "connected" : ""}`}
             title={
-              !info.agentConnected && info.screenAgent
-                ? "Harbor와 연결되지 않은 Codex입니다. 작업 상태는 Codex 화면의 표시로 판단합니다."
-                : info.integration === "unavailable"
-                  ? "이 연결에서는 세션 메시지를 사용할 수 없습니다."
-                  : "codex 또는 claude를 실행하면 작업 상태가 연결됩니다."
+              info.integration === "unavailable"
+                ? "이 연결에서는 세션 메시지를 쓸 수 없습니다."
+                : undefined
             }
           >
             {info.agentConnected
               ? `${agentLabel(info.agentKind || "codex")} · ${{ working: "작업 중", idle: "입력 대기", waiting: "승인 대기" }[info.screenWorking ? "working" : info.agentState || "idle"]}`
-              : info.screenAgent
-                ? `${agentLabel("codex")} · ${info.screenWorking ? "작업 중" : "입력 대기"}`
-                : "셸"}
+              : `${agentLabel("codex")} · ${info.screenWorking ? "작업 중" : "입력 대기"}`}
           </span>
         )}
       <button
         className="icon-button compact"
         aria-label={`세션 이름 변경: ${info.title}`}
-        title="탭 이름 바꾸기 · 탭을 더블클릭하거나 F2를 눌러도 됩니다"
+        title="탭 이름 바꾸기 (F2)"
         onClick={() => {
           setRenaming(info);
           setRenameTitle(info.title);
@@ -957,7 +906,7 @@ export default function TerminalWorkspace({
       )}
       <button
         className="icon-button compact"
-        title="터미널 프로세스 종료"
+        title="터미널 종료"
         aria-label={`터미널 종료: ${terminalLabel(info, terminals)}`}
         onClick={() => onCloseTerminal(info)}
       >
@@ -1048,6 +997,7 @@ export default function TerminalWorkspace({
               <span
                 className={`tab-activity-dot ${activity}`}
                 data-activity={activity}
+                title={tabActivityLabel[activity]}
               />
             );
             const editing =
@@ -1072,7 +1022,7 @@ export default function TerminalWorkspace({
                   </span>
                 ) : (
                   <button
-                    title={`${tabActivityLabel[activity]} · ${hosts.find((h) => h.id === t.hostId)?.name || "터미널"} · ${t.cwd}${t.exited ? " · 종료됨" : ""} · 더블클릭 또는 F2로 이름 바꾸기${!popoutId && window.harborDesktop?.startTabDrag ? " · 창 밖으로 끌어서 분리" : ""}`}
+                    title={`${placeOf(t)}\n이름 바꾸기 F2`}
                     aria-pressed={focusId === t.id}
                     onClick={(event) => {
                       // The first click already selected the tab; the second
@@ -1143,9 +1093,6 @@ export default function TerminalWorkspace({
               </div>
             );
           })}
-          {!terminals.length && !roomTabs.length && (
-            <span className="muted">열린 터미널 없음</span>
-          )}
         </div>
         {window.harborDesktop?.newWorkspace && (
           <button
@@ -1268,7 +1215,7 @@ export default function TerminalWorkspace({
                     )}
                     <div
                       className="terminal-card-title"
-                      title={`${info.title} · ${host?.name || "터미널"} · ${info.cwd} · 이름을 더블클릭해 바꾸기`}
+                      title={`${info.title}\n${placeOf(info)}`}
                     >
                       {editingTitle?.id === info.id &&
                       editingTitle.place === "header" ? (
@@ -1400,34 +1347,28 @@ export default function TerminalWorkspace({
                 ? "이 창에 열린 터미널이 없습니다"
                 : detachedIds.length
                   ? "터미널이 별도 창에 있습니다"
-                  : "첫 터미널을 열어보세요"}
+                  : "열린 터미널이 없습니다"}
           </h2>
-          <p>
-            {popoutId
-              ? "전체 워크스페이스에서 새 터미널을 열 수 있습니다."
-              : window.harborDesktop?.receiveTab
-                ? "다른 창의 터미널 탭을 여기로 끌어오거나 새 터미널을 여세요."
-                : detachedIds.length
-                  ? "별도 창을 닫으면 이 작업 공간에 다시 표시됩니다."
-                  : "로컬과 SSH 서버를 한곳에. 각 터미널에서 codex, 셸, 개발 도구를 그대로 사용하세요."}
-          </p>
           {!popoutId &&
             !window.harborDesktop?.receiveTab &&
             detachedIds.length > 0 && (
-              <div className="terminal-detached-list">
-                {terminals
-                  .filter((t) => detachedIds.includes(t.id))
-                  .map((t) => (
-                    <button
-                      className="button secondary"
-                      key={t.id}
-                      onClick={() => void focusTerminalWindow(t.id)}
-                    >
-                      <ExternalLink size={15} />
-                      {t.title} 창으로 이동
-                    </button>
-                  ))}
-              </div>
+              <>
+                <p>별도 창을 닫으면 여기에 다시 표시됩니다.</p>
+                <div className="terminal-detached-list">
+                  {terminals
+                    .filter((t) => detachedIds.includes(t.id))
+                    .map((t) => (
+                      <button
+                        className="button secondary"
+                        key={t.id}
+                        onClick={() => void focusTerminalWindow(t.id)}
+                      >
+                        <ExternalLink size={15} />
+                        {t.title} 창으로 이동
+                      </button>
+                    ))}
+                </div>
+              </>
             )}
           {!popoutId && (
             <div className="terminal-host-shortcuts">
@@ -1449,15 +1390,11 @@ export default function TerminalWorkspace({
               ))}
             </div>
           )}
-          <div className="terminal-command-example">
-            <span>$</span> cd my-project <span>→</span> codex
-          </div>
         </div>
       )}
       {renaming && (
         <Modal
           title="탭 이름 변경"
-          subtitle="탭과 다른 AI의 세션 목록에 보이는 이름입니다. 탭을 더블클릭해도 바꿀 수 있습니다."
           onClose={() => setRenaming(null)}
         >
           <form

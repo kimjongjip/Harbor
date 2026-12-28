@@ -603,7 +603,7 @@ async function run(
       clientInfo: { name: "harbor", version: "1" },
     });
     if (init.protocolVersion !== 1)
-      throw Error("지원하지 않는 ACP 버전입니다.");
+      throw Error("이 Antigravity CLI 버전은 지원하지 않습니다. 업데이트하세요.");
     const params = {
       cwd: process.cwd(),
       mcpServers: [

@@ -1,5 +1,4 @@
-export const SKILL_CHECKED_AT = "2026-11-11";
-/** Repository-wide GitHub stars, observed on the date above; not individual skill installs or ratings. */
+/** Repository-wide GitHub stars, observed on 2026-11-11 or on `checkedAt`; not individual skill installs or ratings. */
 export const SKILL_SOURCES = [
   {
     id: "addyosmani",

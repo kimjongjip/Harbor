@@ -376,7 +376,7 @@ export class CliUpdates {
   /** Installs the version before Harbor's last update, now, or says why not. */
   async rollback(kind: CliKind) {
     if (this.running)
-      throw new Error("지금 업데이트하고 있습니다. 끝난 뒤 다시 눌러 주세요.");
+      throw new Error("업데이트 중입니다. 끝난 뒤 다시 누르세요.");
     const version = await this.exclusive(async () => {
       const install = await this.system.inspect(kind);
       this.installs.set(kind, install || null);
@@ -599,7 +599,7 @@ export class CliUpdates {
           session.id,
           plan,
           ok
-            ? `${name} ${target}(으)로 이 대화를 다시 엽니다.`
+            ? `${name} ${target} 버전으로 이 대화를 다시 엽니다.`
             : `${name}를 업데이트하지 못해 ${install.version} 그대로 대화를 다시 엽니다.`,
         );
         record({
@@ -619,7 +619,7 @@ export class CliUpdates {
       );
       if (plan) stopped.push({ session, plan });
       else {
-        const detail = `"${session.title}" 대화를 닫지 못해 ${target}을(를) 설치하지 않았습니다.`;
+        const detail = `"${session.title}" 대화를 닫지 못해 ${target} 버전을 설치하지 않았습니다.`;
         record({ type: "update-failed", from: install.version, to: target, detail });
         return finish(false, detail);
       }
@@ -633,7 +633,7 @@ export class CliUpdates {
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
       if (left) {
-        const detail = `${name} 프로세스가 끝나지 않아 ${target}을(를) 설치하지 못했습니다.`;
+        const detail = `${name} 프로세스가 끝나지 않아 ${target} 버전을 설치하지 못했습니다.`;
         record({ type: "update-failed", from: install.version, to: target, detail });
         return finish(false, detail);
       }
@@ -694,7 +694,7 @@ export class CliUpdates {
       }
       const plan = await this.suspend(
         session.id,
-        `${name} ${install.version}(으)로 다시 열기 위해 이 대화를 잠시 닫습니다.`,
+        `${name} ${install.version} 버전으로 다시 열기 위해 이 대화를 잠시 닫습니다.`,
       );
       if (!plan) continue;
       const reopened = await this.resume(session.id, plan);
@@ -759,30 +759,33 @@ export class CliUpdates {
 
 /** The notice body for a night's report. */
 export function reportSummary(report: CliUpdateReport) {
-  const parts: string[] = [];
   const latest = new Map<CliKind, CliUpdateEvent>();
   for (const event of report.events)
     if (["updated", "rolled-back", "update-failed"].includes(event.type))
       latest.set(event.kind, event);
-  for (const event of latest.values())
-    parts.push(
+  const versions = [...latest.values()]
+    .map((event) =>
       event.type === "update-failed"
         ? `${cliNames[event.kind]} ${event.to} 설치 실패`
         : `${cliNames[event.kind]} ${event.from} → ${event.to}`,
-    );
+    )
+    .join(", ");
   const final = new Map<string, CliUpdateEvent>();
   for (const event of report.events)
     if (event.terminalId) final.set(event.terminalId, event);
   const outcomes = [...final.values()];
   const count = (type: CliUpdateEvent["type"]) =>
     outcomes.filter((event) => event.type === type).length;
-  if (count("restarted"))
-    parts.push(`대화 ${count("restarted")}개를 새 버전으로 다시 열었습니다`);
-  if (count("restart-failed"))
-    parts.push(`${count("restart-failed")}개 탭은 다시 열지 못했습니다`);
-  if (count("deferred"))
-    parts.push(`사용 중인 대화 ${count("deferred")}개는 다음 밤에 다시 시도합니다`);
-  return parts.join(" · ") || "변경 사항이 없습니다.";
+  const tabs = [
+    count("restarted") && `대화 ${count("restarted")}개를 다시 열었습니다.`,
+    count("restart-failed") &&
+      `${count("restart-failed")}개 탭은 다시 열지 못했습니다.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    [versions, tabs].filter(Boolean).join(". ") || "변경 사항이 없습니다."
+  );
 }
 
 // ---------------------------------------------------------------------------

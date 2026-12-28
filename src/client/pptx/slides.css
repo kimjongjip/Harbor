@@ -13,10 +13,6 @@
   color: var(--muted);
   font-size: 13px;
 }
-.slides-toolbar .slides-note {
-  margin-left: auto;
-  font-size: 12px;
-}
 .slides-list {
   flex: 1;
   min-height: 0;

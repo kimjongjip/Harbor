@@ -56,12 +56,7 @@ export function codexQuota(raw: any, now = Date.now()): AccountQuota {
     plan: text(raw.account?.planType),
     windows,
     updatedAt: now,
-    ...(!windows.length
-      ? {
-          error:
-            "구독 한도를 제공하지 않는 로그인 방식이거나 아직 사용량이 없습니다.",
-        }
-      : {}),
+    ...(!windows.length ? { error: "한도 정보가 없습니다." } : {}),
   };
 }
 export function claudeQuota(raw: any, now = Date.now()): AccountQuota {
@@ -112,23 +107,19 @@ export function claudeQuota(raw: any, now = Date.now()): AccountQuota {
     ...(session ? { session } : {}),
     updatedAt: now,
     ...(!windows.length
-      ? {
-          error:
-            text(raw.error) ||
-            "이 계정의 응답에 7일 사용 한도가 제공되지 않았습니다.",
-        }
+      ? { error: text(raw.error) || "한도 정보가 없습니다." }
       : {}),
   };
 }
 
 export function claudeQuotaError(status: number) {
   if (status === 401)
-    return "Claude 인증이 만료되었거나 유효하지 않습니다. CLI 로그인 상태를 확인해주세요.";
+    return "Claude 로그인이 만료됐습니다. 이 서버에서 다시 로그인하세요.";
   if (status === 403)
-    return "Claude 사용량 조회가 거부되었습니다(403). 조회 권한을 확인해주세요.";
-  if (status === 429) return "Claude 요청 제한입니다. 잠시 후 다시 확인합니다.";
+    return "Claude 사용량을 볼 권한이 없습니다. 로그인한 계정을 확인하세요.";
+  if (status === 429) return "요청 제한으로 잠시 뒤 다시 확인합니다.";
   if (status >= 500)
-    return "Claude 사용량 서버에 일시적인 오류가 있습니다. 잠시 후 다시 확인해주세요.";
+    return "Claude 서버 오류입니다. 잠시 뒤 다시 확인합니다.";
   return `Claude 사용량을 조회하지 못했습니다(HTTP ${status}).`;
 }
 
@@ -163,7 +154,7 @@ else:
  except urllib.error.HTTPError as e:
   out['status']=e.code
   if e.code==429: out['retryAfter']=min(1800,max(120,int(e.headers.get('Retry-After','120')))) if str(e.headers.get('Retry-After','120')).isdigit() else 120
- except Exception: out['error']='Claude 구독 로그인 또는 서버 연결을 확인해주세요.'
+ except Exception: out['error']='Claude 로그인과 서버 연결을 확인하세요.'
  print(json.dumps(out))`;
 
 async function readJson(path: string) {
@@ -186,7 +177,6 @@ export class HostInsights {
         ),
         ...(session ? { session } : {}),
         updatedAt: usage.updatedAt,
-        plan: "Claude 구독 · CLI 실시간",
       });
       if (this.native.size > 64)
         this.native.delete(this.native.keys().next().value!);
@@ -249,7 +239,7 @@ export class HostInsights {
       )
     ).oauthAccount;
     if (!credential?.accessToken)
-      return { error: "이 서버에서 Claude 구독 로그인을 먼저 해주세요." };
+      return { error: "Claude 로그인이 필요합니다." };
     const response = await fetch("https://api.anthropic.com/api/oauth/usage", {
       headers: {
         Authorization: `Bearer ${credential.accessToken}`,
@@ -356,7 +346,7 @@ export class HostInsights {
               ...(old || { provider, windows: [], updatedAt: Date.now() }),
               stale: true,
               error:
-                "계정 사용량을 읽지 못했습니다. 해당 서버의 CLI 로그인과 연결을 확인해주세요.",
+                "사용량을 읽지 못했습니다. 서버 연결과 로그인을 확인하세요.",
             };
           }
         }),
@@ -408,7 +398,7 @@ export class HostInsights {
         ? model.effective_context_window_percent
         : null;
     return {
-      model: text(effective.model) || "CLI 기본 모델",
+      model: text(effective.model) || "기본 모델",
       current,
       usablePercent,
       usable:

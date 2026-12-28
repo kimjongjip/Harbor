@@ -246,10 +246,7 @@ export async function cliTextReply(
               },
               remoteCodexCommand({ codexPath: executable }, args, b.cwd),
               prompt,
-              (attempt) =>
-                progress?.({
-                  warning: `SSH 연결이 끊겨 다시 연결하는 중 (${attempt}번째) · CLI는 서버에서 계속 실행됩니다`,
-                }),
+              () => progress?.({ warning: "서버에 다시 연결하는 중" }),
             )
           : await localJob(job, {
               command: js ? process.execPath : executable,
@@ -258,7 +255,7 @@ export async function cliTextReply(
               env,
               prompt,
             });
-      if (proc.attached) progress?.({ activity: "실행 중인 CLI에 다시 연결함" });
+      if (proc.attached) progress?.({ activity: "다시 연결함" });
       stdout = proc.stdout;
       // The prompt is already in the job folder.
       stdin = new PassThrough().resume();

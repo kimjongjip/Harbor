@@ -38,9 +38,11 @@ import {
   type CrewCharacterKind,
 } from "./CrewCharacter";
 import { useCrewMotion } from "./crew-motion";
-import { DebateTable, gpuText } from "./DebateTable";
+import { DebateTable } from "./DebateTable";
 import { keepDebate } from "./debate-keep";
+import { modelName } from "./team-words";
 import { useCatalog } from "./AgentPicker";
+import { when } from "./when";
 import type { TerminalAgentState } from "../shared/terminal-agents";
 import type { HostView } from "../shared/types";
 import {
@@ -214,8 +216,16 @@ function duration(ms: number) {
 const QUIET_NOTICE = 60000;
 const quietFor = (status: { startedAt?: number; activityAt?: number }, now: number) =>
   Math.max(0, now - (status.activityAt ?? status.startedAt ?? now));
-const effortText = (effort?: string) =>
-  effort ? debateEffortLabel[effort] || effort : "기본 effort";
+const effortText = (effort: string) => debateEffortLabel[effort] || effort;
+/** The CLI behind a name, unless the name says it. */
+const toolOf = (provider: DebateProvider, name: string) =>
+  name.toLowerCase().includes(debateProviderName[provider].toLowerCase())
+    ? ""
+    : debateProviderTool[provider];
+const gib = (mib: number) =>
+  mib >= 1024 ? `${(mib / 1024).toFixed(1)} GiB` : `${mib} MiB`;
+const gpuText = (g: DebateGpu) =>
+  `${g.host} GPU ${g.gpu}${g.memoryMiB ? `, ${gib(g.memoryMiB)}` : ""}`;
 const providerCharacter: Record<DebateProvider, CrewCharacterKind> = {
   claude: "cat",
   codex: "robot",
@@ -277,11 +287,6 @@ export function DebateSidebar({
           <Plus size={14} />
         </button>
       </div>
-      {list && !list.length && (
-        <p className="debate-sidebar-hint">
-          질문 하나에 여러 AI가 각자 답한 뒤 서로의 답을 읽고 토론합니다.
-        </p>
-      )}
       <ul className="debate-list">
         {list?.map((d) => (
           <li key={d.id}>
@@ -293,13 +298,10 @@ export function DebateSidebar({
               <span className="debate-list-title">
                 <b title={d.title}>{d.title}</b>
                 <span className="debate-chip" data-status={d.status}>
-                  {d.working ? `${d.working}명 답변 중` : debateStatusText(d)}
+                  {d.working && d.status !== "running" ? "답하는 중" : debateStatusText(d)}
                 </span>
               </span>
-              <small>
-                {d.participants.map((p) => p.name).join(" · ")}
-                {d.topic ? ` · 주제 ${d.topic}` : ""}
-              </small>
+              <small>{d.participants.map((p) => p.name).join(", ")}</small>
             </button>
           </li>
         ))}
@@ -316,6 +318,7 @@ function ParticipantEditor({
   initial,
   scribe,
   moderator,
+  readOnly,
   onSave,
   onCancel,
 }: {
@@ -323,6 +326,8 @@ function ParticipantEditor({
   initial?: Draft;
   scribe?: { suggested: string };
   moderator?: boolean;
+  /** The room lets its participants read files, which Gemini cannot. */
+  readOnly?: boolean;
   onSave(value: Draft): Promise<boolean>;
   onCancel(): void;
 }) {
@@ -344,9 +349,8 @@ function ParticipantEditor({
   const [file, setFile] = useState(initial?.file || "");
   const [saving, setSaving] = useState(false);
   const { catalog, error, reload } = useCatalog(hostId, provider);
-  const chosen = model
-    ? catalog?.models.find((m) => m.id === model)
-    : catalog?.models.find((m) => m.isDefault);
+  const usual = catalog?.models.find((m) => m.isDefault);
+  const chosen = model ? catalog?.models.find((m) => m.id === model) : usual;
   const efforts =
     chosen?.efforts ?? catalog?.efforts ?? debateEfforts(provider);
   const free = provider === "claude" || !!error || !catalog;
@@ -420,7 +424,8 @@ function ParticipantEditor({
               value={model}
               list={id + "-models"}
               maxLength={150}
-              placeholder="비워 두면 CLI 기본 모델"
+              title={catalog?.note}
+              placeholder={catalog || error ? "기본 모델" : "불러오는 중…"}
               onChange={(e) => setModel(e.target.value.trim())}
             />
             <datalist id={id + "-models"}>
@@ -440,12 +445,7 @@ function ParticipantEditor({
               setEffort("");
             }}
           >
-            <option value="">
-              CLI 기본 모델
-              {catalog?.models.find((m) => m.isDefault)
-                ? ` · ${catalog.models.find((m) => m.isDefault)!.name}`
-                : ""}
-            </option>
+            <option value="">{usual ? `기본 (${usual.name})` : "기본"}</option>
             {model && !catalog?.models.some((m) => m.id === model) && (
               <option value={model}>{model} · 목록에 없음</option>
             )}
@@ -466,15 +466,14 @@ function ParticipantEditor({
           onChange={(e) => setEffort(e.target.value)}
         >
           <option value="">
-            CLI 기본
-            {chosen?.defaultEffort ? ` · ${effortText(chosen.defaultEffort)}` : ""}
+            {chosen?.defaultEffort ? `기본 (${effortText(chosen.defaultEffort)})` : "기본"}
           </option>
           {effort && !efforts.includes(effort) && (
             <option value={effort}>{effortText(effort)} · 이 모델에 없음</option>
           )}
           {efforts.map((value) => (
             <option key={value} value={value}>
-              {effortText(value)} · {value}
+              {effortText(value)}
             </option>
           ))}
         </select>
@@ -500,7 +499,7 @@ function ParticipantEditor({
           value={stance}
           list={id + "-stances"}
           maxLength={200}
-          placeholder="없음 · 자유롭게 토론"
+          placeholder="없음"
           onChange={(e) => setStance(e.target.value)}
         />
         <datalist id={id + "-stances"}>
@@ -514,55 +513,34 @@ function ParticipantEditor({
         <label className="debate-editor-check">
           <input
             aria-label="1라운드는 쉬고 2라운드부터 참여"
-            aria-describedby={id + "-later"}
             type="checkbox"
             checked={waits}
             onChange={(e) => setAfterOpening(e.target.checked)}
           />
-          <span>
-            1라운드는 쉬고 2라운드부터 참여
-            <small id={id + "-later"}>
-              다른 참여자의 첫 답을 읽은 뒤 처음 발언합니다. 허점 찾기·반박 역할에 맞습니다.
-              라운드가 1개뿐이거나 모두 이 설정이면 1라운드에 함께 답합니다.
-            </small>
-          </span>
+          1라운드는 쉬고 2라운드부터 참여
         </label>
       )}
       {scribe && (
-        <p className="debate-editor-note">
-          라운드가 끝날 때마다 다음 라운드와 함께 백그라운드에서 이 Markdown 파일을 고쳐 씁니다.
-          경로는 토론 폴더 기준이며, 비워 두면 첫 기록 때 위 이름으로 정합니다. 서기는 파일만
-          고치고 토론에는 끼어들지 않습니다.
-        </p>
+        <p className="debate-editor-note">라운드가 끝날 때마다 이 파일을 고쳐 씁니다.</p>
       )}
-      {moderator && (
-        <p className="debate-editor-note">
-          사회자는 편을 들지 않고 토론을 이끕니다. 시작 전에는 나와 대화하며 주제를 다듬고, 처음에
-          탐색 방향이나 쟁점을 나눠 주고, 라운드마다 상태를 정리하며 다음 라운드 과제를 줍니다.
-          질문에서 벗어나거나 정한 조건을 깨거나 근거로 이미 무너진 아이디어는 짚어 바로잡습니다.
-          진행 중에는 ‘사회자에게’로 나와 따로 이야기하고, 필요한 것만 참여자에게 전합니다. 더
-          할지 정리할지도 정하고, 마지막 정리를 씁니다. 파일은 읽기만 합니다.
-        </p>
+      {readOnly && provider === "antigravity" && (
+        <p className="debate-editor-note">Gemini는 ‘모든 권한’에서만 파일을 엽니다.</p>
       )}
-      <p className="debate-editor-note" role="status">
-        {error
-          ? `모델 목록을 확인하지 못했습니다. 모델 ID를 직접 입력할 수 있습니다. (${error})`
-          : !catalog
-            ? "이 서버의 모델 목록을 확인하는 중…"
-            : catalog.verified
-              ? `이 서버의 ${debateProviderTool[provider]} 계정에서 모델 ${catalog.models.length}개를 확인했습니다.`
-              : catalog.note}
-        {provider === "antigravity" &&
-          !role &&
-          " Gemini는 '모든 권한'일 때만 프로젝트 파일을 열고, 그 밖에는 대화 내용으로 참여합니다."}
-        {(catalog || error) && (
+      {error && (
+        <p className="debate-editor-note" role="status" title={error}>
+          모델 목록을 불러오지 못했습니다. 이름을 직접 입력하세요.
           <button type="button" className="debate-link" onClick={reload}>
             <RefreshCw size={11} /> 다시 확인
           </button>
-        )}
-      </p>
+        </p>
+      )}
       <div className="debate-editor-actions">
-        <button type="submit" className="button primary small" disabled={saving}>
+        <button
+          type="submit"
+          className="button primary small"
+          title={initial && "다음 차례부터 적용됩니다"}
+          disabled={saving}
+        >
           {initial ? "저장" : "추가"}
         </button>
         <button type="button" className="button secondary small" onClick={onCancel}>
@@ -589,19 +567,39 @@ function artState(
   return "idle";
 }
 
-/** The small numbers at the bottom of a card. */
-function Facts({ items }: { items: [string, string][] }) {
+/** The model that answered last, else the one chosen, and the effort. After
+ * a change the last answer is still the old model's. */
+function ModelLine({
+  model,
+  effort,
+  answered,
+}: {
+  model?: string;
+  effort?: string;
+  answered?: string;
+}) {
+  const used = answered && (!model || answered.includes(model)) ? answered : model;
+  if (!used && !effort) return null;
   return (
-    <dl className="debate-member-facts">
-      {items.map(([label, value]) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd>{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <div
+      className="debate-member-model"
+      title={answered && used !== answered ? `마지막 답변: ${answered}` : used}
+    >
+      {used
+        ? [modelName(used), effort && effortText(effort)].filter(Boolean).join(" · ")
+        : `effort ${effortText(effort!)}`}
+    </div>
   );
 }
+
+/** What an AI does or where it stands; nothing when there is nothing to say. */
+const StateLine = ({ state, text, title = text }: { state?: string; text: string; title?: string }) =>
+  text ? (
+    <div className="debate-member-status" data-state={state}>
+      <i />
+      <span title={title}>{text}</span>
+    </div>
+  ) : null;
 
 /** What a running CLI has not said for a while, and what it warned about. */
 function LiveNotes({
@@ -616,18 +614,13 @@ function LiveNotes({
   return (
     <>
       {working && quiet >= QUIET_NOTICE && (
-        <small
-          className="debate-member-quiet"
-          title="제한 시간은 없습니다. CLI가 끝나거나 오류를 알리거나 연결이 끊기면 바로 표시합니다."
-        >
-          {status!.activityAt
-            ? `${duration(quiet)}째 새 출력 없음 · CLI 실행 중`
-            : "아직 출력 없음 · CLI 실행 중"}
+        <small className="debate-member-quiet" title="제한 시간은 없습니다">
+          {status!.activityAt ? `${duration(quiet)}째 새 출력 없음` : "아직 출력 없음"}
         </small>
       )}
       {working && status!.warning && (
         <small className="debate-member-warning" role="status" title={status!.warning}>
-          CLI 경고 · {status!.warning}
+          경고: {status!.warning}
         </small>
       )}
       {working &&
@@ -637,7 +630,7 @@ function LiveNotes({
             className="debate-member-gpu"
             title={g.task ? `실행 중: ${g.task}` : undefined}
           >
-            GPU · {gpuText(g)}
+            {gpuText(g)}
           </small>
         ))}
     </>
@@ -670,48 +663,32 @@ const Member = memo(function Member({
   onSave(value: Draft): Promise<boolean>;
 }) {
   const status = debate.participantStatus[p.id];
+  const working = status?.state === "working";
   // With a moderator, it writes the summary (a summarizer only steps in when
   // the moderator fails).
-  const summarizer = !debate.moderator && debate.settings.summarizerId === p.id;
   const summarizing =
     debate.phase === "summary" &&
-    (summarizer || (!!debate.moderator && debate.settings.summarizerId === p.id && status?.state === "working"));
+    debate.settings.summarizerId === p.id &&
+    (!debate.moderator || working);
   const state = artState(debate, p, asked, now);
-  const elapsed =
-    status?.startedAt !== undefined ? ` · ${duration(now - status.startedAt)}` : "";
-  const working = status?.state === "working";
   const critic = debateCriticStance(p.stance);
   // Sits out the opening round to read the others' first answers.
   const later = !debateOpeningSpeakers(
     debate.participants,
     debate.settings.maxRounds,
   ).includes(p);
-  const waiting =
-    later && debate.round <= 1 && debate.phase !== "summary" && !working;
-  const text =
-    working
-      ? `${status.activity || (summarizing ? "토론 정리 중" : debate.round <= 1 ? "답변 작성 중" : "의견 검토·작성 중")}${elapsed}`
-      : status?.state === "queued"
-        ? "차례를 기다리는 중"
-        : status?.state === "failed"
-          ? `실패 · ${status.error || "답변을 받지 못했습니다"}`
-          : waiting && debate.status === "running"
-            ? "첫 답을 읽고 2라운드부터 발언"
-            : waiting && (debate.status === "draft" || debate.status === "framing")
-              ? "준비됨 · 2라운드부터 발언"
-              : asked
-                ? `질문 받음 · ${askedBy.join(", ")}`
-                : status?.state === "done"
-                  ? status.position === "settled"
-                    ? "합의"
-                    : status.position === "question"
-                      ? "질문을 남김"
-                      : status.position === "open"
-                        ? "이견 있음"
-                        : "답변함"
-                  : debate.status === "draft" || debate.status === "framing"
-                    ? "준비됨"
-                    : "대기";
+  const tool = toolOf(p.provider, p.name);
+  const text = working
+    ? status.activity || (summarizing ? "토론 정리 중" : "답 작성 중")
+    : status?.state === "queued"
+      ? "차례를 기다리는 중"
+      : status?.state === "failed"
+        ? `실패 · ${status.error || "답변을 받지 못했습니다"}`
+        : asked
+          ? `질문 받음 · ${askedBy.join(", ")}`
+          : status?.state === "done" && status.position
+            ? { settled: "합의", question: "질문을 남김", open: "이견 있음" }[status.position]
+            : "";
   return (
     <div
       className="debate-member"
@@ -735,7 +712,7 @@ const Member = memo(function Member({
         <div className="debate-member-main">
           <div className="debate-member-head">
             <b>{p.name}</b>
-            <span className="debate-member-tool">{debateProviderTool[p.provider]}</span>
+            {tool && <span className="debate-member-tool">{tool}</span>}
             <span className="debate-member-actions">
               {working && (
                 <button
@@ -750,7 +727,7 @@ const Member = memo(function Member({
               <button
                 type="button"
                 aria-label={`${p.name} 설정`}
-                title="모델 · effort · 역할"
+                title="모델, effort, 역할"
                 aria-expanded={editing}
                 onClick={onEdit}
               >
@@ -767,48 +744,24 @@ const Member = memo(function Member({
               </button>
             </span>
           </div>
-          <div className="debate-member-tags">
-            {summarizer && debate.participants.length > 1 && (
-              <span className="debate-tag">정리 담당</span>
-            )}
-            {critic && (
-              <span className="debate-tag is-critic" title="2라운드부터 매 라운드 맨 앞에서 다른 참여자의 안을 검토합니다">
-                허점 찾기{debate.settings.order === "turns" ? " · 먼저 발언" : ""}
-              </span>
-            )}
-            {later && (
+          {later && debate.round <= 1 && (
+            <div className="debate-member-tags">
               <span className="debate-tag" title="1라운드는 쉬고 다른 참여자의 첫 답을 읽은 뒤 발언합니다">
                 2라운드부터
               </span>
-            )}
-          </div>
-          <div className="debate-member-model">
-            {p.model || "기본 모델"} · {effortText(p.effort)}
-          </div>
+            </div>
+          )}
+          <ModelLine model={p.model} effort={p.effort} answered={status?.lastModel} />
         </div>
       </div>
-      {p.stance && <div className="debate-member-stance">역할 · {p.stance}</div>}
-      <div className="debate-member-status" data-state={status?.state}>
-        <i />
-        <span title={text}>{text}</span>
-      </div>
+      {p.stance && <div className="debate-member-stance">{p.stance}</div>}
+      <StateLine state={status?.state} text={text} />
       <LiveNotes status={status} now={now} />
-      <Facts
-        items={[
-          ["발언", `${status?.turns || 0}회`],
-          ["누적 시간", duration(status?.workedMs || 0)],
-          ["글자", (status?.characters || 0).toLocaleString()],
-        ]}
-      />
-      {status?.lastModel && status.lastModel !== p.model && (
-        <small className="debate-member-reported" title="CLI가 마지막 답변에서 알려 준 모델">
-          CLI 보고 · {status.lastModel}
-        </small>
-      )}
       {editing && (
         <ParticipantEditor
           hostId={debate.hostId}
           initial={p}
+          readOnly={debate.settings.files === "read"}
           onSave={onSave}
           onCancel={onEdit}
         />
@@ -816,9 +769,6 @@ const Member = memo(function Member({
     </div>
   );
 });
-
-const clock = (at: number) =>
-  new Date(at).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
 
 const explores = (d: Debate) => d.settings.goal === "explore";
 const ideates = (d: Debate) => d.settings.goal === "ideate";
@@ -838,79 +788,12 @@ function moderatorTask(d: Debate) {
         : "쟁점 정리 중"
       : d.phase === "summary"
         ? "최종 정리 작성 중"
-        : ideates(d) && d.round < debateDivergentRounds(d.settings.maxRounds)
-          ? `${d.round}라운드 아이디어 풀 정리 중`
-          : ideates(d) && d.round === debateDivergentRounds(d.settings.maxRounds)
-            ? "검증할 후보 고르는 중"
-            : `${d.round}라운드 정리 중`;
+        : ideates(d) && d.round === debateDivergentRounds(d.settings.maxRounds)
+          ? "검증할 후보 고르는 중"
+          : `${d.round}라운드 정리 중`;
 }
 /** The moderator's opening, by what it does in this room. */
 const openingName = (d: Debate) => (explores(d) ? "탐색 방향" : "쟁점 제시");
-/** The opening name with its object particle. */
-const openingObject = (d: Debate) => (explores(d) ? "탐색 방향을" : "쟁점 제시를");
-
-/** How an "ideate" room runs, shown before its first topic. */
-function IdeateSteps({
-  debate: d,
-  openers,
-}: {
-  debate: Debate;
-  openers: DebateParticipant[];
-}) {
-  const max = d.settings.maxRounds;
-  const generated = debateDivergentRounds(max);
-  const later = d.participants.filter((p) => !openers.includes(p)).map((p) => p.name);
-  const criticFirst =
-    d.settings.order === "turns" && d.participants.some((p) => debateCriticStance(p.stance));
-  return (
-    <ol>
-      {d.moderator && (
-        <li>
-          <b>주제 다듬기</b> · 생각을 편하게 적어 보내면 사회자가 몇 가지를 묻고 목표·조건·좋은
-          답의 기준·답의 형식·이미 나온 것을 담은 주제안을 냅니다. 마음에 들면 그 주제로 시작하고,
-          고쳐서 시작할 수도 있습니다. 내가 쓴 글 원문도 함께 전달됩니다.
-        </li>
-      )}
-      <li>
-        <b>1라운드 · 각자 아이디어 내기</b> · 참여자 {openers.length}명이 서로의 답을 보지 않고,
-        저마다 다른 출발 각도(비용이 드는 곳, 문제 다시 보기, 조건 하나 풀기, 다른 분야에서
-        빌려 오기 등)에서 아이디어를 여러 개 떠올린 뒤 가장 서로 다르고 대담한 4~6개를 냅니다.
-        아무도 판단하지 않습니다.
-        {later.length > 0 && ` ${later.join(", ")}는 2라운드부터 함께 아이디어를 키웁니다.`}
-      </li>
-      {generated > 1 && (
-        <li>
-          <b>{generated === 2 ? "2라운드" : "2~3라운드"} · 키우고 비틀기</b> · 남의 아이디어를
-          골라 더 강하게 키우거나(메커니즘 추가, 결합) 뒤집고 극단으로 밀어 봅니다. 허점 찾기
-          역할도 이때는 함께 아이디어를 냅니다. 비판·실험·질문은 하지 않습니다.
-          {d.moderator && " 라운드마다 사회자가 아이디어 풀을 정리하고 누가 무엇을 이어받을지 나눕니다."}
-        </li>
-      )}
-      {max > generated && (
-        <li>
-          <b>{generated + 1}라운드부터 · 후보 검증</b> ·{" "}
-          {d.moderator
-            ? "사회자가 아이디어를 두 개씩 비교해 먼저 검증할 후보 3~4개(대담한 안 하나 포함)와 예비 후보를 고릅니다. "
-            : "각자 먼저 검증할 아이디어를 고릅니다. "}
-          {criticFirst ? "허점 찾기 역할이 매 라운드 맨 앞에서 후보를 검토하고, " : ""}
-          참여자가 가장 싼 확인으로 후보를 고치거나 버립니다. 후보가 죽으면 예비 후보를 올립니다.{" "}
-          <code>@이름:</code>으로 질문할 수 있습니다.
-        </li>
-      )}
-      <li>
-        <b>정리</b> · {d.moderator ? "사회자가" : "정리 담당이"} 검증을 통과한 아이디어 순위,
-        검증하지 못한 후보, 조건을 바꾸면 열리는 아이디어, 기각된 이유, 다음 실험을 정리합니다.
-        통과한 안이 없어도 아이디어 풀은 남습니다.
-      </li>
-      {d.moderator && (
-        <li>
-          <b>정리 뒤</b> · 사회자와 결과를 이야기합니다. 사회자는 토론 전체를 읽고 답하며, 더
-          토론할 거리가 생기면 다음 주제안을 냅니다.
-        </li>
-      )}
-    </ol>
-  );
-}
 
 /** The moderator chairs the rounds and writes the summary; it never argues. */
 function ModeratorCard({
@@ -958,32 +841,21 @@ function ModeratorCard({
     .filter((m) => m.stage === "framing" && m.topic === debate.topic + 1 && m.kind !== "notice")
     .at(-1);
   const text = working
-    ? `${status.activity || (status.aside ? "내 말에 답하는 중" : moderatorTask(debate))}${
-        status.startedAt !== undefined ? ` · ${duration(now - status.startedAt)}` : ""
-      }`
+    ? status.activity || (status.aside ? "내 말에 답하는 중" : moderatorTask(debate))
     : status?.state === "failed"
       ? `실패 · ${status.error || "진행하지 못했습니다"}`
       : debate.status === "framing"
-        ? framed?.kind === "moderator"
-          ? framed.brief
-            ? "주제안을 냄 · 내 답을 기다림"
-            : "답함 · 내 답을 기다림"
-          : debateStatusText(debate)
+        ? // Talking the results over, only a proposed topic waits for the user.
+          framed?.kind === "moderator" && (!debate.topic || framed.brief)
+          ? "내 답 기다림"
+          : ""
         : last?.kind === "summary"
           ? "최종 정리를 씀"
           : last?.round === 0
-            ? `${openingObject(debate)} 냄 · 1라운드 진행 중`
+            ? `${explores(debate) ? "탐색 방향" : "쟁점"} 제시함`
             : last
-              ? `${last.round}라운드 정리 · ${
-                  last.decision === "conclude"
-                    ? "정리로 넘어감"
-                    : last.decision === "continue"
-                      ? "다음 라운드로"
-                      : "참여자 입장으로 결정"
-                }`
-              : debate.status === "draft"
-                ? "준비됨 · 주제를 함께 다듬고 토론을 엽니다"
-                : "대기";
+              ? `${last.round}라운드 정리함`
+              : "";
   return (
     <div
       className="debate-member debate-moderator"
@@ -1006,7 +878,6 @@ function ModeratorCard({
             <Gavel size={13} className="debate-moderator-icon" aria-hidden />
             <b>{DEBATE_MODERATOR_NAME}</b>
             <span className="debate-member-tool">{debateProviderTool[moderator.provider]}</span>
-            <span className="debate-tag">정리 담당</span>
             <span className="debate-member-actions">
               {working && (
                 <button
@@ -1021,7 +892,7 @@ function ModeratorCard({
               <button
                 type="button"
                 aria-label="사회자 설정"
-                title="AI · 모델 · effort"
+                title="AI, 모델, effort"
                 aria-expanded={editing}
                 onClick={onEdit}
               >
@@ -1038,23 +909,11 @@ function ModeratorCard({
               </button>
             </span>
           </div>
-          <div className="debate-member-model">
-            {moderator.model || "기본 모델"} · {effortText(moderator.effort)}
-          </div>
+          <ModelLine model={moderator.model} effort={moderator.effort} />
         </div>
       </div>
-      <div className="debate-member-status" data-state={status?.state}>
-        <i />
-        <span title={text}>{text}</span>
-      </div>
+      <StateLine state={status?.state} text={text} />
       <LiveNotes status={status} now={now} />
-      <Facts
-        items={[
-          ["진행", `${status?.turns || 0}회`],
-          ["누적 시간", duration(status?.workedMs || 0)],
-          ["글자", (status?.characters || 0).toLocaleString()],
-        ]}
-      />
       {editing && (
         <ParticipantEditor
           hostId={debate.hostId}
@@ -1096,17 +955,20 @@ function ScribeCard({
   const unrecorded = debate.messages
     .slice(status?.recorded || 0)
     .some((m) => m.kind !== "notice" && !m.stage);
+  // The scribe has no row in the talk: how long it takes stands here, and
+  // the file it writes is named above.
   const text = working
-    ? `${status.activity || "기록 작성 중"}${
-        status.startedAt !== undefined ? ` · ${duration(now - status.startedAt)}` : ""
-      }`
+    ? [
+        (status.activity || "기록 작성 중").split(" · ")[0],
+        status.startedAt !== undefined && duration(now - status.startedAt),
+      ]
+        .filter(Boolean)
+        .join(" · ")
     : status?.state === "failed"
       ? `실패 · ${status.error || "기록하지 못했습니다"}`
       : status?.recordedAt
-        ? `${clock(status.recordedAt)}에 기록함${unrecorded ? " · 새 내용 있음" : ""}`
-        : unrecorded
-          ? "아직 기록 전 · 새 내용 있음"
-          : "라운드가 끝나면 기록합니다";
+        ? `${when(status.recordedAt)}에 기록함`
+        : "아직 기록 전";
   return (
     <div
       className="debate-member debate-scribe"
@@ -1142,7 +1004,7 @@ function ScribeCard({
           <button
             type="button"
             aria-label="서기 설정"
-            title="AI · 모델 · effort · 기록 파일"
+            title="AI, 모델, effort, 기록 파일"
             aria-expanded={editing}
             onClick={onEdit}
           >
@@ -1153,23 +1015,16 @@ function ScribeCard({
           </button>
         </span>
       </div>
-      <div className="debate-member-model">
-        {scribe.model || "기본 모델"} · {effortText(scribe.effort)}
-      </div>
+      <ModelLine model={scribe.model} effort={scribe.effort} />
       <div className="debate-scribe-file" title={debate.cwd.replace(/[\\/]+$/, "") + "/" + file}>
         <FileText size={12} aria-hidden /> {file}
-        {!scribe.file && <small> · 첫 기록 때 정해짐</small>}
       </div>
-      <div className="debate-member-status" data-state={status?.state}>
-        <i />
-        <span title={text}>{text}</span>
-      </div>
+      <StateLine
+        state={status?.state}
+        text={text}
+        title={working ? status.activity : status?.state === "failed" ? undefined : status?.note}
+      />
       <LiveNotes status={status} now={now} />
-      {!working && status?.note && (
-        <small className="debate-member-reported" title="서기가 남긴 마지막 기록 메모">
-          {status.note}
-        </small>
-      )}
       {editing && (
         <ParticipantEditor
           hostId={debate.hostId}
@@ -1191,15 +1046,13 @@ function DebateSettingsPanel({
   onChange(settings: Partial<DebateSettings>): void;
 }) {
   const s = debate.settings;
-  const goal = s.goal || "decide";
-  const generated = debateDivergentRounds(s.maxRounds);
   return (
     <div className="debate-settings" aria-label="진행 설정">
       <label>
         목표
         <select
           aria-label="토론 목표"
-          value={goal}
+          value={s.goal || "decide"}
           onChange={(e) => onChange({ goal: e.target.value as DebateGoal })}
         >
           {debateGoals.map((value) => (
@@ -1218,7 +1071,7 @@ function DebateSettingsPanel({
         >
           {Array.from({ length: DEBATE_MAX_ROUNDS }, (_, i) => i + 1).map((n) => (
             <option key={n} value={n}>
-              {n === 1 ? "1 · 각자 답변만" : `${n}라운드`}
+              {n === 1 ? "1라운드 (각자 답변만)" : `${n}라운드`}
             </option>
           ))}
         </select>
@@ -1241,8 +1094,8 @@ function DebateSettingsPanel({
           value={s.order}
           onChange={(e) => onChange({ order: e.target.value as DebateSettings["order"] })}
         >
-          <option value="turns">차례로 · 대화처럼</option>
-          <option value="parallel">동시에 · 빠르게</option>
+          <option value="turns">차례로</option>
+          <option value="parallel">동시에</option>
         </select>
       </label>
       <label>
@@ -1273,30 +1126,15 @@ function DebateSettingsPanel({
           ))}
         </select>
       </label>
-      <p>
-        {goal === "ideate"
-          ? `아이디어 발산·검증: 처음 ${generated}라운드는 판단 없이 아이디어만 냅니다. 각자 다른 각도에서 여러 개를 떠올려 가장 서로 다르고 대담한 것을 내고${generated > 1 ? ", 이어서 남의 아이디어를 키우고 비틉니다" : ""}. ${s.maxRounds > generated ? `그다음 ${debate.moderator ? "사회자가 아이디어를 두 개씩 비교해 검증할 후보와 예비 후보를 고르고, " : ""}${generated + 1}라운드부터 후보를 검증합니다. ` : ""}정리에는 검증하지 못한 후보와 조건을 바꾸면 열리는 아이디어도 남습니다. `
-          : goal === "explore"
-            ? "아이디어 탐색: 참여자마다 다른 방향에서 아이디어를 2~3개씩 내고, 라운드마다 검토해 고치거나 합치거나 버립니다. 사회자는 아이디어 보드로 상태를 정리하고, 마지막에 순위와 다음 실험을 정리합니다. "
-            : "결론 내기: 서로의 답을 검토하며 하나의 결론으로 좁히고, 마지막에 결론·합의·남은 이견을 정리합니다. "}
-        {debate.moderator
-          ? goal === "ideate"
-            ? "사회자가 있으면 질문을 보내기 전에 사회자와 주제를 다듬을 수 있습니다. 아이디어를 내는 라운드가 끝날 때마다 사회자가 아이디어 풀을 정리하고 누가 무엇을 이어받을지 나누며, 검증 라운드부터는 다음 과제를 주고 더 할지 정리할지 정합니다."
-            : "사회자가 있으면 질문을 보내기 전에 사회자와 주제를 다듬을 수 있습니다. 첫 라운드는 서로의 답을 보지 않고 동시에 답하며, 서로에게 질문하지 않습니다. 라운드가 끝날 때마다 사회자가 다음 라운드 과제를 주고 더 할지 정리할지 정합니다."
-          : goal === "ideate"
-            ? "첫 라운드는 서로의 답을 보지 않고 각자 답합니다. 아이디어를 내는 라운드에서는 질문·비판·실험을 하지 않고, 검증 라운드에서 서로 반박·질문하며 모두 합의하면 남은 라운드를 건너뛰고 정리합니다."
-            : "첫 라운드는 서로의 답을 보지 않고 동시에 답하며, 서로에게 질문하지 않습니다. 이후 라운드에서 서로의 답을 읽고 반박·질문하며, 모두 합의하면 남은 라운드를 건너뛰고 정리합니다."}{" "}
-        {s.order === "turns"
-          ? goal === "ideate"
-            ? "허점 찾기 역할은 아이디어를 내는 라운드에서는 함께 아이디어를 키우고, 검증 라운드부터 매 라운드 맨 앞에 말해 지적에 대한 답과 보완이 같은 라운드 안에서 나옵니다."
-            : "허점 찾기 역할은 2라운드부터 매 라운드 맨 앞에 말해, 지적에 대한 답과 보완이 같은 라운드 안에서 나옵니다. 마지막 라운드에서는 그 라운드에 아직 발언하지 않은 참여자에게만 질문합니다."
-          : ""}{" "}
-        {s.files === "full"
-          ? "모든 권한이면 참여자가 토론 폴더에서 파일을 고치고 명령·시뮬레이터를 실행할 수 있습니다. 1라운드는 동시에 답하므로 같은 파일을 함께 고칠 수 있으니, 맡길 일을 질문에서 나눠 주세요. 참여자가 Harbor에 등록된 서버의 GPU를 쓰면 어느 서버 몇 번 GPU인지 보여 줍니다."
-          : s.files === "read"
-            ? "Claude·Codex는 파일을 읽기만 하며 수정·명령 실행은 하지 않습니다. Gemini는 대화 내용으로 참여합니다."
-            : "참여자는 파일을 열지 않고 대화 내용만으로 답합니다."}
-      </p>
+      {s.files === "full" && (
+        <p>
+          참여자가 이 폴더의 파일을 고치고 명령을 실행합니다.{" "}
+          {s.order === "turns" && "1라운드에는 "}동시에 일하므로 같은 파일을 겹쳐 고칠 수 있습니다.
+        </p>
+      )}
+      {s.files === "read" && debate.participants.some((p) => p.provider === "antigravity") && (
+        <p>Gemini는 파일을 읽지 못합니다.</p>
+      )}
     </div>
   );
 }
@@ -1312,7 +1150,7 @@ function LongText({ text }: { text: string }) {
       </div>
       {long && (
         <button type="button" className="debate-link debate-long-toggle" onClick={() => setOpen((v) => !v)}>
-          {open ? "접기" : `전체 보기 · ${text.length.toLocaleString()}자`}
+          {open ? "접기" : "전체 보기"}
         </button>
       )}
     </>
@@ -1324,13 +1162,10 @@ function LongText({ text }: { text: string }) {
 function BriefCard({
   brief,
   active,
-  next,
   onBegin,
 }: {
   brief: string;
   active: boolean;
-  /** Proposed while talking over a finished topic: it starts the next one. */
-  next?: boolean;
   onBegin(brief: string): Promise<boolean>;
 }) {
   const [editing, setEditing] = useState(false);
@@ -1345,18 +1180,7 @@ function BriefCard({
   };
   return (
     <section className="debate-brief" aria-label="주제안" data-active={active || undefined}>
-      <header>
-        <b>주제안</b>
-        {active ? (
-          <small>
-            {next
-              ? "다음 주제로 토론합니다. 참여자는 지난 토론에 이어 이 주제안과 이 대화에서 내가 쓴 글 원문을 받습니다."
-              : "토론을 시작하면 이 주제안과 내가 쓴 글 원문이 함께 참여자에게 갑니다."}
-          </small>
-        ) : (
-          <small>이전 주제안</small>
-        )}
-      </header>
+      <b>{active ? "주제안" : "이전 주제안"}</b>
       {editing ? (
         <textarea
           aria-label="주제안 고치기"
@@ -1374,6 +1198,7 @@ function BriefCard({
               <button
                 type="button"
                 className="button primary small"
+                title="내가 쓴 글도 함께 전달됩니다"
                 disabled={busy || !text.trim()}
                 onClick={() => void start(text)}
               >
@@ -1395,6 +1220,7 @@ function BriefCard({
               <button
                 type="button"
                 className="button primary small"
+                title="내가 쓴 글도 함께 전달됩니다"
                 disabled={busy}
                 onClick={() => void start(brief)}
               >
@@ -1442,7 +1268,6 @@ const Transcript = memo(function Transcript({
   const critics = new Set(
     debate.participants.filter((p) => debateCriticStance(p.stance)).map((p) => p.id),
   );
-  const criticsFirst = critics.size > 0 && debate.settings.order === "turns";
   // The brief that can start the debate: the moderator's latest.
   const latest =
     debate.status === "framing"
@@ -1464,7 +1289,7 @@ const Transcript = memo(function Transcript({
         framing = m.topic;
         rows.push(
           <div className="debate-divider is-framing" key={"f" + m.id}>
-            {m.topic > 1 ? "결과 이야기" : "주제 다듬기"} · 사회자와 대화
+            {m.topic > 1 ? "결과 이야기" : "주제 다듬기"}
           </div>,
         );
       }
@@ -1505,18 +1330,9 @@ const Transcript = memo(function Transcript({
       round = m.round;
       rows.push(
         <div className="debate-divider" key={"r" + m.id}>
-          {m.round}라운드 ·{" "}
-          {ideates(debate)
-            ? debateIdeaStage(debate.settings.maxRounds, m.round) === "verify" && criticsFirst
-              ? "후보 검증 · 허점 찾기 먼저, 이어서 확인·보완"
-              : debateIdeaStageLabel[debateIdeaStage(debate.settings.maxRounds, m.round)]
-            : m.round === 1
-            ? explores(debate)
-              ? "각자 아이디어 내기"
-              : "서로 보지 않고 각자 답변"
-            : criticsFirst
-              ? "허점 찾기 먼저, 이어서 답변·보완"
-              : "서로의 답을 읽고 토론"}
+          {m.round}라운드
+          {ideates(debate) &&
+            ` · ${debateIdeaStageLabel[debateIdeaStage(debate.settings.maxRounds, m.round)]}`}
         </div>,
       );
     }
@@ -1543,18 +1359,9 @@ const Transcript = memo(function Transcript({
   const working = [...(moderator ? [moderator] : []), ...debate.participants].filter(
     (p) => debate.participantStatus[p.id]?.state === "working",
   );
-  // After the summary the user can talk the results over with the moderator.
-  const talk =
-    debate.status === "done" && !!moderator && debate.messages.at(-1)?.kind === "summary";
   return (
     <>
       {rows}
-      {talk && (
-        <p className="debate-notice">
-          정리를 두고 궁금한 점은 아래에서 사회자와 이야기할 수 있습니다. 더 토론할 거리가 생기면
-          사회자가 다음 주제안을 냅니다.
-        </p>
-      )}
       {working.map((p) => {
         const status = debate.participantStatus[p.id];
         const started = status?.startedAt;
@@ -1567,7 +1374,9 @@ const Transcript = memo(function Transcript({
               ? "가 답하는 중"
               : "가 주제를 함께 다듬는 중"
             : debate.phase === "opening"
-              ? `가 ${openingObject(debate)} 쓰는 중`
+              ? explores(debate)
+                ? "가 탐색 방향을 정하는 중"
+                : "가 쟁점을 정리하는 중"
               : debate.phase === "summary"
                 ? "가 토론을 정리하는 중"
                 : `가 ${debate.round}라운드를 정리하는 중`
@@ -1590,7 +1399,6 @@ const Transcript = memo(function Transcript({
             <span>
               <b>{p.name}</b>
               {doing}
-              {status?.activity ? ` · ${status.activity}` : ""}
               {started !== undefined ? ` · ${duration(now - started)}` : ""}
             </span>
             <i />
@@ -1603,6 +1411,21 @@ const Transcript = memo(function Transcript({
   );
 });
 
+/** Which model answered, else its CLI, and how long it took. */
+function Meta({ message: m, tool }: { message: DebateMessage; tool?: string }) {
+  const text = [m.model ? modelName(m.model) : tool, m.ms !== undefined && duration(m.ms)]
+    .filter(Boolean)
+    .join(" · ");
+  return text ? (
+    <span
+      className="debate-meta"
+      title={[m.model, m.effort && effortText(m.effort)].filter(Boolean).join(" · ") || undefined}
+    >
+      {text}
+    </span>
+  ) : null;
+}
+
 /** The user's private message to the moderator during a topic and its
  * reply. The debaters never see these. */
 const AsideMessage = memo(function AsideMessage({ message: m }: { message: DebateMessage }) {
@@ -1613,7 +1436,6 @@ const AsideMessage = memo(function AsideMessage({ message: m }: { message: Debat
       </p>
     );
   const user = m.kind === "user";
-  const meta = [m.model, m.ms !== undefined ? duration(m.ms) : undefined].filter(Boolean);
   return (
     <article
       className={`debate-message kind-${m.kind} is-framing is-aside`}
@@ -1626,11 +1448,8 @@ const AsideMessage = memo(function AsideMessage({ message: m }: { message: Debat
       </span>
       <div className="debate-bubble">
         <header>
-          <b>{user ? "나 → 사회자" : DEBATE_MODERATOR_NAME}</b>
-          <span className="debate-tag is-aside">
-            {user ? "사회자에게만 · 참여자는 못 봄" : "나에게 답"}
-          </span>
-          {meta.length > 0 && <span className="debate-meta">{meta.join(" · ")}</span>}
+          <b title="참여자는 보지 못합니다">{user ? "나 → 사회자" : "사회자 → 나"}</b>
+          <Meta message={m} />
         </header>
         {user ? <LongText text={m.text} /> : <Markdown text={m.text} />}
       </div>
@@ -1669,20 +1488,10 @@ const FramingMessage = memo(function FramingMessage({
       <div className="debate-bubble">
         <header>
           <b>{user ? "나" : DEBATE_MODERATOR_NAME}</b>
-          {!user && (
-            <span className="debate-tag">{m.topic > 1 ? "결과 이야기" : "주제 다듬기"}</span>
-          )}
           {m.ms !== undefined && <span className="debate-meta">{duration(m.ms)}</span>}
         </header>
         {user ? <LongText text={m.text} /> : <Markdown text={m.text} />}
-        {m.brief && (
-          <BriefCard
-            brief={m.brief}
-            active={active}
-            next={m.topic > 1}
-            onBegin={onBegin}
-          />
-        )}
+        {m.brief && <BriefCard brief={m.brief} active={active} onBegin={onBegin} />}
       </div>
     </article>
   );
@@ -1713,12 +1522,6 @@ const Message = memo(function Message({
     );
   const provider = p?.provider;
   const chair = p?.name === DEBATE_MODERATOR_NAME;
-  const meta = [
-    provider ? debateProviderTool[provider] : undefined,
-    m.model,
-    m.effort ? effortText(m.effort) : undefined,
-    m.ms !== undefined ? duration(m.ms) : undefined,
-  ].filter(Boolean);
   if (m.kind === "user") {
     const [brief, original] = m.framed
       ? m.text.split(DEBATE_BRIEF_ORIGINAL)
@@ -1734,14 +1537,11 @@ const Message = memo(function Message({
               나
             </span>
             <b>{question ? "주제" : "나"}</b>
-            <span className="debate-tag">
-              {question ? (m.framed ? "사회자와 다듬은 주제" : "내 질문") : "끼어들기"}
-            </span>
           </header>
           <LongText text={brief} />
           {original !== undefined && (
             <details className="debate-original">
-              <summary>내가 쓴 글 원문 · {original.length.toLocaleString()}자 · 함께 전달됨</summary>
+              <summary>내가 쓴 글 원문</summary>
               <Markdown text={original} />
             </details>
           )}
@@ -1766,7 +1566,6 @@ const Message = memo(function Message({
         <header>
           <b>{m.speaker}</b>
           {side === "right" && <span className="debate-tag is-critic">허점 찾기</span>}
-          {m.kind === "summary" && <span className="debate-tag">정리</span>}
           {m.kind === "moderator" &&
             (m.relay ? (
               <span className="debate-tag is-relay" title="사회자에게 따로 한 말에서 참여자에게 필요한 것만 전했습니다">
@@ -1780,7 +1579,7 @@ const Message = memo(function Message({
               {m.decision === "conclude" ? "→ 정리" : "→ 다음 라운드"}
             </span>
           )}
-          {meta.length > 0 && <span className="debate-meta">{meta.join(" · ")}</span>}
+          <Meta message={m} tool={provider && !m.relay ? toolOf(provider, m.speaker || "") : ""} />
           {m.position && (
             <span className="debate-position" data-position={m.position}>
               {m.position === "settled" ? "합의" : m.position === "question" ? "질문" : "이견"}
@@ -1801,7 +1600,7 @@ const Message = memo(function Message({
           <div className="debate-gpu-used" title="이 차례에 시작한 GPU 작업">
             {m.gpu.map((g) => (
               <span key={`${g.hostId}-${g.gpu}`} title={g.task || undefined}>
-                GPU · {gpuText(g)}
+                {gpuText(g)}
               </span>
             ))}
           </div>
@@ -2002,11 +1801,6 @@ export function DebateRoom({
         <div className="debate-welcome">
           <MessagesSquare size={34} />
           <h2>토론방</h2>
-          <p>
-            질문 하나를 Claude·Codex·Gemini 같은 여러 AI에게 동시에 묻고, 서로의 답을
-            읽고 반박·질문하며 토론하게 합니다. AI마다 모델과 effort를 따로 정할 수
-            있습니다.
-          </p>
           <button className="button primary" onClick={onNew} disabled={creating}>
             <Plus size={15} /> 새 토론방 만들기
           </button>
@@ -2027,11 +1821,11 @@ export function DebateRoom({
   if (!current)
     return (
       <div className="debate-room is-empty">
-        <p className="muted">토론방을 불러오는 중…</p>
+        <p className="muted">불러오는 중…</p>
       </div>
     );
   const d = current;
-  const openers = debateOpeningSpeakers(d.participants, d.settings.maxRounds);
+  const atLimit = d.participants.length >= DEBATE_MAX_PARTICIPANTS;
   const live = d.status === "running" || d.status === "paused";
   const editable = !live;
   const host = hosts.find((h) => h.id === d.hostId);
@@ -2080,22 +1874,22 @@ export function DebateRoom({
   const placeholder = toChair
     ? asideWait
       ? "사회자가 답하는 중입니다…"
-      : "사회자에게만 보냅니다 · 참여자는 보지 못하고, 사회자가 답한 뒤 토론 방향을 바꿀 내용만 정리해 참여자에게 전합니다"
+      : "사회자에게만 보냅니다"
     : live
-    ? "끼어들기 · 모든 참여자에게 보이고 다음 차례부터 반영됩니다. @이름: 으로 한 AI에게 물을 수 있습니다"
-    : framing
-      ? chairBusy || framingWait
-        ? "사회자가 답하는 중입니다…"
-        : d.topic
-          ? "사회자와 이어서 이야기하세요. 사회자가 낸 주제안으로 다음 토론을 시작하거나 ‘한 라운드 더’로 이 주제를 이어갈 수 있습니다"
-          : "사회자에게 답하거나 고칠 점을 적어 보내세요. 주제안이 마음에 들면 위에서 ‘이 주제로 토론 시작’을 누르세요"
-      : shaping
-        ? d.status === "draft"
-          ? "다루고 싶은 주제나 아이디어를 편하게 적어 보내세요. 사회자가 질문하며 토론 주제를 함께 다듬습니다. Enter 보내기 · Shift+Enter 줄바꿈"
-          : "결과를 두고 사회자와 이야기하세요. 궁금한 점, 아이디어를 어떻게 해 볼지, 정리에서 틀린 점을 물으면 토론 내용을 바탕으로 답합니다. 다음 주제를 적어도 됩니다"
-        : d.status === "draft"
-          ? "토론할 질문을 입력하세요. Enter로 시작, Shift+Enter로 줄바꿈"
-          : "이어서 질문하면 새 주제로 다시 토론합니다";
+      ? "모두에게 보냅니다. @이름:으로 물으면 그 AI가 답합니다."
+      : framing
+        ? chairBusy || framingWait
+          ? "사회자가 답하는 중입니다…"
+          : d.topic
+            ? "사회자에게 말하기"
+            : "사회자에게 답하기"
+        : shaping
+          ? d.status === "draft"
+            ? "토론할 주제"
+            : "결과에 대한 질문이나 다음 주제"
+          : d.status === "draft"
+            ? "토론할 질문"
+            : "다음 질문";
   const stage =
     !d.topic || framing || d.status === "draft"
       ? ""
@@ -2126,10 +1920,7 @@ export function DebateRoom({
             />
             <span className="debate-chip" data-status={d.status}>
               {debateStatusText(d)}
-              {stage ? ` · ${stage}` : framing && chairBusy ? " · 사회자 답하는 중" : ""}
-            </span>
-            <span className="debate-goal" title="진행 설정에서 바꿀 수 있습니다">
-              {debateGoalLabel[d.settings.goal || "decide"]}
+              {stage && ` · ${stage}`}
             </span>
           </div>
           <div className="debate-actions">
@@ -2235,16 +2026,8 @@ export function DebateRoom({
                 }}
               />
             </label>
-            <span className="debate-where-note">
-              {d.settings.files === "full"
-                ? "모든 권한 · 파일 수정·명령 실행"
-                : d.settings.files === "read"
-                  ? "Claude·Codex가 읽기만 할 수 있음"
-                  : "파일 없이 대화로만"}
-              {" · "}
-              {d.settings.order === "turns" ? "차례로 발언" : "동시에 발언"}
-              {" · "}
-              {d.settings.progress === "step" ? "라운드마다 확인" : "자동 진행"}
+            <span className="debate-where-note" title="참여자 권한">
+              {debateAccessLabel[d.settings.files]}
             </span>
           </div>
         </header>
@@ -2259,86 +2042,7 @@ export function DebateRoom({
             pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
           }}
         >
-          {!d.messages.length && (
-            <div className="debate-intro">
-              <h3>질문을 던져 토론을 시작하세요</h3>
-              {ideates(d) ? (
-                <IdeateSteps debate={d} openers={openers} />
-              ) : (
-              <ol>
-                {d.moderator && (
-                  <>
-                    <li>
-                      <b>주제 다듬기</b> · 생각을 편하게 적어 보내면 사회자가 몇 가지를 묻고
-                      목표·조건·좋은 답의 기준·답의 형식을 담은 주제안을 냅니다. 마음에 들면 그
-                      주제로 시작하고, 고쳐서 시작할 수도 있습니다. 내가 쓴 글 원문도 함께 전달됩니다.
-                    </li>
-                    <li>
-                      <b>시작</b> ·{" "}
-                      {explores(d)
-                        ? "사회자가 참여자마다 다른 탐색 방향을 나눠 줍니다."
-                        : "사회자가 답을 가를 쟁점과 그것을 판가름할 근거를 정리합니다."}
-                    </li>
-                  </>
-                )}
-                <li>
-                  <b>1라운드</b> · 참여자 {openers.length}명이 서로의 답을 보지 않고 각자
-                  답합니다.
-                  {openers.length < d.participants.length &&
-                    ` ${d.participants
-                      .filter((p) => !openers.includes(p))
-                      .map((p) => p.name)
-                      .join(", ")}는 이 첫 답을 읽고 2라운드부터 발언합니다.`}
-                </li>
-                <li>
-                  <b>2라운드부터</b> ·{" "}
-                  {d.settings.order === "turns" &&
-                  d.participants.some((p) => debateCriticStance(p.stance))
-                    ? "허점 찾기 역할이 매 라운드 맨 앞에서 안을 하나씩 검토하고, 나머지가 그 지적에 답하며 안을 고치거나 합치거나 버립니다. "
-                    : "서로의 답을 읽고 반박하거나 보완합니다. "}
-                  <code>@이름:</code>으로 질문하면 질문받은 AI가 먼저 답합니다. 1라운드에는 서로에게
-                  질문하지 않습니다.
-                </li>
-                {d.moderator ? (
-                  <>
-                    <li>
-                      <b>라운드마다</b> ·{" "}
-                      {explores(d)
-                        ? "사회자가 아이디어 보드(유망·보완 중·보류·기각)로 상태를 정리하고, 다음 라운드 과제를 줍니다."
-                        : "사회자가 입장을 요약하고, 반복·주제 이탈·근거 없는 동의를 짚고, 다음 라운드 과제를 줍니다."}{" "}
-                      질문에서 벗어나거나 조건을 깨거나 근거로 무너진 아이디어는 ‘바로잡기’로 짚습니다.
-                      더 할지 정리할지도 사회자가 정합니다.
-                    </li>
-                    <li>
-                      <b>진행 중</b> · 아래에서 ‘전체에게’는 모든 참여자에게 끼어들고, ‘사회자에게’는
-                      사회자와만 이야기합니다. 사회자가 답하고, 토론 방향을 바꿀 내용만 정리해
-                      참여자에게 전합니다.
-                    </li>
-                    <li>
-                      <b>정리</b> ·{" "}
-                      {explores(d)
-                        ? "사회자가 유망한 아이디어 순위, 보완하면 살아날 아이디어, 기각된 이유, 다음에 해 볼 실험을 정리합니다."
-                        : "사회자가 결론·합의·남은 이견을 정리합니다."}
-                    </li>
-                    <li>
-                      <b>정리 뒤</b> · 사회자와 결과를 이야기합니다. 사회자는 토론 전체를 읽고 답하며,
-                      더 토론할 거리가 생기면 다음 주제안을 냅니다.
-                    </li>
-                  </>
-                ) : (
-                  <li>
-                    <b>정리</b> · 모두 합의하거나 라운드가 끝나면 정리 담당이 결론·합의·이견을
-                    정리합니다.
-                  </li>
-                )}
-              </ol>
-              )}
-              <p>
-                오른쪽에서 참여자를 추가하거나 AI마다 모델·effort·역할을 바꿀 수 있습니다. 진행 중에도
-                아래 입력칸으로 끼어들 수 있고, 사회자가 있으면 사회자에게만 따로 말할 수도 있습니다.
-              </p>
-            </div>
-          )}
+          {!d.messages.length && <p className="debate-intro">아직 주제가 없습니다.</p>}
           <Transcript debate={d} now={now} onBegin={onBegin} />
         </div>
         <form className="debate-composer" onSubmit={send}>
@@ -2382,7 +2086,7 @@ export function DebateRoom({
                 disabled={!text.trim() || sending || (toChair && asideWait)}
               >
                 {toChair ? <Gavel size={15} /> : <Send size={15} />}
-                {toChair ? "사회자에게" : "끼어들기"}
+                {toChair ? "보내기" : "끼어들기"}
               </button>
             </div>
           ) : shaping ? (
@@ -2431,21 +2135,20 @@ export function DebateRoom({
         style={{ "--crew-scale": 1 } as CSSProperties}
       >
         <DebateTable debate={d} motion={motion} />
-        <div className="debate-cast-heading debate-moderator-heading">
-          <b>
-            {DEBATE_MODERATOR_NAME} <small>{d.moderator ? "진행·정리" : "없음"}</small>
-          </b>
-          {!d.moderator && (
+        {!d.moderator && (
+          <div className="debate-cast-heading debate-moderator-heading">
+            <b>{DEBATE_MODERATOR_NAME}</b>
             <button
               type="button"
               className="button secondary small"
+              title="주제를 함께 다듬고 라운드마다 정리합니다"
               aria-expanded={editing === "moderator"}
               onClick={() => setEditing((v) => (v === "moderator" ? "" : "moderator"))}
             >
               <Gavel size={13} /> 사회자 두기
             </button>
-          )}
-        </div>
+          </div>
+        )}
         {!d.moderator && editing === "moderator" && (
           <ParticipantEditor
             hostId={d.hostId}
@@ -2466,20 +2169,13 @@ export function DebateRoom({
             onSkip={() => void act(`/participants/${encodeURIComponent(d.moderator!.id)}/skip`)}
           />
         )}
-        {!d.moderator && editing !== "moderator" && (
-          <p className="debate-cast-note">
-            사회자를 두면 시작 전에 함께 주제를 다듬고, 라운드마다 입장을 요약하고 다음 과제를
-            주며, 마지막 정리를 씁니다.
-          </p>
-        )}
         <div className="debate-cast-heading">
-          <b>
-            참여자 <small>{d.participants.length}명</small>
-          </b>
+          <b>참여자</b>
           <button
             type="button"
             className="button secondary small"
-            disabled={d.participants.length >= DEBATE_MAX_PARTICIPANTS}
+            title={atLimit ? `참여자는 ${DEBATE_MAX_PARTICIPANTS}명까지입니다` : undefined}
+            disabled={atLimit}
             aria-expanded={adding}
             onClick={() => setAdding((v) => !v)}
           >
@@ -2489,6 +2185,7 @@ export function DebateRoom({
         {adding && (
           <ParticipantEditor
             hostId={d.hostId}
+            readOnly={d.settings.files === "read"}
             onSave={(value) => participants([...d.participants, value])}
             onCancel={() => setAdding(false)}
           />
@@ -2511,24 +2208,20 @@ export function DebateRoom({
             }
           />
         ))}
-        {d.participants.length >= DEBATE_MAX_PARTICIPANTS && (
-          <p className="debate-cast-note">참여자는 {DEBATE_MAX_PARTICIPANTS}명까지입니다.</p>
-        )}
-        <div className="debate-cast-heading debate-scribe-heading">
-          <b>
-            {DEBATE_SCRIBE_NAME} <small>{d.scribe ? "Markdown 기록" : "없음"}</small>
-          </b>
-          {!d.scribe && (
+        {!d.scribe && (
+          <div className="debate-cast-heading debate-scribe-heading">
+            <b>{DEBATE_SCRIBE_NAME}</b>
             <button
               type="button"
               className="button secondary small"
+              title="토론 내용을 Markdown 파일로 남깁니다"
               aria-expanded={editing === "scribe"}
               onClick={() => setEditing((v) => (v === "scribe" ? "" : "scribe"))}
             >
               <FilePenLine size={13} /> 서기 두기
             </button>
-          )}
-        </div>
+          </div>
+        )}
         {!d.scribe && editing === "scribe" && (
           <ParticipantEditor
             hostId={d.hostId}
@@ -2550,15 +2243,6 @@ export function DebateRoom({
             onRecord={() => void act("/scribe")}
           />
         )}
-        {!d.scribe && editing !== "scribe" && (
-          <p className="debate-cast-note">
-            서기를 두면 라운드마다 누가 어떤 의견을 냈는지 토론 폴더의 Markdown 문서로 남깁니다.
-          </p>
-        )}
-        <p className="debate-cast-note">
-          참여자 설정은 다음 차례부터 적용됩니다. 각 답변은 CLI를 한 번씩 실행해 받으며, 터미널이나
-          기존 대화에는 입력하지 않습니다.
-        </p>
       </aside>
     </div>
   );

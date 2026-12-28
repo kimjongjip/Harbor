@@ -97,7 +97,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
           .getByText(`${prompt} UNSENT DRAFT`, { exact: true })
           .waitFor();
         assert.equal(await surface.getByText(/OLD RAW DIFF/).count(), 0);
-        assert.equal(await surface.getByText("대화를 불러오는 중…").count(), 1);
+        assert.equal(await surface.getByText("불러오는 중…", { exact: true }).count(), 1);
         await page.evaluate(() => (window as any).releaseHistory());
         const provisional = surface.getByText("Last known handoff report", {
           exact: true,

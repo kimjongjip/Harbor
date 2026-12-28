@@ -477,9 +477,7 @@ export const Talk = memo(function Talk({
         {said && <Text text={claim?.more || said} lines={fold} by={event.who} />}
         {command && <pre className="team-command">{command}</pre>}
         {whole && (
-          <Fold title="명령 전체 보기" note={`${whole.length.toLocaleString()}자`}>
-            {() => <pre className="team-command">{whole}</pre>}
-          </Fold>
+          <Fold title="명령 전체 보기">{() => <pre className="team-command">{whole}</pre>}</Fold>
         )}
         {why && (
           <div className="team-why">
@@ -528,11 +526,7 @@ const Line = memo(function Line({
         ) : (
           more && (isCommand ? <code>{more}</code> : <Text text={more} lines={3} by={event.who} />)
         )}
-        {whole && (
-          <Fold title="결과 전체 보기" note={`${whole.length.toLocaleString()}자`}>
-            {() => <Text text={whole} by={event.who} />}
-          </Fold>
-        )}
+        {whole && <Fold title="결과 전체 보기">{() => <Text text={whole} by={event.who} />}</Fold>}
         {output && <Fold title="출력 보기">{() => <Output text={output} />}</Fold>}
       </div>
     </div>
@@ -563,11 +557,7 @@ export const Composer = memo(function Composer({ fixed }: { fixed?: string }) {
   };
   const text = draft.text.trim();
   const long = overLimit(text, TEAM_TEXT_SIZE);
-  const reads = useFeed(
-    feed,
-    (feed) =>
-      readsNext(feed, to) || (to === "all" ? "리더가 답하고, 일하는 팀원도 바로 읽습니다." : ""),
-  );
+  const reads = useFeed(feed, (feed) => readsNext(feed, to));
   async function send() {
     if (!text || long || state) return;
     if (sent.current.text !== text || sent.current.to !== to)
@@ -623,7 +613,7 @@ export const Composer = memo(function Composer({ fixed }: { fixed?: string }) {
         aria-label={`${name}에게 말하기`}
         placeholder={
           over
-            ? "끝난 팀입니다. 물어보면 답하고, 일을 시키면 다시 시작합니다."
+            ? "말하기. 일을 시키면 팀이 다시 시작합니다."
             : `${name}에게 말하기${reads && `. ${reads}`}`
         }
         onChange={(event) => write({ ...draft, text: event.target.value })}

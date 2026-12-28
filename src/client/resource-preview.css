@@ -331,7 +331,7 @@
   padding: 7px 12px;
   background: var(--warning-soft);
   color: var(--warning);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   line-height: 1.5;
 }
 .preview-empty-data {

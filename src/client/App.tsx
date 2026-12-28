@@ -502,7 +502,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
           title: `${lab.title} · ${lab.status === "completed" ? "검토 완료" : "확인 필요"}`,
           body:
             lab.attention ||
-            "최종 결과가 상대 AI의 검토를 통과했습니다. 팀 탭의 지난 공동 작업에서 확인하세요.",
+            "팀 탭의 지난 공동 작업에서 결과를 확인하세요.",
         });
       seenResearch.current.set(lab.id, lab.status);
     }
@@ -649,7 +649,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
       if (request !== focusRequest.current) return;
       if (!moved)
         setError(
-          "이 창은 분리한 세션 전용입니다. Harbor 기본 창에서 해당 세션을 선택하세요. 최신 창 연결 기능은 앱을 완전히 종료한 뒤 다시 열면 적용됩니다.",
+          "이 창은 한 세션만 보여 줍니다. Harbor 기본 창에서 선택하세요.",
         );
       else read(id);
       return;
@@ -735,7 +735,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
       if (request !== focusRequest.current) return;
       if (!moved)
         setError(
-          "새 세션을 만들었습니다. Harbor 기본 창에서 해당 세션을 선택하세요. 이 창은 분리한 세션을 그대로 표시합니다.",
+          "새 세션을 만들었습니다. Harbor 기본 창에서 선택하세요.",
         );
       return;
     }
@@ -927,7 +927,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
       </RoomBoundary>
     );
   };
-  /** The team or debate in front, for the line at the top and the left list. */
+  /** The team or debate in front, for the left list. */
   const shownRoom =
     page === "teams"
       ? pageRoom
@@ -1013,7 +1013,6 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               </button>
               <button
                 className={`teams-tab ${sidebar === "teams" ? "active" : ""}`}
-                title="함께 일하는 AI 팀과 토론방"
                 onClick={showTeams}
               >
                 <Users size={15} />
@@ -1026,7 +1025,6 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               </button>
               <button
                 className={sidebar === "notes" ? "active" : ""}
-                title="AI들이 함께 쓰는 프로젝트 노트"
                 onClick={() => openNotes(notesShown)}
               >
                 <NotebookText size={15} />
@@ -1034,7 +1032,6 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               </button>
               <button
                 className={sidebar === "journal" ? "active" : ""}
-                title="오늘 AI들이 한 일과 날마다 쌓이는 일지"
                 onClick={() => {
                   journal.go("");
                   setSidebar("journal");
@@ -1066,8 +1063,8 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 onClick={() => openInbox("requests")}
               >
                 <Inbox size={14} />
-                {sidebar === "teams" ? pendingRequests : requestCount}개 요청이
-                답변을 기다립니다
+                답할 요청{" "}
+                {sidebar === "teams" ? pendingRequests : requestCount}개
                 <ArrowLeft size={13} />
               </button>
             )}
@@ -1120,9 +1117,9 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                                   size={12}
                                   aria-label="별도 창에서 열림"
                                 />
-                              ) : (
+                              ) : connectionLabel(terminal) ? (
                                 <small>{connectionLabel(terminal)}</small>
-                              )}
+                              ) : null}
                             </button>
                             <button
                               className="icon-button compact harbor-session-close"
@@ -1162,8 +1159,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                   />
                 ) : (
                   <p className="history-error">
-                    Claude 연동은 작업을 마친 뒤 Harbor를 완전히 재실행하면
-                    사용할 수 있습니다.
+                    Claude 대화 기록은 Harbor를 다시 실행하면 보입니다.
                   </p>
                 )}
                 {antigravityIntegration && (
@@ -1341,11 +1337,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                   aria-label={
                     sidebarVisible ? "사이드바 접기" : "사이드바 펼치기"
                   }
-                  title={
-                    sidebarVisible
-                      ? "사이드바 접기 · 터미널 넓게 보기"
-                      : "서버 · 파일 · 받은함 열기"
-                  }
+                  title={sidebarVisible ? "사이드바 접기" : "사이드바 펼치기"}
                   aria-expanded={sidebarVisible}
                   onClick={() => setSidebarVisible((value) => !value)}
                 >
@@ -1361,37 +1353,13 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                     Harbor
                   </a>
                 ) : (
+                  // Also when it is empty: it keeps the buttons at the right.
                   <div className="harbor-breadcrumb">
-                    <span>
-                      {page === "hosts"
-                        ? "내 서버"
-                        : page === "notes"
-                        ? "프로젝트 노트"
-                        : page === "journal"
-                        ? "일지"
-                        : page === "teams" || shown
-                        ? shown?.kind === "debate"
-                          ? "토론방"
-                          : "팀"
-                        : (page === "terminals"
-                            ? state.hosts.find((h) => h.id === active?.hostId)
-                                ?.name
-                            : host?.name) ||
-                          host?.name ||
-                          "워크스페이스"}
-                    </span>
-                    {(shown ||
-                      !["hosts", "teams", "notes", "journal"].includes(page)) && (
-                      <>
-                        <span>/</span>
-                        <b>
-                          {shown
-                            ? roomTab(shownRoom).title
-                            : page === "files"
-                              ? "파일"
-                              : active?.title || "터미널"}
-                        </b>
-                      </>
+                    {!shown && page === "terminals" && (
+                      <span>
+                        {state.hosts.find((h) => h.id === active?.hostId)?.name ||
+                          host?.name}
+                      </span>
                     )}
                   </div>
                 )}
@@ -1480,7 +1448,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               />
               <span
                 className={`harbor-service ${connected ? "connected" : ""}`}
-                title={connected ? "Harbor 연결됨" : "Harbor 다시 연결 중"}
+                title={connected ? "Harbor 연결됨" : "다시 연결 중…"}
               >
                 <i />
               </span>
@@ -1515,7 +1483,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 <button
                   className="icon-button"
                   aria-label="휴대폰 · 다른 PC 연결"
-                  title="Tailscale 설치·로그인 · 기기 연결"
+                  title="휴대폰 · 다른 PC 연결"
                   onClick={() => setMobileOpen(true)}
                 >
                   <Smartphone size={17} />
@@ -1534,7 +1502,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               <button
                 className={`icon-button sidebar-alert-button ${unreadCount || requestCount ? "has-unread" : ""}`}
                 aria-label={`알림 ${unreadCount}개`}
-                title="왼쪽 받은함 열기"
+                title="받은함 열기"
                 onClick={() =>
                   openInbox(requestCount ? "requests" : "notifications")
                 }
@@ -1612,9 +1580,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                     <IdeBoundary>
                       <Suspense
                         fallback={
-                          <div className="harbor-ide-loading">
-                            편집기를 불러오는 중…
-                          </div>
+                          <div className="harbor-ide-loading">불러오는 중…</div>
                         }
                       >
                         <DesktopIdeView
@@ -1917,21 +1883,6 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               />
             )}
           </div>
-          <footer className="harbor-statusbar">
-            <span>
-              {state.terminals.filter((t) => !t.exited).length}개 터미널 ·{" "}
-              {
-                state.terminals.filter((t) => t.agentConnected && !t.exited)
-                  .length
-              }
-              개 AI 연결
-            </span>
-            <span>
-              {ideMode
-                ? "IDE · Ctrl+S 저장 · 선택한 코드 인용"
-                : "Ctrl+클릭 링크 열기 · 이미지 붙여넣기"}
-            </span>
-          </footer>
         </div>
         {endingTerminal && (
           <CloseTerminalDialog

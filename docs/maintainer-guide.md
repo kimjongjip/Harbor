@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.8.0)
+## 현재 기준 (2.9.0)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -28,6 +28,16 @@
 - 대화 글(터미널 화면, 기본 보기)의 크기, 줄 간격, 폭은 여기에 맞추려고 바꾸지 않는다. CLI의 화면과 줄이 맞아야 한다.
 - 그림 장식, 그러데이션, 영어 머리글을 넣지 않는다.
 - 팀 방의 책상 그림은 자리가 조금만 모자라도 목록으로 바뀐다(`team-scene-layout.ts`). 둘레 여백이나 머리 높이를 바꾸면 창 1700×920에서 열두 명짜리 팀이 그림으로 나오는지 본다.
+
+**화면의 글 (2.9.0).** 사용자가 "아령을 들고 있어요", "로컬 추정"처럼 AI가 만든 티가 나는 많은 정보와 이상한 작은 글씨를 줄여 달라고 했다. 새 화면을 만들 때 아래 것을 넣지 않는다.
+
+- 그림이나 상태를 말로 다시 설명하는 문장. 캐릭터의 움직임은 두고 설명은 뺀다. 상태는 한 화면에 한 번, 한 낱말로 쓴다("작업 중").
+- 값을 어떻게 쟀는지, Harbor 안에서 어떻게 도는지("로컬 추정", "이전 측정", "브리지", "훅", "ACP"). 사용자는 값만 필요하다.
+- 같은 뜻의 숫자 두 개(퍼센트와 막대와 "남음"), 모르는 값의 자리 채우기("미확인", "미제공", "미수집"). 모르면 이름까지 보여 주지 않는다.
+- 늘 떠 있는 요령과 표어, 제목을 되풀이하는 설명, 아무도 쓰지 않는 개수("4개 터미널 · 3개 AI 연결"), 둘 넘게 이어지는 가운뎃점.
+- 12px보다 작은 글자. 배지의 숫자, 사용자가 정한 글자 크기를 따르는 코드와 터미널 줄만 예외다. 제목 아래의 작은 줄은 하나까지다.
+
+남기는 것은 잃거나 되돌릴 수 없는 일의 경고, 오류의 뜻과 다음에 할 일, 사용자의 답이 필요한 상태, 이름, 사용자가 찾는 숫자(한도와 다시 차는 때, 컨텍스트, 비용), 시각, 화면 낭독기를 위한 이름이다. 가끔 필요한 자세한 것은 그 요소의 `title`에 둔다(PC만). 시각은 `src/client/when.ts`의 `clock`("15:12")과 `when`("어제 15:12")으로만 쓴다. 브라우저의 한국어 형식은 판마다 다르다("PM 3:12").
 
 ### 에이전트 팀 (2.6.0)
 
@@ -226,6 +236,14 @@
   - 휴대폰이 화면을 따라가지 못하면 글의 끝이 빠진 프레임에 오래 머문다. 그래서 짧아진 글은 600ms(`missingMs`)까지 앞의 모습을 유지한다. PC는 120ms다.
   - 글이 중간 보고인지 마지막 답인지는 저장된 뒤에야 안다. 그래서 둘은 색만 다르고 크기와 여백은 같아야 한다(`data-phase="commentary"`).
   - 확인은 `mobile-writing.test.ts`와 `mobile-writing.browser.test.ts`다.
+- **휴대폰이 밀리지 않게 하기 (2.9.0):** 2.7.1 뒤에도 답이 끝나야 한꺼번에 보이는 일이 있었다. 원인은 둘이었다.
+  - Codex 0.180은 답을 쓰는 동안 1초에 100~180번 조금씩 그린다. 휴대폰이 그것을 하나씩 기다리며 xterm에 쓰니 몇 초씩 밀렸다. 이제 서버가 터미널마다 30ms(`gatherMs`, `mobile-gateway.ts`) 동안의 출력을 한 번에 보내고, 휴대폰은 밀린 것을 모아 한 번에 쓴다(`mobile/output-queue.ts`). 순서를 지켜야 하는 것(크기, 스냅숏, 답)은 모은 출력을 먼저 내보낸 뒤 보낸다.
+  - Codex 0.180은 글을 쓰는 동안 "Working (…)" 줄을 지우고 맨 아랫줄에 `esc to interrupt`만 남긴다. 상태를 알려 주지 않는 Codex(함께 쓰는 연결, 훅을 허용하지 않은 곳)를 그때마다 쉬는 것으로 잘못 읽어, 글을 읽는 일도 멈췄다. `codexWorkingFooter`가 이 줄도 작업 중으로 본다.
+  - 긴 대화는 끝에서부터 나눠 그린다(`drawnAtOnce`, `MobileConversation.tsx`). 스크롤이 아래에서 위로 자라는 구조(`column-reverse`)라 위에 더해도 읽던 자리가 움직이지 않는다. 다 그리기 전에는 이전 대화를 더 불러오지 않는다.
+  - 빠르기는 녹화가 아니라 새로 띄운 진짜 CLI로 잰다. 2.7.1은 예전 Codex의 녹화로만 확인해서 이 문제를 놓쳤다.
+- **답 끝의 시각 (2.9.0):** `AnswerTime`이 끝난 차례의 마지막 글 아래에 다 쓴 때를 보여 준다. 어느 글인지는 `answerEnd`(`conversation-turns.ts`)가 정한다.
+  - 시각은 기록을 `times: true`로 읽을 때만 온다. Claude와 agy는 줄마다 시각이 있고, Codex는 차례의 `completedAt`뿐이다. 도는 중인 Codex 차례는 여기서 `interrupted`로 보이지만 `completedAt`이 없으므로 시각도 없다.
+  - IDE의 새 대화는 기록을 다시 읽지 않는다. 차례가 끝날 때 Codex는 `hub.ts`의 `turn/completed`가, Claude는 `ide-chat.ts`가 그 차례의 글에 시각을 붙인다.
 - **수식 (2.6.2):** PC(`RichMarkdown.tsx`)와 휴대폰(`mobile/MobileMarkdown.tsx`)은 같은 `normalizeMath`(`src/shared/math.ts`)와 `katexOptions`를 쓴다. 한쪽에만 고치지 않는다. 왼쪽부터 읽으며 코드는 그대로 두고, 수식은 줄 안이면 `$x$`, 따로 놓이면 제 줄의 `$$`로 바꾼다. 목록과 인용의 들여쓰기를 지키고, 표 안의 `|`는 `\vert`로 바꾸며, 금액의 `$`는 수식이 되지 않게 막는다. 확인은 `math.test.ts`와 `mobile-paste.browser.test.ts`다.
 - **화면 맨 위에 걸린 줄:** 글자가 없는 줄(표의 선, 닫는 괄호)은 어느 글의 것인지 알려 주지 않는다. `fragmentAnchor`는 그런 줄을 건너뛰고 찾고, 도구 출력으로 보려면 그 아래가 CLI의 다음 블록이어야 한다(2.6.1).
 - **Claude의 완성된 글:** `runningTurns`·`unsavedAnswers`(`conversation-turns.ts`)가 `harbor-rich`에서 받은 조판 블록을 기록보다 먼저 차례에 넣는다. 블록의 `requestId`는 저장 기록의 `id`와 같으므로 나중에 바뀌는 것이 없다.
@@ -398,7 +416,8 @@
 
 ### 휴대폰 터미널 보기의 스크롤과 기록 (2.0.95)
 
-- 터미널 보기(`MobileTerminalRich`)는 더 이상 `MobileConversation`을 기록 맨 위에 넣지 않는다(`renderHistory` 제거). Claude처럼 정상 버퍼에 대화가 남는 CLI에서는 같은 턴이 두 번 보였고, 비동기로 도착하는 기록 페이지마다 스크립트 위치 보정이 필요했다. 기록 시작(`view.start === 0`)에는 `.mobile-history-start`의 **대화 보기** 버튼(`onOpenChat`)을 둔다. `MobileConversation`의 embedded 모드는 컴포넌트와 `history-notice.browser.test.ts`에 남아 있다.
+- 터미널 보기(`MobileTerminalRich`)는 더 이상 `MobileConversation`을 기록 맨 위에 넣지 않는다(`renderHistory` 제거). Claude처럼 정상 버퍼에 대화가 남는 CLI에서는 같은 턴이 두 번 보였고, 비동기로 도착하는 기록 페이지마다 스크립트 위치 보정이 필요했다. `MobileConversation`의 embedded 모드는 컴포넌트와 `history-notice.browser.test.ts`에 남아 있다.
+- **터미널 보기의 끝 따라가기 (2.9.0):** CLI가 화면을 지우고 다시 그리면 내용이 잠깐 짧아지고, 브라우저가 스스로 위로 옮긴다. 그 scroll 이벤트는 내용이 다시 길어진 뒤에 오므로 전에는 사람이 올린 것으로 읽혀 화면이 멈췄다. 이제 그릴 때마다 그 자리에서 끝에 다시 붙인다(`keepEnd`; React가 그린 직후의 `onDrawn`과 `ResizeObserver`). 규칙은 `mobile-terminal-end.browser.test.ts`가 지킨다.
 - 위쪽 400줄 추가(`setLimit`)는 scroll 이벤트가 160ms 멈추고 touch가 없을 때만 한다. iOS는 끄는 중이나 관성 중에 바꾼 `scrollTop`을 지키지 않아, 보정이 사라지면 새 맨 위에서 다시 불러오기가 이어졌다. 대화 보기처럼 column-reverse로 바꾸지 않은 것은 `terminal-viewport.ts`의 따라가기·xterm 위치 계산과 기존 테스트가 위→아래 좌표를 쓰기 때문이다.
 - 입력창 `onChange`는 `viewportRef.current.latest()`를 부르지 않는다. 전송 수신 처리만 최신으로 옮긴다.
 - 대화 카드의 **터미널에서 보기**는 `terminalPeek`(그 터미널 id)만 바꾼다. `harbor.mobile.view`에 저장하는 것은 위쪽 전환(`chooseView`)뿐이다.
@@ -590,11 +609,9 @@
   - 정리는 `ideaSummaryHeadings`·`ideaSummaryRules`를 쓴다. 정리 담당에게는 한 문단으로, 사회자에게는 목록으로 준다.
   - 주제 다듬기·결과 이야기의 주제안 넷째 항목은 `lastHeading(d)`로, ideate에서는 "이미 나온 것"이다.
 - **화면**: `DebateRoom.tsx`.
-  - `IdeateSteps`는 처음 안내다.
-  - 구분선은 `debateIdeaStageLabel`을 쓰고, 검증 라운드에 허점 찾기가 있으면 "후보 검증 · 허점 찾기 먼저"라고 쓴다.
-  - `moderatorTask`는 아이디어 풀과 후보 선별을 보여 준다.
-  - 진행 설정의 설명은 목표별로 다르다.
-  - `DebateTable.tsx`의 가운데 글이 단계를 보여 준다.
+  - 구분선은 `debateIdeaStageLabel`을 쓰고, 그 밖의 설명은 붙이지 않는다(2.9.0).
+  - `moderatorTask`는 마지막 아이디어 라운드 뒤에 "검증할 후보 고르는 중", 그 밖에는 "N라운드 정리 중"이다.
+  - 진행 설정에는 파일 권한 설명 한 줄만 둔다. 목표별 설명과 처음 안내(`IdeateSteps`)는 2.9.0에서 뺐다.
 - **참고**: 브레인라이팅과 디즈니 방식 비교(ICML 2026 워크숍), 멀티 에이전트 다양성 붕괴, Meincke 등의 다양성 프롬프트, Si 등의 LLM 아이디어 평가, AI co-scientist의 쌍 비교·진화. 효과는 Harbor에서 아직 재지 않았다.
 - **테스트**: `debates.test.ts`에는 단계, 사회자 흐름, 사회자 없는 흐름 테스트가 있다. 기본 목표에 기대는 옛 테스트는 `goal: "explore"`로 고정했다. `debate-room.browser.test.ts`는 기본 목표와 선택지를 확인한 뒤 explore로 바꿔 진행한다.
 
@@ -733,7 +750,7 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
   - **오류 메시지**: stderr는 끝 4000자를 `outputTail`로 남긴다. 비정상 종료 때는 CLI가 알린 이유나 stderr 마지막 두 줄을 종료 코드와 함께 보여 준다.
   - **저장하지 않는 상태**: `Debates.turn`은 progress를 `participantStatus`의 `activityAt`·`activity`·`warning`에 메모리로만 적고 저장하지 않는다(방은 1초마다 다시 읽는다). 차례가 끝나면 지운다.
   - **건너뛰기**: 차례마다 `AbortController`를 두고 `skip(id, participantId)`로 그 차례만 취소한다. 실패가 아닌 notice로 남는다.
-  - **화면**: 카드에 현재 동작과 "CLI 경고"를 보여 준다. 새 출력이 60초 넘게 없으면 조용한 시간을 알리고, ⏩ 버튼으로 건너뛴다.
+  - **화면**: 카드에 현재 동작과 "경고: …"를 보여 준다. 새 출력이 60초 넘게 없으면 조용한 시간을 알리고, ⏩ 버튼으로 건너뛴다.
 - **Harbor와 따로 실행 (2.0.61)**: `cliTextReply`의 마지막 인자 `job: {id, root}`를 주면 Claude·Codex를 `src/server/cli-jobs.ts`의 작업으로 실행한다. 같은 id로 다시 부르면 실행 중이거나 끝난 작업을 이어서 읽는다(`attached`).
   - **이 PC**: `localJob`이 `<데이터>/debate-turns/<id>/`에 prompt.txt·job.json(명령·인자·폴더만, 환경 변수는 넣지 않음)·runner.mjs를 쓰고, `process.execPath`로 runner를 `detached`로 띄운다. runner는 CLI를 파이프로 실행해(Windows에서 숨긴 콘솔) out.jsonl·err.log에 덧붙이고, 끝나면 exit 파일을 마지막에 쓴다. 5초마다 alive를 갱신하며, exit 없이 30초 넘게 갱신이 없으면 끝난 것으로 본다. 중지는 Windows `taskkill /T /F`, 그 밖은 프로세스 그룹 SIGTERM이다.
   - **SSH**: `remoteJob`이 `/tmp/harbor-turn-<id>/`에 prompt·run.sh를 쓰고 `setsid sh run.sh`(없으면 nohup)로 띄운다. `remoteFollowScript`가 오프셋부터 새 출력을 보내고 끝나면 stderr에 `HARBOR-EXIT:<code>` 또는 `HARBOR-GONE`과 err 끝부분을 보낸다. 연결이 끊기면 다시 연결해 받은 바이트 수부터 읽는다.
@@ -752,7 +769,7 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
 
 - 옆 대화: 질문 실행은 `src/server/side-question.ts`, 보관은 `src/server/side-chats.ts`(데이터 폴더의 `side-chats.json`, 터미널별 여러 대화), 화면은 `src/client/TerminalSideChat.tsx`. 답변은 서버가 백그라운드로 받아 저장하고 화면은 목록을 다시 읽는다. 질문마다 터미널의 현재 연결 정보(`sideBinding`)를 서버가 정하며, 터미널을 닫을 때(`Terminals`의 `closed` 이벤트)와 시작 시 없는 터미널의 기록을 지운다. 백엔드 종료는 `closed`를 내지 않으므로 기록을 지우지 않는다. 재시작 때 진행 중이던 질문은 다시 보낼 수 있는 실패로 되돌린다.
 - Linux 재부팅 뒤 대화 재개: `durable-ssh.ts`의 `readLinuxBootId`, `terminals.ts`의 `rebootPending`·`shutdownConversation`.
-- Antigravity 잔여 한도: `src/server/antigravity-quota.ts`, `HostInsights.tsx`의 `AccountUsagePanel`.
+- Antigravity 남은 한도: `src/server/antigravity-quota.ts`, `HostInsights.tsx`의 `AccountUsagePanel`.
 - SSH agy 기록: `native-agy-transcript.ts`, `files.ts`의 `nativeAgyPage`.
 
 ## 1.18.36 중간 보고
@@ -777,7 +794,7 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
 
 `TerminalControl`의 변경 콜백에서 공통 WebSocket의 `terminal-control` 이벤트를 게시합니다. 구독 시작 때도 현재 상태를 보내며, 스냅샷 진행 중에는 기존 FIFO에 추가합니다. 클라이언트는 비활성 터미널도 제어 상태를 즉시 적용하므로 다음 `terminal-resize`를 무시하지 않습니다. HTTP 조회·갱신은 구백엔드 호환과 임대 갱신을 위해 유지하되, 늦게 끝난 조회는 더 최신 이벤트를 덮어쓰지 않습니다. 보기 창의 자동 claim은 제거하고 유효한 기존 제어권은 내부 탭 이동 동안 보존합니다.
 
-`TerminalControlBanner`는 양쪽 상태에 같은 높이를 사용합니다. `TerminalNativeFlow`는 화면 높이가 아닌 셀 높이를 저장하여 `onResize`와 `ResizeObserver` 사이의 프레임에 옛 높이/새 행 수를 혼합하지 않습니다. 8행 이하의 작은 native 영역만 16ms 간격으로 합치고 긴 출력은 40ms 간격을 유지합니다. 사용자 입력의 즉시 경로는 바꾸지 않습니다.
+`TerminalControlBanner`는 다른 기기가 제어할 때와 오류에만 보이고, 제어 중일 때는 화면 읽기 프로그램용 글만 남깁니다(2.9.0). `TerminalNativeFlow`는 화면 높이가 아닌 셀 높이를 저장하여 `onResize`와 `ResizeObserver` 사이의 프레임에 옛 높이/새 행 수를 혼합하지 않습니다. 8행 이하의 작은 native 영역만 16ms 간격으로 합치고 긴 출력은 40ms 간격을 유지합니다. 사용자 입력의 즉시 경로는 바꾸지 않습니다.
 
 `remote-desktop-view.browser.test.ts`는 격리된 게이트웨이·합성 Claude/Codex 기록에서 조판·상단 상태·고정 줄 높이·보기 중 입력 차단·크기 변경보다 먼저 도착하는 인계·오래된 조회 응답·빈 제어권의 자동 획득 방지를 검증합니다. 새 백엔드는 다음 정상 실행용 설치본으로 준비하며 실행 중 앱을 재시작하지 않습니다.
 
@@ -881,13 +898,13 @@ Codex `TerminalAgentRoster`는 이미 연결된 부모 대화의 `collabAgentToo
 
 `CodexUsageHistory`는 기존 읽기 전용 `thread/read`로 찾은 rollout을 256KiB씩 백그라운드에서 읽는다. 현재 컨텍스트는 마지막 256KiB 또는 `thread/tokenUsage/updated`로 먼저 반환한다. 모델별 누적 usage의 증가분만 계산하고 캐시 입력·reasoning 출력을 중복 합산하지 않는다. 진행 중인 비용은 소계로 구분하며 다음 조회는 파일의 추가 부분만 읽는다. 호스트 해제·캐시 퇴출·종료 시 취소하고 최대 32개 세션만 보관한다. 파일 축소 시 장부를 다시 만든다.
 
-API 환산은 2026-11-10 확인한 [공식 표준 단가](https://developers.openai.com/api/docs/pricing)를 사용한다. 등록 모델은 GPT-6 Astra/Sol/Luna, GPT-6.1 Sol/Terra, GPT-5.6 Sol이며 날짜 접미사를 지원한다. 캐시 읽기 할인·입력 272k 초과의 장문 요율·기본 30분 캐시 쓰기 요율을 반영한다. 빠른 처리·도구 요금·계약 할인·별도 캐시 보관 옵션은 계산하지 않으며 구독 청구액이나 잔여 할당량이 아니다. 미등록 모델·불연속 누적치는 확인된 소계 또는 단가 미등록으로 표시한다. 가격 변경 시 이 표와 비용 테스트를 함께 갱신한다.
+API 환산은 2026-11-10 확인한 [공식 표준 단가](https://developers.openai.com/api/docs/pricing)를 사용한다. 등록 모델은 GPT-6 Astra/Sol/Luna, GPT-6.1 Sol/Terra, GPT-5.6 Sol이며 날짜 접미사를 지원한다. 캐시 읽기 할인·입력 272k 초과의 장문 요율·기본 30분 캐시 쓰기 요율을 반영한다. 빠른 처리·도구 요금·계약 할인·별도 캐시 보관 옵션은 계산하지 않으며 구독 청구액이나 잔여 할당량이 아니다. 단가를 모르는 모델은 비용을 표시하지 않고, 일부만 확인된 합계는 `title`에 그렇게 적는다. 가격 변경 시 이 표와 비용 테스트를 함께 갱신한다.
 
 화면은 사용/전체·정확한 숫자 tooltip·남은 토큰·모델·비용을 표시하고 60%/85% 경계에서 노랑/빨강으로 바뀐다. 상태 갱신으로 입력·대화 부모를 다시 렌더하지 않는다. 검증에는 실제 restricted router, 인증·세션 격리, 압축·모델 변경·중복 usage·백그라운드 취소·파일 범위 제한과 별도 Electron의 구서버 호환·입력 보존을 포함한다. 화면 패치와 Claude 연결 모듈 반영, 다음 정상 실행용 새 백엔드 준비를 구분해서 보고한다.
 
 ## 1.18.10 오른쪽 상태 패널과 초기 사용량 읽기
 
-`TerminalPane`의 안정된 `terminal-surface` 안에서 기존 `terminal-mount`와 `TerminalUsageBar`를 좌우로 배치한다. 조판 portal은 기존 mount 안에 남고 상태 패널은 바깥 형제라 CLI 슬래시 메뉴·Mods 재배치에 포함되지 않는다. 접기는 패널 내부 상태로 폭만 바꾸며 xterm·입력 DOM·소켓을 재생성하지 않는다. 좁은 IDE에서도 오른쪽 열을 유지하고 접으면 36px로 줄어든다. 미연결 값을 모두 `—`로만 보여주지 않고 저장 기록의 토큰 수, 미제공 비용, 다음 실행 시 상태 연결 안내를 구분한다.
+`TerminalPane`의 안정된 `terminal-surface` 안에서 기존 `terminal-mount`와 `TerminalUsageBar`를 좌우로 배치한다. 조판 portal은 기존 mount 안에 남고 상태 패널은 바깥 형제라 CLI 슬래시 메뉴·Mods 재배치에 포함되지 않는다. 접기는 패널 내부 상태로 폭만 바꾸며 xterm·입력 DOM·소켓을 재생성하지 않는다. 좁은 IDE에서도 오른쪽 열을 유지하고 접으면 36px로 줄어든다. 받지 못한 값은 이름까지 표시하지 않는다(2.9.0).
 
 이전 fallback은 History 목록/미리보기가 파일 위치를 먼저 찾아야 했다. `ClaudeHistory.usage`는 기존 기록 캐시 외에도 인증된 hook의 `transcript_path` 또는 현재 cwd에서 계산한 단일 project/session 파일을 확인한다. 전체 catalog 탐색 없이 stat과 최대 256KiB 읽기만 수행하며, hook 경로는 해당 reader의 projects 루트와 요청 세션의 JSONL 파일 이름에 속해야 한다. 경로 힌트는 최대 256개 메모리에만 보관하고 호스트 변경 시 폐기한다. 별도 CLI나 AI 엔진을 실행하지 않는다.
 
@@ -1218,7 +1235,7 @@ SSH 기능 회귀 검증도 사용자 서버에 접속하지 않고 합성 SFTP�
 
 **1.9.0 변경:** (1.18.32부터 새 SSH 터미널과 기록 재개는 tmux가 기본이다. 공동 작업 UI가 만드는 참여자 터미널은 direct, 관리자 AI 도구는 tmux가 기본이다.) 새 터미널은 `ephemeralRemote`로 직접 SSH를 사용하는 것이 기본이다. 새 터미널 창에서 SSH 서버를 고르면 `sshSessionMode`를 `direct`(기본) 또는 `tmux`로 선택할 수 있으며 `/terminals`가 enum으로 검증해 `Terminals.create`에 전달한다. 선택은 해당 생성에만 적용하고 다이얼로그를 다시 열거나 서버를 바꾸면 direct로 초기화한다. 로컬의 tmux 요청은 서버에서도 거부한다. 기록 재개·공동 작업은 기존대로 direct이며 tmux 요청은 새로운 선택 UI에서만 명시한다. 기존 `durable-terminals.json`의 복구·종료를 보존하고 실행 중 프로세스를 전환하지 않는다. durable 회귀 테스트도 tmux를 명시적으로 요청한다.
 
-직접 SSH는 원격 `exit` 상태와 전송 오류를 분리한다. exit를 받지 않은 close/error는 성공 코드 0으로 만들지 않고 -1·종료 상태 미확인으로 표시한다. 채널 오류와 connection 오류·close는 idempotent하게 정리하고 X는 원격 상태 조회를 기다리지 않고 해당 직접 연결을 닫는다. 진단에는 허용된 `code`·`level`과 `source`만 기록하며 원문 메시지는 저장하지 않는다. `direct-ssh.test.ts`에서 실제 loopback SSH 전송, 일반 연결의 tmux 미사용, 정상 종료와 단절의 구분, 한 번의 종료 이벤트, 닫기, Harbor 훅 유지, forwarding 없는 연구 거부, 비밀값 미기록을 검사한다. 15초·3회 keepalive 설정은 기존대로 두며 PC 절전이나 과거 밤샘 끊김의 원인을 검증 없이 확정하지 않는다. 아래 tmux 설명은 기존 유지 세션의 호환 경로에 해당한다.
+직접 SSH는 원격 `exit` 상태와 전송 오류를 분리한다. exit를 받지 않은 close/error는 성공 코드 0으로 만들지 않고 -1로 두고 SSH 연결 끊김으로 표시한다. 채널 오류와 connection 오류·close는 idempotent하게 정리하고 X는 원격 상태 조회를 기다리지 않고 해당 직접 연결을 닫는다. 진단에는 허용된 `code`·`level`과 `source`만 기록하며 원문 메시지는 저장하지 않는다. `direct-ssh.test.ts`에서 실제 loopback SSH 전송, 일반 연결의 tmux 미사용, 정상 종료와 단절의 구분, 한 번의 종료 이벤트, 닫기, Harbor 훅 유지, forwarding 없는 연구 거부, 비밀값 미기록을 검사한다. 15초·3회 keepalive 설정은 기존대로 두며 PC 절전이나 과거 밤샘 끊김의 원인을 검증 없이 확정하지 않는다. 아래 tmux 설명은 기존 유지 세션의 호환 경로에 해당한다.
 
 `terminals.ts`는 tmux를 명시한 새 SSH 터미널에서만 `tmux`·`bash`를 검사하고 `durable-ssh.ts`의 전용 tmux 소켓·세션으로 셸을 한 번 시작한다. 사용자의 기본 tmux 서버·설정을 바꾸지 않으며 상태 표시줄·tmux 접두키를 끄고 마우스 전달을 설정한다. 유지 기능은 기존 일반 SSH 프로세스를 옮기지 않는다. tmux·bash가 없거나 관리형 SSH 연결이 실패하면 생성 실패를 표시하며 일반 OpenSSH·비유지 셸로 조용히 대체하지 않는다. 사용자가 일반 SSH를 다시 선택할 수 있다. 원격 공동 작업의 관리형 SSH·TCP forwarding 조건은 그대로 유지한다.
 

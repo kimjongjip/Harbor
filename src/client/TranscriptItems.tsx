@@ -76,7 +76,7 @@ export function UnsavedQuestion({ text, waiting, hint }: { text: string; waiting
           나
           {waiting && (
             <small>
-              보냄, AI가 아직 읽지 않음{key ? ` · 바로 보내기 ${key}` : hint ? ` · ${hint}` : ""}
+              아직 읽지 않음{key ? ` · 바로 보내기 ${key}` : hint ? ` · ${hint}` : ""}
             </small>
           )}
         </b>

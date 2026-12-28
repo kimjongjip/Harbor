@@ -332,8 +332,8 @@ export class TailscaleSetup {
       status: "running",
       message:
         action === "install"
-          ? "Tailscale 설치 상태를 확인하고 있습니다."
-          : "Tailscale 로그인 상태를 확인하고 있습니다.",
+          ? "설치 상태 확인 중…"
+          : "로그인 상태 확인 중…",
       startedAt: this.now(),
       updatedAt: this.now(),
     };
@@ -416,8 +416,7 @@ export class TailscaleSetup {
     if (state.connected) {
       this.update(job, {
         status: "succeeded",
-        message:
-          "이미 연결되어 있습니다. 기존 로그인과 네트워크 설정을 유지합니다.",
+        message: "이미 연결되어 있습니다.",
       });
       return;
     }

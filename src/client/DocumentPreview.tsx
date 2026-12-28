@@ -39,7 +39,7 @@ function inlines(list: Inline[], base: RunStyle) {
     if (item.kind === "chart")
       return (
         <span key={i} className="docx-missing">
-          차트 · 미리보기에서 그리지 않습니다
+          표시할 수 없는 차트
         </span>
       );
     if (item.kind === "note")
@@ -63,7 +63,7 @@ function inlines(list: Inline[], base: RunStyle) {
           className="docx-missing"
           style={item.width ? { width: Math.min(item.width, 480), height: Math.min(item.height || 80, 320) } : undefined}
         >
-          그림 · 이 형식은 미리보기에서 그리지 않습니다
+          표시할 수 없는 그림
         </span>
       );
     const css = runCss(item.style, base);
@@ -210,19 +210,12 @@ export default function DocumentPreview({
     return (
       <div className="preview-placeholder" role="status">
         <LoaderCircle size={25} className="spin" />
-        <p>문서를 읽고 있습니다…</p>
+        <p>불러오는 중…</p>
       </div>
     );
   const base = doc.base;
-  const skipped = [
-    doc.skipped.pictures ? `그림 ${doc.skipped.pictures}개` : "",
-    doc.skipped.charts ? `차트 ${doc.skipped.charts}개` : "",
-  ].filter(Boolean);
   return (
     <div className="docx-file-preview" aria-label={`Word 미리보기 · ${name}`}>
-      {skipped.length > 0 && (
-        <p className="docx-skipped">{skipped.join(", ")}는 미리보기에서 그리지 않습니다. 쪽 나눔·머리글·바닥글도 원본과 다를 수 있습니다.</p>
-      )}
       <div className="docx-scroll">
         <article
           className="docx-page"

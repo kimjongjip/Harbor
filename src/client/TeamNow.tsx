@@ -8,14 +8,8 @@ import { useFeed } from "./team-data";
 import { withoutMarks } from "./team-list";
 import { Composer, Log } from "./TeamTalk";
 import { Face, Files, Fold, Text, Time, useDo, useRoom, useShown } from "./team-parts";
-import { isMilestone, isTalk, nameOf, overLimit, taskGroups } from "./team-words";
-import {
-  teamGatherRoundNames,
-  teamTaskStateNames,
-  TEAM_TITLE_SIZE,
-  type TeamEvent,
-  type TeamTask,
-} from "../shared/team";
+import { gatherStages, isMilestone, isTalk, nameOf, overLimit, taskGroups } from "./team-words";
+import { teamTaskStateNames, TEAM_TITLE_SIZE, type TeamEvent, type TeamTask } from "../shared/team";
 
 /** From this width on the plan stands beside the tasks and nothing is folded. */
 const ROOMY = 860;
@@ -84,7 +78,7 @@ const Gatherings = memo(function Gatherings() {
       <section key={id} className="team-meets" aria-label={`모임 ${id}`}>
         <header>
           <b>모임 {id}</b>
-          <small>{teamGatherRoundNames[stage]}</small>
+          <small>{gatherStages[stage]}</small>
           <button type="button" onClick={() => go(id)}>
             각자 한 말 보기
           </button>
@@ -92,16 +86,14 @@ const Gatherings = memo(function Gatherings() {
         <Text text={topic} lines={4} />
         <p>
           {members.map((one) => (
-            <span key={one} data-missing={missing.includes(one) || undefined}>
+            <span
+              key={one}
+              {...(missing.includes(one) && { "data-missing": true, title: "아직 답하지 않음" })}
+            >
               <Face who={one} />
               {nameOf(people, one)}
             </span>
           ))}
-          {!!missing.length && (
-            <small>
-              {members.length}명 중 {members.length - missing.length}명 답함
-            </small>
-          )}
         </p>
       </section>
     );
@@ -148,8 +140,6 @@ const Tasks = memo(function Tasks({ roomy }: { roomy: boolean }) {
   const { feed, over } = useRoom();
   const tasks = useFeed(feed, ({ team }) => team?.tasks || []);
   const groups = useMemo(() => taskGroups(tasks), [tasks]);
-  const wanted = tasks.filter((task) => task.state !== "dropped");
-  const done = wanted.filter((task) => task.state === "done").length;
   const [chosen, choose] = useState<boolean>();
   const finished = chosen ?? roomy;
   const [adding, setAdding] = useState(false);
@@ -157,11 +147,6 @@ const Tasks = memo(function Tasks({ roomy }: { roomy: boolean }) {
     <section className="team-tasks" aria-label="할 일">
       <header>
         <h2>할 일</h2>
-        {!!tasks.length && (
-          <small>
-            {wanted.length}개 중 {done}개 끝남
-          </small>
-        )}
         {!over && (
           <button type="button" aria-expanded={adding} onClick={() => setAdding(!adding)}>
             <Plus size={14} aria-hidden="true" />할 일 더하기
@@ -169,9 +154,7 @@ const Tasks = memo(function Tasks({ roomy }: { roomy: boolean }) {
         )}
       </header>
       {adding && <AddTask onClose={() => setAdding(false)} />}
-      {!tasks.length && !adding && (
-        <p className="team-none">리더가 계획을 세우면 할 일이 여기에 나옵니다.</p>
-      )}
+      {!tasks.length && !adding && <p className="team-none">아직 할 일이 없습니다.</p>}
       {groups.map((group) => {
         const fold = group.id === "over" && groups.length > 1;
         const open = !fold || finished;
@@ -181,12 +164,10 @@ const Tasks = memo(function Tasks({ roomy }: { roomy: boolean }) {
               {fold ? (
                 <button type="button" aria-expanded={finished} onClick={() => choose(!finished)}>
                   <ChevronRight size={14} aria-hidden="true" />
-                  {group.name} <small>{group.tasks.length}</small>
+                  {group.name} {!finished && <small>{group.tasks.length}</small>}
                 </button>
               ) : (
-                <>
-                  {group.name} <small>{group.tasks.length}</small>
-                </>
+                group.name
               )}
             </h3>
             {open && group.tasks.map((task) => <TaskRow key={task.id} task={task} roomy={roomy} />)}
@@ -281,7 +262,7 @@ const TaskRow = memo(function TaskRow({ task, roomy }: { task: TeamTask; roomy: 
                 disabled={busy}
                 onChange={(next) => next && change({ owner: next })}
               >
-                {!owner && <option value="">누가 할지 Harbor가 정함</option>}
+                {!owner && <option value="">맡을 팀원: 자동</option>}
                 {Object.values(people)
                   .filter((person) => !person.left)
                   .map((person) => (
@@ -337,13 +318,13 @@ function AddTask({ onClose }: { onClose(): void }) {
       <textarea
         rows={2}
         aria-label="자세한 설명"
-        placeholder="어떻게 되면 끝난 것인지 (안 써도 됩니다)"
+        placeholder="설명 (선택)"
         value={detail}
         onChange={(event) => setDetail(event.target.value)}
       />
       <footer>
         <FlatSelect label="맡을 팀원" value={owner} onChange={setOwner}>
-          <option value="">누가 할지 Harbor가 정함</option>
+          <option value="">맡을 팀원: 자동</option>
           {Object.values(people)
             .filter((person) => !person.left)
             .map((person) => (

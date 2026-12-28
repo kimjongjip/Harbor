@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { ArrowDown } from "lucide-react";
 import type { Team, TeamEvent } from "../../shared/team";
-import { clock } from "../DayRecord";
+import { clock } from "../when";
 import {
   commandOf,
   hearerOf,

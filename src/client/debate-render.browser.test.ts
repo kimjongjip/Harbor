@@ -184,7 +184,7 @@ createRoot(document.getElementById('root')).render(<App/>);`,
         };
         await waitPoll(++mark + 1);
         mark = polls;
-        await page.waitForFunction((text) => document.querySelector(".debate-typing")?.textContent?.includes(text), activity);
+        await page.locator('.debate-member[data-state="working"] .debate-member-status', { hasText: activity }).waitFor();
       }
       assert.equal(await typeset(), first, "status and clock updates typeset nothing again");
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { Team, TeamSummary } from "../shared/team";
+import { teamCodeWaits, type Team, type TeamSummary } from "../shared/team";
 import {
   longSpan,
   teamLists,
@@ -67,7 +67,10 @@ test("a time says as much as is needed", () => {
 
 test("a row says how the team stands and what it does", () => {
   assert.deepEqual(teamStanding(team({}), now), { word: "일하는 중", more: "" });
-  assert.equal(teamStanding(team({ phase: "review" }), now).more, "결과를 반박하는 중");
+  assert.deepEqual(teamStanding(team({ phase: "review" }), now), {
+    word: "결과를 반박하는 중",
+    more: "",
+  });
   assert.equal(
     teamStanding(team({ status: "resting", restUntil: now + 2 * hour }), now).more,
     "17:00에 이어서",
@@ -86,13 +89,15 @@ test("a row says how the team stands and what it does", () => {
   );
   assert.equal(teamSays(team({ why: "저장할 수 없습니다.", line: "x" })), "저장할 수 없습니다.");
   assert.equal(teamSays(team({ status: "done", result: "끝냈습니다.", line: "x" })), "끝냈습니다.");
-  assert.match(teamSays(team({ status: "starting" })), /준비/);
+  assert.equal(teamSays(team({ status: "starting" })), "", "its state says it");
+  assert.equal(teamStanding(team({ status: "starting" }), now).word, "준비 중");
   assert.equal(
     teamSays(team({ status: "done", result: "## 결과 | 방법 | 점수 | |---|---:| | A | 1 |" })),
     "결과",
   );
   assert.equal(teamSays(team({ line: "- **색인**을 나눕니다." })), "색인을 나눕니다.");
-  assert.match(teamSays(team({ phase: "plan" })), /리더가/);
+  assert.equal(teamSays(team({ phase: "plan" })), "");
+  assert.equal(teamStanding(team({ phase: "plan" }), now).word, "계획 짜는 중");
   assert.equal(teamPeople(team({ working: 2 })), "4명 중 2명 일하는 중");
   assert.equal(teamPeople(team({ working: 4 })), "4명 일하는 중");
   assert.equal(teamPeople(team({})), "4명");
@@ -103,14 +108,14 @@ test("a finished team says that its code is not in the user's folder yet", () =>
   assert.equal(more({ status: "done", codeWaits: true, unseen: 2 }), "아직 내 폴더에 넣지 않음");
   assert.equal(more({ status: "stopped", codeWaits: true }), "아직 내 폴더에 넣지 않음");
   assert.equal(more({ codeWaits: true }), "", "at work there is always more to come");
+  const waits = (code?: object) => teamCodeWaits({ code } as unknown as Team);
+  assert.equal(waits({ mergedAt: 5 }), true);
+  assert.equal(waits({ mergedAt: 5, appliedAt: 9 }), false);
+  assert.equal(waits(), false, "a team without copies has nothing to take over");
+  // The page of the result says it beside the button that takes the code over.
   const result = { text: "됩니다.", files: [], at: now, checked: true, reviewed: true };
-  const facts = (status: string, code?: { mergedAt: number; appliedAt?: number }) =>
-    resultFacts({ status, phase: "work", result, code } as unknown as Team);
-  const looked = ["검사 통과", "다른 AI가 확인함"];
-  assert.deepEqual(facts("done", { mergedAt: 5 }), [...looked, "아직 내 폴더에 넣지 않음"]);
-  assert.deepEqual(facts("done", { mergedAt: 5, appliedAt: 9 }), looked);
-  assert.deepEqual(facts("done"), looked, "a team without copies has nothing to take over");
-  assert.deepEqual(facts("working", { mergedAt: 5 }), looked);
+  const over = { status: "done", phase: "work", result, code: { mergedAt: 5 } };
+  assert.deepEqual(resultFacts(over as unknown as Team), ["검사 통과", "다른 AI가 확인함"]);
 });
 
 test("what an AI wrote loses its marks, and nothing that only looks like one", () => {

@@ -122,3 +122,46 @@ test(
     }
   },
 );
+test("a phone gets the output of a moment as one message, in order and never twice", async () => {
+  const f = await mobileFixture();
+  try {
+    const cookie = await f.pair();
+    const ws = new WebSocket(f.url.replace("http:", "ws:") + "/mobile-ws", {
+      headers: { host: new URL(origin).host, origin, cookie },
+    });
+    const events: any[] = [];
+    ws.on("message", (d) => events.push(JSON.parse(String(d))));
+    const until = async (test: () => boolean) => {
+      while (!test()) await new Promise((r) => setTimeout(r, 5));
+    };
+    await once(ws, "open");
+    const [first, second] = [randomUUID(), randomUUID()];
+    ws.send(JSON.stringify({ type: "subscribe", id: f.id, subscriptionId: first }));
+    await until(() => events.some((e) => e.type === "snapshot"));
+    const pieces = Array.from({ length: 300 }, (_, index) => `[${index}]`);
+    for (const piece of pieces) f.gateway.output(f.id, piece);
+    f.gateway.resize(f.id, 90, 30);
+    f.gateway.output(f.id, "after");
+    await until(() => events.some((e) => e.data === "after"));
+    assert.deepEqual(
+      events.filter((e) => ["data", "resize"].includes(e.type)).map((e) => e.data ?? e.cols),
+      [pieces.join(""), 90, "after"],
+    );
+    // What a new snapshot has already does not follow it.
+    f.screen.append("IN THE SNAPSHOT");
+    f.gateway.output(f.id, "IN THE SNAPSHOT");
+    ws.send(JSON.stringify({ type: "subscribe", id: f.id, subscriptionId: second }));
+    const own = () => events.filter((e) => e.subscriptionId === second);
+    await until(() => own().some((e) => e.type === "snapshot"));
+    f.gateway.output(f.id, "NEW");
+    await until(() => own().some((e) => e.type === "data"));
+    assert.match(own()[0].data, /IN THE SNAPSHOT/);
+    assert.deepEqual(
+      own().slice(1).map((e) => e.data),
+      ["NEW"],
+    );
+    ws.terminate();
+  } finally {
+    await f.close();
+  }
+});

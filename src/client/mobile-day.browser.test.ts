@@ -136,7 +136,7 @@ test(
       // Of a team only its goal is the user's; its AIs' tasks stand below the result.
       const shop = sheet.getByRole("region", { name: "쇼핑몰" });
       const flat = async (part: Locator) => (await part.innerText()).replace(/\s+/g, " ").trim();
-      assert.match(await flat(shop.locator(".journal-chat")), /^팀 · 검색을 빠르게 테스트 서버 [\d:]+ “검색이 너무 느려\. 빠르게 해 줘” [\d:]+ 검색이 40배 빨라졌습니다\.$/);
+      assert.match(await flat(shop.locator(".journal-chat")), /^팀 · 검색을 빠르게 [\d:]+ “검색이 너무 느려\. 빠르게 해 줘” [\d:]+ 검색이 40배 빨라졌습니다\.$/);
       assert.equal(await flat(shop.locator(".journal-work")), "끝남 검색을 빠르게 검색이 40배 빨라졌습니다. 나눠 한 일 상품 이름 색인 만들기: 이름마다 색인이 있습니다.");
       await shop.scrollIntoViewIfNeeded();
       await shot("team");
@@ -196,7 +196,9 @@ test(
       await records.click();
       const closed = page.locator(".journal-task").filter({ hasText: "용어집을" });
       await closed.locator("summary").click();
-      await closed.getByText("시킨 말").waitFor();
+      await closed.getByText("한 AI", { exact: true }).waitFor();
+      // What it was told stands in its line already.
+      assert.equal(await closed.getByText("시킨 말").count(), 0);
       assert.equal(await closed.getByRole("button", { name: "이 대화 열기" }).count(), 0);
       await shot("closed");
       const running = page.locator(".journal-task").filter({ hasText: "긴 문장 잘림" });

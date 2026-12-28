@@ -87,16 +87,12 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         () => typeof (window as any).releaseOlder === "function",
       );
       assert.equal(await page.getByText(notice, { exact: true }).count(), 1);
-      assert.equal(
-        await page.getByText("대화의 시작", { exact: true }).count(),
-        0,
-      );
-      assert.equal(
-        await page.getByText(/아직 저장된 질문과 답변이 없습니다/).count(),
-        0,
-      );
+      const loading = page.getByText("불러오는 중…", { exact: true });
+      await loading.waitFor();
+      assert.equal(await page.getByText(/아직 대화가 없습니다/).count(), 0);
       await page.evaluate(() => (window as any).releaseOlder());
-      await page.getByText("대화의 시작", { exact: true }).waitFor();
+      await page.getByText("EARLIEST QUESTION", { exact: true }).waitFor();
+      await loading.waitFor({ state: "detached" });
       assert.deepEqual(
         await page.locator(".conversation-message").allTextContents(),
         [

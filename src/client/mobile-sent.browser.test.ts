@@ -141,7 +141,8 @@ test(
       assert.equal(await own.count(), 1);
       assert.equal(await page.evaluate("window.most"), 1, "it is never there twice");
       assert.deepEqual((await chat.locator(".conversation-message").allInnerTexts()).slice(-4), [
-        "Codex\n\n중간 결과를 살폈습니다.",
+        // The name stands once, above the first text of a turn.
+        "중간 결과를 살폈습니다.",
         said,
         "Codex\n\n색 없이 다시 그렸습니다.",
         // Not a bubble of the user's.

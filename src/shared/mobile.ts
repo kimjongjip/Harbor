@@ -10,6 +10,7 @@ export interface MobileConversationPage {
     | "turnId"
     | "kind"
     | "text"
+    | "at"
     | "imageCount"
     | "phase"
     | "turnStatus"

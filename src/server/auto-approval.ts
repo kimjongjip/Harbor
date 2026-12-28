@@ -23,7 +23,7 @@ export class AutoApproval {
       throw new Error("실행 중인 터미널을 찾을 수 없습니다.");
     if (enabled && terminal.integration !== "ready")
       throw new Error(
-        "이 터미널에는 Harbor 승인 요청 연결이 없습니다. 관리형 터미널로 다시 연결하세요.",
+        "이 터미널에서는 자동 수락을 쓸 수 없습니다. 새 터미널로 다시 연결하세요.",
       );
     const previous = this.policies.get(id);
     this.policies.set(id, {

@@ -51,10 +51,7 @@ export default function HostManager(props: Props) {
     <section className="host-library" aria-label="서버 관리">
       <div className="host-library-main">
         <header className="host-library-heading">
-          <div>
-            <h1>내 서버</h1>
-            <p>연결할 서버를 선택하세요. 터미널에서 바로 작업을 시작합니다.</p>
-          </div>
+          <h1>내 서버</h1>
           <button
             className="button primary"
             disabled={!props.ready}
@@ -72,7 +69,6 @@ export default function HostManager(props: Props) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <span>{hosts.length}개</span>
         </div>
         <div className="host-cards">
           {filtered.map((host) => (
@@ -104,7 +100,7 @@ export default function HostManager(props: Props) {
                     className="host-reorder-grip"
                     draggable
                     aria-label={`${host.name} 순서 이동`}
-                    title="드래그로 순서 이동 · Alt+↑/↓"
+                    title="순서 이동 (Alt+↑/↓)"
                     onClick={(event) => event.stopPropagation()}
                     onDoubleClick={(event) => event.stopPropagation()}
                     onKeyDown={(event) => {
@@ -137,32 +133,22 @@ export default function HostManager(props: Props) {
                   <Settings2 size={17} />
                 </button>
               </div>
-              <h2>{host.name}</h2>
-              <p className="host-card-address">
-                {host.kind === "local"
-                  ? "이 컴퓨터"
-                  : `${host.username ? `${host.username}@` : ""}${host.address}:${host.port}`}
-              </p>
-              <div className="host-card-meta">
-                <span>
-                  {host.terminalConnected ? (
-                    <>
-                      <i className="harbor-online" />
-                      연결됨
-                    </>
-                  ) : host.kind === "ssh" ? (
-                    "SSH"
-                  ) : (
-                    "LOCAL"
-                  )}
-                </span>
-                {host.hasSavedPassword && (
-                  <span title="이 Windows 계정으로 암호화한 비밀번호">
-                    <ShieldCheck size={13} />
-                    로그인 저장됨
-                  </span>
+              <h2>
+                {host.name}
+                {host.terminalConnected && (
+                  <i
+                    className="harbor-online"
+                    role="img"
+                    aria-label="연결됨"
+                    title="연결됨"
+                  />
                 )}
-              </div>
+              </h2>
+              {host.kind !== "local" && (
+                <p className="host-card-address">
+                  {`${host.username ? `${host.username}@` : ""}${host.address}:${host.port}`}
+                </p>
+              )}
               <button
                 className="host-card-connect"
                 disabled={!!props.opening}
@@ -185,16 +171,6 @@ export default function HostManager(props: Props) {
         {!filtered.length && (
           <p className="host-no-results">일치하는 서버가 없습니다.</p>
         )}
-        <div className="host-library-tip">
-          <Terminal size={20} />
-          <div>
-            <b>터미널 하나에서, 필요한 도구 그대로.</b>
-            <p>
-              <code>codex</code>를 실행하면 이 세션에 연결됩니다. 터미널 이름을
-              정하고 다른 세션과 메시지를 주고받으세요.
-            </p>
-          </div>
-        </div>
       </div>
       {editorId && (
         <HostEditor
@@ -409,8 +385,11 @@ function HostEditor({
                   onChange={(e) => setPassword(e.target.value)}
                 />
               </label>
-              {available && (
-                <label className="host-check">
+              {available ? (
+                <label
+                  className="host-check"
+                  title="비밀번호는 Windows 계정으로 암호화됩니다."
+                >
                   <input
                     type="checkbox"
                     checked={savePassword}
@@ -418,13 +397,12 @@ function HostEditor({
                   />
                   이 컴퓨터에 로그인 저장
                 </label>
+              ) : (
+                <small className="host-storage-note">
+                  <ShieldCheck size={13} />
+                  비밀번호는 현재 실행 중에만 사용합니다.
+                </small>
               )}
-              <small className="host-storage-note">
-                <ShieldCheck size={13} />
-                {available
-                  ? "비밀번호는 Windows 계정으로 암호화됩니다."
-                  : "비밀번호는 현재 실행 중에만 사용합니다."}
-              </small>
               {hasSaved && (
                 <button
                   type="button"
@@ -485,8 +463,7 @@ function HostEditor({
           {host && deletable && (
             <section className="host-delete">
               <p>
-                Harbor 목록에서 이 서버와 저장된 로그인을 지웁니다. 서버의
-                파일과 AI 대화는 그대로 남습니다.
+                서버를 삭제하면 저장된 로그인도 지웁니다. 서버의 파일과 AI 대화는 그대로 남습니다.
               </p>
               <button
                 type="button"

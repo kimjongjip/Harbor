@@ -259,20 +259,11 @@
   background: var(--page);
 }
 .harbor-breadcrumb {
-  display: flex;
-  align-items: center;
-  gap: 11px;
   font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   overflow: hidden;
-  white-space: nowrap;
-}
-.harbor-breadcrumb span {
-  color: var(--muted);
-}
-.harbor-breadcrumb b {
-  font-weight: 600;
-  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
 }
 .harbor-top-actions {
   display: flex;
@@ -319,18 +310,6 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-.harbor-statusbar {
-  height: 25px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 0 15px;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  color: var(--dim);
-  background: var(--page);
-  flex-shrink: 0;
 }
 .harbor-error {
   display: flex;
@@ -385,12 +364,6 @@
   font-size: calc(var(--ui-font-size, 14px) * 22 / 12);
   font-weight: 700;
   letter-spacing: -0.03em;
-  margin: 0 0 4px;
-}
-.host-library-heading p {
-  font-size: calc(var(--ui-font-size, 14px) * 12.5 / 12);
-  line-height: 1.6;
-  color: var(--muted);
 }
 .host-library-heading .button {
   white-space: nowrap;
@@ -415,9 +388,6 @@
   flex: 1;
   font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
 }
-.host-search > span {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-}
 .host-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(225px, 1fr));
@@ -425,6 +395,8 @@
   align-content: start;
 }
 .host-profile-card {
+  display: flex;
+  flex-direction: column;
   border: 0;
   border-radius: 20px;
   padding: 22px 22px 14px;
@@ -465,36 +437,31 @@
 .host-profile-card h2 {
   font-size: calc(var(--ui-font-size, 14px) * 15 / 12);
   font-weight: 700;
-  margin-bottom: 4px;
+  margin-bottom: 16px;
   letter-spacing: -0.02em;
 }
+.host-profile-card h2:has(+ .host-card-address) {
+  margin-bottom: 4px;
+}
+.host-profile-card h2 .harbor-online {
+  margin-left: 8px;
+  vertical-align: middle;
+}
 .host-card-address {
+  margin-bottom: 16px;
   color: var(--muted);
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.host-card-meta {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  justify-content: space-between;
-  margin: 14px 0 16px;
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  min-height: 14px;
-}
-.host-card-meta span {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
 .host-card-connect {
   display: flex;
   align-items: center;
   gap: 8px;
   border-top: 0;
+  /* At the bottom also where the card beside it is taller. */
+  margin-top: auto;
   padding: 12px 16px;
   width: 100%;
   color: var(--accent);
@@ -511,32 +478,6 @@
 .host-card-connect span {
   flex: 1;
   text-align: left;
-}
-.host-library-tip {
-  display: flex;
-  gap: 13px;
-  align-items: flex-start;
-  margin: 28px 4px 0;
-  padding: 0;
-  border-top: 0;
-  color: var(--muted);
-}
-.host-library-tip > b {
-  color: var(--text);
-}
-.host-library-tip b {
-  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
-  font-weight: 550;
-}
-.host-library-tip p {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  line-height: 1.9;
-  margin-top: 5px;
-  max-width: 580px;
-}
-.host-library-tip code {
-  color: var(--text);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .host-no-results {
   padding: 30px;
@@ -625,7 +566,7 @@
 .host-storage-note {
   display: flex;
   gap: 5px;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   color: var(--muted);
   margin-top: 10px;
   line-height: 1.6;
@@ -715,71 +656,6 @@
   min-height: 0;
   background: var(--page);
 }
-.session-mailbox > header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 17px;
-}
-.session-mailbox > header > div {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.session-mailbox > header b {
-  font-size: calc(var(--ui-font-size, 14px) * 13 / 12);
-}
-.session-mailbox > header small {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  color: var(--muted);
-}
-.mailbox-guide {
-  padding: 14px 17px;
-  background: var(--panel);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  line-height: 1.8;
-  margin: 0 12px;
-  border-radius: 12px;
-}
-.mailbox-guide strong {
-  font-weight: 600;
-}
-.mailbox-peers {
-  display: grid;
-  gap: 5px;
-  margin-top: 10px;
-}
-.mailbox-peers button {
-  display: grid;
-  gap: 3px;
-  text-align: left;
-  padding: 7px 9px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--text);
-}
-.mailbox-peers button small {
-  overflow-wrap: anywhere;
-}
-.mailbox-guide small {
-  display: block;
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  margin-top: 5px;
-}
-.mailbox-guide summary {
-  cursor: pointer;
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  margin-top: 7px;
-}
-.mailbox-guide details p {
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  margin-top: 7px;
-  color: var(--muted);
-}
 .mailbox-history {
   overflow: auto;
   flex: 1;
@@ -835,7 +711,7 @@
   justify-content: center;
   gap: 12px;
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   text-align: center;
   height: 100%;
   min-height: 160px;
@@ -900,11 +776,6 @@
   .host-library-main {
     padding: 28px 22px;
   }
-  .host-library-heading {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 13px;
-  }
   .session-mailbox {
     width: 300px;
   }
@@ -930,7 +801,7 @@
     position: absolute;
     right: 0;
     top: 61px;
-    bottom: 25px;
+    bottom: 0;
     width: 340px;
     max-width: 90vw;
     z-index: 8;
@@ -999,12 +870,8 @@
     justify-content: center;
     padding: 12px 0;
   }
-  .harbor-statusbar > span:last-child {
-    display: none;
-  }
   .harbor-breadcrumb {
     font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-    gap: 5px;
   }
   .harbor-topbar {
     padding: 0 10px;
@@ -1032,9 +899,6 @@
   .host-cards {
     grid-template-columns: 1fr;
   }
-  .host-library-tip {
-    margin-top: 20px;
-  }
   .harbor-app .terminal-workspace {
     padding: 0 8px;
   }
@@ -1060,7 +924,7 @@
 }
 .host-delete p {
   color: var(--muted);
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+  font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
   line-height: 1.6;
   margin: 0 0 10px;
 }

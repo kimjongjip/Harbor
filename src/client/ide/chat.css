@@ -53,13 +53,8 @@
   max-width: 130px;
   font-weight: 600;
 }
-.ide-chat-host {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 12px;
+.ide-chat > header > select {
+  margin-right: auto;
 }
 .ide-chat-current-terminal {
   display: flex;
@@ -87,7 +82,6 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 3px 8px;
   padding: 5px 12px;
   border-bottom: 0;
@@ -100,10 +94,12 @@
   gap: 5px;
 }
 .ide-chat-live small {
-  flex-basis: 100%;
+  flex: 1 1 150px;
+  font-size: 13px;
   line-height: 1.5;
 }
 .ide-chat-live button {
+  margin-left: auto;
   color: var(--accent, #4563d4);
 }
 .ide-chat-conversation-title {
@@ -150,7 +146,7 @@
 }
 .ide-chat-history-list p {
   padding: 6px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .ide-chat-history-list button.ide-chat-history-row {
@@ -166,7 +162,6 @@
   border-radius: 6px;
 }
 .ide-chat-history-row b,
-.ide-chat-history-row span,
 .ide-chat-history-row small {
   overflow: hidden;
   white-space: nowrap;
@@ -175,7 +170,6 @@
 .ide-chat-history-row b {
   font-size: 12px;
 }
-.ide-chat-history-row span,
 .ide-chat-history-row small {
   font-size: 12px;
   color: var(--muted);
@@ -234,20 +228,6 @@
 .ide-chat-approval-actions button:last-child {
   background: var(--accent, #4563d4);
   color: white;
-}
-.ide-chat > header > div {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.ide-chat > header small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 12px;
 }
 .ide-chat-scroll {
   min-height: 0;
@@ -321,7 +301,7 @@
 .ide-chat-progress {
   display: block;
   padding: 8px 10px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
   overflow-wrap: anywhere;
   color: var(--muted);
@@ -368,35 +348,12 @@
   gap: 8px;
   padding-top: 5px;
 }
-.ide-chat-compose > div > small {
-  flex: 1;
-  color: var(--muted);
-  font-size: 12px;
+.ide-chat-compose > div > button + button {
+  margin-left: auto;
 }
 .ide-chat-compose button[type="submit"] {
   background: var(--accent, #4563d4);
   color: #fff;
-}
-.ide-chat-empty {
-  padding: 44px 14px;
-  line-height: 1.7;
-  color: var(--muted);
-}
-.ide-chat-empty-icon {
-  font-size: 26px;
-  color: var(--accent, #4563d4);
-  margin-bottom: 12px;
-}
-.ide-chat-empty strong {
-  display: block;
-  font-size: 17px;
-}
-.ide-chat-empty p {
-  font-size: 13px;
-}
-.ide-chat-empty small {
-  display: block;
-  font-size: 12px;
 }
 .ide-chat-compose > .ide-chat-attachment {
   background: var(--accent-soft, #eef1ff);
@@ -437,7 +394,4 @@
 .ide-chat-quoted pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.ide-chat-empty strong {
-  color: var(--text);
 }

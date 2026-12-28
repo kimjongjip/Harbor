@@ -61,7 +61,7 @@ async function nativeSessions(exe: string): Promise<HistoryThread[]> {
             return;
           }
           if (!Array.isArray(m.result?.sessions))
-            throw Error("Antigravity 기록 형식을 확인하세요.");
+            throw Error("Antigravity 기록을 읽지 못했습니다.");
           for (const s of m.result.sessions)
             if (uuid.test(s.sessionId) && typeof s.cwd === "string") {
               result.push({
@@ -78,7 +78,8 @@ async function nativeSessions(exe: string): Promise<HistoryThread[]> {
             }
           const cursor = m.result.nextCursor;
           if (cursor) {
-            if (cursors.has(cursor)) throw Error("기록 페이지가 반복됐습니다.");
+            if (cursors.has(cursor))
+              throw Error("Antigravity 기록을 읽지 못했습니다.");
             cursors.add(cursor);
             send("session/list", { cursor });
           } else {
@@ -227,9 +228,7 @@ export class AntigravityHistory {
       items: pages.flat(),
       nextCursor: start ? String(start) : null,
       ...(!names.length
-        ? {
-            notice: "대화를 이어가면 Antigravity가 저장한 메시지를 불러옵니다.",
-          }
+        ? { notice: "대화를 이어가면 내용이 표시됩니다." }
         : {}),
     };
   }

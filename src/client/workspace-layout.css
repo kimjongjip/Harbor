@@ -90,11 +90,10 @@
   padding: 7px 14px;
   font-size: calc(var(--ui-font-size, 14px) * 12 / 12);
 }
-.harbor-app .harbor-statusbar {
-  min-height: 24px;
-  height: 24px;
-  padding: 0 16px 2px;
-  font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
+/* The sheets of a terminal and of a team do not touch the window's edge. */
+.harbor-app .harbor-terminal-dock,
+.harbor-app .teams-alone {
+  padding-bottom: 8px;
 }
 @media (max-width: 700px) {
   .harbor-app .harbor-sidebar,

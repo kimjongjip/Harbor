@@ -13,7 +13,7 @@ import { CrewFace, crewKind } from "./crew-figure";
 import { Markdown } from "./RichMarkdown";
 import { usePreview } from "./ResourcePreview";
 import { parseDiff } from "./transcript-steps";
-import { clock } from "./DayRecord";
+import { clock, when } from "./when";
 import { spanLabel } from "../shared/journal";
 import type { TeamFeed } from "./team-data";
 import { nameOf, type People } from "./team-words";
@@ -85,15 +85,10 @@ export function Name({ who }: { who: string }) {
 
 /* ---- time ------------------------------------------------------------------ */
 
-const day = (at: number) =>
-  new Date(at).toLocaleDateString("ko-KR", { month: "long", day: "numeric" });
 export const dayLine = (at: number) =>
   new Date(at).toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "long" });
-/** "14:02", with the date when it was another day. */
-export const when = (at: number) =>
-  new Date(at).toDateString() === new Date().toDateString() ? clock(at) : `${day(at)} ${clock(at)}`;
 export const Time = ({ at, dated = false }: { at: number; dated?: boolean }) => (
-  <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString("ko-KR")}>
+  <time dateTime={new Date(at).toISOString()} title={`${dayLine(at)} ${clock(at)}`}>
     {dated ? when(at) : clock(at)}
   </time>
 );

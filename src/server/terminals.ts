@@ -884,7 +884,7 @@ export class Terminals extends EventEmitter {
         if (connection) {
           info.persistent = false;
           info.persistenceDetail =
-            "일반 SSH 연결입니다. tmux를 자동 실행하지 않습니다. 연결이 종료되면 원격 작업도 종료될 수 있습니다.";
+            "연결이 끊기면 이 터미널의 작업도 종료될 수 있습니다.";
           return await this.ephemeralRemote(
             host,
             info,
@@ -1053,7 +1053,7 @@ export class Terminals extends EventEmitter {
       command = process.platform === "win32" ? "ssh.exe" : "ssh";
       info.persistent = false;
       info.persistenceDetail =
-        "일반 SSH 연결: 현재 인증·점프 호스트 방식에서는 작업 유지와 자동 재연결을 지원하지 않습니다. 연결이 끊기면 이 터미널의 작업도 종료될 수 있습니다.";
+        "연결이 끊기면 이 터미널의 작업도 종료될 수 있습니다.";
       args = [
         ...sshArgs(host, true),
         remoteTerminalCommand(host, cwd, program, options.resumeThreadId),
@@ -1090,20 +1090,20 @@ export class Terminals extends EventEmitter {
       entry.info.connectionIssue = category;
       const reasons: Record<DisconnectCategory, string> = {
         network:
-          "네트워크 연결이 끊겼습니다. 재연결 후 서버 작업 상태를 확인합니다.",
+          "네트워크 연결이 끊겼습니다.",
         timeout:
-          "SSH 응답 시간이 초과됐습니다. 재연결 후 서버 작업 상태를 확인합니다.",
+          "서버가 응답하지 않습니다.",
         authentication:
-          "SSH 인증을 다시 확인하세요. 서버 작업을 재실행하지 않습니다.",
+          "SSH 인증을 다시 확인하세요.",
         forwarding:
-          "기존 Harbor 연결 포트를 복구하지 못했습니다. 서버 작업 상태를 확인해야 합니다.",
+          "서버와의 연결을 복구하지 못했습니다. 다시 연결하세요.",
         "remote-missing":
-          "서버 유지 세션을 찾을 수 없습니다. 서버 재부팅·외부 종료 여부를 확인하세요.",
+          "서버에서 이 세션을 찾을 수 없습니다. 서버가 재부팅됐는지 확인하세요.",
         capability: "서버에 tmux와 bash가 필요합니다.",
         management:
-          "SSH 접속 후 서버의 세션 상태를 확인하지 못했습니다. tmux와 접근 권한을 확인하세요.",
+          "서버의 세션을 확인하지 못했습니다. tmux와 접근 권한을 확인하세요.",
         transport:
-          "SSH 연결이 끊겼습니다. 재연결 후 서버 작업 상태를 확인합니다.",
+          "SSH 연결이 끊겼습니다.",
         "remote-exit": "서버의 셸이 종료됐습니다.",
         "backend-stop": "Harbor 연결을 분리했습니다. 서버 작업은 유지됩니다.",
       };
@@ -1165,7 +1165,7 @@ export class Terminals extends EventEmitter {
     if (requested && requested !== remotePort)
       throw new DurableSshError(
         "forwarding",
-        "기존 SSH 포트를 복원하지 못했습니다.",
+        "서버와의 연결을 복구하지 못했습니다. 다시 연결하세요.",
       );
     connection.on("tcp connection", (details, accept, reject) => {
       if (details.destIP !== "127.0.0.1" || details.destPort !== remotePort) {
@@ -1303,7 +1303,7 @@ export class Terminals extends EventEmitter {
         host.cliApprovalMode === "full-access"
       )
         throw new Error(
-          "AI 실행 승인 설정을 적용하려면 관리형 SSH 연결과 TCP forwarding이 필요합니다. CLI 설정 사용으로 바꾸거나 서버 연결 설정을 확인하세요.",
+          "서버가 SSH TCP forwarding을 막아 AI 실행 승인 설정을 적용할 수 없습니다. CLI 설정 사용으로 바꾸거나 서버 설정을 확인하세요.",
         );
       const record: DurableRecord = {
         info,
@@ -1313,8 +1313,8 @@ export class Terminals extends EventEmitter {
       };
       info.persistent = true;
       info.persistenceDetail = secrets
-        ? "SSH 연결이 끊겨도 서버의 같은 셸·AI 프로세스를 유지합니다. 터미널 탭의 X → 터미널 종료는 서버 작업도 종료합니다."
-        : "서버 tmux에서 작업을 유지합니다. SSH TCP forwarding을 사용할 수 없어 Harbor AI 연동은 사용할 수 없습니다.";
+        ? "연결이 끊겨도 작업이 유지됩니다. 터미널을 종료하면 작업도 종료됩니다."
+        : "연결이 끊겨도 작업이 유지됩니다. 서버가 SSH TCP forwarding을 막아 AI 연동은 쓸 수 없습니다.";
       info.connectionState = "connecting";
       const initialization = this.durableInitialization(
         host,
@@ -1428,7 +1428,7 @@ export class Terminals extends EventEmitter {
         write: (data) => {
           if (info.connectionState !== "connected" || !entry.durable?.channel)
             throw new Error(
-              "SSH가 다시 연결될 때까지 입력을 기다려 주세요. 입력은 자동 재전송하지 않습니다.",
+              "SSH에 다시 연결하는 중입니다. 연결된 뒤 다시 입력하세요.",
             );
           entry.durable.channel.write(data);
         },
@@ -1679,7 +1679,7 @@ export class Terminals extends EventEmitter {
     if (state.trim() === "stopping")
       throw new DurableSshError(
         "network",
-        "서버 종료 중입니다. 다시 접속되면 대화를 복구합니다.",
+        "서버가 종료되는 중입니다. 다시 켜지면 대화를 복구합니다.",
       );
   }
   private reportReboot(
@@ -1773,7 +1773,7 @@ export class Terminals extends EventEmitter {
       if (port && !secrets)
         throw new DurableSshError(
           "forwarding",
-          "AI 연결 인증을 다시 만들 수 없습니다.",
+          "서버와의 연결을 복구하지 못했습니다. 다시 연결하세요.",
         );
       const info = {
         ...entry.info,
@@ -1842,7 +1842,7 @@ export class Terminals extends EventEmitter {
         if (hostFingerprint(host) !== durable.record.target)
           throw new DurableSshError(
             "authentication",
-            "서버 연결 대상이 변경됐습니다. 이전 작업에 자동 연결하지 않습니다.",
+            "서버 설정이 변경되어 연결을 멈췄습니다. 설정을 되돌린 뒤 다시 연결하세요.",
           );
         entry.info.reconnectAttempt = (entry.info.reconnectAttempt || 0) + 1;
         this.state(entry, "reconnecting");
@@ -1901,7 +1901,7 @@ export class Terminals extends EventEmitter {
             if (!this.bridge?.restore)
               throw new DurableSshError(
                 "forwarding",
-                "기존 Harbor 인증을 복구할 수 없습니다.",
+                "서버와의 연결을 복구하지 못했습니다. 다시 연결하세요.",
               );
             this.bridge.restore(id, durable.secrets);
           }
@@ -1962,7 +1962,7 @@ export class Terminals extends EventEmitter {
       if (host.kind !== "ssh" || hostFingerprint(host) !== record.target) {
         this.state(entry, "disconnected", "authentication");
         info.persistenceDetail =
-          "서버 설정이 변경되거나 삭제되어 자동 연결을 중단했습니다. 기존 서버 설정을 복원하면 같은 작업에 다시 연결할 수 있습니다. 이전 작업 기록은 유지됩니다.";
+          "서버 설정이 변경되거나 삭제되어 연결을 멈췄습니다. 설정을 되돌린 뒤 다시 연결하세요.";
         this.persist(entry);
         continue;
       }
@@ -2027,11 +2027,11 @@ export class Terminals extends EventEmitter {
         host.cliApprovalMode === "full-access"
       )
         throw new Error(
-          "AI 실행 승인 설정을 적용하려면 관리형 SSH 연결과 TCP forwarding이 필요합니다. CLI 설정 사용으로 바꾸거나 서버 연결 설정을 확인하세요.",
+          "서버가 SSH TCP forwarding을 막아 AI 실행 승인 설정을 적용할 수 없습니다. CLI 설정 사용으로 바꾸거나 서버 설정을 확인하세요.",
         );
       if (researchLaunch && !managed)
         throw new Error(
-          "원격 공동 작업에는 관리형 SSH 연결과 TCP forwarding이 필요합니다. 서버 연결 설정을 확인하세요.",
+          "서버가 SSH TCP forwarding을 막아 공동 작업을 할 수 없습니다. 서버 연결 설정을 확인하세요.",
         );
       const noBash = researchLaunch
         ? "printf 'Remote research requires Bash. Install bash on this server.\\n' >&2; exit 1"
@@ -2180,7 +2180,7 @@ export class Terminals extends EventEmitter {
             ? exitSignal
               ? `서버의 셸이 ${exitSignal} 신호로 종료됐습니다.`
               : `서버의 셸이 종료됐습니다 (종료 코드 ${exitCode}).`
-            : "SSH 연결이 끊겼습니다. 원격 프로그램의 종료 여부는 확인되지 않았습니다. 새 터미널로 다시 연결하세요.";
+            : "SSH 연결이 끊겼습니다. 새 터미널로 다시 연결하세요. 실행하던 프로그램은 종료됐을 수 있습니다.";
         }
         this.registry?.trace(info.id, userClosing ? "user-close" : category, {
           state: "exited",

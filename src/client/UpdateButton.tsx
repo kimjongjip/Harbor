@@ -101,25 +101,20 @@ export function UpdateButton() {
                 : ""}
             </p>
             {!available ? (
-              <p>
-                Harbor를 다음에 다시 실행하면 업데이트 버튼을 사용할 수
-                있습니다.
-              </p>
+              <p>Harbor를 다시 실행하면 업데이트할 수 있습니다.</p>
             ) : state.phase === "current" ? (
               <p role="status">최신 버전입니다.</p>
             ) : busy ? (
               <p role="status">
                 <LoaderCircle size={18} className="update-spinner" />
                 {state.phase === "checking"
-                  ? "GitHub에서 새 버전 확인 중"
+                  ? "새 버전 확인 중"
                   : state.phase === "restarting"
                     ? "Harbor 다시 시작 중"
                     : steps[state.step || ""] || "업데이트 준비 중"}
               </p>
             ) : state.phase === "ready" ? (
-              <p role="status">
-                설치가 완료되었습니다. 다시 시작하면 적용됩니다.
-              </p>
+              <p role="status">설치했습니다.</p>
             ) : null}
             {state.error && (
               <p className="form-error" role="alert">
@@ -135,9 +130,8 @@ export function UpdateButton() {
             )}
             {["available", "preparing", "ready"].includes(state.phase) && (
               <p className="desktop-update-restart">
-                설치 후 자동으로 다시 시작합니다. IDE 파일을 먼저 저장하세요.
-                tmux 작업과 팀이 하던 차례는 끊기지 않습니다. 이 PC의 터미널은
-                닫혔다가 같은 대화로 다시 열리고, 일반 SSH 터미널은 종료됩니다.
+                IDE 파일을 먼저 저장하세요. 이 PC의 터미널은 닫혔다가 다시
+                열리고, 일반 SSH 터미널은 종료됩니다.
               </p>
             )}
           </div>

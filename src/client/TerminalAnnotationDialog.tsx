@@ -130,7 +130,7 @@ export function TerminalAnnotationDialog({
                   className="terminal-annotation-chip-label"
                   aria-pressed={isSelected}
                   aria-controls={`${id}-reference`}
-                  title="인용문과 이 인용에 대한 질문·주석 확인"
+                  title="인용 보기"
                   onClick={() => {
                     setSelectedNumber(annotation.number);
                     setError(null);
@@ -167,41 +167,22 @@ export function TerminalAnnotationDialog({
           >
             <div className="terminal-annotation-preview">
               <div className="terminal-annotation-source">
-                <span>
-                  {selected.snapshot.source.hostName} ·{" "}
-                  {selected.snapshot.source.title}
-                </span>
-                {selected.snapshot.startLine != null && (
-                  <span>
-                    터미널 버퍼 {selected.snapshot.startLine}
-                    {selected.snapshot.endLine != null &&
-                    selected.snapshot.endLine !== selected.snapshot.startLine
-                      ? `–${selected.snapshot.endLine}`
-                      : ""}
-                    행
-                  </span>
-                )}
+                {selected.snapshot.source.hostName} ·{" "}
+                {selected.snapshot.source.title}
               </div>
               <pre className="terminal-annotation-quote">
                 {selected.snapshot.text}
               </pre>
             </div>
-            <label
-              className="terminal-annotation-question"
-              htmlFor={`${id}-question`}
-            >
-              <span className="terminal-annotation-label">
-                {selectedLabel}에 담을 질문·주석
-              </span>
+            <div className="terminal-annotation-question">
               <textarea
                 aria-label={`${selectedLabel}에 대한 질문·주석`}
-                id={`${id}-question`}
                 ref={questionRef}
                 value={selected.annotation}
                 maxLength={8000}
                 rows={2}
                 disabled={busy}
-                placeholder="이 인용문에 대해 하고 싶은 말을 적으세요."
+                placeholder="질문이나 메모"
                 onChange={(event) => {
                   onUpdateAnnotation(selected.number, event.target.value);
                   setError(null);
@@ -218,16 +199,12 @@ export function TerminalAnnotationDialog({
                   }
                 }}
               />
-            </label>
+            </div>
           </section>
         )}
-        <p className="terminal-annotation-hint">
-          각 번호에 인용문과 질문·주석이 함께 담깁니다. CLI에는 번호만 추가되며,
-          터미널에서 Enter를 눌러 보냅니다.
-        </p>
         {disabled && (
           <p className="terminal-annotation-error" role="status">
-            터미널 연결을 기다리고 있습니다. 작성한 질문은 유지됩니다.
+            터미널 연결 대기 중입니다. 작성한 질문은 유지됩니다.
           </p>
         )}
         {error && (
@@ -236,7 +213,6 @@ export function TerminalAnnotationDialog({
           </p>
         )}
         <footer className="terminal-annotation-footer">
-          <span className="terminal-annotation-hint">Ctrl+Enter</span>
           <button
             type="button"
             className="button secondary small"
@@ -247,6 +223,7 @@ export function TerminalAnnotationDialog({
           <button
             type="submit"
             className="button primary small"
+            title="입력창에 번호를 넣습니다 (Ctrl+Enter). 터미널에서 Enter를 눌러 보냅니다."
             disabled={!canInsert}
           >
             {busy ? "연결 확인 중…" : "입력에 추가"}

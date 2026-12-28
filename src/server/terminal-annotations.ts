@@ -281,7 +281,7 @@ export class TerminalAnnotations {
       this.byteCount + bytes > ANNOTATION_BYTE_LIMIT
     )
       throw new Error(
-        "인용 저장 공간이 가득 찼습니다. 사용하지 않는 참조를 삭제하거나 터미널을 닫아주세요.",
+        "인용 저장 공간이 가득 찼습니다. 쓰지 않는 인용을 지우거나 터미널을 닫으세요.",
       );
     const number = this.nextNumber++;
     namespace.nextLabel = displayNumber + 1;
@@ -340,7 +340,7 @@ export class TerminalAnnotations {
     );
     if (this.byteCount + additionalBytes > ANNOTATION_BYTE_LIMIT)
       throw new Error(
-        "인용 저장 공간이 가득 찼습니다. 사용하지 않는 참조를 삭제하거나 터미널을 닫으세요.",
+        "인용 저장 공간이 가득 찼습니다. 쓰지 않는 인용을 지우거나 터미널을 닫으세요.",
       );
     const namespace = this.ready(terminalId);
     for (let index = 0; index < updated.length; index++)
@@ -469,7 +469,7 @@ export class TerminalAnnotations {
       const record = namespace.records.get(number);
       if (!record)
         throw new Error(
-          `${annotationReference(number)} 참조를 찾을 수 없습니다. 현재 터미널에서 다시 선택해주세요.`,
+          `${annotationReference(number)} 인용을 찾을 수 없습니다. 지금 터미널에서 다시 선택하세요.`,
         );
       if (record.sessionId !== namespace.sessionId)
         throw new Error(
@@ -490,7 +490,7 @@ export class TerminalAnnotations {
       ) > ANNOTATION_DRAFT_TEXT_LIMIT
     )
       throw new Error(
-        `전체 인용은 ${ANNOTATION_DRAFT_TEXT_LIMIT.toLocaleString()}자까지 가능합니다. 일부 참조를 삭제해주세요.`,
+        `전체 인용은 ${ANNOTATION_DRAFT_TEXT_LIMIT.toLocaleString()}자까지 가능합니다. 일부를 지우세요.`,
       );
   }
 }

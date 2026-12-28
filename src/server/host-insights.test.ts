@@ -349,7 +349,7 @@ test("refresh recovers after CLI credential rotation without caching auth errors
       async () => undefined,
     );
     const local = { ...host, kind: "local" } as HostConfig;
-    assert.match((await service.quota(local))[1].error!, /인증/);
+    assert.match((await service.quota(local))[1].error!, /로그인이 만료/);
     await credentials("synthetic-current");
     status = 200;
     await service.quota(local, true);
@@ -370,7 +370,7 @@ test("refresh recovers after CLI credential rotation without caching auth errors
     await service.quota(local, true);
     assert.equal(requests, before, "Retry-After wins over manual refresh");
     assert.doesNotMatch(claudeQuotaError(503), /로그인|인증/);
-    assert.match(claudeQuotaError(403), /조회.*거부/);
+    assert.match(claudeQuotaError(403), /권한이 없습니다/);
   } finally {
     if (oldConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = oldConfig;
