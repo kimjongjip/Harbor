@@ -3,6 +3,7 @@ import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
 import { TerminalReplay } from "./terminal-replay.js";
 import { codexWorkingFooter } from "../shared/codex-working-footer.js";
+import { agyWorkingFooter } from "../shared/agy-status-footer.js";
 import { claudeTitleRests, claudeTitleWorks, claudeWorkingFooter } from "../shared/claude-working-footer.js";
 import { promptView } from "../shared/cli-prompt-input.js";
 import { codexQueue } from "../shared/codex-queue.js";
@@ -247,6 +248,12 @@ export class TerminalScreen {
       { length: this.terminal.rows },
       (_, row) =>
         buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? "",
+    );
+  }
+  /** Whether a turn of AgY runs; undefined when its screen does not tell. */
+  agyWorking() {
+    return this.schedule(() =>
+      this.disposed ? false : agyWorkingFooter(this.rows()),
     );
   }
   /** Whether a turn of Codex runs, and how many of its questions are open. */

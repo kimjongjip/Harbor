@@ -713,7 +713,9 @@ const peerKnocks = new PeerKnocks({
   },
   reserve: (id, message) =>
     mailbox.reserveQueue(id, message.id, message.recipient.sessionId),
-  held: (id, reason) => bridge.peers.hold(id, reason),
+  held: (id, reason) => {
+    if (bridge.peers.hold(id, reason)) broadcastState();
+  },
 });
 const bridge: AgentBridge = new AgentBridge(mailbox, {
   openPeer: (id, input) => peerOpener.open(id, input),
@@ -727,6 +729,7 @@ const bridge: AgentBridge = new AgentBridge(mailbox, {
   },
   notes: () => notes,
   day: () => dayLog,
+  works: (id) => terminals.works(id),
   dialogOpen: async (id) => (await terminals.promptInput(id)) === "unknown",
   manager: () => researchManager,
   teams: () => terminalTeams,
@@ -1178,9 +1181,24 @@ app.use((req, res, next) => {
 });
 app.use("/html-preview", htmlPreviews.router);
 app.use(express.json({ limit: "30mb" }));
+/** A terminal whose AI waits for another session's answer is not at rest, also
+ * when it has ended its turn: Harbor starts it again with the answer. */
+const withTalks = (opened: TerminalInfo[], messages = mailbox.list()) => {
+  const awaiting = bridge.peers.awaiting(messages, (id) =>
+    opened.some(
+      (t) => t.id === id && !t.exited && t.connectionState === "connected",
+    ),
+  );
+  return opened.map((terminal) => ({
+    ...terminal,
+    autoApproval: autoApproval.state(terminal.id),
+    ...(awaiting.has(terminal.id) ? { awaitsPeer: true } : {}),
+  }));
+};
 const state = () => {
   const current = hub.state();
   const opened = terminals.activityList();
+  const messages = mailbox.list();
   return {
     ...current,
     hosts: current.hosts.map((host) => ({
@@ -1190,11 +1208,8 @@ const state = () => {
         (terminal) => terminal.hostId === host.id && !terminal.exited,
       ),
     })),
-    terminals: opened.map((terminal) => ({
-      ...terminal,
-      autoApproval: autoApproval.state(terminal.id),
-    })),
-    mailbox: mailbox.list(),
+    terminals: withTalks(opened, messages),
+    mailbox: messages,
     requests: requests.list(),
     connections: bridge.connections(),
     notices: notices.list(),
@@ -1764,9 +1779,7 @@ const mobile: MobileGateway = new MobileGateway(
     state: () => ({
       runtimeId: mobileRuntimeId,
       hosts: store.data.hosts.map(({ id, name, kind }) => ({ id, name, kind })),
-      terminals: terminals
-        .mobileList()
-        .map((t) => ({ ...t, autoApproval: autoApproval.state(t.id) })),
+      terminals: withTalks(terminals.mobileList()),
       requests: requests.list(),
       day: dayLog.summary(),
       journal: journal.summary(),
@@ -2044,6 +2057,7 @@ for (const event of ["change", "mobileActivity"])
 requests.on("change", () => dayLog.watch());
 dayLog.start();
 mailbox.on("change", broadcastState);
+mailbox.on("change", () => mobile.changed());
 requests.on("change", broadcastState);
 notices.on("change", broadcastState);
 terminals.on("host-reboot", (hostId,hostName,boot,id,resumed) => notices.reboot(hostId,hostName,boot,id,resumed));
@@ -2305,7 +2319,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.10.1" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.10.2" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>

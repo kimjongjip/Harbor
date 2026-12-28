@@ -101,6 +101,8 @@ interface Entry {
   /** Questions Codex shows as open, and since when its screen shows fewer. */
   questions?: number;
   fewerQuestions?: number;
+  /** Since when AgY's screen shows no input box. */
+  unclear?: number;
   /** Codex runs here but its launch never reached Harbor: seen on screen. */
   screenAgent?: "codex";
   colors: TerminalColorResponder;
@@ -574,7 +576,8 @@ export class Terminals extends EventEmitter {
     // A dialog replaces Claude's prompt box, so its hint outranks a waiting
     // state left from an approval that was already answered.
     if (kind === "claude") return workingPrompt || info.agentState !== "waiting";
-    return false;
+    // AgY on a server has no other word for it.
+    return kind === "antigravity";
   }
   /** The desktop list: each terminal with `screenAgent` and
    * `screenWorking`. */
@@ -653,12 +656,16 @@ export class Terminals extends EventEmitter {
       this.emit("data", entry.info.id, output);
     }
   }
-  /** Reads the CLI's live area shortly after output: whether a Codex or
-   * Claude turn runs, and for a terminal without a known AI whether Codex is
+  /** Reads the CLI's live area shortly after output: whether a turn runs, and
+   * for a terminal without a known AI whether Codex is
    * open at all. */
   private checkScreen(entry: Entry) {
-    const kind = entry.info.agentKind;
-    if (kind && kind !== "codex" && kind !== "claude") return;
+    // Harbor's own window for AgY has no such row, and tells its state itself.
+    if (
+      entry.info.agentKind === "antigravity" &&
+      entry.info.program === "antigravity"
+    )
+      return;
     if (entry.checkingMobileActivity) {
       // The last redraw may come while the screen is being read.
       entry.recheckScreen = true;
@@ -675,15 +682,20 @@ export class Terminals extends EventEmitter {
           await this.watchScreenAgent(entry);
           return;
         }
-        // Another CLI has taken its place meanwhile.
-        if (kind !== "codex" && kind !== "claude") return;
         const session =
           entry.info.agentSessionId || entry.info.resumeThreadId || "";
         const codex =
           kind === "codex" ? await entry.buffer.codexState() : undefined;
-        const screen = codex
-          ? { working: codex.working, prompt: false, rest: false, jobs: false }
-          : await entry.buffer.claudeWorking();
+        const agy = kind === "antigravity" && (await entry.buffer.agyWorking());
+        const screen =
+          kind === "claude"
+            ? await entry.buffer.claudeWorking()
+            : {
+                working: codex ? codex.working : this.agyTurn(entry, agy),
+                prompt: false,
+                rest: false,
+                jobs: false,
+              };
         if (
           entry.info.agentKind !== kind ||
           session !==
@@ -723,6 +735,20 @@ export class Terminals extends EventEmitter {
           this.checkScreen(entry);
       }
     }, 200).unref();
+  }
+  /** What stands in place of AgY's input box is a question to the user, once it
+   * is still there a second later: until then it can be half a frame. */
+  private agyTurn(entry: Entry, working: boolean | undefined) {
+    if (working !== undefined) {
+      entry.unclear = undefined;
+      return working;
+    }
+    if (Date.now() - (entry.unclear ??= Date.now()) >= 1000) return false;
+    setTimeout(() => {
+      if (!entry.info.exited && this.entries.get(entry.info.id) === entry)
+        this.checkScreen(entry);
+    }, 1000).unref();
+    return entry.workingConversation !== undefined;
   }
   /** A Codex whose launch never reached Harbor (an older shell, --remote, a
    * shared daemon) is recognised by its status line, and stays recognised
@@ -2484,6 +2510,15 @@ export class Terminals extends EventEmitter {
     return entry && !entry.info.exited
       ? entry.buffer.promptInput()
       : Promise.resolve("unknown" as const);
+  }
+  /** Whether a terminal's AI works, by its own word or by its screen. */
+  works(id: string) {
+    const entry = this.entries.get(id);
+    return (
+      !!entry &&
+      !entry.info.exited &&
+      (entry.info.agentState === "working" || this.screenWorking(entry))
+    );
   }
   /** Whether Codex's screen shows a running turn. */
   async codexWorks(id: string) {

@@ -4,7 +4,7 @@ import {
   agyBusyHint,
   agyQueuedStart,
   agyStatusFooter,
-} from "./agy-status-footer";
+} from "../shared/agy-status-footer";
 
 const rule = "─".repeat(100);
 // Rows as AgY 1.5.20 paints them after a prompt is sent while it is working.

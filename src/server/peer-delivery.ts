@@ -115,15 +115,14 @@ export class PeerDelivery extends EventEmitter {
       this.abandoned.delete(this.abandoned.values().next().value!);
   }
 
-  /** Says why a message waits before a terminal, or that it no longer does. */
-  hold(terminalId: string, reason?: string): void {
-    if (!reason) {
-      this.held.delete(terminalId);
-      return;
-    }
+  /** Says why a message waits before a terminal, or that it no longer does.
+   * True when that is news. */
+  hold(terminalId: string, reason?: string): boolean {
+    if (!reason) return this.held.delete(terminalId);
     const before = this.held.get(terminalId);
     this.held.set(terminalId, { reason, since: before?.since ?? Date.now() });
     this.emit("held", terminalId);
+    return !before;
   }
 
   /** It stays so: the AI that asked should say it, not wait in silence. */
@@ -166,17 +165,43 @@ export class PeerDelivery extends EventEmitter {
   expects(terminalId: string, sessionId?: string): boolean {
     return this.mailbox
       .list(terminalId)
-      .some(
-        (item) =>
-          item.sender.terminalId === terminalId &&
-          item.sender.sessionId === sessionId &&
-          item.purpose === "question" &&
-          ordinaryPeerMessage(item) &&
-          !item.repliedAt &&
-          !this.abandoned.has(item.id) &&
-          Date.now() - item.createdAt < 60 * 60_000 &&
-          this.result(terminalId, item.id, false).status === "pending",
-      );
+      .some((item) => this.isOut(item, terminalId, sessionId));
+  }
+
+  private isOut(item: MailboxMessage, terminalId: string, sessionId?: string) {
+    return (
+      item.sender.terminalId === terminalId &&
+      item.sender.sessionId === sessionId &&
+      item.purpose === "question" &&
+      ordinaryPeerMessage(item) &&
+      !item.repliedAt &&
+      !this.abandoned.has(item.id) &&
+      Date.now() - item.createdAt < 60 * 60_000 &&
+      this.result(terminalId, item.id, false).status === "pending"
+    );
+  }
+
+  /** The terminals whose talk goes on by itself: another session is at their
+   * question. Not where the user has to do something there first. */
+  awaiting(
+    messages: MailboxMessage[],
+    isOpen: (terminalId: string) => boolean,
+  ): Set<string> {
+    const found = new Set<string>();
+    for (const item of messages) {
+      const from = item.sender.terminalId;
+      const to = item.recipient.terminalId;
+      if (
+        from &&
+        to &&
+        !found.has(from) &&
+        isOpen(to) &&
+        (item.consumedAt || !this.held.has(to)) &&
+        this.isOut(item, from, this.runtime(from)?.sessionId)
+      )
+        found.add(from);
+    }
+    return found;
   }
 
   send(

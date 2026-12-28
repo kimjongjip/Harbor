@@ -210,6 +210,9 @@ export interface TerminalInfo {
   /** The CLI's screen shows a running turn, whatever its hooks said last.
    * Only in the lists sent to a screen; the phone's names it for Claude. */
   screenWorking?: boolean;
+  /** Another session is at a question of this one, and its answer starts this
+   * AI again. Only in the lists sent to a screen. */
+  awaitsPeer?: boolean;
   /** For the phones: how many questions Codex shows as open while it goes on. */
   questions?: number;
   /** Desktop state only: Codex runs here, seen on screen, but its launch

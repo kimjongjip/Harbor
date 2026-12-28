@@ -18,6 +18,7 @@ export function mobileActivity(
   if (pending || agentWaits(t)) return "waiting";
   if (agentWorks(t) || (t.agentKind === "codex" && nativeWorking))
     return "working";
+  if (t.awaitsPeer) return "talking";
   if (t.agentKind && !t.agentState) return "unknown";
   return "ready";
 }
@@ -27,6 +28,7 @@ export const activityLabel = {
   disconnected: "연결 확인 필요",
   waiting: "확인 필요",
   working: "작업 중",
+  talking: "상대 답 기다리는 중",
   unknown: "",
   ready: "",
 } as const;

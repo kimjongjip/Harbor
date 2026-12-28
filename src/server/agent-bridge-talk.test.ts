@@ -157,7 +157,8 @@ test("Claude asks its user only about the first question that the user did not w
 
 test("agy on a server has the same tools, and its hooks tell the turns", async (t) => {
   const turns: string[] = [];
-  const { agy, call } = await rig(t, {
+  const { agy, call, bridge, mailbox } = await rig(t, {
+    works: (id) => id === "agy",
     onAntigravityTurn: (id, working) => turns.push(`${id} ${working ? "works" : "rests"}`),
     onAntigravityStop: (id) => turns.push(`${id} stopped`),
   });
@@ -166,6 +167,11 @@ test("agy on a server has the same tools, and its hooks tell the turns", async (
   assert.deepEqual(await tool("sessions"), { decision: "auto_approve" });
   assert.equal(await tool("ask", "검토"), undefined);
   await call("agy", "harbor_ask", { to: "검토", question: "맞나요?", waitMs: 0 });
+  // Others see that it works, though it has no word for it itself.
+  const { sessions } = await call("codex", "harbor_sessions");
+  const states = Object.fromEntries(sessions.map((s: { id: string; state?: string }) => [s.id, s.state]));
+  assert.deepEqual([states.agy, states.claude, states.shell], ["working", "idle", undefined]);
+  assert.deepEqual([...bridge.peers.awaiting(mailbox.list(), () => true)], ["agy"]);
   assert.deepEqual(await tool("ask", "검토"), { decision: "auto_approve" });
   assert.equal(await tool("ask", "로그인"), undefined);
   assert.deepEqual(await agy({ event: "PreInvocation", prompt: "peer" }), {});

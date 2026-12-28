@@ -1,5 +1,5 @@
 import type { IBuffer } from "@xterm/xterm";
-import { agyStatusFooter } from "./agy-status-footer";
+import { agyStatusFooter } from "../shared/agy-status-footer";
 import { codexFooterRow } from "../shared/codex-status-line";
 
 /**

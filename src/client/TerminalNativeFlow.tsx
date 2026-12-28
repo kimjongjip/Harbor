@@ -36,7 +36,7 @@ import {
   nativeChoiceDialog,
   selectedChoiceRow,
 } from "./terminal-native-chrome";
-import { agyStatusFooter } from "./agy-status-footer";
+import { agyStatusFooter } from "../shared/agy-status-footer";
 import { nativeCrewFooter } from "./native-crew-footer";
 import { NativeRow } from "./TerminalNativeRow";
 import { useNativeRowSpacing } from "./native-row-spacing";

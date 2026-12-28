@@ -237,6 +237,23 @@ test("a user who steps in ends the wait, and the answer still comes", async (t) 
   assert.deepEqual(peers.events("a", "native-a").messages.map((item) => item.id), [reply.id]);
 });
 
+test("a session that waits for another's answer is told from one that waits for its user", async (t) => {
+  const { mailbox, peers } = await fixture(t);
+  const awaiting = (open = true) => [...peers.awaiting(mailbox.list(), () => open)];
+  assert.deepEqual(awaiting(), []);
+  const question = peers.send("a", "b", "Why use a queue?", "question");
+  assert.deepEqual(awaiting(), ["a"]);
+  assert.deepEqual(awaiting(false), [], "the other session is closed");
+  // The user has something in the other's input box: nothing goes on.
+  assert.equal(peers.hold("b", "draft"), true);
+  assert.equal(peers.hold("b", "draft"), false);
+  assert.deepEqual(awaiting(), []);
+  assert.equal(peers.hold("b"), true);
+  assert.deepEqual(awaiting(), ["a"]);
+  mailbox.replyAgent("b", question.id, "To keep the order.", "native-b");
+  assert.deepEqual(awaiting(), []);
+});
+
 test("a message of yesterday stays in the inbox and starts no AI by itself", async (t) => {
   const f = await fixture(t);
   f.bind("a", "native-a");

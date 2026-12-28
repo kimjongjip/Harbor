@@ -31,7 +31,7 @@ import {
   unsavedQuestion,
   type LiveTranscriptLayout,
 } from "./terminal-transcript-boundary";
-import { agyBusyHint, agyGeneratingRow, agyQueuedStart, agyStatusFooter } from "./agy-status-footer";
+import { agyBusyHint, agyGeneratingRow, agyQueuedStart, agyStatusFooter } from "../shared/agy-status-footer";
 import { agyWorkSummary } from "./agy-work-summary";
 import { TerminalCompletionCue } from "./terminal-completion-cue";
 import { isLegacyClaudeHistoryLimit } from "./history-errors";

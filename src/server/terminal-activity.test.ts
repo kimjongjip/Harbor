@@ -29,6 +29,9 @@ test("a tab is red while its AI works and green when it waits for input", () => 
   assert.equal(tabActivity(info("f")), "shell");
   assert.equal(tabActivity(info("g", { agentKind: "claude", agentState: "working", connectionState: "reconnecting" })), "offline");
   assert.equal(tabActivity(info("h", { agentKind: "claude", exited: true })), "offline");
+  // It has ended its turn, and goes on when another session answers.
+  assert.equal(tabActivity(info("i", { agentKind: "antigravity", awaitsPeer: true })), "talking");
+  assert.equal(tabActivity(info("j", { agentKind: "claude", agentState: "waiting", awaitsPeer: true })), "ready");
 });
 
 test("the desktop list marks an AI working from its screen only for the conversation it has open", () => {
@@ -171,6 +174,51 @@ test("output that lands while the screen is being read is read again", async () 
     terminals.mobileList().find((t) => t.id === "late")!.agentState,
     undefined,
   );
+  screen.dispose();
+});
+
+test("AgY on a server is red while its screen shows a turn, and green at a question", async () => {
+  const terminals = new Terminals();
+  const screen = new TerminalScreen();
+  // Synthetic output through the PTY receive path; no process runs.
+  const entry: any = {
+    info: info("agy", { agentKind: "antigravity", agentSessionId: "agy-session", program: "shell" }),
+    buffer: screen,
+    process: { write() {}, resize() {}, kill() {} },
+    colors: { consume: (output: string) => ({ output, replies: [] }) },
+    cwdObserver: { consume: () => [] },
+  };
+  (terminals as any).entries.set("agy", entry);
+  const states: string[] = [];
+  terminals.on("mobileActivity", () => states.push(tabActivity(listed())));
+  const listed = () => terminals.activityList().find((t) => t.id === "agy")!;
+  const draw = async (rows: string[], wait = 300) => {
+    (terminals as any).receive(entry, "\x1b[2J\x1b[H" + rows.join("\r\n"));
+    await new Promise((done) => setTimeout(done, wait));
+  };
+  const rule = "─".repeat(90);
+  const box = (hint: string) => [rule, ">", rule, `${hint}                    Gemini 4 Carbon · high`];
+  // A new conversation leaves most of the screen empty.
+  await draw(box("? for shortcuts"));
+  assert.equal(tabActivity(listed()), "ready");
+  await draw(["⣾  Running tool... 40s", ...box("esc to cancel")]);
+  assert.equal(tabActivity(listed()), "working");
+  assert.equal(terminals.works("agy"), true);
+  assert.equal(terminals.mobileList()[0].screenWorking, true);
+  // Half a frame says nothing.
+  await draw(["⣽  Running tool... 41s", rule, ">"]);
+  await draw(["⣽  Running tool... 41s", ...box("Press up to edit queued messages")]);
+  assert.deepEqual(states, ["working"]);
+  // A permission takes the place of the box, with the same hint below.
+  const asks = ["Command", rule, "", "Requesting permission for:", "   ls", "", "Run this command?", "> 1. Yes, run command", "  2. No, cancel", "", "  ↑/↓ Navigate · tab Amend", "esc to cancel                    Gemini 4 Carbon · high"];
+  await draw(asks, 1700);
+  assert.equal(tabActivity(listed()), "ready");
+  await draw(["● Ran (ls)", ...box("esc to cancel")]);
+  assert.equal(tabActivity(listed()), "working");
+  await draw(["  끝났습니다.", ...box("? for shortcuts")]);
+  assert.equal(tabActivity(listed()), "ready");
+  assert.equal(terminals.works("agy"), false);
+  assert.deepEqual(states, ["working", "ready", "working", "ready"]);
   screen.dispose();
 });
 

@@ -34,6 +34,17 @@ export function agyBusyHint(hint: string | undefined) {
   return !!hint && /^(?:esc to cancel|press up to edit queued messages?)$/i.test(hint.trim());
 }
 
+/** Whether AgY's screen shows a running turn. Its status row tells, and stands
+ * under the input box. Undefined where the box is not there: a question of
+ * AgY's in its place, or a frame that is only half drawn. */
+export function agyWorkingFooter(lines: readonly string[]) {
+  // A conversation that has just begun leaves the rows below it empty.
+  let end = lines.length;
+  while (end > 0 && !lines[end - 1].trim()) end--;
+  const footer = agyStatusFooter(lines, end);
+  return footer && agyBusyHint(footer.hint);
+}
+
 /** Prompts sent while AgY works wait above its editor, each ending with
  * "(alt+m to send immediately)". Return the first row of that queue so the
  * reader shows them with the editor instead of hiding them. */

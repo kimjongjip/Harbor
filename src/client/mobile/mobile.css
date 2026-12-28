@@ -668,7 +668,8 @@ nav button[aria-current] {
 [data-activity="ready"] {
   --activity-color: #028a53;
 }
-[data-activity="working"] {
+[data-activity="working"],
+[data-activity="talking"] {
   --activity-color: #e42939;
 }
 [data-activity="waiting"] {

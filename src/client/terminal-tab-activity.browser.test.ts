@@ -32,6 +32,7 @@ const initial=[
   terminal('t5','셸',{}),
   terminal('t6','끊김',{agentKind:'codex',connectionState:'reconnecting'}),
   terminal('t7','화면 codex',{screenAgent:'codex',screenWorking:true}),
+  terminal('t8','agy 대화',{agentKind:'antigravity',agentConnected:true,awaitsPeer:true}),
 ];
 function Fixture(){const[terminals,setTerminals]=useState(initial);window.setTerminals=setTerminals;
 return <TerminalWorkspace terminals={terminals} hosts={[{id:'local',name:'fixture',kind:'local',defaultCwd:'/fixture',connected:true}]} activeId="t1" visible popoutId={null} ready onFocus={()=>{}} onCloseTerminal={()=>{}} onNew={()=>{}} onFiles={()=>{}} onError={m=>{window.lastError=m;}} onMessages={()=>{}}/>;}
@@ -114,7 +115,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
       const before = await dots();
       assert.deepEqual(
         Object.fromEntries(Object.entries(before).map(([id, d]) => [id, d.activity])),
-        { t1: "working", t2: "ready", t3: "ready", t4: "working", t5: "shell", t6: "offline", t7: "working" },
+        { t1: "working", t2: "ready", t3: "ready", t4: "working", t5: "shell", t6: "offline", t7: "working", t8: "talking" },
       );
       assert.equal(before.t1.fill, colors.red);
       assert.equal(before.t4.fill, colors.red);
@@ -123,6 +124,8 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
       assert.equal(before.t5.fill, "rgba(0, 0, 0, 0)", "a plain shell is only a ring");
       assert.equal(before.t1.size, "6px");
       assert.equal(before.t1.title, "작업 중");
+      assert.equal(before.t8.fill, colors.red);
+      assert.equal(before.t8.title, "상대 답 기다리는 중");
       assert.equal(before.t2.title, "입력 대기");
 
       // The AI finishes: red turns green; another starts: green turns red.

@@ -2004,7 +2004,8 @@ small {
 .terminal-tab button:last-child {
   padding-left: 2px;
 }
-/* Tab dot: red while the AI works, green when it waits for input. */
+/* Tab dot: red while the AI works or talks with another session, green when it
+   waits for input. */
 .tab-activity-dot {
   display: inline-block;
   width: 6px;
@@ -2013,7 +2014,8 @@ small {
   flex-shrink: 0;
   box-sizing: border-box;
 }
-.tab-activity-dot.working {
+.tab-activity-dot.working,
+.tab-activity-dot.talking {
   background: var(--red);
 }
 .tab-activity-dot.ready {

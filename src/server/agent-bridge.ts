@@ -93,6 +93,8 @@ interface BridgeOptions {
   teams?(): TerminalTeams | undefined;
   /** The record of the day, which only listens. */
   day?(): DayLog | undefined;
+  /** Its AI works, by its screen too: not every CLI says so. */
+  works?(terminalId: string): boolean;
   /** The CLI shows something else than its prompt box, as a question. */
   dialogOpen?(terminalId: string): Promise<boolean>;
   terminals(): TerminalInfo[];
@@ -990,7 +992,11 @@ export class AgentBridge {
         const { conversationId, continued, finished } = event.data;
         const talking =
           !!this.talk.answering(credential.terminalId) ||
-          this.peers.expects(credential.terminalId, conversationId);
+          // Its questions carry no conversation: AgY names it to hooks alone.
+          this.peers.expects(
+            credential.terminalId,
+            this.peers.runtime(credential.terminalId)?.sessionId,
+          );
         const reason = talking
           ? undefined
           : this.withNotes((notes) =>
@@ -2399,7 +2405,11 @@ export class AgentBridge {
               }),
           ...(kind === "shell"
             ? { note: "No AI is open in this terminal." }
-            : { state: runtime?.state || terminal.agentState || "idle" }),
+            : {
+                state: this.options.works?.(terminal.id)
+                  ? "working"
+                  : runtime?.state || terminal.agentState || "idle",
+              }),
         };
       }),
     };

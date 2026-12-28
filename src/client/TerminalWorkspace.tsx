@@ -888,7 +888,7 @@ export default function TerminalWorkspace({
             }
           >
             {info.agentConnected
-              ? `${agentLabel(info.agentKind || "codex")} · ${{ working: "작업 중", idle: "입력 대기", waiting: "승인 대기" }[info.screenWorking ? "working" : info.agentState || "idle"]}`
+              ? `${agentLabel(info.agentKind || "codex")} · ${tabActivity(info) === "talking" ? tabActivityLabel.talking : { working: "작업 중", idle: "입력 대기", waiting: "승인 대기" }[info.screenWorking ? "working" : info.agentState || "idle"]}`
               : `${agentLabel("codex")} · ${info.screenWorking ? "작업 중" : "입력 대기"}`}
           </span>
         )}

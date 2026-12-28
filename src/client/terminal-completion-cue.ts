@@ -1,4 +1,4 @@
-import { agyBusyHint, agyStatusFooter } from "./agy-status-footer";
+import { agyBusyHint, agyStatusFooter } from "../shared/agy-status-footer";
 
 /** A terminal footer is only a reason to reread history, never proof of completion. */
 const workedFooter =

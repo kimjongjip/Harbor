@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.10.1)
+## 현재 기준 (2.10.2)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -562,7 +562,7 @@
 
 ### 터미널 탭의 작업 상태 점 (2.0.81)
 
-- `tabActivity(info)`(`terminal-activity.ts`): 종료·연결 끊김 → `offline`, `agentState === "working"` 또는 `screenWorking` → `working`(빨강, `--red`), `agentKind`가 있으면 `ready`(초록, `--success`; 승인 대기 포함), 그 밖에는 `shell`(빈 원). 탭의 `.tab-activity-dot[data-activity]`로 그린다.
+- `tabActivity(info)`(`terminal-activity.ts`): 종료·연결 끊김 → `offline`, `agentState === "working"` 또는 `screenWorking` → `working`(빨강, `--red`), `awaitsPeer` → `talking`(빨강, 2.10.2), `agentKind`가 있으면 `ready`(초록, `--success`; 승인 대기 포함), 그 밖에는 `shell`(빈 원). 탭의 `.tab-activity-dot[data-activity]`로 그린다.
 - `screenWorking`은 저장하지 않고 상태를 보낼 때만 붙인다. `Terminals.activityList()`가 Codex 화면의 작업 표시줄이 지금 열린 대화(`agentSessionId` 또는 `resumeThreadId`)에 대한 것일 때만 붙인다. 승인 대기 중에는 붙이지 않는다. 휴대폰의 `mobileList()`는 같은 조건으로 `agentState`를 `working`으로 바꿔 보낸다. 데스크톱은 `agentState`를 그대로 두어 대화 화면의 판단에 영향을 주지 않는다.
 - Codex 화면 검사(`codexWorking`, 출력 후 200ms)가 바뀌면 `mobileActivity`가 나고, 데스크톱도 `broadcastState`로 상태를 다시 보낸다.
 
@@ -1315,6 +1315,15 @@ VS Code 확장의 실제 내부 동작과 동일하다고 설명하지 않는다
 ### 입력칸 알아보기 (2.10.1)
 
 `promptView`(`cli-prompt-input.ts`)가 두 모양을 안다. 가로줄 바로 아래의 `›`, `❯`, `>`와, Codex가 터미널의 색을 알 때 그리는 **배경색 띠**다. 띠는 빈 줄로 시작하고 그다음 줄이 `›`이다. Codex의 승인 창과 목록도 `›`가 있는 띠라서 **커서로 구분한다**. 입력칸에서는 커서가 띠 안에 보이고, 창에서는 숨는다. `TerminalScreen`이 `?25h`/`?25l`을 보고 넘긴다. 휴대폰의 보내기 확인, 밤 업데이트, 세션끼리의 대화가 모두 이 판정을 쓴다.
+
+### agy의 작업 상태와 답을 기다리는 세션 (2.10.2)
+
+- 서버의 agy는 상태를 알리지 않는다. 훅의 `PreInvocation`은 노트를 쓰는 곳에만 있다. 그래서 `Terminals.checkScreen`이 `agyWorkingFooter`(`src/shared/agy-status-footer.ts`)로 입력칸 아래의 상태 줄을 읽는다. `esc to cancel`이나 `Press up to edit queued messages`면 일하는 중이고, `? for shortcuts`나 빈 자리면 쉬는 중이다(1.5.20의 녹화와 1.6.4의 문구로 확인).
+- 입력칸이 없으면 `undefined`다. 반만 그린 화면(0.01초쯤)이거나 승인 창이다. 1초 뒤에도 그대로면 승인 창으로 보고 쉬는 것으로 한다. 승인 창의 맨 아랫줄에도 `esc to cancel`이 있으므로 문구만 찾으면 안 된다.
+- 이 PC의 agy 연동(`program: "antigravity"`)은 스스로 상태를 알리므로 화면을 읽지 않는다.
+- `awaitsPeer`: 묻고 나서 자기 차례를 끝낸 세션이다. `PeerDelivery.awaiting`이 메일함의 답 없는 질문에서 찾고, 화면으로 보내는 목록에만 붙는다(`index.ts`의 `withTalks`). 상대 터미널이 닫혔거나 질문을 전하지 못하고 있으면(`hold`) 붙지 않는다. `tabActivity`는 `talking`(빨강)이 된다.
+- 서버의 agy가 보낸 질문에는 대화 ID가 없다. `expects`에 훅의 대화 ID를 넣으면 찾지 못하므로 `peers.runtime(id)?.sessionId`를 쓴다.
+- `harbor_sessions`의 상태도 `Terminals.works`(훅 또는 화면)를 먼저 본다.
 
 ### 답을 그리기 전에 (2.10.1)
 
