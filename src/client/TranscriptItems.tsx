@@ -1,9 +1,11 @@
 import { memo, useCallback, useMemo, useRef, useState } from "react";
 import type { MessageItem } from "../shared/types";
+import { userMessageView } from "./user-origin";
 import { Markdown } from "./RichMarkdown";
 import { transcriptEntries, type TranscriptEntry } from "./transcript-steps";
-import { CommentaryLine, SystemLine, WorkStep } from "./TranscriptWork";
+import { CommentaryLine, SystemLine, TalkLine, WorkStep } from "./TranscriptWork";
 import "./transcript-items.css";
+import "./talk-text.css";
 
 export interface TranscriptItemsProps {
   items: MessageItem[];
@@ -149,13 +151,27 @@ export const TranscriptItems = memo(
                 />
               );
             case "system":
-              return (
+              return userMessageView(entry.item).origin === "channel" ? (
+                <TalkLine
+                  key={`system:${entry.item.id}`}
+                  item={entry.item}
+                  context={context}
+                />
+              ) : (
                 <SystemLine
                   key={`system:${entry.item.id}`}
                   item={entry.item}
                   outputs={entry.outputs}
                 />
               );
+            case "talk":
+              return entry.item.text ? (
+                <TalkLine
+                  key={`talk:${entry.item.id}`}
+                  item={entry.item}
+                  context={context}
+                />
+              ) : null;
             case "commentary":
               return (
                 <CommentaryLine

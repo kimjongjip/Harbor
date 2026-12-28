@@ -304,6 +304,18 @@
 .transcript-commentary .markdown:not(:last-child) > p:last-child {
   margin-bottom: 10px;
 }
+.transcript-talk {
+  margin: 10px 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.transcript-talk > b {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: max(12px, 0.9em);
+}
 .transcript-system {
   display: flex;
   flex-wrap: wrap;

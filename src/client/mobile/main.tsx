@@ -64,6 +64,7 @@ import {
   X,
 } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
+import "../talk-text.css";
 import "./mobile.css";
 
 /** On the phone the journal is read, and its questions answered. */

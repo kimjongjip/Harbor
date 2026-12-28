@@ -18,16 +18,16 @@ export const pythonAnnotationHook = [
   " else: sys.stdout.write('{}')",
 ].join("\n");
 
-// The end of a turn: Harbor may ask once for unsaved notes. Without Harbor the
-// turn always ends, so any failure prints an empty decision.
+// The end of a turn: its last words answer a question of another session, and
+// Harbor may ask once for unsaved notes. Without Harbor the turn always ends, so
+// any failure prints an empty decision.
 export const powershellStopHook = `$ProgressPreference='SilentlyContinue';$u=[Text.UTF8Encoding]::new($false);[Console]::InputEncoding=$u;[Console]::OutputEncoding=$u;try {$b=[Console]::In.ReadToEnd();$r=Invoke-WebRequest -UseBasicParsing -Method POST -Uri ([Uri]::new([Uri]$env:HARBOR_HOOK_URL,'/bridge/annotation')) -Headers @{Authorization=('Bearer '+$env:HARBOR_HOOK_TOKEN)} -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($b)) -TimeoutSec 5;[Console]::Out.Write($r.Content)} catch {[Console]::Out.Write('{}')}`;
 
 /**
  * npm's codex.cmd starts through cmd.exe, whose command line ends at 8191
- * characters, and the hooks from before the notes fill most of it. So the
- * terminal keeps the script above in this variable (powershellInitialization)
- * and the Stop command only runs it. With it SessionStart does the same, which
- * leaves the user's own arguments more room than without the notes.
+ * characters, and whole scripts would fill most of it. So the terminal keeps
+ * the script above in this variable (powershellInitialization), and SessionStart
+ * and Stop only run it, which leaves the user's own arguments more room.
  * UserPromptSubmit stays whole: it must stop an annotated prompt on any failure.
  */
 export const powershellHookVariable = "HARBOR_HOOK_SCRIPT";
@@ -48,25 +48,22 @@ type AnnotationHookEvent = "SessionStart" | "UserPromptSubmit" | "Stop";
 function annotationHookCommand(
   platform: "windows" | "posix",
   event: AnnotationHookEvent,
-  notes: boolean,
 ) {
   if (platform === "posix")
     return `python3 -c ${shellQuote(`exec(${JSON.stringify(event === "Stop" ? pythonStopHook : pythonAnnotationHook)})`)}`;
   const script =
-    notes && event !== "UserPromptSubmit"
+    event !== "UserPromptSubmit"
       ? powershellHookLoader
       : powershellAnnotationHook;
   return `powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`;
 }
 
-/** Process-only hook settings. These do not modify the user's configuration.
- * With `notes` Codex also has the Stop hook, which exists only for them. */
+/** Process-only hook settings. These do not modify the user's configuration. */
 export function annotationHookConfig(
   platform: "windows" | "posix",
   event: AnnotationHookEvent,
-  notes = event === "Stop",
 ) {
-  const command = annotationHookCommand(platform, event, notes);
+  const command = annotationHookCommand(platform, event);
   const toml = (value: string) =>
     platform === "windows" ? `'${value}'` : JSON.stringify(value);
   return `hooks.${event}=[{hooks=[{type=${toml("command")},command=${toml(command)},timeout=10${event === "Stop" ? "" : ",additionalContextLimit=131072"}}]}]`;
@@ -78,10 +75,7 @@ export function annotationHookConfig(
  * User hook state remains in its own config layer and is merged by exact key.
  * Source: openai/codex rust-v0.160.0 config/fingerprint.rs and hooks/config_rules.rs.
  */
-export function annotationHookTrustConfig(
-  platform: "windows" | "posix",
-  notes = false,
-) {
+export function annotationHookTrustConfig(platform: "windows" | "posix") {
   const source =
     platform === "windows"
       ? "C:\\<session-flags>\\config.toml"
@@ -89,10 +83,10 @@ export function annotationHookTrustConfig(
   const events = [
     ["session_start", "SessionStart"],
     ["user_prompt_submit", "UserPromptSubmit"],
-    ...(notes ? ([["stop", "Stop"]] as const) : []),
+    ["stop", "Stop"],
   ] as const;
   const states = events.map(([event, name]) => {
-    const command = annotationHookCommand(platform, name, notes);
+    const command = annotationHookCommand(platform, name);
     // Object insertion order below is lexicographic, matching canonical_json.
     const identity = JSON.stringify({
       event_name: event,

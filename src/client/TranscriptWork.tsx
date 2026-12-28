@@ -3,6 +3,7 @@ import type { MessageItem } from "../shared/types";
 import type { LiveTool } from "./terminal-live-tail";
 import { api } from "./api";
 import { Markdown } from "./RichMarkdown";
+import { TalkText, talkLabel } from "./TalkText";
 import { AnsiText, stripAnsi } from "./ansi-text";
 import { parseDiff, stepTitle, type DiffLine } from "./transcript-steps";
 import { userMessageView, userOriginLabel } from "./user-origin";
@@ -387,9 +388,12 @@ export const WorkStep = memo(function WorkStep({
 export function LiveSteps({
   tools,
   reported = false,
+  asked = false,
 }: {
   tools: readonly LiveTool[];
   reported?: boolean;
+  /** The question to another session stands right above, still open. */
+  asked?: boolean;
 }) {
   const [chosen, setChosen] = useState<boolean>();
   const open = chosen ?? !reported;
@@ -406,6 +410,7 @@ export function LiveSteps({
         {reported ? "작업 과정" : "작업 중"}
       </summary>
       {tools.map((tool, index) => {
+        const waits = asked && tool.running && /^Calling harbor\b/.test(tool.title);
         const [, name, target] = /^([^\s(][^(]*)(\(.*)$/.exec(tool.title) ?? [];
         const detail = /^(?:Running|Waiting)(?:…|\.{3})?$/.test(tool.detail)
           ? "실행 중…"
@@ -427,11 +432,11 @@ export function LiveSteps({
                       <span className="transcript-step-target">{target}</span>
                     </>
                   ) : (
-                    tool.title
+                    waits ? "답을 기다리는 중" : tool.title
                   )}
                 </span>
               </span>
-              {(detail || tool.running) && (
+              {!waits && (detail || tool.running) && (
                 <span className="transcript-step-summary">
                   <span aria-hidden="true">⎿ </span>
                   {detail || "실행 중…"}
@@ -470,6 +475,33 @@ export const CommentaryLine = memo(function CommentaryLine({
   );
 });
 
+
+/** Words between this session and another one. */
+export const TalkLine = memo(function TalkLine({
+  item,
+  context,
+}: {
+  item: MessageItem;
+  context: WorkContext;
+}) {
+  const view = userMessageView(item);
+  return (
+    <article
+      className="transcript-talk"
+      data-way={item.way ?? "from"}
+      data-history-message={item.id}
+      data-rich-block={`conversation-talk-${item.id}`}
+      data-terminal-rich="true"
+    >
+      <b>{item.kind === "talk" ? talkLabel(item) : userOriginLabel(view)}</b>
+      <div className="conversation-message-content">
+        <TalkText text={view.text}>
+          <Markdown text={view.text} location={{ hostId: context.hostId, cwd: context.cwd }} />
+        </TalkText>
+      </div>
+    </article>
+  );
+});
 
 /** Records the CLI stored as "user" but the person did not type. */
 export const SystemLine = memo(function SystemLine({

@@ -27,6 +27,7 @@ export type TerminalProgram =
   | "claude-resume"
   | "antigravity"
   | "antigravity-cli";
+export type ShellCli = "codex" | "claude" | "agy";
 export interface TerminalOptions {
   claudePeerChannel?: boolean;
   /** Persistence is opt-in for each new SSH terminal; defaults remain direct. */
@@ -40,6 +41,10 @@ export interface TerminalOptions {
   resumeCwd?: string;
   /** A side shell's start folder on an SSH server: its AI terminal's folder. */
   startIn?: string;
+  /** A shell that begins with this CLI, as if the user had typed it. */
+  run?: ShellCli;
+  /** The terminal whose AI opened this one. */
+  openedBy?: string;
   /** Server-side restore only: reopen a local terminal under its old id so
    * its window tab and references stay attached. */
   id?: string;
@@ -94,7 +99,10 @@ export function codexArguments(
     ...(url
       ? [
           "-c",
-          `mcp_servers.harbor.url=${JSON.stringify(url)}`,
+          // Codex waits as long for another session's answer (agent-bridge.ts).
+          `mcp_servers.harbor.url=${JSON.stringify(url + "?wait=600")}`,
+          "-c",
+          "mcp_servers.harbor.tool_timeout_sec=660",
           "-c",
           "mcp_servers.harbor.enabled=true",
           "-c",
@@ -164,7 +172,7 @@ export function powershellInitialization(
   resumeCwd?: string,
   researchLaunch?: TerminalOptions["researchLaunch"],
   claudePeerChannel = false,
-  notesInUse = false,
+  run?: ShellCli,
 ) {
   const quote = (s: string) => `'${s.replaceAll("'", "''")}'`;
   // Windows PowerShell's legacy native argument parser needs escaped inner quotes.
@@ -178,18 +186,19 @@ export function powershellInitialization(
           "-c",
           permissionHookConfig("windows"),
           "-c",
-          annotationHookConfig("windows", "SessionStart", notesInUse),
+          annotationHookConfig("windows", "SessionStart"),
           "-c",
           annotationHookConfig("windows", "UserPromptSubmit"),
-          ...(notesInUse ? ["-c", annotationHookConfig("windows", "Stop")] : []),
           "-c",
-          annotationHookTrustConfig("windows", notesInUse),
+          annotationHookConfig("windows", "Stop"),
+          "-c",
+          annotationHookTrustConfig("windows"),
         ]
       : []),
   ].map((value) => quote(value.replaceAll('"', '\\"')));
   const args = quotedArgs.join(" ");
   const hookScript =
-    enablePermissionHook && notesInUse
+    enablePermissionHook
       ? `$env:${powershellHookVariable}=${quote(powershellStopHook)}; `
       : "";
   const codexLauncher =
@@ -230,7 +239,7 @@ export function powershellInitialization(
   const launch = program.startsWith("claude")
     ? `${researchLaunch?.cwd || resumeCwd ? `Set-Location -LiteralPath ${quote(researchLaunch?.cwd || resumeCwd!)} -ErrorAction Stop; ` : ""}claude${researchLaunch ? ` --harbor-peers ${researchArguments("claude", researchLaunch).map(quote).join(" ")}` : ""}${program === "claude-resume" ? ` --resume ${resumeThreadId ? quote(resumeThreadId) : ""}` : ""}`
     : program === "shell"
-      ? ""
+      ? (run ?? "")
       : `codex${program === "resume" ? ` resume ${resumeThreadId ? quote(resumeThreadId) : "--all"}` : ""}${researchLaunch ? ` -C ${quote(researchLaunch.cwd)} ${researchArguments("codex", researchLaunch).map(quote).join(" ")}` : ""}`;
   return `${hookScript}${report} ${codexLauncher} function global:codex { try { ${normalize} ${reportCodex} $harborExecutable=(Get-Command ${quote(host.codexPath || "codex")} -CommandType Application -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Source); ${codexInvoke} } finally { $harborExit=$LASTEXITCODE; ${notify}; $global:LASTEXITCODE=$harborExit } }; ${claudeWrapper} ${launch}`;
 }
@@ -246,6 +255,7 @@ export function bashInitialization(
   researchLaunch?: TerminalOptions["researchLaunch"],
   claudePeerChannel = false,
   notesInUse = false,
+  run?: ShellCli,
 ) {
   const configArgs = [
     ...cliApprovalArgs(host, "codex"),
@@ -260,9 +270,10 @@ export function bashInitialization(
           annotationHookConfig("posix", "SessionStart"),
           "-c",
           annotationHookConfig("posix", "UserPromptSubmit"),
-          ...(notesInUse ? ["-c", annotationHookConfig("posix", "Stop")] : []),
           "-c",
-          annotationHookTrustConfig("posix", notesInUse),
+          annotationHookConfig("posix", "Stop"),
+          "-c",
+          annotationHookTrustConfig("posix"),
         ]
       : []),
   ];
@@ -305,7 +316,9 @@ export function bashInitialization(
     : program.startsWith("claude")
     ? `${interactive} -c ${shellQuote(`${claudeLaunch}; ${interactive}`)}`
     : program === "shell"
-      ? interactive
+      ? run
+        ? `${interactive} -c ${shellQuote(`${run}; ${interactive}`)}`
+        : interactive
       : `${interactive} -c ${shellQuote(`codex${program === "resume" ? ` resume ${resumeThreadId ? shellQuote(resumeThreadId) : "--all"}` : ""}${researchLaunch ? ` -C ${shellQuote(researchLaunch.cwd)} ${researchArguments("codex", researchLaunch).map(shellQuote).join(" ")}` : ""}; ${interactive}`)}`;
   // curl reads its Authorization header from stdin, keeping the token out of ps output.
   const notify = `if command -v curl >/dev/null 2>&1; then printf 'header = "Authorization: Bearer %s"\\n' "$HARBOR_SESSION_TOKEN" | command curl --silent --max-time 2 --config - -X POST -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","method":"notifications/harbor/terminal-state","params":{"state":"shell"}}' ${shellQuote(bridge.url)} >/dev/null 2>&1; fi`;

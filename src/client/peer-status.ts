@@ -1,6 +1,10 @@
 import type { MailboxMessage } from "../shared/mailbox";
 import type { TerminalInfo } from "../shared/types";
 
+/** AgY on a server has no line to Harbor of its own, but takes messages. */
+const reachable = (terminal: TerminalInfo) =>
+  terminal.agentConnected || terminal.agentKind === "antigravity";
+
 /** The state of a message; none for one to the user, who is reading it. */
 export function messageDelivery(
   message: MailboxMessage,
@@ -14,7 +18,7 @@ export function messageDelivery(
   );
   if (!recipient || recipient.exited) return "세션 종료";
   // An AI that ended has no conversation either, so this is asked first.
-  if (!recipient.agentConnected) return "AI가 꺼져 있음";
+  if (!reachable(recipient)) return "AI가 꺼져 있음";
   if (
     message.recipient.sessionId &&
     recipient.agentSessionId !== message.recipient.sessionId
@@ -26,11 +30,9 @@ export function messageDelivery(
 /** What the user has to do before the AI in a terminal reads a message; empty
  * when it reads it by itself. */
 export function peerHint(terminal: TerminalInfo) {
-  if (!terminal.agentConnected)
-    return "이 터미널에서 Codex나 Claude를 먼저 실행하세요.";
-  if (terminal.peerDelivery === "automatic" || terminal.peerDelivery === "shared")
-    return "";
-  return terminal.peerDelivery === "hook"
-    ? "상대가 입력 대기 중이면 다음에 말을 걸 때 읽습니다."
-    : "상대에게 ‘받은 메시지 확인해줘’라고 요청해야 읽습니다.";
+  if (!reachable(terminal))
+    return "이 터미널에서 Codex, Claude, agy 가운데 하나를 먼저 실행하세요.";
+  return terminal.peerDelivery === "poll"
+    ? "상대에게 ‘받은 메시지 확인해줘’라고 요청해야 읽습니다."
+    : "";
 }

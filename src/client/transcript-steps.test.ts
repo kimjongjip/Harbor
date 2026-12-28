@@ -113,3 +113,24 @@ test("unified diffs keep old/new line numbers from hunk headers", () => {
   );
   assert.equal(parseDiff("plain output\n-not a diff"), undefined);
 });
+
+test("what two sessions say to each other stands between the tool runs, and an empty wait is not shown", () => {
+  const records = [
+    item("q", "user", "agy랑 얘기하면서 해 봐"),
+    item("t", "command", "Bash", { status: "completed", toolUseId: "tool" }),
+    item("a", "talk", "맞나요?", { way: "to", detail: "검토", status: "completed" }),
+    item("b", "talk", "하나 빠졌습니다.", { way: "from", detail: "검토" }),
+    item("t2", "command", "Edit", { status: "completed", toolUseId: "tool-2" }),
+    item("w", "talk", "", { way: "to", status: "started" }),
+  ];
+  assert.deepEqual(
+    transcriptSections(records).map((section) => [section.kind, section.items.map(({ id }) => id)]),
+    [
+      ["message", ["q"]],
+      ["work", ["t"]],
+      ["message", ["a"]],
+      ["message", ["b"]],
+      ["work", ["t2"]],
+    ],
+  );
+});

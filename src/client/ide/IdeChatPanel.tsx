@@ -39,6 +39,7 @@ import { apiHeaders } from "../api";
 import { Markdown } from "../RichMarkdown";
 import { isLegacyClaudeHistoryLimit } from "../history-errors";
 import { userMessageView, userOriginLabel } from "../user-origin";
+import { talkLabel } from "../TalkText";
 import { AnswerTime } from "../AnswerTime";
 import { when } from "../when";
 import { answerEnd, conversationTurns } from "../conversation-turns";
@@ -138,6 +139,13 @@ const ChatItem = memo(
           <pre>{generated.text}</pre>
         </article>
       );
+    if (item.kind === "talk")
+      return item.text ? (
+        <article className="ide-chat-message user generated">
+          <strong>{talkLabel(item)}</strong>
+          <pre>{item.text}</pre>
+        </article>
+      ) : null;
     const displayed = displayMessage(item);
     if (item.kind !== "user" && item.kind !== "assistant")
       return (

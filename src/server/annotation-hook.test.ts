@@ -166,22 +166,11 @@ test(
   },
 );
 
-test("the end-of-turn hook is trusted only where it is added", () => {
-  const hash = (config: string, event: string) =>
-    new RegExp(`config\\.toml:${event}:0:0"=\\{trusted_hash="sha256:([a-f0-9]{64})"\\}`).exec(config)?.[1];
+test("Codex trusts the hooks for the start, a prompt and the end of a turn", () => {
   for (const platform of ["windows", "posix"] as const) {
-    const plain = annotationHookTrustConfig(platform),
-      withStop = annotationHookTrustConfig(platform, true);
-    assert.equal(plain.match(/trusted_hash=/g)?.length, 2);
-    assert.equal(hash(plain, "stop"), undefined);
-    assert.equal(withStop.match(/trusted_hash=/g)?.length, 3);
-    assert.ok(hash(withStop, "stop"));
-    assert.ok(hash(plain, "user_prompt_submit"));
-    assert.equal(hash(withStop, "user_prompt_submit"), hash(plain, "user_prompt_submit"));
-    // On Windows the start of a session is shortened together with it.
-    assert.equal(
-      hash(withStop, "session_start") === hash(plain, "session_start"),
-      platform === "posix",
-    );
+    const config = annotationHookTrustConfig(platform);
+    const trusted = [...config.matchAll(/config\.toml:([a-z_]+):0:0"=\{trusted_hash="sha256:([a-f0-9]{64})"\}/g)];
+    assert.deepEqual(trusted.map(([, event]) => event), ["session_start", "user_prompt_submit", "stop"]);
+    assert.equal(new Set(trusted.map(([, , hash]) => hash)).size, 3);
   }
 });

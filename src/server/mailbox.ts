@@ -224,6 +224,7 @@ export class Mailbox extends EventEmitter {
     text: string,
     sessionId?: string,
   ): MailboxMessage {
+    replyToId = this.received(fromTerminalId, replyToId)?.id ?? replyToId;
     const previous = this.messages.find((message) => message.id === replyToId);
     if (!previous || previous.recipient.terminalId !== fromTerminalId)
       throw new Error("이 세션으로 받은 메시지에만 답장할 수 있습니다.");
@@ -466,6 +467,19 @@ export class Mailbox extends EventEmitter {
 
   find(id: string): MailboxMessage | undefined {
     const message = this.messages.find((item) => item.id === id);
+    return message ? structuredClone(message) : undefined;
+  }
+
+  /** The newest message a terminal got under this id, or under the beginning
+   * of one that its prompt shows (peer-message.ts). */
+  received(terminalId: string, id: string): MailboxMessage | undefined {
+    const message = this.messages
+      .filter(
+        (item) =>
+          item.recipient.terminalId === terminalId &&
+          (item.id === id || (id.length === 8 && item.id.startsWith(id))),
+      )
+      .at(-1);
     return message ? structuredClone(message) : undefined;
   }
 

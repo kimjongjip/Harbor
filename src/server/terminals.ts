@@ -50,6 +50,8 @@ import {
 } from "./durable-ssh.js";
 import { shellDirectory } from "./ssh.js";
 import { TerminalScreen } from "./terminal-screen.js";
+import { submitMessage } from "./submit-message.js";
+import { isTerminalProtocolResponse } from "../shared/terminal-protocol-response.js";
 import { TerminalColorResponder } from "./terminal-colors.js";
 import { ConsoleQueryResponder } from "./terminal-queries.js";
 import { TerminalCwdObserver } from "./terminal-cwd.js";
@@ -109,6 +111,10 @@ interface Entry {
   /** Resolves when the current local process ends. */
   ended?: Promise<void>;
   lastInput?: number;
+  /** The same without a CLI's own questions to the terminal. */
+  lastTyped?: number;
+  /** What the user types while a message of another session is entered. */
+  holding?: string[];
   lastOutput?: number;
   size?: { cols: number; rows: number };
   /** Stopped for a CLI update; resumeLocal reopens it in place. */
@@ -835,6 +841,7 @@ export class Terminals extends EventEmitter {
         options.title?.trim() ||
         `${agyProgram ? "Antigravity" : host.name} ${sequence}`,
       ...(options.claudePeerChannel ? { claudePeerChannel: true } : {}),
+      ...(options.openedBy ? { openedBy: options.openedBy } : {}),
       exited: false,
       integration: "unavailable",
       ...(options.researchLaunch
@@ -880,6 +887,7 @@ export class Terminals extends EventEmitter {
             options.resumeCwd,
             options.researchLaunch,
             password,
+            options.run,
           );
         if (connection) {
           info.persistent = false;
@@ -892,6 +900,7 @@ export class Terminals extends EventEmitter {
             options.colors,
             options.resumeCwd,
             options.researchLaunch,
+            options.run,
           );
         }
       }
@@ -1015,7 +1024,7 @@ export class Terminals extends EventEmitter {
           options.resumeCwd,
           options.researchLaunch,
           options.claudePeerChannel,
-          this.notesInUse(),
+          options.run,
         );
         const startup = powershellStartup(script);
         args = startup.args;
@@ -1229,6 +1238,7 @@ export class Terminals extends EventEmitter {
     secrets?: DurableSecrets,
     resumeCwd?: string,
     researchLaunch?: TerminalOptions["researchLaunch"],
+    run?: TerminalOptions["run"],
   ) {
     if (!secrets)
       return (
@@ -1260,6 +1270,7 @@ export class Terminals extends EventEmitter {
       researchLaunch,
       info.claudePeerChannel,
       this.notesInUse(),
+      run,
     );
   }
 
@@ -1271,6 +1282,7 @@ export class Terminals extends EventEmitter {
     resumeCwd?: string,
     researchLaunch?: TerminalOptions["researchLaunch"],
     password?: string,
+    run?: TerminalOptions["run"],
   ) {
     const sockets = new Set<Socket>();
     let remotePort = 0;
@@ -1323,6 +1335,7 @@ export class Terminals extends EventEmitter {
         secrets,
         resumeCwd,
         researchLaunch,
+        run,
       );
       const entry = this.durableEntry(
         host,
@@ -1978,6 +1991,7 @@ export class Terminals extends EventEmitter {
     colors?: TerminalColors,
     resumeCwd?: string,
     researchLaunch?: TerminalOptions["researchLaunch"],
+    run?: TerminalOptions["run"],
   ) {
     const sockets = new Set<Socket>();
     let remotePort: number | undefined;
@@ -2154,6 +2168,7 @@ export class Terminals extends EventEmitter {
             researchLaunch,
             info.claudePeerChannel,
             this.notesInUse(),
+            run,
           ),
         );
         this.emit("change");
@@ -2236,11 +2251,63 @@ export class Terminals extends EventEmitter {
     const entry = this.entries.get(id);
     if (!entry || entry.info.exited) throw new Error("종료된 터미널입니다.");
     if (data.length > 64000) throw new Error("터미널 입력이 너무 깁니다.");
+    const typed = !isTerminalProtocolResponse(data);
+    if (typed && entry.holding) {
+      entry.holding.push(data);
+      return;
+    }
     entry.lastInput = Date.now();
+    if (typed) entry.lastTyped = entry.lastInput;
     entry.process.write(data);
+    if (typed && data.includes("\r")) this.emit("entered", id);
     if (data && entry.info.startupPlaceholder) {
       delete entry.info.startupPlaceholder;
       this.emit("change");
+    }
+  }
+  /**
+   * Enters what another session says in the CLI's input box and sends it, as
+   * the user would (submit-message.ts). Only in an empty box, and not while
+   * the user types: what comes meanwhile waits and follows the message.
+   * `begin` is asked right before the first letter.
+   */
+  async enter(
+    id: string,
+    text: string,
+    begin: () => boolean,
+  ): Promise<"sent" | "left" | "draft" | "busy" | "dialog"> {
+    const entry = this.entries.get(id);
+    if (
+      !entry ||
+      entry.info.exited ||
+      entry.suspended ||
+      entry.holding ||
+      entry.info.connectionState !== "connected" ||
+      Date.now() - (entry.lastTyped ?? 0) < 1_500
+    )
+      return "busy";
+    const screen = () => entry.buffer.messageScreen();
+    const before = await screen();
+    if (before?.state === "draft") return "draft";
+    if (before?.state !== "empty" || before.answering) return "dialog";
+    if (entry.holding || !begin()) return "busy";
+    entry.holding = [];
+    try {
+      return await submitMessage({
+        text,
+        cli: true,
+        bracketed: true,
+        screen,
+        write: (data) => entry.process.write(data),
+        check: () => {
+          if (entry.info.exited || this.entries.get(id) !== entry)
+            throw new Error("종료된 터미널입니다.");
+        },
+      });
+    } finally {
+      const held = entry.holding;
+      entry.holding = undefined;
+      if (!entry.info.exited) for (const data of held) this.write(id, data);
     }
   }
   resize(id: string, cols: number, rows: number) {

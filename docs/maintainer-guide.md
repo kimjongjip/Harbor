@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.9.0)
+## 현재 기준 (2.10.0)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -193,8 +193,8 @@
 **CLI마다 다른 전달 방법**
 
 - Claude: HTTP 훅. `UserPromptSubmit`에서 노트를 주고, `PostToolUse`에서 바뀐 것을 5분 이상 간격으로 준다. 하위 에이전트에는 주지 않는다. `Stop`은 `{decision:"block"}`으로 한 번만 잇는다. Claude Code는 10,000자가 넘는 훅 글을 파일로 돌리므로 주석과 다른 대화의 메시지를 먼저 싣고 남은 자리만 노트에 준다. 자리가 모자라면 노트는 다음 입력에서 준다. 시작 글은 4,500자보다 짧게 자르지 않고, 못 준 시작 글은 다음 도구 뒤에라도 준다. 짧게 잘린 글도 읽은 것으로 치면 실패한 시도와 고정 조건을 모른 채 일하기 때문이다.
-- Codex: `annotation-hook.ts`의 `SessionStart`·`UserPromptSubmit`·`Stop` 훅. 훅 글자가 하나라도 바뀌면 신뢰 해시가 달라지므로 `annotationHookTrustConfig`를 함께 확인한다. `Stop` 훅은 차례가 끝날 때마다 프로세스를 하나 더 띄우므로(이 PC에서 약 0.5초), 프로젝트가 하나라도 있을 때 만든 터미널에만 넣는다(`Terminals.configureNotes`). 대화 번호는 첫 메시지를 보낸 뒤에 생긴다. Windows에서는 프로젝트가 있을 때 `SessionStart`·`Stop` 명령이 짧아진다. 실제 스크립트는 터미널 환경 변수 `HARBOR_HOOK_SCRIPT`에 두고 명령은 그것을 실행만 한다. npm의 `codex.cmd`는 `cmd.exe`를 거치므로 전체 명령이 8,191자를 넘으면 시작하지 못하기 때문이다. `UserPromptSubmit`과 `PermissionRequest` 명령, 프로젝트가 없을 때의 명령은 그대로다.
-- 서버의 agy: 임시 폴더 훅(`antigravity-approval.ts`의 `agyNotesScript`). `PreInvocation`의 `injectSteps`와 `Stop`의 `{"decision":"continue"}`를 쓴다. 대화 내용은 보내지 않는다. Codex의 `Stop` 훅처럼 프로젝트가 하나라도 있을 때 만든 터미널에만 넣는다. 한 번의 요청은 모두 합쳐 3초까지만 기다린다.
+- Codex: `annotation-hook.ts`의 `SessionStart`·`UserPromptSubmit`·`Stop` 훅. 훅 글자가 하나라도 바뀌면 신뢰 해시가 달라지므로 `annotationHookTrustConfig`를 함께 확인한다. `Stop` 훅은 차례가 끝날 때마다 프로세스를 하나 더 띄운다(이 PC에서 약 0.5초). 전에는 프로젝트가 있을 때만 넣었지만, 그 차례의 마지막 말이 다른 세션에 줄 답이 되므로 2.10.0부터 언제나 넣는다. 대화 번호는 첫 메시지를 보낸 뒤에 생긴다. Windows에서는 `SessionStart`·`Stop` 명령이 짧다. 실제 스크립트는 터미널 환경 변수 `HARBOR_HOOK_SCRIPT`에 두고 명령은 그것을 실행만 한다. npm의 `codex.cmd`는 `cmd.exe`를 거치므로 전체 명령이 8,191자를 넘으면 시작하지 못하기 때문이다. `UserPromptSubmit`과 `PermissionRequest` 명령은 그대로다.
+- 서버의 agy: 임시 폴더 훅(`antigravity-approval.ts`의 `agyNotesScript`). `PreInvocation`의 `injectSteps`와 `Stop`의 `{"decision":"continue"}`를 쓴다. 대화 내용은 보내지 않고, 그 말을 Harbor가 넣었는지만 알린다. `PreInvocation`은 프로젝트가 하나라도 있을 때 만든 터미널에만 넣고, `Stop`은 언제나 넣는다(2.10.0). 한 번의 요청은 모두 합쳐 3초까지만 기다린다.
 - 이 PC의 agy: `desktop/antigravity.cjs`가 요청 뒤에 `<harbor-notes>` 블록을 붙인다. 기록에는 남기지 않는다.
 - 어느 경로든 Harbor가 답하지 않으면 몇 초 안에 노트 없이 진행한다. 서버의 agy 훅은 한 번 실패하면 2분 동안 다시 묻지 않는다(`harbor-notes.quiet`). 그다음 요청은 `missed`를 함께 보내고, Harbor는 그 대화에 노트를 처음부터 다시 준다. `harbor_notes_*` 도구가 없는 SSH 대화는 `python3 ~/.harbor/notes.py`로 읽고 쓴다.
 
@@ -1291,7 +1291,28 @@ VS Code 확장의 실제 내부 동작과 동일하다고 설명하지 않는다
 
 ## 네이티브 세션 간 질문·답장 구현
 
-1.1.0의 메시지 경로는 터미널별 MCP 인증 → `PeerDelivery` → `Mailbox` → 수신 CLI → 인증된 `harbor_reply` → 송신 CLI다. UI 전송과 실제 AI 도구 전송의 작성자를 구분한다. 세션 이름이 모호하면 임의로 첫 세션을 선택하지 않는다. `harbor_ask`는 최대 50초 동안 실제 답장을 기다리고 대기 중이면 원래 요청 ID를 반환한다. `harbor_ask_result`는 해당 네이티브 대화가 보낸 질문만 조회한다. 서로 질문을 기다리는 경우 추가 대기를 피하고 ID를 반환한다.
+### 세션끼리의 대화 (2.10.0)
+
+사용자가 원한 것: 지금 대화하던 AI에게 "다른 세션이랑 얘기하면서 해 봐"라고 하면, 그 AI가 Harbor를 통해 열려 있는 다른 세션과 여러 번 주고받고 반박하며 일을 발전시키는 것. 팀(역할을 나눠 긴 일을 맡기는 곳)과 다른 기능이고, 탭을 따로 만들지 않는다.
+
+- **흐름.** 묻는 AI가 `harbor_ask`를 부르고 기다린다. 상대는 그것을 **프롬프트로** 받아 평소처럼 답하고, **그 차례의 마지막 말이 그대로 답이 된다**(`PeerTalk`, `peer-talk.ts`). 답장 도구가 필요 없다. 다음 질문도 같은 도구다. 주고받는 순서와 멈출 때는 도구의 안내문(`peer-tools.ts`의 `peerInstructions`)에만 있다. Harbor는 진행을 대신 정하지 않는다.
+- **전하는 길.** 한 메시지는 한 길로만 간다.
+  - Codex: 쉬고 있을 때만 `thread/queue/add`로 하나씩. 일하는 중에 넣으면 Codex의 대기열에서 Codex 자신의 기다림 뒤에 서게 되어 둘이 서로 물을 때 멈춘다.
+  - 훅으로 연 Claude와 셸의 agy: 쉬고 있으면 `PeerKnocks` → `Terminals.enter`가 **비어 있는 입력칸**에 넣고 보낸다. 적던 글, 질문 창, 최근 1.5초의 입력이 있으면 넣지 않고 2초마다 다시 본다. 넣는 동안 사용자가 친 글자는 붙들었다가 뒤에 보낸다. 넣기 직전에 `reserveQueue`로 적어 두므로 두 번 넣지 않는다. 하루가 지난 메시지는 받은함에만 두고 넣지 않는다.
+  - 일하는 Claude: `PostToolUse` 훅의 문맥으로 주고 `harbor_reply`로 답하게 한다. 잊으면 `Stop`에서 한 번 묻고, 그다음 말을 답으로 쓴다.
+  - 채널로 연 Claude와 이 PC의 agy 연동(`desktop/antigravity.cjs`)은 자기 연결로 받는다.
+- **프롬프트의 모양**은 `peer-message.ts`에 있다. 첫 줄 `[Harbor 1a2b3c4d] "이름" 세션(Codex)이 묻습니다. 사용자의 말이 아닙니다.`로 누가 말하는지 CLI의 화면에서도 알 수 있다. 규칙은 훅이 옆에서 따로 말해 준다(`peerPromptNote`). 훅이 없는 곳에는 첫 줄에 함께 적는다(`whole`). Claude는 한꺼번에 들어온 긴 글을 `<pasted_content>`로 싸므로 `withoutPasteMarks`를 거쳐 읽는다.
+- **기다리는 시간.** CLI의 연결 주소가 `?wait=초`로 알린다. Codex와 Claude의 adapter는 600(도구 제한 660초), agy는 170이다. **agy는 MCP 도구를 3분 뒤에 스스로 끊는다**(실제 CLI로 확인). 값이 없는 옛 연결은 50초다. 기다리는 것은 네 가지로 끝난다: 답, 그 AI에게 온 다른 말(`incoming`으로 함께 준다), 사용자가 그 터미널에서 Enter를 누른 것(`release`), 상대에게 15초 넘게 전하지 못한 것(이유를 함께 준다).
+- **승인.** `sessions`, `inbox`, `ask_result`, `reply`는 묻지 않는다. 첫 `ask`, `send`, `open`은 CLI가 평소처럼 묻는다. 사용자가 마지막으로 친 말이 그 상대를 이름이나 종류로 불러 얘기하라고 했으면 묻지 않는다(`invitesPeer`; 붙여넣은 글은 보지 않는다). 한 번 말한 상대와는 더 묻지 않는다. 이 도구들의 PermissionRequest는 상태를 "승인 대기"로 바꾸기 전에 답한다(`ownTool`). 훅의 이벤트는 도구 입력의 `to`를 버리므로 요청의 원문에서 읽는다.
+- **새 세션 열기**(`peer-open.ts`)는 셸 터미널을 만들어 CLI 이름을 친 것처럼 시작한다. 폴더 신뢰나 로그인 질문에는 Harbor가 답하지 않고, 준비되지 않았다고 알린다. 화면에는 `openedBy`인 터미널 옆에 놓고 초점은 옮기지 않는다.
+- **알림.** 다른 세션의 질문으로 시작한 차례와 답을 기다리느라 끝난 차례는 알리지 않는다(`quiet`).
+- **화면.** 세 CLI의 기록에서 이 도구들의 호출과 결과를 `kind: "talk"` 항목으로 바꾼다(`peer-history.ts`의 `talkReader`). PC, 휴대폰, IDE가 같은 항목을 그린다(`TalkText.tsx`). Codex는 답이 온 뒤에야 호출을 기록하므로 그때까지는 메일함의 질문을 보여 준다(`History.asked`). CLI 화면과 맞춰 볼 때는 첫 줄까지 포함한 `promptOnScreen`을 쓴다. 그러지 않으면 같은 질문이 두 번 나온다.
+- **서버의 agy**는 실행마다 만드는 임시 폴더의 `.agents/mcp_config.json`으로 도구를 받는다. 토큰이 든 파일이라 `mktemp -d`(본인만 읽음) 안에만 두고 agy가 끝나면 지운다. agy의 답은 훅에 없으므로 차례가 끝나면 기록에서 읽는다(`readAgyAnswer`).
+- **시험.** `peer-talk.test.ts`, `agent-bridge-talk.test.ts`, `peer-history.test.ts`, `peer-delivery.test.ts`. CLI의 새 판이 나오면 실제 CLI로도 해 본다: 쉬는 Claude 깨우기, 여러 번 주고받기, 끼어들기, Esc, 적던 글, 서로 동시에 묻기.
+
+아래는 1.1.0부터의 구현 기록이다.
+
+1.1.0의 메시지 경로는 터미널별 MCP 인증 → `PeerDelivery` → `Mailbox` → 수신 CLI → 인증된 `harbor_reply` → 송신 CLI다. UI 전송과 실제 AI 도구 전송의 작성자를 구분한다. 세션 이름이 모호하면 임의로 첫 세션을 선택하지 않는다. `harbor_ask_result`는 해당 네이티브 대화가 보낸 질문만 조회한다.
 
 `/bridge/peers`는 별도 루프백 bridge listener에만 등록하며 기존 터미널별 MCP bearer 인증과 외부 Origin 차단을 사용한다. `/runtime`은 네이티브 대화·상태·전달 능력을 등록한다. Codex app-server 포트와 capability token은 콜백에서만 사용하고 UI·지속 저장소·오류 메시지로 보내지 않는다. `/events`는 최대 25초 동안 대화 ID가 일치하는 미전달 메시지를 기다린다. `/ack`는 `offeredAt`만 기록하며 실제 모델 확인으로 표시하지 않는다. `consumedAt`은 수신자의 MCP 도구 확인에서만 기록한다. 동기 답변 도구가 기다리는 동안 해당 답장을 별도 네이티브 턴에도 전달하면 안 된다.
 

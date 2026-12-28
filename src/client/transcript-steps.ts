@@ -6,6 +6,7 @@ export type TranscriptEntry =
   | { kind: "message"; item: MessageItem }
   | { kind: "system"; item: MessageItem; outputs: MessageItem[] }
   | { kind: "commentary"; item: MessageItem }
+  | { kind: "talk"; item: MessageItem }
   | { kind: "step"; key: string; call?: MessageItem; result?: MessageItem }
   | { kind: "item"; item: MessageItem };
 
@@ -57,6 +58,10 @@ export function transcriptEntries(items: MessageItem[]): TranscriptEntry[] {
       );
       continue;
     }
+    if (item.kind === "talk") {
+      entries.push({ kind: "talk", item });
+      continue;
+    }
     if (toolCall(item)) {
       const step = {
         kind: "step" as const,
@@ -97,6 +102,8 @@ export function transcriptSections(items: MessageItem[]) {
     items: MessageItem[];
   }[] = [];
   for (const entry of transcriptEntries(items)) {
+    // The AI only waits again for an answer.
+    if (entry.kind === "talk" && !entry.item.text) continue;
     const kind =
       entry.kind === "step" || entry.kind === "item" ? "work" : "message";
     const records =

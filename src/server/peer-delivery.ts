@@ -1,7 +1,22 @@
 import { EventEmitter } from "node:events";
 import { z } from "zod";
 import type { MailboxMessage } from "../shared/mailbox.js";
+import { ordinaryPeerMessage } from "../shared/peer-message.js";
 import { Mailbox } from "./mailbox.js";
+
+/** What a CLI with Harbor's older adapter can wait for one answer. */
+export const PEER_WAIT_MS = 50_000;
+/** The longest wait: Codex and Claude's adapter give up a minute later. */
+export const PEER_LONG_WAIT_MS = 10 * 60_000;
+const PEER_FRESH_MS = 24 * 60 * 60_000;
+/** The seconds a CLI's connection says it can wait. AgY itself gives a tool
+ * three minutes. */
+export function peerPatience(seconds: unknown): number {
+  const wait = typeof seconds === "string" ? Number(seconds) * 1000 : NaN;
+  return wait >= PEER_WAIT_MS
+    ? Math.min(wait, PEER_LONG_WAIT_MS)
+    : PEER_WAIT_MS;
+}
 
 export const peerRuntimeSchema = z
   .object({
@@ -37,12 +52,20 @@ export interface PeerAnswer {
   reply?: MailboxMessage;
   reason?: string;
   recipientRuntime?: PeerRuntimeStatus;
+  /** What others said to the one that waited, which ended the wait. */
+  incoming?: MailboxMessage[];
 }
 
 /** Native thread identity gates every transport event; no terminal input is written. */
 export class PeerDelivery extends EventEmitter {
   private readonly runtimes = new Map<string, PeerRuntimeStatus>();
   private readonly waiting = new Map<string, Set<string>>();
+  /** Questions whose sender was stopped while it waited. */
+  private readonly abandoned = new Set<string>();
+  /** Messages that Codex holds in its own queue. */
+  private readonly inQueue = new Set<string>();
+  /** Why a message cannot be handed over now, by terminal. */
+  private readonly held = new Map<string, { reason: string; since: number }>();
 
   constructor(private readonly mailbox: Mailbox) {
     super();
@@ -72,6 +95,88 @@ export class PeerDelivery extends EventEmitter {
         delivery: "unavailable",
       });
     this.emit("change");
+  }
+
+  /** The user stepped in while this terminal's AI waits: it goes on at once,
+   * and the answer comes later like any message. */
+  release(terminalId: string): void {
+    if (this.waiting.get(terminalId)?.size) this.emit("release", terminalId);
+  }
+
+  isWaiting(terminalId: string): boolean {
+    return !!this.waiting.get(terminalId)?.size;
+  }
+
+  /** The user stopped the AI while it waited. The answer is kept, but it does
+   * not start the AI again. */
+  abandon(requestId: string): void {
+    this.abandoned.add(requestId);
+    if (this.abandoned.size > 512)
+      this.abandoned.delete(this.abandoned.values().next().value!);
+  }
+
+  /** Says why a message waits before a terminal, or that it no longer does. */
+  hold(terminalId: string, reason?: string): void {
+    if (!reason) {
+      this.held.delete(terminalId);
+      return;
+    }
+    const before = this.held.get(terminalId);
+    this.held.set(terminalId, { reason, since: before?.since ?? Date.now() });
+    this.emit("held", terminalId);
+  }
+
+  /** It stays so: the AI that asked should say it, not wait in silence. */
+  private stuck(terminalId?: string): boolean {
+    const held = terminalId && this.held.get(terminalId);
+    return !!held && Date.now() - held.since > 15_000;
+  }
+
+  /** Codex has it in its own queue now, or has refused it. */
+  queued(messageId: string, yes = true): void {
+    if (!yes) this.inQueue.delete(messageId);
+    else if (this.inQueue.add(messageId).size > 512)
+      this.inQueue.delete(this.inQueue.values().next().value!);
+  }
+
+  /** What stands for a terminal and no one has handed over yet, oldest first.
+   * After a day it is only in the inbox: nobody expects it to start the AI. */
+  undelivered(terminalId: string, sessionId?: string): MailboxMessage[] {
+    return this.mailbox
+      .list(terminalId)
+      .reverse()
+      .filter(
+        (item) =>
+          item.recipient.terminalId === terminalId &&
+          (!item.recipient.sessionId ||
+            !sessionId ||
+            item.recipient.sessionId === sessionId) &&
+          !item.consumedAt &&
+          !item.offeredAt &&
+          !item.queueAttemptedAt &&
+          Date.now() - item.createdAt < PEER_FRESH_MS &&
+          !this.inQueue.has(item.id) &&
+          ordinaryPeerMessage(item) &&
+          !(item.replyToId && this.abandoned.has(item.replyToId)),
+      );
+  }
+
+  /** A question of this conversation is still out, and its answer will start
+   * the AI again. */
+  expects(terminalId: string, sessionId?: string): boolean {
+    return this.mailbox
+      .list(terminalId)
+      .some(
+        (item) =>
+          item.sender.terminalId === terminalId &&
+          item.sender.sessionId === sessionId &&
+          item.purpose === "question" &&
+          ordinaryPeerMessage(item) &&
+          !item.repliedAt &&
+          !this.abandoned.has(item.id) &&
+          Date.now() - item.createdAt < 60 * 60_000 &&
+          this.result(terminalId, item.id, false).status === "pending",
+      );
   }
 
   send(
@@ -158,7 +263,12 @@ export class PeerDelivery extends EventEmitter {
           // A waiting MCP call will deliver its own actual reply, once, as its result.
           !(
             item.replyToId && this.waiting.get(terminalId)?.has(item.replyToId)
-          ),
+          ) &&
+          // It brings along whatever else is said to it meanwhile.
+          !(
+            ordinaryPeerMessage(item) && this.waiting.get(terminalId)?.size
+          ) &&
+          !(item.replyToId && this.abandoned.has(item.replyToId)),
       )
       .slice(0, 20);
     return { sessionId: runtime.sessionId, runtime, messages };
@@ -212,6 +322,10 @@ export class PeerDelivery extends EventEmitter {
       message.recipient.sessionId &&
       recipient?.sessionId &&
       message.recipient.sessionId !== recipient.sessionId;
+    const held =
+      message.recipient.terminalId &&
+      !message.consumedAt &&
+      this.held.get(message.recipient.terminalId)?.reason;
     return {
       requestId,
       threadId: message.threadId,
@@ -229,17 +343,15 @@ export class PeerDelivery extends EventEmitter {
               reason:
                 "Recipient runtime is offline. No answer has been received.",
             }
-          : recipient?.delivery === "hook"
-            ? {
-                reason:
-                  "No actual peer reply has arrived. Delivery is queued for Claude's next input, tool completion or response completion; an idle conversation needs a user-submitted inbox check.",
-              }
-            : recipient?.delivery !== "automatic"
+          : held
+            ? { reason: held }
+            : recipient?.delivery === "poll" ||
+                recipient?.delivery === "unavailable"
               ? {
                   reason:
                     "No actual peer reply has arrived. Automatic delivery is unavailable; the recipient must call harbor_inbox in its own native conversation.",
                 }
-              : { reason: "No actual peer reply has arrived." }),
+              : { reason: "The peer has not answered yet." }),
     };
   }
 
@@ -249,16 +361,42 @@ export class PeerDelivery extends EventEmitter {
     waitMs: number,
     signal?: AbortSignal,
   ): Promise<PeerAnswer> {
-    z.number().int().min(0).max(50000).parse(waitMs);
+    z.number().int().min(0).max(PEER_LONG_WAIT_MS).parse(waitMs);
+    this.abandoned.delete(requestId);
     const current = this.result(terminalId, requestId, false);
+    const session = this.runtime(terminalId)?.sessionId;
+    const incoming = () =>
+      this.undelivered(terminalId, session).filter(
+        (item) => item.replyToId !== requestId,
+      );
+    let released = "";
+    const answer = (consume: boolean): PeerAnswer => {
+      const result = this.result(terminalId, requestId, consume);
+      const said = consume && result.status === "pending" ? incoming() : [];
+      return {
+        ...result,
+        ...(result.status === "pending" && released ? { reason: released } : {}),
+        ...(said.length
+          ? {
+              incoming: said.map((item) =>
+                this.mailbox.consumeMessage(terminalId, item.id, session),
+              ),
+            }
+          : {}),
+      };
+    };
     const recipientId = current.message.recipient.terminalId;
     if (
       current.status !== "pending" ||
       !waitMs ||
       signal?.aborted ||
-      (recipientId && this.waiting.get(recipientId)?.size)
+      incoming().length ||
+      // One that waits as well gets an ordinary question at once instead.
+      (recipientId &&
+        this.waiting.get(recipientId)?.size &&
+        !ordinaryPeerMessage(current.message))
     )
-      return this.result(terminalId, requestId, !signal?.aborted);
+      return answer(!signal?.aborted);
     const waiting = this.waiting.get(terminalId) || new Set<string>();
     if (waiting.has(requestId))
       throw new Error("이 질문의 답변을 이미 기다리고 있습니다.");
@@ -269,12 +407,26 @@ export class PeerDelivery extends EventEmitter {
         const finish = () => {
           clearTimeout(timer);
           this.off("change", changed);
+          this.off("release", stepIn);
+          this.off("held", held);
           signal?.removeEventListener("abort", finish);
           done();
         };
+        const stepIn = (id: string) => {
+          if (id !== terminalId) return;
+          released =
+            "The user pressed Enter in your terminal. See what they say before you go on; the question stays open, and its answer reaches you later.";
+          finish();
+        };
+        const held = (id: string) => {
+          if (id === recipientId && this.stuck(id)) finish();
+        };
         const changed = () => {
           try {
-            if (this.result(terminalId, requestId, false).status !== "pending")
+            if (
+              this.result(terminalId, requestId, false).status !== "pending" ||
+              incoming().length
+            )
               finish();
           } catch {
             finish();
@@ -282,11 +434,13 @@ export class PeerDelivery extends EventEmitter {
         };
         const timer = setTimeout(finish, waitMs);
         this.on("change", changed);
+        this.on("release", stepIn);
+        this.on("held", held);
         signal?.addEventListener("abort", finish, { once: true });
         changed();
         if (signal?.aborted) finish();
       });
-      return this.result(terminalId, requestId, !signal?.aborted);
+      return answer(!signal?.aborted);
     } finally {
       waiting.delete(requestId);
       if (!waiting.size) this.waiting.delete(terminalId);

@@ -1,6 +1,6 @@
 import { answerKey, stoppedTurn, type ConversationTurn } from "./conversation-turns";
 import type { RichTerminalBlock } from "../shared/rich-terminal";
-import { typedPrompt, userMessageView } from "./user-origin";
+import { promptOnScreen, typedPrompt, userMessageView } from "./user-origin";
 import { transcriptEntries } from "./transcript-steps";
 import { questionText } from "./terminal-live-text";
 import type { AgentProvider } from "../shared/agent-provider";
@@ -63,12 +63,19 @@ function turnOutline(items: ConversationTurn["items"]): TurnOutline {
       if (entry.kind === "step" ? !entry.result : entry.item.status === "inProgress") pending++;
       continue;
     }
+    if (entry.kind === "talk") {
+      // A call like any other on the CLI's screen, and its result.
+      if (entry.item.way === "to") calls++;
+      if (entry.item.status === "started") pending++;
+      continue;
+    }
     const { id, kind, dialog } = entry.item;
     if (dialog) continue;
     if (kind === "assistant") pending = 0;
-    // The CLI repeats a command as it was typed, like any other prompt.
+    // The CLI repeats a command as it was typed, like any other prompt, and
+    // what another session said as Harbor entered it.
     const view = entry.kind === "system" ? userMessageView(entry.item) : undefined,
-      text = !view ? entry.item.text : view.origin === "command" ? view.text : "";
+      text = !view ? entry.item.text : view.origin === "command" ? view.text : view.head ? `${view.head}\n\n${view.text}` : "";
     if (text.trim())
       shown.push({
         kind: kind === "user" ? "question" : "text",
@@ -528,7 +535,7 @@ export function unsavedQuestion(
     // A command such as /model is a turn of its own that never ends.
     last = [...turns]
       .reverse()
-      .find((turn) => turn.items.some((item) => item.kind !== "user" || typedPrompt(item)));
+      .find((turn) => turn.items.some((item) => item.kind !== "user" || promptOnScreen(item) !== undefined));
   const stopped = stoppedTurn(last);
   if ((!codex && state.provider !== "claude") || (last && !last.complete && !stopped)) return;
   const limit = liveArea(frame, state.provider)?.start;
@@ -557,7 +564,14 @@ export function unsavedQuestion(
   const seen = (known: string) => [...questions, ...queued].some((text) => unspaced(text) === unspaced(known));
   // A Codex turn that still runs is read as interrupted as well. Then the
   // notice belongs to an earlier turn, and this one's question is below it.
-  if (stopped && last!.items.some((item) => typedPrompt(item) && seen(item.text))) return;
+  if (
+    stopped &&
+    last!.items.some((item) => {
+      const text = promptOnScreen(item);
+      return text !== undefined && seen(text);
+    })
+  )
+    return;
   if (state.known && seen(state.known)) return state.known;
   const [text] = questions;
   // Without any record, earlier questions on the screen would be lost. And

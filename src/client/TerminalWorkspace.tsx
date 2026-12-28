@@ -648,6 +648,29 @@ export default function TerminalWorkspace({
     window.addEventListener("harbor-terminal-place", receive);
     return () => window.removeEventListener("harbor-terminal-place", receive);
   }, [popoutId]);
+  // One that an AI opened to talk with stands beside it.
+  const knownIds = useRef<Set<string>>(undefined);
+  useEffect(() => {
+    if (popoutId || !ready) return;
+    const known = knownIds.current;
+    knownIds.current = new Set(terminals.map((t) => t.id));
+    const opened = known
+      ? terminals.filter(
+          (t) =>
+            t.openedBy && !known.has(t.id) && shownIds.includes(t.openedBy),
+        )
+      : [];
+    if (opened.length && shownIds.length < 16)
+      setPlacements((previous) => [
+        ...previous,
+        ...opened.map((t) => ({
+          terminalId: t.id,
+          targetTerminalId: t.openedBy,
+          edge: "right" as const,
+          background: true,
+        })),
+      ]);
+  }, [terminals, popoutId, ready]);
   useEffect(() => {
     if (
       !placement ||
@@ -678,17 +701,20 @@ export default function TerminalWorkspace({
         (placement.slot === undefined
           ? previous.focusedId
           : paneIds(previous.tree)[placement.slot]);
+      const placed = placeInTree(
+        previous,
+        placement.terminalId,
+        target,
+        placement.edge,
+        placement.scope,
+      );
       setPanes(
-        placeInTree(
-          previous,
-          placement.terminalId,
-          target,
-          placement.edge,
-          placement.scope,
-        ),
+        placement.background
+          ? { ...placed, focusedId: previous.focusedId }
+          : placed,
       );
     }
-    onFocus(placement.terminalId);
+    if (!placement.background) onFocus(placement.terminalId);
     setPlacements((previous) => previous.slice(1));
   }, [placement, paneKey, terminals]);
   function acceptsDrop(event: DragEvent) {

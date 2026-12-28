@@ -69,9 +69,9 @@ export class MobileConversations {
           sessionId,
           provider,
           items: detail.items
-            .filter((item) => item.kind === "user" || item.kind === "assistant")
+            .filter((item) => ["user", "assistant", "talk"].includes(item.kind))
             .map(
-              ({ id, turnId, kind, text, at, imageCount, phase, turnStatus, midTurn, origin, detail, questions }) => ({
+              ({ id, turnId, kind, text, at, imageCount, phase, turnStatus, midTurn, origin, detail, questions, way }) => ({
                 id,
                 turnId,
                 kind,
@@ -84,7 +84,8 @@ export class MobileConversations {
                 // Without it a notice reads as something the user said.
                 ...(origin ? { origin } : {}),
                 // Only a sender's name is shown; a summary can be very long.
-                ...(origin === "channel" && detail ? { detail } : {}),
+                ...((origin === "channel" || way) && detail ? { detail } : {}),
+                ...(way ? { way } : {}),
                 ...(questions ? { questions } : {}),
               }),
             ),

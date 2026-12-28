@@ -1,0 +1,21 @@
+.talk-text[data-folded] {
+  max-height: 14em;
+  overflow: hidden;
+  mask-image: linear-gradient(#000 calc(100% - 3em), transparent);
+}
+.talk-text .markdown > :first-child {
+  margin-top: 0;
+}
+.talk-text .markdown > :last-child {
+  margin-bottom: 0;
+}
+.talk-more {
+  margin-top: 4px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: max(12px, 0.9em);
+  cursor: pointer;
+}

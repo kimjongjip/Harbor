@@ -79,6 +79,14 @@ import { HistoryResumer } from "./history-resume.js";
 import { ClaudeHistory } from "./claude-history.js";
 import { Mailbox } from "./mailbox.js";
 import { AgentBridge } from "./agent-bridge.js";
+import { PeerOpener } from "./peer-open.js";
+import { PeerKnocks } from "./peer-talk.js";
+import {
+  ordinaryPeerMessage,
+  parsePeerPrompt,
+  peerMessageMark,
+  peerMessagePrompt,
+} from "../shared/peer-message.js";
 import { createBridgeRouter } from "./bridge-router.js";
 import {
   claudeUsageSnapshot,
@@ -221,7 +229,20 @@ async function withoutMembers<T extends { data: { id: string }[]; nextCursor: st
     cursor = page.nextCursor;
   }
 }
-const notices = new TerminalNotices();
+// The rounds of two sessions that talk are nothing for the user to look at,
+// but a question in between is. A CLI announces both alike, so a moment later
+// its state tells.
+const notices = new TerminalNotices((id) => {
+  const talking = () =>
+    bridge.talk.quiet(id, bridge.peers.runtime(id)?.sessionId);
+  if (!talking()) return false;
+  return new Promise((done) =>
+    setTimeout(() => {
+      const terminal = terminals.list().find((t) => t.id === id);
+      done(talking() && terminal?.agentState !== "waiting");
+    }, 1500),
+  );
+});
 const requests = new Requests(store.directory, {
   terminal: (id) => terminals.list().find((item) => item.id === id),
   host: (id) => store.data.hosts.find((item) => item.id === id),
@@ -231,10 +252,33 @@ const autoApproval = new AutoApproval(
   (id) => terminals.list().find((terminal) => terminal.id === id),
   () => broadcastState(),
 );
+history.asked = (threadId, since) => {
+  const asker = terminals
+    .list()
+    .find((terminal) => terminal.agentSessionId === threadId);
+  return asker
+    ? mailbox
+        .list(asker.id)
+        .filter(
+          (message) =>
+            message.purpose === "question" &&
+            ordinaryPeerMessage(message) &&
+            message.sender.terminalId === asker.id &&
+            message.createdAt >= since,
+        )
+        .map((message) => ({
+          id: message.id,
+          to: message.recipient.title,
+          text: message.text.trim(),
+        }))
+    : [];
+};
 const mailbox = new Mailbox(store.directory, {
   terminal: (id) => terminals.list().find((item) => item.id === id),
   host: (id) => store.data.hosts.find((item) => item.id === id),
 });
+/** The last text of a Codex turn that runs. */
+const codexAnswers = new Map<string, string>();
 const peerFlushes = new Set<string>();
 const peerFlushAgain = new Set<string>();
 const sharedRetry = new Set<string>();
@@ -278,7 +322,9 @@ const codexPeers = new CodexPeerRuntime({
   },
   onDelivered: (id, messageId, sessionId) => {
     try {
-      bridge.ackPeerDelivery(id, messageId, sessionId);
+      const message = bridge.ackPeerDelivery(id, messageId, sessionId);
+      if (ordinaryPeerMessage(message))
+        bridge.talk.prompted(id, peerMessagePrompt(message), sessionId);
     } catch {
       /* The native conversation may have closed. */
     }
@@ -289,9 +335,18 @@ const codexPeers = new CodexPeerRuntime({
   onTurnFailed: (id, sessionId, notice) => {
     research?.nativeFailure(id, sessionId, notice);
   },
-  onTurnCompleted: (id, sessionId, turnId) =>
-    mobile.completions.completed(id, sessionId, `codex-turn:${turnId}`),
+  onTurnCompleted: (id, sessionId, turnId) => {
+    // Codex's own hook usually told already.
+    const last = codexAnswers.get(id);
+    bridge.talk.answered(id, last, sessionId, turnId);
+    codexAnswers.delete(id);
+    if (!bridge.talk.quiet(id, sessionId))
+      mobile.completions.completed(id, sessionId, `codex-turn:${turnId}`);
+  },
+  onTurnStopped: (id, sessionId, turnId) =>
+    bridge.talk.ended(id, sessionId, turnId),
   onAnswer: (id, answer) => {
+    if (answer.phase !== "commentary") codexAnswers.set(id, answer.text);
     const terminal = terminals
       .list()
       .find((item) => item.id === id && !item.exited);
@@ -358,13 +413,20 @@ async function flushPeerMessages(id: string) {
       return;
     }
     for (const message of events.messages) {
-      if (
-        !(await codexPeers.deliver(id, {
-          ...message,
-          recipientSessionId: message.recipient.sessionId,
-        }))
-      )
-        break;
+      const ordinary = ordinaryPeerMessage(message);
+      // One that works gets it when it is done. In Codex's queue it would
+      // stand behind a question of its own that waits for this very session.
+      if (ordinary && bridge.peers.runtime(id)?.state !== "idle") continue;
+      if (ordinary) bridge.peers.queued(message.id);
+      const taken = await codexPeers.deliver(id, {
+        ...message,
+        prompt: bridge.codexPrompt(id, message),
+        recipientSessionId: message.recipient.sessionId,
+      });
+      if (!taken && ordinary) bridge.peers.queued(message.id, false);
+      if (!taken) break;
+      // One begins a turn; the next waits for its end.
+      if (ordinary) break;
     }
   } catch {
     if (shared && !sharedRetry.has(id)) {
@@ -499,7 +561,135 @@ terminals.configureNotes(
         notes.store.list().some((notebook) => notebook.kind === "project"),
     ) ?? false,
 );
-const bridge = new AgentBridge(mailbox, {
+const peerOpener: PeerOpener = new PeerOpener({
+  terminals: () => terminals.list(),
+  host: (id) => hub.host(id),
+  create: async (host, cwd, options) => {
+    const opened = await terminals.create(
+      host,
+      cwd,
+      await passwordFor(host.id),
+      options,
+    );
+    broadcastState();
+    return opened;
+  },
+  runtime: (id) => bridge.peers.runtime(id),
+  input: (id) => terminals.promptInput(id),
+});
+/** AgY on a server at work, by its own hooks. */
+const agyWorks = new Set<string>();
+/** AgY keeps its answer in its record alone: what it said to another session
+ * is read there when its turn ends, and now and then when no hook tells. */
+const agyReads = new Map<string, ReturnType<typeof setTimeout>>();
+function readAgyAnswer(id: string, tries = 0) {
+  clearTimeout(agyReads.get(id));
+  agyReads.delete(id);
+  const asked = bridge.talk.answering(id);
+  const terminal = terminals.list().find((t) => t.id === id && !t.exited);
+  if (!asked || terminal?.agentKind !== "antigravity") return;
+  const { hostId, agentSessionId: sessionId, cwd } = terminal;
+  const again = () => {
+    if (bridge.talk.answering(id) === asked && !agyReads.has(id))
+      agyReads.set(
+        id,
+        setTimeout(
+          () => readAgyAnswer(id, tries + 1),
+          tries < 4 ? 700 : 15_000,
+        ).unref(),
+      );
+  };
+  if (!sessionId) {
+    again();
+    return;
+  }
+  void (async () => {
+    const host = hub.host(hostId);
+    await passwordFor(hostId);
+    const { items } = await files.nativeAgyPage(host, sessionId, cwd);
+    const from = items.findIndex(
+      (item) =>
+        item.kind === "user" &&
+        parsePeerPrompt(item.text)?.mark === peerMessageMark(asked),
+    );
+    const next = items.findIndex((item, i) => i > from && item.kind === "user");
+    const answer = items
+      .slice(from + 1, next < 0 ? undefined : next)
+      .filter((item) => item.phase === "final_answer")
+      .at(-1);
+    if (from >= 0 && answer && bridge.talk.answering(id) === asked)
+      bridge.talk.answered(id, answer.text, sessionId);
+  })()
+    .catch(() => {})
+    .finally(again);
+}
+const peerKnocks = new PeerKnocks({
+  next: (id) => {
+    const terminal = terminals.list().find((t) => t.id === id);
+    if (
+      !terminal ||
+      terminal.exited ||
+      terminal.connectionState !== "connected"
+    )
+      return;
+    if (terminal.agentKind === "claude") {
+      const runtime = bridge.peers.runtime(id);
+      return runtime?.kind === "claude" &&
+        runtime.delivery === "hook" &&
+        runtime.state === "idle"
+        ? bridge.peers.undelivered(id, runtime.sessionId)[0]
+        : undefined;
+    }
+    // Its spinner draws all the time while it works.
+    return terminal.agentKind === "antigravity" &&
+      terminal.program !== "antigravity" &&
+      !(
+        agyWorks.has(id) &&
+        Date.now() - (terminals.lastOutput(id) ?? 0) < 5_000
+      )
+      ? bridge.peers.undelivered(id, terminal.agentSessionId)[0]
+      : undefined;
+  },
+  enter: (id, message, begin) => {
+    const agy = terminals.list().find((t) => t.id === id)?.agentKind === "antigravity";
+    return terminals.enter(
+      id,
+      peerMessagePrompt(message, agy ? "whole" : "short"),
+      begin,
+    );
+  },
+  entered: (id, message) => {
+    const terminal = terminals.list().find((t) => t.id === id);
+    // Claude's own hook tells the same.
+    if (terminal?.agentKind !== "antigravity") return;
+    bridge.talk.prompted(
+      id,
+      peerMessagePrompt(message),
+      terminal.agentSessionId,
+    );
+    agyReads.set(
+      id,
+      setTimeout(() => readAgyAnswer(id, 4), 15_000).unref(),
+    );
+  },
+  reserve: (id, message) =>
+    mailbox.reserveQueue(
+      id,
+      message.id,
+      message.recipient.sessionId ?? "",
+    ),
+  held: (id, reason) => bridge.peers.hold(id, reason),
+});
+const bridge: AgentBridge = new AgentBridge(mailbox, {
+  openPeer: (id, input) => peerOpener.open(id, input),
+  onAntigravityTurn: (id, working) => {
+    if (working) agyWorks.add(id);
+    else agyWorks.delete(id);
+  },
+  onAntigravityStop: (id) => {
+    readAgyAnswer(id);
+    peerKnocks.look(id);
+  },
   notes: () => notes,
   day: () => dayLog,
   dialogOpen: async (id) => (await terminals.promptInput(id)) === "unknown",
@@ -582,6 +772,7 @@ const bridge = new AgentBridge(mailbox, {
         m.kind === "assistant" &&
         m.turnStatus === "completed",
     );
+    bridge.talk.answered(id, answer?.text, sessionId);
     if (
       !answer?.text ||
       !terminals
@@ -601,7 +792,8 @@ const bridge = new AgentBridge(mailbox, {
         columns: 80,
         viewportRows: 30,
       });
-    mobile.completions.completed(id, sessionId, turnId);
+    if (!bridge.talk.quiet(id, sessionId))
+      mobile.completions.completed(id, sessionId, turnId);
   },
   onClaudeEvent: (id, event) => {
     if (
@@ -894,8 +1086,15 @@ terminals.configureLocalEnvironment(() => cliUpdates.environment());
 bridge.peers.on("change", () => {
   queueMicrotask(() => research.tick());
   for (const terminal of terminals.list())
-    if (terminal.agentKind === "codex" && !terminal.exited)
-      void flushPeerMessages(terminal.id);
+    if (terminal.exited) continue;
+    else if (terminal.agentKind === "codex") void flushPeerMessages(terminal.id);
+    else if (terminal.agentKind) peerKnocks.look(terminal.id);
+});
+// The user steps in while their AI waits for another session's answer. What
+// they typed is on its way to the CLI first.
+terminals.on("entered", (id) => {
+  if (bridge.peers.isWaiting(id))
+    setTimeout(() => bridge.peers.release(id), 300).unref();
 });
 const files = new Files((id) => hub.passwords.get(id));
 const workMonitor = new TerminalWorkMonitor(files);
@@ -2065,7 +2264,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.9.0" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.10.0" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -3568,7 +3767,13 @@ terminals.on("change", rememberLocal);
 rememberLocal();
 terminalAnnotations.retain(new Set(terminals.list().map((t) => t.id)));
 sideChats.retain(new Set(terminals.list().map((t) => t.id)));
-terminals.on("closed", (id) => sideChats.forget(id));
+terminals.on("closed", (id) => {
+  sideChats.forget(id);
+  clearTimeout(agyReads.get(id));
+  agyReads.delete(id);
+  agyWorks.delete(id);
+  codexAnswers.delete(id);
+});
 richTerminals.on("block", (id, block) => {
   mobile.answersChanged(id);
   for (const [socket, subscription] of subscriptions)
@@ -3625,6 +3830,7 @@ function shutdown(reason: "signal-int" | "signal-term" | "desktop-request") {
   clearInterval(researchTick);
   research.shutdown();
   clearInterval(heartbeat);
+  peerKnocks.dispose();
   codexPeers.disposeAll();
   ideChats.close();
   hub.shutdown();

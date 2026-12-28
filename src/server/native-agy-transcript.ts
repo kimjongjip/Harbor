@@ -1,4 +1,8 @@
 import type { MessageItem } from "../shared/types.js";
+import { talkCall } from "../shared/peer-history.js";
+
+/** What Harbor's own tools answer, below AgY's lines about the call. */
+const harborResult = /^\{"(?:request|messageId)":.*\}$/m;
 
 export const agyId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 // Scope to a single tmux pane and same-account descendants. Only a live agy
@@ -94,6 +98,11 @@ export function agyTimelineStep(line: string): MessageItem[] {
     for (const [index, call] of r.tool_calls.slice(0, 128).entries()) {
       if (typeof call?.name !== "string") continue;
       const args = call.args || {};
+      const said = call.name === "call_mcp_tool" && args.ServerName === "harbor" ? talkCall(args.ToolName, args.Arguments) : undefined;
+      if (said) {
+        items.push({id: id+"-call-"+index, toolUseId:"agy-tool-"+(r.step_index+1+index), ...said, status:"started"});
+        continue;
+      }
       const label = call.name === "run_command" ? args.CommandLine :
         call.name === "manage_task" ? [args.Action,args.TaskId].filter(v=>typeof v==="string").join(" ") :
         args.TargetFile ?? args.Path ?? args.query ?? args.toolSummary;
@@ -106,7 +115,7 @@ export function agyTimelineStep(line: string): MessageItem[] {
     const summary = typeof r.content === "string" ? r.content.match(/^Command exited with code (-?\d+)\./m) : null;
     const failed = r.status === "ERROR" || (!!summary && Number(summary[1]) !== 0);
     const detail = typeof r.error === "string" && r.error ? r.error.slice(0,2048) :
-      summary?.[0] ?? (r.status === "RUNNING" ? "백그라운드 실행 중" : failed ? "실패" : "완료");
+      harborResult.exec(r.content ?? "")?.[0] ?? summary?.[0] ?? (r.status === "RUNNING" ? "백그라운드 실행 중" : failed ? "실패" : "완료");
     items.push({id,kind:"tool",toolUseId:"agy-tool-"+r.step_index,text:"도구 결과",detail,
       status:failed ? "failed" : r.status === "RUNNING" ? "running" : "completed"});
   }

@@ -1,5 +1,6 @@
 import type { MailboxMessage } from "../shared/mailbox.js";
 import type { ResearchLab } from "../shared/research.js";
+import { ordinaryPeerMessage, peerMessagePrompt } from "../shared/peer-message.js";
 import { CLAUDE_PEER_CHANNEL_INSTRUCTIONS } from "./claude-peer-channel.js";
 
 /** A hook is a native turn boundary, not an idle push channel or model receipt. */
@@ -43,7 +44,34 @@ export function claudeHookMessageActive(
   return revision === undefined || revision === lab.revision;
 }
 
-export function claudeHookBatch(messages: MailboxMessage[]) {
+/** Claude Code writes longer hook text to a file instead of showing it. */
+const TEXT_LIMIT = 9_000;
+
+/** What other sessions said while Claude works for its user. */
+function ordinaryBatch(messages: MailboxMessage[]) {
+  const selected: MailboxMessage[] = [];
+  const cut = new Set<string>();
+  const texts: string[] = [];
+  for (const message of messages) {
+    let text = peerMessagePrompt(message, "during");
+    const used = texts.join("\n\n").length;
+    if (used && used + text.length > TEXT_LIMIT) break;
+    if (text.length > TEXT_LIMIT) {
+      text =
+        text.slice(0, TEXT_LIMIT - 200) +
+        "\n\n(Harbor: 길어서 잘렸습니다. harbor_inbox로 전체를 읽으세요.)";
+      cut.add(message.id);
+    }
+    texts.push(text);
+    selected.push(message);
+  }
+  return { messages: selected, cut, context: texts.join("\n\n") };
+}
+
+export function claudeHookBatch(all: MailboxMessage[]) {
+  // Joint research goes first, with an envelope of its own.
+  const messages = all.filter((message) => !ordinaryPeerMessage(message));
+  if (!messages.length) return ordinaryBatch(all);
   const envelopes: object[] = [];
   const selected: MailboxMessage[] = [];
   for (const m of messages) {
@@ -70,6 +98,7 @@ export function claudeHookBatch(messages: MailboxMessage[]) {
   }
   return {
     messages: selected,
+    cut: new Set<string>(),
     context: selected.length
       ? `${CLAUDE_PEER_CHANNEL_INSTRUCTIONS}\nHarbor messages for this native conversation follow as JSON data. Fetch them with harbor_inbox to confirm actual receipt before reporting or replying. Do not invent a user's approval.\n${JSON.stringify(envelopes)}`
       : "",

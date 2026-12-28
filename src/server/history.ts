@@ -1,7 +1,8 @@
 import { RpcClient, RpcResponseSizeError } from "./rpc.js";
 import { processCommand } from "./ssh.js";
 import { sshCodexChannel } from "./ssh-connect.js";
-import { historyItem } from "./history-items.js";
+import { historyItems } from "./history-items.js";
+import { openQuestionId } from "../shared/peer-history.js";
 import { historyActivities } from "./history-activity.js";
 import type { HostConfig, MessageItem } from "../shared/types.js";
 import { researchEfforts } from "../shared/research.js";
@@ -154,6 +155,11 @@ export class History {
   private pageSizes = new Map<string, number>();
   private oversizedTurns = new Map<string, string>();
   private stopped = false;
+  /** What this session asked another one since a time. */
+  asked?: (
+    threadId: string,
+    since: number,
+  ) => { id: string; to: string; text: string }[];
   constructor(
     private readonly create: Connect = connect,
     private readonly idleMs = 60_000,
@@ -492,9 +498,7 @@ export class History {
           ? turn.status
           : "unknown";
         let begun = false;
-        for (const raw of turn.items || []) {
-          const item = historyItem(raw, turn.id);
-          if (!item) continue;
+        for (const item of (turn.items || []).flatMap((raw: any) => historyItems(raw, turn.id)) as MessageItem[]) {
           item.turnStatus = turnStatus;
           if (item.kind === "user") {
             if (begun) item.midTurn = true;
@@ -506,7 +510,7 @@ export class History {
             const at = Number(item.kind === "user" ? turn.startedAt : turn.completedAt);
             if (at) item.at = at < 1e11 ? at * 1000 : at;
           }
-          if (["user", "assistant", "notice"].includes(item.kind)) {
+          if (["user", "assistant", "talk", "notice"].includes(item.kind)) {
             items.push(item);
             if (options.includeActivity) timeline.push(item);
           } else if (options.includeActivity) {
@@ -514,13 +518,35 @@ export class History {
           }
         }
       }
+      // Codex records such a call only with its answer, minutes later.
+      const last = turns.at(-1),
+        since = Number(last?.startedAt);
+      if (!cursor && since && last.status !== "completed")
+        for (const question of this.asked?.(
+          threadId,
+          since < 1e11 ? since * 1000 : since,
+        ) ?? []) {
+          if (items.some((item) => item.id === openQuestionId(question.id))) continue;
+          const item: MessageItem = {
+            id: openQuestionId(question.id),
+            turnId: last.id,
+            kind: "talk",
+            way: "to",
+            text: question.text,
+            detail: question.to,
+            status: "started",
+            turnStatus: last.status === "inProgress" ? "inProgress" : "interrupted",
+          };
+          items.push(item);
+          if (options.includeActivity) timeline.push(item);
+        }
       // The newest work (often a running turn) gets the preview budget first.
       const previews = historyActivities.previewAll(
         host,
         "codex",
         threadId,
         timeline,
-        (item) => !["user", "assistant", "notice"].includes(item.kind),
+        (item) => !["user", "assistant", "talk", "notice"].includes(item.kind),
       );
       return {
         thread,

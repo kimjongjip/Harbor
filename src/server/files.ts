@@ -1,3 +1,4 @@
+import { talkReader } from "../shared/peer-history.js";
 import { agyId, agyTimelineStep } from "./native-agy-transcript.js";
 import type { HistoryDetail } from "../shared/history.js";
 import { createReadStream, createWriteStream } from "node:fs";
@@ -359,6 +360,7 @@ export class Files {
       right = left;
     }
     items.reverse();
+    const shown = items.flatMap(talkReader());
     const page: HistoryDetail = {
       thread: {
         id,
@@ -371,8 +373,8 @@ export class Files {
         source: "cli",
         active: true,
       },
-      items: items.filter(item => item.kind === "assistant" || item.kind === "user"),
-      timeline: items,
+      items: shown.filter(item => ["assistant", "user", "talk"].includes(item.kind)),
+      timeline: shown,
       nextCursor: older > 0 ? String(older) : null,
     };
     this.agyPages.set(key, { stamp, at: Date.now(), page });

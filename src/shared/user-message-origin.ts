@@ -1,3 +1,5 @@
+import { parsePeerPrompt, peerPromptOnScreen } from "./peer-message.js";
+
 /** Non-typed records that native CLIs store as "user" messages. */
 export type UserMessageOrigin =
   | "command"
@@ -13,6 +15,8 @@ export interface ClassifiedUserMessage {
   /** Display text; the stored record is never changed. */
   text: string;
   detail?: string;
+  /** What the CLI's screen shows above the text. */
+  head?: string;
   /** The native CLI answers this record as a new turn. */
   startsTurn: boolean;
   /** Pure model-facing boilerplate (caveats, reminders) with nothing to show. */
@@ -90,9 +94,23 @@ function harborEnvelope(text: string): ClassifiedUserMessage | undefined {
   }
 }
 
+/** What another session said, or the user from the message box. */
+function peerPrompt(text: string): ClassifiedUserMessage | undefined {
+  const said = parsePeerPrompt(text);
+  return (
+    said && {
+      origin: "channel",
+      text: said.text,
+      head: said.head,
+      ...(said.from ? { detail: said.from } : {}),
+      startsTurn: true,
+    }
+  );
+}
+
 /** A prompt on a CLI's screen, wrapped or cut there, that nobody typed. */
 export const generatedPrompt = (text: string) =>
-  harborCodexPrefixes.some((prefix) => text.startsWith(prefix)) || !!classifyUserMessage(text).origin;
+  peerPromptOnScreen(text) || harborCodexPrefixes.some((prefix) => text.startsWith(prefix)) || !!classifyUserMessage(text).origin;
 
 /** An answer to a question that the AI asked, as Codex prints it. */
 export const questionReply = (question: unknown, answer: string) =>
@@ -126,6 +144,8 @@ export function classifyUserMessage(
   originKind?: unknown,
 ): ClassifiedUserMessage {
   const text = raw.trim();
+  const peer = peerPrompt(withoutPasteMarks(text));
+  if (peer) return peer;
   if (typeof originKind === "string") {
     if (typedOrigins.has(originKind)) return typed(raw);
     const generated = generatedOrigins[originKind];

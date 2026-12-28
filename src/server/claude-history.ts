@@ -386,7 +386,7 @@ export class ClaudeHistory {
       const { activityOmitted, ...messages } = assembleClaudeHistory(projected.reverse(), !!options.includeActivity);
       if (messages.timeline) {
         // The newest work (often a running turn) gets the preview budget first.
-        messages.timeline = historyActivities.previewAll(host, 'claude', id, messages.timeline, item => item.kind !== 'user' && item.kind !== 'assistant');
+        messages.timeline = historyActivities.previewAll(host, 'claude', id, messages.timeline, item => item.kind !== 'user' && item.kind !== 'assistant' && item.kind !== 'talk');
       }
       const waiting = cursor ? [] : claudeWaiting(queue);
       const notice = [

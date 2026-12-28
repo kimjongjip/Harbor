@@ -1,4 +1,5 @@
 import type { MessageItem } from "../shared/types.js";
+import { openQuestionId, talkCall, talkReader, talkResult } from "../shared/peer-history.js";
 import { normalizeItem } from "./session.js";
 import { classifyUserMessage, codexQuestionReply } from "../shared/user-message-origin.js";
 
@@ -13,6 +14,21 @@ const publicArguments = (value: unknown): string => {
   return ["command", "file_path", "path", "pattern", "query", "description", "target", "recipient", "message", "question", "prompt"]
     .flatMap(key => typeof input[key] === "string" ? [`${key}: ${input[key]}`] : []).join("\n");
 };
+
+/** One saved item, or what this AI and another session said with it. */
+export function historyItems(raw: any, turnId?: string): MessageItem[] {
+  const said = raw?.type === "mcpToolCall" && raw.server === "harbor" ? talkCall(raw.tool, raw.arguments) : undefined;
+  const item = historyItem(raw, turnId);
+  if (!item) return [];
+  if (!said) return [item];
+  const read = talkReader(), status = raw.status === "inProgress" ? "started" : raw.status;
+  const asked = raw.tool === "harbor_ask" && talkResult(textBlocks(raw.result?.content))?.id;
+  return [
+    { id: asked ? openQuestionId(asked) : item.id, ...(turnId ? { turnId } : {}), ...said, status, toolUseId: item.id },
+    ...(status === "started" ? [] : [{ ...item, id: `${item.id}:said`, kind: "tool" as const, toolUseId: item.id, text: "도구 결과",
+      detail: textBlocks(raw.result?.content) || text(raw.error?.message) }]),
+  ].flatMap(read);
+}
 
 /** History keeps exact saved public text; display-size limits belong to lazy previews. */
 export function historyItem(raw: any, turnId?: string): MessageItem | null {
@@ -29,6 +45,7 @@ export function historyItem(raw: any, turnId?: string): MessageItem | null {
         item.origin = generated.origin;
         item.text = generated.text;
         if (generated.detail) item.detail = generated.detail;
+        if (generated.head) item.head = generated.head;
       }
       break;
     }

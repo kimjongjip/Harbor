@@ -1,3 +1,4 @@
+import { parsePeerPrompt } from "../shared/peer-message.js";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createConnection } from "node:net";
@@ -883,16 +884,16 @@ test("unsupported native queuing leaves the message pending without a false rece
 });
 
 test("peer replies return as task context without demanding another automatic reply", () => {
-  const prompt = codexPeerPrompt({ ...peer, replyToId: "original-question" });
-  assert.match(prompt, /Use the reply as context for your original task/);
-  assert.match(prompt, /Do not send an automatic acknowledgement/);
-  assert.doesNotMatch(prompt, /using the harbor_reply tool/);
-  assert.deepEqual(JSON.parse(prompt.slice(prompt.indexOf("\n") + 1)), {
-    messageId: peer.id,
+  const prompt = codexPeerPrompt({
+    ...peer,
+    id: "1a2b3c4d-0000-4000-8000-000000000000",
     replyToId: "original-question",
-    from: peer.sender,
-    text: peer.text,
   });
+  const said = parsePeerPrompt(prompt)!;
+  assert.equal(said.from, peer.sender.title);
+  assert.equal(said.text, peer.text);
+  assert.match(said.head, /답입니다\. 사용자의 말이 아닙니다/);
+  assert.doesNotMatch(prompt, /harbor_reply/);
 });
 
 test("lab peer questions carry current scope while replies stay context rather than another assignment", () => {

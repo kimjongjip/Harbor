@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import express from "express";
 import { Mailbox } from "./mailbox.js";
 import { AgentBridge } from "./agent-bridge.js";
-import { PeerDelivery } from "./peer-delivery.js";
+import { PeerDelivery, peerPatience } from "./peer-delivery.js";
 import type { TerminalInfo } from "../shared/types.js";
 
 test("Claude preparation requests wait for native Stop without claiming model receipt", async (t) => {
@@ -163,20 +163,10 @@ test("a transport offer is distinct from model receipt and bound to the original
   assert.throws(() => peers.result("c", question.id), /보낸 질문/);
 });
 
-test("bounded waits deliver only the real correlated reply once and avoid cross-ask deadlock", async (t) => {
+test("bounded waits deliver only the real correlated reply once", async (t) => {
   const { mailbox, peers } = await fixture(t);
   const question = peers.send("a", "b", "Why use a queue?", "question");
   const waiting = peers.wait("a", question.id, 1000);
-  const crossQuestion = peers.send(
-    "b",
-    "a",
-    "Which queue do you mean?",
-    "question",
-  );
-  const started = Date.now();
-  const crossResult = await peers.wait("b", crossQuestion.id, 1000);
-  assert.equal(crossResult.status, "pending");
-  assert.ok(Date.now() - started < 500);
   const reply = mailbox.replyAgent(
     "b",
     question.id,
@@ -205,7 +195,66 @@ test("bounded waits deliver only the real correlated reply once and avoid cross-
   abort.abort();
   assert.equal((await cancelledWait).status, "pending");
   assert.equal(mailbox.find(pending.id)?.consumedAt, undefined);
-  await assert.rejects(peers.wait("a", pending.id, 50001));
+  await assert.rejects(peers.wait("a", pending.id, 600_001));
+});
+
+test("two that ask each other both get an answer: what is said to one that waits ends its wait", async (t) => {
+  const { mailbox, peers } = await fixture(t);
+  const question = peers.send("a", "b", "Why use a queue?", "question");
+  const waiting = peers.wait("a", question.id, 60_000);
+  const cross = peers.send("b", "a", "Which queue do you mean?", "question");
+  const interrupted = await waiting;
+  assert.equal(interrupted.status, "pending");
+  assert.deepEqual(interrupted.incoming?.map((item) => item.id), [cross.id]);
+  assert.ok(mailbox.find(cross.id)?.consumedAt);
+  assert.equal(peers.events("a", "native-a").messages.length, 0);
+  // The other one hears of the first question the same way.
+  const told = await peers.wait("b", cross.id, 60_000);
+  assert.deepEqual(told.incoming?.map((item) => item.id), [question.id]);
+  const back = peers.wait("b", cross.id, 60_000);
+  mailbox.replyAgent("a", cross.id, "The one of the turns.", "native-a");
+  assert.equal((await back).reply?.text, "The one of the turns.");
+  const again = peers.wait("a", question.id, 60_000);
+  mailbox.replyAgent("b", question.id, "To keep the order.", "native-b");
+  assert.equal((await again).reply?.text, "To keep the order.");
+});
+
+test("a user who steps in ends the wait, and the answer still comes", async (t) => {
+  const { mailbox, peers } = await fixture(t);
+  const question = peers.send("a", "b", "Why use a queue?", "question");
+  const waiting = peers.wait("a", question.id, 60_000);
+  assert.equal(peers.isWaiting("a"), true);
+  peers.release("b");
+  assert.equal(peers.isWaiting("a"), true);
+  peers.release("a");
+  const result = await waiting;
+  assert.equal(result.status, "pending");
+  assert.match(result.reason!, /user pressed Enter/);
+  assert.equal(peers.isWaiting("a"), false);
+  assert.equal(peers.expects("a", "native-a"), true);
+  const reply = mailbox.replyAgent("b", question.id, "To keep the order.", "native-b");
+  assert.equal(peers.expects("a", "native-a"), false);
+  assert.deepEqual(peers.events("a", "native-a").messages.map((item) => item.id), [reply.id]);
+});
+
+test("a message of yesterday stays in the inbox and starts no AI by itself", async (t) => {
+  const f = await fixture(t);
+  f.bind("a", "native-a");
+  f.bind("b", "native-b");
+  const message = f.peers.send("a", "b", "맞나요?");
+  assert.deepEqual(f.peers.undelivered("b", "native-b").map(({ id }) => id), [message.id]);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 25 * 60 * 60_000 });
+  assert.deepEqual(f.peers.undelivered("b", "native-b"), []);
+  assert.equal(f.mailbox.find(message.id)?.consumedAt, undefined);
+});
+
+test("a CLI's connection says how long it can wait", () => {
+  assert.equal(peerPatience(undefined), 50_000);
+  assert.equal(peerPatience("5"), 50_000);
+  assert.equal(peerPatience("nonsense"), 50_000);
+  assert.equal(peerPatience("170"), 170_000);
+  assert.equal(peerPatience("600"), 600_000);
+  assert.equal(peerPatience("86400"), 600_000);
 });
 
 test("unbound messages are never guessed into a new conversation; old questions do not cap new threads", async (t) => {
@@ -427,7 +476,8 @@ test("scoped HTTP MCP asks Claude by name, correlates its actual reply, and neve
   assert.deepEqual(connected, ["b:claude"]);
   const discovery = (await call(a.token, "harbor_sessions")).data;
   assert.equal(discovery.sessions[1].kind, "claude");
-  assert.equal(discovery.sessions[1].runtime.sessionId, "native-b");
+  assert.equal(discovery.sessions[1].state, "idle");
+  assert.equal(JSON.stringify(discovery).includes("native-b"), false);
   const question = (
     await call(a.token, "harbor_ask", {
       to: "Claude compiler",
@@ -479,12 +529,15 @@ test("scoped HTTP MCP asks Claude by name, correlates its actual reply, and neve
     })
   ).data.request;
   assert.equal(answer.status, "answered");
-  assert.equal(answer.reply.sender.sessionId, "native-b");
+  assert.equal(answer.from, "Claude compiler");
   assert.equal(
-    answer.reply.text,
+    answer.answer,
     "It follows our existing compiler data layout.",
   );
-  assert.ok(answer.reply.consumedAt);
+  assert.ok(
+    mailbox.list("a").find((item) => item.replyToId === question.requestId)
+      ?.consumedAt,
+  );
   await post("/bridge/peers/runtime", a.token, {
     kind: "codex",
     sessionId: "new-native-a",

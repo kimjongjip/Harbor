@@ -14,6 +14,7 @@ import type { MessageItem } from "../../shared/types";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { isLegacyClaudeHistoryLimit } from "../history-errors";
 import { userMessageView, userOriginLabel } from "../user-origin";
+import { TalkText, talkLabel } from "../TalkText";
 import { AnswerTime } from "../AnswerTime";
 import { answerEnd, conversationTurns } from "../conversation-turns";
 import { heldBack, stillWaiting, type SentMessage } from "./sent-messages";
@@ -538,9 +539,11 @@ export function MobileConversation({
   const rows = visibleItems.flatMap((item, i) => {
     const view = item.kind === "user" ? userMessageView(item) : undefined;
     if (starts.has(item)) named = false;
-    if (view?.hidden) return [];
-    const name = view ? userOriginLabel(view) : named ? "" : provider;
-    named = !view || (named && !!view.origin);
+    if (view?.hidden || (item.kind === "talk" && !item.text)) return [];
+    const talk = item.kind === "talk";
+    const name = view ? userOriginLabel(view) : talk ? talkLabel(item) : named ? "" : provider;
+    // After the words of another session the AI is named again.
+    named = !talk && (!view || (named && !!view.origin && view.origin !== "channel"));
     return i < undrawn ? [] : [{ item, view, name }];
   });
   // What is being written can come before the message it answers.
@@ -608,13 +611,17 @@ export function MobileConversation({
       {!legacy &&
         rows.map(({ item, view, name }) => (
           <article
-            className={`conversation-message message-${item.kind}${view?.origin ? " message-generated" : ""}`}
+            className={`conversation-message message-${item.kind}${view?.origin === "channel" ? " message-talk message-generated" : view?.origin ? " message-generated" : ""}`}
             key={itemKey(item)}
             data-message-key={places.get(itemKey(item)) ?? itemKey(item)}
             data-phase={item.kind === "assistant" ? item.phase : undefined}
           >
             {name && <header>{name}</header>}
-            {view ? (
+            {view?.origin === "channel" || item.kind === "talk" ? (
+              <TalkText text={(view ?? item).text}>
+                {renderText((view ?? item).text)}
+              </TalkText>
+            ) : view ? (
               <div className="question-text">{view.text}</div>
             ) : (
               renderText(item.text)

@@ -286,7 +286,7 @@ test(
     );
     assert.ok(
       captured.args.includes(
-        'mcp_servers.harbor.url="http://127.0.0.1:1/bridge/mcp"',
+        'mcp_servers.harbor.url="http://127.0.0.1:1/bridge/mcp?wait=600"',
       ),
     );
     assert.ok(

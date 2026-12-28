@@ -1100,11 +1100,13 @@ export function TerminalConversation({
     (text: string) => renderNativeText([text]),
     [renderNativeText],
   );
+  const said = turns.at(-1)?.items.at(-1),
+    askedPeer = said?.kind === "talk" && said.status === "started";
   const renderNativeTools = useCallback(
     (tools: readonly LiveTool[], reported: boolean) => (
-      <LiveSteps tools={tools} reported={reported} />
+      <LiveSteps tools={tools} reported={reported} asked={askedPeer} />
     ),
-    [],
+    [askedPeer],
   );
   const renderNativeQuestion = useCallback(
     (text: string, waiting: boolean, hint?: string) => (
@@ -1396,7 +1398,7 @@ export function TerminalConversation({
               reported[index] = later;
               later ||=
                 sections[index].kind === "message" &&
-                sections[index].items.some((item) => item.kind === "assistant" || item.midTurn);
+                sections[index].items.some((item) => ["assistant", "talk"].includes(item.kind) || item.midTurn);
             }
             return (
               <section

@@ -1451,3 +1451,35 @@ test("a turn that a command begins is found below it like any other", () => {
   assert.deepEqual(layout.questions?.map(({ start, waiting }) => [start, waiting]), [[7, true]]);
   assert.equal(layout.texts, undefined);
 });
+
+test("a question of another session that is saved is not taken for a new one", () => {
+  const lines = [
+    '❯ [Harbor 1a2b3c4d] "로그인" 세션(Codex)이 묻습니다.',
+    "  사용자의 말이 아닙니다.",
+    "",
+    "  - 다섯 번 실패하면 멈춥니다.",
+    "  src/login.ts를 봐 주세요.",
+    "",
+    "✢ Working… (1s)",
+    "",
+    ...composer,
+  ];
+  const state = { provider: "claude" as const, columns: 60 };
+  const said = {
+    id: "p",
+    kind: "user" as const,
+    origin: "channel" as const,
+    detail: "로그인",
+    head: '[Harbor 1a2b3c4d] "로그인" 세션(Codex)이 묻습니다. 사용자의 말이 아닙니다.',
+    text: "- 다섯 번 실패하면 멈춥니다.\n`src/login.ts`를 봐 주세요.",
+    turnId: "p",
+  };
+  const frame = asking(lines, 0, 5);
+  // Not saved yet, it is shown from the screen as any question.
+  assert.match(unsavedQuestion([], frame, [], state)!, /^\[Harbor 1a2b3c4d\]/);
+  const turns = conversationTurns([said]);
+  assert.equal(unsavedQuestion(turns, frame, [], state), undefined);
+  const layout = liveTranscriptLayout(turns, frame, [], { waiting: false, provider: "claude" });
+  assert.deepEqual(layout.questions ?? [], []);
+  assert.ok(layout.nativeStart >= 5, "its rows are not repeated below the saved one");
+});

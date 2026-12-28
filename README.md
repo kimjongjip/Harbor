@@ -86,19 +86,20 @@ cd Harbor
 - 파일 링크를 독립 창으로 열기. Markdown 표·수식·Mermaid, CSV 표, 이미지·PDF·HTML 웹페이지 미리보기.
 - 터미널 선택문 복사·인용. 선택한 상태의 Ctrl+C는 복사, 선택하지 않은 상태는 실행 중단.
 - Claude 작업 상태·알림·실행 승인 받은함. 일반 질문은 원래 터미널에서 답변.
-- Codex·Claude 사이의 세션 이름 기반 질문·답장. 왼쪽 받은함에서 읽지 않음·읽음·답장 도착을 구분.
+- 대화하던 AI에게 “agy랑 얘기하면서 해 봐”라고 하면 Codex·Claude·agy 세션이 서로 묻고 반박하며 일합니다. 오간 말은 대화 안에 보입니다.
 
 Claude 상태 연동은 Windows PowerShell과 관리형 SSH Bash에서 지원합니다. 전역 설정을 수정하지 않고 해당 실행에만 hooks와 세션 전용 MCP 연결을 추가합니다. 관리 정책이 hooks를 제한하거나 일반 SSH 대체 연결을 사용하면 CLI 자체의 승인·상태 표시를 사용하세요. Claude 첨부는 업로드한 파일 경로 입력 방식이며 자동 Enter를 보내지 않습니다.
 
-## 세션끼리 질문하기
+## 세션끼리 얘기하기
 
-새 터미널의 **Claude 대기 중에도 세션 메시지 받기**를 켜 두면 관리형 셸에서 `claude`, `claude --continue`, `claude --resume`으로 여는 Claude 2.1.287 이상의 대화가 Harbor 채널을 요청합니다. 이미 훅 방식으로 열린 Claude는 작업을 마친 뒤 같은 터미널에서 `claude --harbor-peers --resume`으로 해당 대화를 선택하세요. Codex 공유 대화는 Harbor가 서버에서 실행 중인 대화 ID를 확인하고 공식 대기열에 메시지를 넣습니다.
+대화하던 AI에게 “코덱스랑 치고받으면서 고쳐 줘”, “리뷰 세션이랑 같이 봐 줘”라고 말합니다. 그 AI가 상대 세션에 묻고, 답을 따져 고치거나 반박한 뒤 다시 묻습니다. 합의하거나 새로 나올 말이 없으면 멈추고 결과를 알립니다. 오간 말은 PC, 휴대폰, IDE의 대화 안에 상대의 이름과 함께 나오고, 중간에 아무 때나 끼어들 수 있습니다.
 
-터미널의 이름 변경 버튼으로 `구현`, `리뷰`처럼 구별되는 이름을 정하고, CLI에서 “리뷰 세션에 왜 이렇게 구현했는지 물어보고 답을 반영해줘”라고 요청합니다. 모델이 Harbor 도구를 호출하면 요청이 실제로 기록되고, 상대의 원래 대화에서 보낸 답장이 돌아옵니다. 도구 호출 없이 모델이 말로만 요청했다고 하는 것은 전달 기록으로 처리하지 않습니다.
+- 상대는 터미널 이름이나 “코덱스”, “클로드”, “agy”로 부릅니다. 열려 있지 않으면 같은 폴더에 새로 엽니다.
+- 쉬고 있는 상대도 바로 읽습니다. 입력칸에 적던 글이 있으면 건드리지 않고 기다립니다.
+- 파일은 처음 말을 건 AI만 고칩니다. 달리 말하면 그대로 따릅니다.
+- Codex CLI 0.160.1 이상, Claude Code, agy가 필요합니다. SSH 서버에서는 `python3`와 SSH TCP forwarding이 필요합니다.
 
-Codex CLI 0.160.1 이상에서는 해당 터미널용 app-server에 네이티브 TUI와 Harbor가 함께 연결됩니다. 요청은 네이티브 대기열에 들어가며 작성 중인 입력을 전송하거나 수정하지 않습니다. 이 WebSocket·대기열 연결은 실험적 CLI 기능입니다. 지원하지 않는 버전이나 연결 실패에서는 상대에게 “받은 메시지 확인해줘”라고 요청합니다. 관리형 SSH에서 자동 연결을 사용하려면 원격의 `python3`와 SSH TCP forwarding이 필요합니다.
-
-Claude는 일반 `claude` 실행으로 질문·답장 도구를 사용할 수 있습니다. 새 터미널에서 채널 수신 옵션을 끈 경우에도 한 대화에 자동 알림을 요청하려면 Harbor 셸에서 `claude --harbor-peers`로 실행합니다. 이 옵션은 해당 실행에만 Claude 개발 채널을 요청하며, Claude 자체의 채널 승인·계정·조직 정책을 따릅니다. 지원하지 않으면 상대에게 “받은 메시지 확인해줘”라고 요청합니다. [Codex app-server](https://learn.chatgpt.com/docs/app-server), [Claude 채널](https://code.claude.com/docs/en/channels-reference).
+[자세한 사용법](docs/user-guide.md#다른-세션과-얘기하면서-일하기-2100) · [Codex app-server](https://learn.chatgpt.com/docs/app-server) · [Claude 훅](https://code.claude.com/docs/en/hooks)
 
 ## 데이터와 연결
 

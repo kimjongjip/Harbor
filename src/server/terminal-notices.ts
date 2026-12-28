@@ -20,6 +20,14 @@ export class TerminalNotices extends EventEmitter {
     }
   >();
   private notices: TerminalNotice[] = [];
+  /** Asked before a CLI's own notice is shown: whether to pass it over. */
+  constructor(
+    private readonly skip: (
+      terminalId: string,
+    ) => boolean | Promise<boolean> = () => false,
+  ) {
+    super();
+  }
   private recovery = new Map<string, Map<string, RebootOutcome>>();
   reboot(
     hostId: string,
@@ -182,6 +190,14 @@ export class TerminalNotices extends EventEmitter {
       .trim()
       .slice(0, 1000);
     if (!body) return;
+    const skip = this.skip(terminalId);
+    if (skip === false) this.add(terminalId, title, body);
+    else if (skip !== true)
+      void skip.then((passed) => {
+        if (!passed) this.add(terminalId, title, body);
+      });
+  }
+  private add(terminalId: string, title: string, body: string) {
     const at = Date.now();
     if (
       this.notices.some(

@@ -98,18 +98,17 @@ export default function ConnectionOverview({
       <details>
         <summary>세션끼리는 어떻게 연결되나요?</summary>
         <p>
-          각 서버의 Codex·Claude가 이 PC의 Harbor에 연결됩니다. 같은 서버와 다른
-          서버 모두 세션 이름으로 메시지를 주고받습니다.
+          각 서버의 Codex·Claude·agy가 이 PC의 Harbor에 연결됩니다. 같은 서버와
+          다른 서버 모두 세션 이름으로 메시지를 주고받습니다.
         </p>
         <p>
-          “리뷰 세션에 왜 이렇게 구현했는지 물어보고 답을 반영해줘”처럼
-          요청하세요. 상대의 이름은 터미널 이름 변경 버튼으로 정할 수 있습니다.
+          “리뷰 세션이랑 얘기하면서 고쳐 줘”처럼 요청하세요. 상대의 이름은
+          터미널 이름 변경 버튼으로 정할 수 있습니다.
         </p>
         <small>
           {terminal?.peerDetail ||
-            (terminal?.peerDelivery === "automatic"
-              ? "자동 수신 연결을 사용합니다. 알림 전달과 AI의 실제 확인·답변은 받은함에서 구분됩니다."
-              : "받은함 연결입니다. 상대 세션에서 ‘받은 메시지 확인해줘’라고 요청하면 메시지를 읽습니다.")}
+            (terminal?.peerDelivery === "poll" &&
+              "상대 세션에서 ‘받은 메시지 확인해줘’라고 요청하면 메시지를 읽습니다.")}
         </small>
       </details>
     </section>

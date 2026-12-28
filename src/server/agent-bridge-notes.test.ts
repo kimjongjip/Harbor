@@ -190,7 +190,7 @@ test("what a message or an annotation takes of Claude's hook text is taken from 
   assert.equal(context.length, 10_000);
 });
 
-test("a turn that another session's message continued is still asked once for unsaved notes", async (t) => {
+test("a message of another session during a turn does not take the place of the check for unsaved notes", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "harbor-bridge-notes-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const notes = new Notes(directory, {
@@ -209,10 +209,9 @@ test("a turn that another session's message continued is still asked once for un
     for (let i = 0; i < 5; i++) await claude("PostToolUse");
   };
   await work();
+  // It waits for the end of the turn and is entered as a prompt then.
   await send("하나 더 봐 줘");
-  assert.match((await claude("Stop")).reason, /하나 더 봐 줘/);
-  await work();
-  const asked = await claude("Stop", { stop_hook_active: true });
+  const asked = await claude("Stop");
   assert.equal(asked.decision, "block");
   assert.match(asked.reason, /^\[Harbor 노트 · 데모\] Automatic check/);
   await work();

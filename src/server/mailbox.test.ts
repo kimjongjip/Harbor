@@ -267,16 +267,16 @@ test("scoped MCP clients exchange real messages without PTY writes and cannot im
     text: "선택한 로그를 확인해주세요.",
   });
   assert.equal(sent.error, false);
-  assert.equal(sent.data.message.sender.terminalId, "a");
-  assert.equal(sent.data.message.status, "queued");
+  assert.equal(mailbox.find(sent.data.messageId)!.sender.terminalId, "a");
+  assert.equal(mailbox.find(sent.data.messageId)!.status, "queued");
   assert.equal((await call(a.token, "harbor_inbox")).data.messages.length, 0);
   const inbox = await call(b.token, "harbor_inbox");
   assert.equal(inbox.data.messages[0].status, "consumed");
   const reply = await call(b.token, "harbor_reply", {
-    messageId: sent.data.message.id,
+    messageId: sent.data.messageId,
     text: "재현 위치를 찾았습니다.",
   });
-  assert.equal(reply.data.message.threadId, sent.data.message.id);
+  assert.equal(mailbox.find(reply.data.messageId)!.threadId, sent.data.messageId);
   assert.equal(
     (await call(a.token, "harbor_inbox")).data.messages[0].text,
     "재현 위치를 찾았습니다.",
@@ -294,7 +294,7 @@ test("scoped MCP clients exchange real messages without PTY writes and cannot im
   assert.equal(
     (
       await call(a.token, "harbor_reply", {
-        messageId: sent.data.message.id,
+        messageId: sent.data.messageId,
         text: "not recipient",
       })
     ).error,

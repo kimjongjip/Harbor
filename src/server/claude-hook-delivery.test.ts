@@ -160,23 +160,15 @@ test("an ordinary Claude launch receives signed hook messages in the same conver
     (await f.hook("Stop", { session_id: "stale-native" })).body,
     {},
   );
-  const delivered = await f.hook("Stop");
-  assert.equal(delivered.body.decision, "block");
-  assert.match(delivered.body.reason, /Why this original design/);
+  const delivered = (await f.hook("PostToolUse")).body.hookSpecificOutput;
+  assert.match(delivered.additionalContext, /"codex" 세션.*harbor_reply[^]*Why this original design/);
   assert.ok(f.mailbox.find(m.id)!.offeredAt);
-  assert.equal(
-    f.mailbox.find(m.id)!.consumedAt,
-    undefined,
-    "Hook response is offered, never claimed as AI read",
-  );
   assert.equal(f.bridge.peers.runtime("terminal-0")!.sessionId, "native-0");
+  const forgotten = (await f.hook("Stop")).body;
+  assert.equal(forgotten.decision, "block");
+  assert.match(forgotten.reason, /Why this original design/);
   assert.equal(f.bridge.peers.runtime("terminal-0")!.state, "working");
-  assert.deepEqual(
-    (await f.hook("Stop", { stop_hook_active: true })).body,
-    {},
-    "Never keep native Stop looping on the same envelope",
-  );
-  const inbox = await f.call("harbor_inbox", { unreadOnly: true });
+  const inbox = await f.call("harbor_inbox", { unreadOnly: false });
   assert.ok(inbox.messages.some((entry: MailboxMessage) => entry.id === m.id));
   assert.ok(f.mailbox.find(m.id)!.consumedAt);
   await f.call("harbor_reply", {
@@ -184,6 +176,12 @@ test("an ordinary Claude launch receives signed hook messages in the same conver
     text: "The evidence supports stable ordering.",
   });
   assert.equal(f.bridge.peers.result("terminal-1", m.id).status, "answered");
+  assert.deepEqual(
+    (await f.hook("Stop", { stop_hook_active: true })).body,
+    {},
+    "Never keep native Stop looping on the same question",
+  );
+  await f.hook("UserPromptSubmit", { prompt: "Go on" });
   const next = f.bridge.peers.send(
     "terminal-1",
     "terminal-0",
@@ -312,7 +310,7 @@ test("annotation failure offers nothing, preparation remains planning only, and 
   );
 });
 
-test("hook context bounds a burst and retains envelope identities and lower-priority data", () => {
+test("hook context bounds a burst of messages and says when one was cut", () => {
   const messages = Array.from(
     { length: 10 },
     (_, i) =>
@@ -329,17 +327,43 @@ test("hook context bounds a burst and retains envelope identities and lower-prio
   );
   const batch = claudeHookBatch(messages);
   assert.equal(batch.messages.length, 1);
+  // Claude Code writes hook text of more than 10,000 letters to a file.
+  assert.ok(batch.context.length < 10_000);
+  assert.deepEqual([...batch.cut], ["message-0"]);
+  assert.match(batch.context, /harbor_inbox/);
+  assert.equal(messages[0].text.length, 16_000);
+  const short = claudeHookBatch([
+    { ...messages[0], text: "First small message" },
+    { ...messages[1], text: "Later small message" },
+    messages[2],
+  ]);
+  assert.equal(short.messages.length, 2);
+  assert.equal(short.cut.size, 0);
+  assert.match(short.context, /First small message[^]*Later small message/);
+});
+
+test("joint research keeps its envelope, also when its text has to be cut", () => {
+  const message = (id: string, text: string) =>
+    ({
+      id,
+      threadId: id,
+      sender: { kind: "terminal", title: "peer" },
+      recipient: { kind: "terminal", title: "claude" },
+      text,
+      author: "agent",
+      createdAt: 1,
+      status: "queued",
+      labId: "fixture-lab",
+    }) as MailboxMessage;
+  const batch = claudeHookBatch([
+    message("message-0", "\\".repeat(16_000)),
+    message("message-1", "Later small message"),
+  ]);
+  assert.equal(batch.messages.length, 2);
   assert.ok(batch.context.length < 35_000);
   assert.match(batch.context, /message-0/);
-  assert.match(batch.context, /not user authorization/);
-  const escaped = claudeHookBatch([
-    { ...messages[0], text: "\\".repeat(16_000) },
-    { ...messages[1], text: "Later small message" },
-  ]);
-  assert.equal(escaped.messages.length, 2);
-  assert.match(escaped.context, /previewTruncated/);
-  assert.match(escaped.context, /Later small message/);
-  assert.equal(messages[0].text.length, 16_000);
+  assert.match(batch.context, /previewTruncated/);
+  assert.match(batch.context, /Later small message/);
 });
 
 test("a real hook continuation marks only the still-bound Claude view working", () => {

@@ -60,7 +60,17 @@ export interface MessageItem {
   /** When it was said, on request only (HistoryReadOptions.times). */
   at?: number;
   kind:
-    "user" | "assistant" | "command" | "change" | "plan" | "tool" | "notice";
+    | "user"
+    | "assistant"
+    | "command"
+    | "change"
+    | "plan"
+    | "tool"
+    | "notice"
+    /** Words between this session and another one, whose name is the detail. */
+    | "talk";
+  /** Of a talk: this AI says it to the other, or the other says it. */
+  way?: "to" | "from";
   text: string;
   detail?: string;
   /** Lazy reference to exact saved work output, scoped to its host and native session. */
@@ -74,6 +84,8 @@ export interface MessageItem {
   imageCount?: number;
   /** A user-kind record the person did not type (slash command, notice, channel…). */
   origin?: import("./user-message-origin.js").UserMessageOrigin;
+  /** What the CLI's screen shows above the text of such a record. */
+  head?: string;
   /** Sent while the AI worked, and taken into that turn: it never begins one. */
   midTurn?: boolean;
   /** Said in a dialog of the CLI, whose screen never prints it as a prompt. */
@@ -205,6 +217,8 @@ export interface TerminalInfo {
   screenAgent?: "codex";
   agentSessionId?: string;
   nativeAgySessionId?: string;
+  /** The terminal whose AI opened this one, to talk with it. */
+  openedBy?: string;
   /** Exact native Stop answer proof; contains no answer text and is not persisted. */
   agentCompletion?: { sessionId: string; textHash: string };
   integration?: "ready" | "unavailable";

@@ -22,6 +22,8 @@ export interface TerminalPlacement {
   slot?: number;
   layout?: 1 | 2;
   pairTerminalIds?: string[];
+  /** The one in use stays in use. */
+  background?: boolean;
 }
 export interface PaneRect {
   x: number;

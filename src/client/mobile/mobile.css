@@ -1053,6 +1053,12 @@ nav button[aria-current] {
 .chat-content .conversation-message.message-generated > header {
   display: block;
 }
+/* Words between this session and another one. */
+.chat-content .conversation-message.message-talk {
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+  color: var(--text);
+}
 /* A report between two steps. It was on display while it was written, before
    anything said that it is one: only its colour may change. */
 .chat-content .message-assistant[data-phase="commentary"] {

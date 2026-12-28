@@ -71,11 +71,14 @@ test("a message that nobody will read says why", () => {
   );
 });
 test("the sender is told only when the other AI does not read by itself", () => {
-  for (const peerDelivery of ["automatic", "shared"] as const)
+  for (const peerDelivery of ["automatic", "shared", "hook"] as const)
     assert.equal(peerHint({ ...terminal, peerDelivery }), "");
-  assert.match(peerHint({ ...terminal, peerDelivery: "hook" }), /다음에 말을 걸 때/);
-  for (const peerDelivery of ["poll", "unavailable", undefined] as const)
-    assert.match(peerHint({ ...terminal, peerDelivery }), /요청해야 읽습니다/);
+  assert.match(peerHint({ ...terminal, peerDelivery: "poll" }), /요청해야 읽습니다/);
+  // AgY on a server never says that it is connected, but takes messages.
+  assert.equal(
+    peerHint({ ...terminal, agentConnected: false, agentKind: "antigravity" }),
+    "",
+  );
   assert.match(
     peerHint({ ...terminal, agentConnected: false }),
     /먼저 실행하세요/,

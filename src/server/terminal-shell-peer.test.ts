@@ -26,11 +26,11 @@ import {
   powershellStopHook,
 } from "./annotation-hook.js";
 import {
-  agyApprovalHooks,
   agyApprovalScript,
   agyBashFunction,
   agyNotesHooks,
   agyNotesScript,
+  agyTurnHooks,
 } from "./antigravity-approval.js";
 import { shellQuote } from "./ssh.js";
 import { Terminals } from "./terminals.js";
@@ -112,10 +112,10 @@ test(
   },
 );
 
-// The folder of a user without a project is the one from before the notes.
+// Without a project no process runs before every model call.
 for (const notes of [false, true])
   test(
-    `managed Bash runs agy with a private, removed approval-hook folder${notes ? " that has the notes' hooks too" : ""} and leaves other agy commands alone`,
+    `managed Bash runs agy with a private, removed approval-hook folder${notes ? " that also reads the notes before a model call" : ""} and leaves other agy commands alone`,
     { skip: !existsSync(bash) },
     () => {
       const parent = resolve(".cache/terminal-shell-peer-tests");
@@ -183,12 +183,20 @@ for (const notes of [false, true])
         assert.deepEqual(
           Object.fromEntries(readdirSync(agents).map((name) => [name, readFileSync(join(agents, name), "utf8")])),
           {
-            "hooks.json": notes ? agyNotesHooks : agyApprovalHooks,
+            "hooks.json": notes ? agyNotesHooks : agyTurnHooks,
             "harbor-approval.py": agyApprovalScript,
-            ...(notes ? { "harbor-notes.py": agyNotesScript } : {}),
+            "harbor-notes.py": agyNotesScript,
+            "mcp_config.json": JSON.stringify({
+              mcpServers: {
+                harbor: {
+                  serverUrl: `${fixtureBridge.url}?wait=170`,
+                  headers: { Authorization: `Bearer ${fixtureBridge.token}` },
+                },
+              },
+            }),
           },
         );
-        assert.equal(agyApprovalHooks.includes("harbor-notes"), false);
+        assert.equal(agyTurnHooks.includes("PreInvocation"), false);
         assert.deepEqual(readdirSync(tmp), [], "the temporary hook folder is removed");
       } finally {
         if (resolve(dir).startsWith(parent + sep))
@@ -326,58 +334,52 @@ test(
 );
 
 const none = undefined;
-const powershell = (notes: boolean, host = { codexPath: "codex" } as HostConfig, url = fixtureBridge.url) =>
-  powershellInitialization(host, "codex", url, none, true, none, none, false, notes);
+const powershell = (host = { codexPath: "codex" } as HostConfig, url = fixtureBridge.url) =>
+  powershellInitialization(host, "codex", url, none, true);
 /** Harbor's own arguments, as PowerShell hands them to Codex on Windows. */
 const windowsCodexArgs = (script: string) => {
   const [, list] = /-ConfigArgs \(@\((.*?)\) \+ @\(\$harborConfig\)\)/s.exec(script)!;
   return [...list.matchAll(/'((?:[^']|'')*)'/g)].map(([, value]) => value.replaceAll("''", "'"));
 };
 
-test("a project leaves the user more room on Codex's Windows command line, not less", () => {
+test("Harbor leaves the user room on Codex's Windows command line", () => {
   // npm's codex.cmd runs in cmd.exe, which takes 8191 characters: this much of
   // it stays for its own paths and what the user types.
   const room = 1500;
   for (const cliApprovalMode of ["default", "full-access"] as const) {
-    const [without, withProject] = [false, true].map(
-      (notes) =>
-        windowsCodexArgs(powershell(notes, { codexPath: "codex", cliApprovalMode } as HostConfig))
-          .map((value) => (/\s/.test(value) ? `"${value}"` : value))
-          .join(" ").length,
-    );
-    assert.ok(without < 8191 - room, `${cliApprovalMode}: ${without}`);
-    assert.ok(withProject <= without, `${cliApprovalMode}: ${withProject} > ${without}`);
+    const length = windowsCodexArgs(powershell({ codexPath: "codex", cliApprovalMode } as HostConfig))
+      .map((value) => (/\s/.test(value) ? `"${value}"` : value))
+      .join(" ").length;
+    assert.ok(length < 8191 - room, `${cliApprovalMode}: ${length}`);
   }
 });
 
-test("Codex trusts exactly the hooks it is given, with and without a project", () => {
-  for (const notes of [false, true]) {
-    const args = windowsCodexArgs(powershell(notes)).map((value) => value.replaceAll('\\"', '"'));
-    const expected = [
-      ["SessionStart", "session_start"],
-      ["UserPromptSubmit", "user_prompt_submit"],
-      ...(notes ? [["Stop", "stop"]] : []),
-    ].map(([event, name]) => {
-      const config = args.find((value) => value.startsWith(`hooks.${event}=`))!;
-      const [, command, timeout, limit] = /,command='([^']*)',timeout=(\d+)(?:,additionalContextLimit=(\d+))?\}/.exec(config)!;
-      const identity = JSON.stringify({
-        event_name: name,
-        hooks: [
-          { ...(limit ? { additionalContextLimit: +limit } : {}), async: false, command, timeout: +timeout, type: "command" },
-        ],
-      });
-      return [name, createHash("sha256").update(identity).digest("hex")];
+test("Codex trusts exactly the hooks it is given", () => {
+  const args = windowsCodexArgs(powershell()).map((value) => value.replaceAll('\\"', '"'));
+  const expected = [
+    ["SessionStart", "session_start"],
+    ["UserPromptSubmit", "user_prompt_submit"],
+    ["Stop", "stop"],
+  ].map(([event, name]) => {
+    const config = args.find((value) => value.startsWith(`hooks.${event}=`))!;
+    const [, command, timeout, limit] = /,command='([^']*)',timeout=(\d+)(?:,additionalContextLimit=(\d+))?\}/.exec(config)!;
+    const identity = JSON.stringify({
+      event_name: name,
+      hooks: [
+        { ...(limit ? { additionalContextLimit: +limit } : {}), async: false, command, timeout: +timeout, type: "command" },
+      ],
     });
-    const trust = args.find((value) => value.startsWith("hooks.state="))!;
-    assert.deepEqual(
-      [...trust.matchAll(/:([a-z_]+):0:0"=\{trusted_hash="sha256:([a-f0-9]{64})"\}/g)].map(([, name, hash]) => [name, hash]),
-      expected,
-    );
-  }
+    return [name, createHash("sha256").update(identity).digest("hex")];
+  });
+  const trust = args.find((value) => value.startsWith("hooks.state="))!;
+  assert.deepEqual(
+    [...trust.matchAll(/:([a-z_]+):0:0"=\{trusted_hash="sha256:([a-f0-9]{64})"\}/g)].map(([, name, hash]) => [name, hash]),
+    expected,
+  );
 });
 
 test(
-  "npm's codex.cmd starts with an ordinary prompt and its hooks reach Harbor, with and without a project",
+  "npm's codex.cmd starts with an ordinary prompt and its hooks reach Harbor",
   { skip: process.platform !== "win32", timeout: 60000 },
   async (t) => {
     const parent = resolve(".cache/terminal-shell-peer-tests");
@@ -413,79 +415,54 @@ for (const event of ["SessionStart", "Stop"]) {
 require("node:fs").writeFileSync(process.env.FIXTURE_OUT, JSON.stringify({ args, answers }));`,
     );
     const prompt = "p".repeat(1000);
-    for (const notes of [false, true]) {
-      const out = join(dir, `out-${notes}.json`);
-      const host = { codexPath: join(dir, "codex.cmd") } as HostConfig;
-      const script = powershellInitialization(host, "shell", `${base}/bridge/mcp`, none, true, none, none, false, notes);
-      const startup = powershellStartup(`${script}; codex exec '${prompt}'`);
-      const child = spawn(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", ...startup.args.filter((value) => !["-NoLogo", "-NoExit"].includes(value))],
-        {
-          windowsHide: true,
-          stdio: ["ignore", "ignore", "pipe"],
-          env: {
-            ...process.env,
-            ...startup.env,
-            FIXTURE_OUT: out,
-            HARBOR_SESSION_TOKEN: "synthetic-session-token",
-            HARBOR_HOOK_TOKEN: fixtureBridge.hook.token,
-            HARBOR_HOOK_URL: `${base}/bridge/permission`,
-            [powershellHookVariable]: "",
-          },
+    const out = join(dir, "out.json");
+    const host = { codexPath: join(dir, "codex.cmd") } as HostConfig;
+    const script = powershellInitialization(host, "shell", `${base}/bridge/mcp`, none, true);
+    const startup = powershellStartup(`${script}; codex exec '${prompt}'`);
+    const child = spawn(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", ...startup.args.filter((value) => !["-NoLogo", "-NoExit"].includes(value))],
+      {
+        windowsHide: true,
+        stdio: ["ignore", "ignore", "pipe"],
+        env: {
+          ...process.env,
+          ...startup.env,
+          FIXTURE_OUT: out,
+          HARBOR_SESSION_TOKEN: "synthetic-session-token",
+          HARBOR_HOOK_TOKEN: fixtureBridge.hook.token,
+          HARBOR_HOOK_URL: `${base}/bridge/permission`,
+          [powershellHookVariable]: "",
         },
-      );
-      let errors = "";
-      child.stderr.on("data", (data) => (errors += data));
-      await once(child, "close");
-      assert.ok(existsSync(out), `Codex did not start, project: ${notes} ${errors.slice(0, 300)}`);
-      const { args, answers } = JSON.parse(readFileSync(out, "utf8"));
-      assert.deepEqual(args.slice(-2), ["exec", prompt]);
-      assert.ok(args.includes(annotationHookTrustConfig("windows", notes)));
-      const answer = (heard: string) =>
-        JSON.stringify({ heard, path: "/bridge/annotation", token: `Bearer ${fixtureBridge.hook.token}` });
-      assert.deepEqual(answers, {
-        SessionStart: answer("SessionStart"),
-        ...(notes ? { Stop: answer("Stop") } : {}),
-      });
-    }
+      },
+    );
+    let errors = "";
+    child.stderr.on("data", (data) => (errors += data));
+    await once(child, "close");
+    assert.ok(existsSync(out), `Codex did not start ${errors.slice(0, 300)}`);
+    const { args, answers } = JSON.parse(readFileSync(out, "utf8"));
+    assert.deepEqual(args.slice(-2), ["exec", prompt]);
+    assert.ok(args.includes(annotationHookTrustConfig("windows")));
+    const answer = (heard: string) =>
+      JSON.stringify({ heard, path: "/bridge/annotation", token: `Bearer ${fixtureBridge.hook.token}` });
+    assert.deepEqual(answers, {
+      SessionStart: answer("SessionStart"),
+      Stop: answer("Stop"),
+    });
   },
 );
 
-test("Codex and AgY get the hooks for the notes only while a project exists", (t) => {
+test("AgY gets the notes' hook before a model call only while a project exists", (t) => {
   const host = { codexPath: "codex" } as HostConfig;
   const posix = (notes: boolean) =>
     bashInitialization(host, "~", "codex", fixtureBridge, none, none, none, false, notes);
-  const windowsArg = (value: string) =>
-    `'${value.replaceAll('"', '\\"').replaceAll("'", "''")}'`;
-  const cases = [
-    { make: powershell, platform: "windows", quote: windowsArg, joins: [" ", ","] },
-    { make: posix, platform: "posix", quote: shellQuote, joins: [" "] },
-  ] as const;
-  for (const { make, platform, quote, joins } of cases) {
-    const plain = make(false);
-    assert.equal(plain.includes("hooks.Stop="), false);
-    assert.equal(plain.includes(":stop:0:0"), false);
-    assert.equal(plain.includes(powershellHookVariable), false);
-    let expected = make(true);
-    assert.ok(expected.includes("hooks.Stop="));
-    for (const join of joins)
-      expected = expected.replaceAll(
-        `${quote("-c")}${join}${quote(annotationHookConfig(platform, "Stop"))}${join}`,
-        "",
-      );
-    for (const [on, off] of [
-      [annotationHookConfig(platform, "SessionStart", true), annotationHookConfig(platform, "SessionStart")],
-      [annotationHookTrustConfig(platform, true), annotationHookTrustConfig(platform)],
-    ])
-      expected = expected.replaceAll(quote(on), () => quote(off));
-    // On Windows the script itself waits in the terminal's environment.
-    expected = expected.replace(`$env:${powershellHookVariable}=${windowsArg(powershellStopHook)}; `, "");
-    expected = expected.replace(agyBashFunction(true), () => agyBashFunction());
-    // The POSIX launcher counts its configuration arguments.
-    const count = (text: string) => text.replace(/\$\(\(\d+ \+/g, "$((N +");
-    assert.equal(count(expected), count(plain), `${platform}: nothing else differs`);
+  for (const shell of [powershell(), posix(false), posix(true)]) {
+    assert.ok(shell.includes("hooks.Stop="));
+    assert.ok(shell.includes(":stop:0:0"));
   }
+  assert.ok(powershell().includes(powershellHookVariable));
+  assert.ok(powershell().includes(powershellStopHook.replaceAll("'", "''").replaceAll('"', '\\"')));
+  assert.equal(posix(true).replace(agyBashFunction(true), () => agyBashFunction()), posix(false));
 
   // A terminal asks when it is made, not when Harbor starts.
   const terminals = new Terminals();
@@ -499,4 +476,17 @@ test("Codex and AgY get the hooks for the notes only while a project exists", (t
   assert.equal(made(), posix(false));
   projects = true;
   assert.equal(made(), posix(true));
+});
+
+test("a shell can begin with a CLI, as if the user had typed it", () => {
+  const host = { codexPath: "codex" } as HostConfig;
+  for (const run of ["codex", "claude", "agy"] as const) {
+    const make = (cli?: typeof run) => bashInitialization(host, "~", "shell", fixtureBridge, none, none, none, false, false, cli);
+    assert.notEqual(make(run), make());
+    assert.match(make(run), new RegExp(`\\b${run}\\b`));
+  }
+  assert.notEqual(
+    powershellInitialization(host, "shell", fixtureBridge.url, none, true, none, none, false, "claude"),
+    powershellInitialization(host, "shell", fixtureBridge.url, none, true),
+  );
 });

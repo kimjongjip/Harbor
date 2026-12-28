@@ -1,5 +1,6 @@
 import type { MessageItem } from "../shared/types.js";
 import { classifyUserMessage, questionReply, withoutPasteMarks } from "../shared/user-message-origin.js";
+import { talkCall, talkReader, talkResult } from "../shared/peer-history.js";
 
 /**
  * Newer Claude Code (2.1.325 and later) can ask for thinking shown as
@@ -202,7 +203,7 @@ export function projectClaudeRecord(
     text: input?.text || shown,
     imageCount: images,
     ...(row.midTurn || beside ? { midTurn: true } : {}),
-    ...(generated?.origin ? { origin: generated.origin, ...(generated.detail ? { detail: generated.detail } : {}) } : {}),
+    ...(generated?.origin ? { origin: generated.origin, ...(generated.detail ? { detail: generated.detail } : {}), ...(generated.head ? { head: generated.head } : {}) } : {}),
     ...(row.type === "assistant" ? {
       phase: completed ? "final_answer" : tools || note || row.message?.stop_reason === "tool_use" ? "commentary" : undefined,
       turnStatus: record.outcome || "unknown",
@@ -211,9 +212,16 @@ export function projectClaudeRecord(
   if (message && !beside) record.items.push(message);
   // Only conversation records carry work. Newer CLIs also store copies of API
   // requests (e.g. "api-request-blob") whose tool results duplicate the real ones.
-  if (includeActivity && (row.type === "user" || row.type === "assistant")) for (const [index, part] of content.entries()) {
+  // What two sessions say to each other is conversation, not work.
+  if (row.type === "user" || row.type === "assistant") for (const [index, part] of content.entries()) {
     if (record.items.length >= 2048) { record.activityOmitted = true; break; }
-    if (part?.type === "tool_use") record.items.push({
+    const talk = part?.type === "tool_use" ? talkCall(part.name, part.input) : undefined;
+    if (talk) record.items.push({
+      id: `${id}:tool:${index}`, ...talk, status: "started",
+      ...(typeof part.id === "string" ? { toolUseId: part.id.slice(0, 200) } : {}),
+    });
+    else if (!includeActivity && !(part?.type === "tool_result" && talkResult(toolResult(part)))) continue;
+    else if (part?.type === "tool_use") record.items.push({
       id: `${id}:tool:${index}`, kind: part.name === "Bash" || part.name === "PowerShell" ? "command" : "tool",
       text: bounded(part.name, 200) || "도구 실행", detail: toolDescription(part), status: "started",
       ...(typeof part.id === "string" ? { toolUseId: part.id.slice(0, 200) } : {}),
@@ -241,7 +249,8 @@ export function assembleClaudeHistory(records: ClaudeHistoryRecord[], includeAct
   const timeline: MessageItem[] = [], items: MessageItem[] = [];
   const byRecord = new Map<string, string>(), outcomes = new Map<string, MessageItem["turnStatus"]>();
   let currentTurn: string | undefined, activityOmitted = false;
-  for (const record of records) {
+  const read = talkReader(), shown = records.map(record => record.items.flatMap(read));
+  for (const [index, record] of records.entries()) {
     activityOmitted ||= !!record.activityOmitted;
     const explicitTurn = record.userId ? `claude-user:${record.userId}` : undefined;
     if (record.prompt) currentTurn = `claude-user:${record.id}`;
@@ -253,9 +262,9 @@ export function assembleClaudeHistory(records: ClaudeHistoryRecord[], includeAct
       byRecord.set(record.id, turnId);
       if (record.outcome) outcomes.set(turnId, record.outcome);
     }
-    for (const source of record.items) {
+    for (const source of shown[index]) {
       const item = { ...source, ...(turnId ? { turnId } : {}) };
-      if (item.kind === "user" || item.kind === "assistant") items.push(item);
+      if (item.kind === "user" || item.kind === "assistant" || item.kind === "talk") items.push(item);
       if (includeActivity) timeline.push(item);
     }
   }

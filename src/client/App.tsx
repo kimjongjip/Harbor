@@ -89,6 +89,7 @@ import {
 } from "./terminalWindows";
 import RuntimeUpdateNotice from "./RuntimeUpdateNotice";
 import type { DropEdge, DropScope, TerminalPlacement } from "./terminal-tree";
+import { ordinaryPeerMessage } from "../shared/peer-message";
 import { PreviewProvider } from "./ResourcePreview";
 import { useNotifications } from "./Notifications";
 import {
@@ -622,7 +623,9 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
       if (
         !seenMessages.current.has(message.id) &&
         initializedMessages.current &&
-        !message.research
+        !message.research &&
+        // Two sessions that talk are read in their conversations.
+        !(ordinaryPeerMessage(message) && message.sender.kind === "terminal")
       ) {
         const targetId =
           message.recipient.terminalId || message.sender.terminalId;

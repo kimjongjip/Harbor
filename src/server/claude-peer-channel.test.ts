@@ -187,7 +187,7 @@ for (const python of [false, true])
     f.send({ id: 1, method: "initialize", params: {} });
     await waitFor(() => f.packets.some(p => p.id === 1));
     const initialized = f.packets.find(p => p.id === 1)!.result;
-    assert.equal(initialized.serverInfo.version, "1.1.0");
+    assert.equal(initialized.serverInfo.version, "1.2.0");
     assert.match(initialized.instructions, /normal assistant content/);
     assert.match(initialized.instructions, /do not use harbor_reply/);
     assert.equal(f.calls.find(c => c.path === "/bridge/peers/runtime")!.body.userInputVersion, 1);
