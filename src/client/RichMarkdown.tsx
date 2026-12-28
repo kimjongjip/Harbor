@@ -14,7 +14,7 @@ import "katex/dist/katex.min.css";
 import "./markdown-document.css";
 import { Image, ExternalLink } from "lucide-react";
 import { classifyLink } from "../shared/links";
-import { normalizeMath } from "../shared/math";
+import { answerMarkdown, remarkAnswer } from "../shared/answer-markdown";
 import { katexOptions } from "./katex-options";
 import { MermaidDiagram } from "./MermaidDiagram";
 import {
@@ -166,7 +166,11 @@ export function Markdown({
     return (
       <div className="markdown">
         <ReactMarkdown
-          remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]}
+          remarkPlugins={[
+            [remarkGfm, { singleTilde: false }],
+            remarkMath,
+            remarkAnswer,
+          ]}
           rehypePlugins={[[rehypeKatex, katexOptions]]}
           urlTransform={(value) =>
             value.startsWith("#") && onAnchor
@@ -269,7 +273,7 @@ export function Markdown({
             },
           }}
         >
-          {normalizeMath(text)}
+          {answerMarkdown(text)}
         </ReactMarkdown>
       </div>
     );

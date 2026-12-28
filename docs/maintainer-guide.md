@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.10.0)
+## 현재 기준 (2.10.1)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -1300,15 +1300,27 @@ VS Code 확장의 실제 내부 동작과 동일하다고 설명하지 않는다
   - Codex: 쉬고 있을 때만 `thread/queue/add`로 하나씩. 일하는 중에 넣으면 Codex의 대기열에서 Codex 자신의 기다림 뒤에 서게 되어 둘이 서로 물을 때 멈춘다.
   - 훅으로 연 Claude와 셸의 agy: 쉬고 있으면 `PeerKnocks` → `Terminals.enter`가 **비어 있는 입력칸**에 넣고 보낸다. 적던 글, 질문 창, 최근 1.5초의 입력이 있으면 넣지 않고 2초마다 다시 본다. 넣는 동안 사용자가 친 글자는 붙들었다가 뒤에 보낸다. 넣기 직전에 `reserveQueue`로 적어 두므로 두 번 넣지 않는다. 하루가 지난 메시지는 받은함에만 두고 넣지 않는다.
   - 일하는 Claude: `PostToolUse` 훅의 문맥으로 주고 `harbor_reply`로 답하게 한다. 잊으면 `Stop`에서 한 번 묻고, 그다음 말을 답으로 쓴다.
-  - 채널로 연 Claude와 이 PC의 agy 연동(`desktop/antigravity.cjs`)은 자기 연결로 받는다.
+  - 이어 연 Codex(`shared`, `poll`, 2.10.1): Claude처럼 입력칸으로 넣는다. `shared`는 Codex의 공유 서버가 대화를 맡았을 **수도 있다**는 뜻일 뿐이라(`resume`이면 모두 그렇게 보고한다) `app-server proxy`로 가는 대기열은 닿지 않는 때가 많고, 실패해도 표시가 없다. 그 대기열은 공동 연구의 지시에만 쓴다. 답은 `Stop` 훅으로 오고, 훅이 없으면 차례가 끝날 때 기록에서 읽는다(`readAnswer`). 기록의 질문은 첫 줄이 `head`로 떨어져 있다.
+  - 채널로 연 Claude도 입력칸과 훅으로 받는다(2.10.1). Claude Code가 채널을 거부해도(`Channels are not currently available`) MCP 쪽에는 오류가 오지 않아, 보낸 말이 사라진 것을 알 수 없다. 채널은 공동 연구의 지시와 IDE의 입력에만 쓴다.
+  - 이 PC의 agy 연동(`desktop/antigravity.cjs`)은 자기 연결로 받는다.
 - **프롬프트의 모양**은 `peer-message.ts`에 있다. 첫 줄 `[Harbor 1a2b3c4d] "이름" 세션(Codex)이 묻습니다. 사용자의 말이 아닙니다.`로 누가 말하는지 CLI의 화면에서도 알 수 있다. 규칙은 훅이 옆에서 따로 말해 준다(`peerPromptNote`). 훅이 없는 곳에는 첫 줄에 함께 적는다(`whole`). Claude는 한꺼번에 들어온 긴 글을 `<pasted_content>`로 싸므로 `withoutPasteMarks`를 거쳐 읽는다.
 - **기다리는 시간.** CLI의 연결 주소가 `?wait=초`로 알린다. Codex와 Claude의 adapter는 600(도구 제한 660초), agy는 170이다. **agy는 MCP 도구를 3분 뒤에 스스로 끊는다**(실제 CLI로 확인). 값이 없는 옛 연결은 50초다. 기다리는 것은 네 가지로 끝난다: 답, 그 AI에게 온 다른 말(`incoming`으로 함께 준다), 사용자가 그 터미널에서 Enter를 누른 것(`release`), 상대에게 15초 넘게 전하지 못한 것(이유를 함께 준다).
 - **승인.** `sessions`, `inbox`, `ask_result`, `reply`는 묻지 않는다. 첫 `ask`, `send`, `open`은 CLI가 평소처럼 묻는다. 사용자가 마지막으로 친 말이 그 상대를 이름이나 종류로 불러 얘기하라고 했으면 묻지 않는다(`invitesPeer`; 붙여넣은 글은 보지 않는다). 한 번 말한 상대와는 더 묻지 않는다. 이 도구들의 PermissionRequest는 상태를 "승인 대기"로 바꾸기 전에 답한다(`ownTool`). 훅의 이벤트는 도구 입력의 `to`를 버리므로 요청의 원문에서 읽는다.
 - **새 세션 열기**(`peer-open.ts`)는 셸 터미널을 만들어 CLI 이름을 친 것처럼 시작한다. 폴더 신뢰나 로그인 질문에는 Harbor가 답하지 않고, 준비되지 않았다고 알린다. 화면에는 `openedBy`인 터미널 옆에 놓고 초점은 옮기지 않는다.
 - **알림.** 다른 세션의 질문으로 시작한 차례와 답을 기다리느라 끝난 차례는 알리지 않는다(`quiet`).
 - **화면.** 세 CLI의 기록에서 이 도구들의 호출과 결과를 `kind: "talk"` 항목으로 바꾼다(`peer-history.ts`의 `talkReader`). PC, 휴대폰, IDE가 같은 항목을 그린다(`TalkText.tsx`). Codex는 답이 온 뒤에야 호출을 기록하므로 그때까지는 메일함의 질문을 보여 준다(`History.asked`). CLI 화면과 맞춰 볼 때는 첫 줄까지 포함한 `promptOnScreen`을 쓴다. 그러지 않으면 같은 질문이 두 번 나온다.
-- **서버의 agy**는 실행마다 만드는 임시 폴더의 `.agents/mcp_config.json`으로 도구를 받는다. 토큰이 든 파일이라 `mktemp -d`(본인만 읽음) 안에만 두고 agy가 끝나면 지운다. agy의 답은 훅에 없으므로 차례가 끝나면 기록에서 읽는다(`readAgyAnswer`).
-- **시험.** `peer-talk.test.ts`, `agent-bridge-talk.test.ts`, `peer-history.test.ts`, `peer-delivery.test.ts`. CLI의 새 판이 나오면 실제 CLI로도 해 본다: 쉬는 Claude 깨우기, 여러 번 주고받기, 끼어들기, Esc, 적던 글, 서로 동시에 묻기.
+- **서버의 agy**는 실행마다 만드는 임시 폴더의 `.agents/mcp_config.json`으로 도구를 받는다. 토큰이 든 파일이라 `mktemp -d`(본인만 읽음) 안에만 두고 agy가 끝나면 지운다. agy의 답은 훅에 없으므로 차례가 끝나면 기록에서 읽는다(`readAnswer`).
+- **시험.** `peer-talk.test.ts`, `agent-bridge-talk.test.ts`, `peer-history.test.ts`, `peer-delivery.test.ts`. CLI의 새 판이 나오면 실제 CLI로도 해 본다: 쉬는 Claude 깨우기, 여러 번 주고받기, 끼어들기, Esc, 적던 글, 서로 동시에 묻기, **`codex resume`으로 이어 연 Codex**(`codex app-server daemon`이 있을 때와 없을 때, `--disable hooks`, `--last`).
+
+### 입력칸 알아보기 (2.10.1)
+
+`promptView`(`cli-prompt-input.ts`)가 두 모양을 안다. 가로줄 바로 아래의 `›`, `❯`, `>`와, Codex가 터미널의 색을 알 때 그리는 **배경색 띠**다. 띠는 빈 줄로 시작하고 그다음 줄이 `›`이다. Codex의 승인 창과 목록도 `›`가 있는 띠라서 **커서로 구분한다**. 입력칸에서는 커서가 띠 안에 보이고, 창에서는 숨는다. `TerminalScreen`이 `?25h`/`?25l`을 보고 넘긴다. 휴대폰의 보내기 확인, 밤 업데이트, 세션끼리의 대화가 모두 이 판정을 쓴다.
+
+### 답을 그리기 전에 (2.10.1)
+
+- `answer-markdown.ts`: ChatGPT 앱에만 있는 표시(`U+E200` 종류 `U+E202` 내용 `U+E201`)를 뺀다. 쓰는 중이라 끝이 없는 것도 뺀다. 저장된 기록은 바꾸지 않는다. CLI 화면과 맞춰 보는 글이기 때문이다.
+- 같은 파일이 한글 옆의 굵은 글씨를 고친다. Markdown은 문장 부호로 끝나는 굵은 글씨 뒤에 글자가 바로 오면 닫힌 것으로 보지 않는다. 그 자리에 글자 하나(`U+E2FF`)를 끼워 읽게 하고 `remarkAnswer`가 다시 뺀다.
+- `readable-color.ts`: 직접 그리는 터미널 줄의 글자색을 바탕과 4.5:1이 되도록 바꾼다. xterm의 `minimumContrastRatio`와 같은 규칙이다. 선과 덩어리 그림 글자는 그대로 둔다.
 
 아래는 1.1.0부터의 구현 기록이다.
 

@@ -573,10 +573,8 @@ test("production bridge routes Codex question to Claude adapter and records only
     "Explain the design decision from your existing implementation conversation.",
     "question",
   );
-  await waitFor(() =>
-    packets.some((packet) => packet.params?.meta?.message_id === original.id),
-  );
-  await waitFor(() => Boolean(mailbox.find(original.id)?.offeredAt));
+  // Hooks and the input box bring it: the channel can be missing in silence.
+  assert.equal(bridge.peers.undelivered("fixture-claude")[0].id, original.id);
   assert.equal(mailbox.find(original.id)!.recipient.sessionId, "native-claude");
   assert.equal(mailbox.find(original.id)!.consumedAt, undefined);
   assert.equal(
@@ -624,4 +622,5 @@ test("production bridge routes Codex question to Claude adapter and records only
   assert.equal(answer.reply!.recipient.sessionId, "native-codex");
   assert.equal(answer.reply!.threadId, original.threadId);
   assert.equal(answer.reply!.replyToId, original.id);
+  assert.ok(!packets.some((packet) => packet.params?.meta?.message_id === original.id));
 });

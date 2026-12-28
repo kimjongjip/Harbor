@@ -121,38 +121,38 @@ test("a transport offer is distinct from model receipt and bound to the original
   const { mailbox, peers, bind, directory, resolver } = await fixture(t);
   const question = peers.send(
     "a",
-    "b",
+    "c",
     "Why did you choose this compiler strategy?",
     "question",
   );
-  assert.equal(question.recipient.sessionId, "native-b");
-  assert.equal(peers.events("b", "native-b").messages[0].id, question.id);
-  assert.equal(peers.events("b", "other-thread").messages.length, 0);
-  assert.throws(() => peers.ack("c", question.id, "native-c"), /받은 메시지/);
-  const offered = peers.ack("b", question.id, "native-b");
+  assert.equal(question.recipient.sessionId, "native-c");
+  assert.equal(peers.events("c", "native-c").messages[0].id, question.id);
+  assert.equal(peers.events("c", "other-thread").messages.length, 0);
+  assert.throws(() => peers.ack("b", question.id, "native-b"), /받은 메시지/);
+  const offered = peers.ack("c", question.id, "native-c");
   assert.ok(offered.offeredAt);
   assert.equal(offered.status, "queued");
   assert.equal(offered.consumedAt, undefined);
-  assert.equal(peers.events("b", "native-b").messages.length, 0);
+  assert.equal(peers.events("c", "native-c").messages.length, 0);
   assert.equal(
     new Mailbox(directory, resolver).find(question.id)?.offeredAt,
     offered.offeredAt,
   );
-  bind("b", "new-native-b");
-  assert.throws(() => peers.ack("b", question.id, "native-b"), /현재 네이티브/);
-  assert.equal(mailbox.consume("b", { sessionId: "new-native-b" }).length, 0);
+  bind("c", "new-native-b");
+  assert.throws(() => peers.ack("c", question.id, "native-c"), /현재 네이티브/);
+  assert.equal(mailbox.consume("c", { sessionId: "new-native-b" }).length, 0);
   assert.throws(
     () =>
-      mailbox.replyAgent("b", question.id, "unrelated answer", "new-native-b"),
+      mailbox.replyAgent("c", question.id, "unrelated answer", "new-native-b"),
     /네이티브 대화/,
   );
   assert.equal(peers.result("a", question.id).status, "unavailable");
-  bind("b", "native-b");
+  bind("c", "native-c");
   const reply = mailbox.replyAgent(
-    "b",
+    "c",
     question.id,
     "Because the existing build requires it.",
-    "native-b",
+    "native-c",
   );
   assert.ok(mailbox.find(question.id)?.consumedAt);
   const result = peers.result("a", question.id);
@@ -160,7 +160,7 @@ test("a transport offer is distinct from model receipt and bound to the original
   assert.equal(result.reply?.id, reply.id);
   assert.equal(result.reply?.text, "Because the existing build requires it.");
   assert.ok(result.reply?.consumedAt);
-  assert.throws(() => peers.result("c", question.id), /보낸 질문/);
+  assert.throws(() => peers.result("b", question.id), /보낸 질문/);
 });
 
 test("bounded waits deliver only the real correlated reply once", async (t) => {
@@ -293,27 +293,45 @@ test("unbound messages are never guessed into a new conversation; old questions 
   );
 });
 
+test("what sessions say never waits for a shared server that may not take it", async (t) => {
+  const f = await fixture(t);
+  f.peers.setRuntime("c", { kind: "codex", sessionId: "native-c", state: "idle", delivery: "shared" });
+  const message = f.peers.send("a", "c", "맞나요?", "question");
+  assert.deepEqual(f.peers.events("c", "native-c", "shared").messages, []);
+  assert.deepEqual(f.peers.undelivered("c", "native-c").map(({ id }) => id), [message.id]);
+  assert.doesNotMatch(f.peers.result("a", message.id).reason ?? "", /harbor_inbox/, "nobody has to fetch it");
+  assert.equal(f.mailbox.reserveQueue("c", message.id, "native-c"), true);
+  assert.deepEqual(f.peers.undelivered("c", "native-c"), []);
+  // One whose conversation is not known yet.
+  f.terminals.find(({ id }) => id === "c")!.agentSessionId = undefined;
+  f.peers.setRuntime("c", { kind: "codex", state: "idle", delivery: "shared" });
+  const second = f.peers.send("a", "c", "하나 더", "question");
+  assert.equal(second.recipient.sessionId, undefined);
+  assert.deepEqual(f.peers.undelivered("c").map(({ id }) => id), [second.id]);
+  assert.equal(f.mailbox.reserveQueue("c", second.id, undefined), true);
+});
+
 test("native event long polling observes exact messages and remains scoped on thread changes", async (t) => {
   const { peers } = await fixture(t);
-  const waiting = peers.poll("b", "native-b", 1000);
+  const waiting = peers.poll("c", "native-c", 1000);
   const message = peers.send(
     "a",
-    "b",
+    "c",
     "Please explain this change.",
     "question",
   );
   assert.equal((await waiting).messages[0].id, message.id);
-  peers.ack("b", message.id, "native-b");
-  const oldThread = peers.poll("b", "native-b", 1000);
-  peers.setRuntime("b", {
-    kind: "claude",
-    sessionId: "new-b",
+  peers.ack("c", message.id, "native-c");
+  const oldThread = peers.poll("c", "native-c", 1000);
+  peers.setRuntime("c", {
+    kind: "codex",
+    sessionId: "new-c",
     state: "idle",
     delivery: "automatic",
   });
   assert.match((await oldThread).reason!, /changed/);
   const abort = new AbortController();
-  const abandoned = peers.poll("b", "new-b", 25000, abort.signal);
+  const abandoned = peers.poll("c", "new-c", 25000, abort.signal);
   abort.abort();
   assert.equal((await abandoned).messages.length, 0);
 });
@@ -497,7 +515,10 @@ test("scoped HTTP MCP asks Claude by name, correlates its actual reply, and neve
   assert.equal((await getEvents(a.token)).status, 200);
   const events = (await (await getEvents(b.token)).json()) as any;
   assert.equal(events.sessionId, "native-b");
-  assert.equal(events.messages[0].id, question.requestId);
+  // Claude can ignore its channel without a word: hooks and the input box
+  // bring it what other sessions say.
+  assert.deepEqual(events.messages, []);
+  assert.equal(bridge.peers.undelivered("b", "native-b")[0].id, question.requestId);
   assert.equal(
     (
       await post("/bridge/peers/ack", c.token, {

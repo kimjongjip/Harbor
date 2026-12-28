@@ -2290,6 +2290,8 @@ export class Terminals extends EventEmitter {
     const before = await screen();
     if (before?.state === "draft") return "draft";
     if (before?.state !== "empty" || before.answering) return "dialog";
+    // Codex would take it into the turn that runs.
+    if (await this.codexWorks(id)) return "busy";
     if (entry.holding || !begin()) return "busy";
     entry.holding = [];
     try {
@@ -2482,6 +2484,14 @@ export class Terminals extends EventEmitter {
     return entry && !entry.info.exited
       ? entry.buffer.promptInput()
       : Promise.resolve("unknown" as const);
+  }
+  /** Whether Codex's screen shows a running turn. */
+  async codexWorks(id: string) {
+    const entry = this.entries.get(id);
+    return (
+      entry?.info.agentKind === "codex" &&
+      (await entry.buffer.codexState()).working
+    );
   }
   /** When a terminal last drew anything. */
   lastOutput(id: string) {

@@ -18,7 +18,7 @@ import {
   type ProcessRow,
 } from "./cli-updates.js";
 import { inUpdateWindow, updateNight } from "../shared/cli-updates.js";
-import { promptInput } from "../shared/cli-prompt-input.js";
+import { promptView } from "../shared/cli-prompt-input.js";
 import type { LocalSessionRecord } from "./local-sessions.js";
 
 const HOUR = 60 * 60 * 1000;
@@ -117,7 +117,7 @@ function screen(lines: string[], rows = 8) {
   const term = new headless.Terminal({ cols: 60, rows, allowProposedApi: true });
   return new Promise<"empty" | "draft" | "unknown">((resolve) =>
     term.write(lines.join("\r\n"), () =>
-      resolve(promptInput(term.buffer.active, term.rows, term.cols)),
+      resolve(promptView(term.buffer.active, term.rows, term.cols).state),
     ),
   );
 }

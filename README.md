@@ -95,9 +95,9 @@ Claude 상태 연동은 Windows PowerShell과 관리형 SSH Bash에서 지원합
 대화하던 AI에게 “코덱스랑 치고받으면서 고쳐 줘”, “리뷰 세션이랑 같이 봐 줘”라고 말합니다. 그 AI가 상대 세션에 묻고, 답을 따져 고치거나 반박한 뒤 다시 묻습니다. 합의하거나 새로 나올 말이 없으면 멈추고 결과를 알립니다. 오간 말은 PC, 휴대폰, IDE의 대화 안에 상대의 이름과 함께 나오고, 중간에 아무 때나 끼어들 수 있습니다.
 
 - 상대는 터미널 이름이나 “코덱스”, “클로드”, “agy”로 부릅니다. 열려 있지 않으면 같은 폴더에 새로 엽니다.
-- 쉬고 있는 상대도 바로 읽습니다. 입력칸에 적던 글이 있으면 건드리지 않고 기다립니다.
+- 쉬고 있는 상대도 바로 읽습니다. `codex resume`으로 이어 연 Codex도 같습니다. 입력칸에 적던 글이 있으면 건드리지 않고 기다립니다.
 - 파일은 처음 말을 건 AI만 고칩니다. 달리 말하면 그대로 따릅니다.
-- Codex CLI 0.160.1 이상, Claude Code, agy가 필요합니다. SSH 서버에서는 `python3`와 SSH TCP forwarding이 필요합니다.
+- Codex CLI 0.160.1 이상, Claude Code, agy가 필요합니다. SSH 서버에서는 `python3`와 SSH TCP forwarding이 필요합니다. agy는 이 PC에서는 **Antigravity · Harbor 연동**으로, 서버에서는 tmux 터미널에서 켠 것만 됩니다.
 
 [자세한 사용법](docs/user-guide.md#다른-세션과-얘기하면서-일하기-2100) · [Codex app-server](https://learn.chatgpt.com/docs/app-server) · [Claude 훅](https://code.claude.com/docs/en/hooks)
 

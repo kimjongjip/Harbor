@@ -225,7 +225,8 @@ export class PeerDelivery extends EventEmitter {
     if (
       !runtime?.sessionId ||
       runtime.state === "offline" ||
-      runtime.delivery !== transport ||
+      (runtime.delivery !== transport &&
+        !(transport === "hook" && runtime.delivery === "automatic")) ||
       (transport === "shared" && runtime.kind !== "codex") ||
       (transport === "hook" && runtime.kind !== "claude")
     )
@@ -243,11 +244,20 @@ export class PeerDelivery extends EventEmitter {
         messages: [],
         reason: "Native conversation changed; refresh the runtime binding.",
       };
+    // Nobody tells Harbor whether a shared Codex server or Claude's channel
+    // has taken a message, and either can be missing without a word. So what
+    // sessions say to each other goes by Claude's hooks or as a prompt
+    // (PeerKnocks) there; only joint research and the IDE use those two.
+    const ordinary =
+      transport === "hook" ||
+      (transport === "automatic" && runtime.kind !== "claude");
+    const envelopes = transport !== "hook" || runtime.delivery === "hook";
     const messages = this.mailbox
       .list(terminalId)
       .reverse()
       .filter(
         (item) =>
+          (ordinaryPeerMessage(item) ? ordinary : envelopes) &&
           item.recipient.terminalId === terminalId &&
           item.recipient.sessionId === runtime.sessionId &&
           !item.consumedAt &&
@@ -345,8 +355,9 @@ export class PeerDelivery extends EventEmitter {
             }
           : held
             ? { reason: held }
-            : recipient?.delivery === "poll" ||
-                recipient?.delivery === "unavailable"
+            : recipient?.kind !== "codex" &&
+                (recipient?.delivery === "poll" ||
+                  recipient?.delivery === "unavailable")
               ? {
                   reason:
                     "No actual peer reply has arrived. Automatic delivery is unavailable; the recipient must call harbor_inbox in its own native conversation.",

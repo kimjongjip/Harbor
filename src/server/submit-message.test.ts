@@ -8,12 +8,22 @@ import { TerminalScreen } from "./terminal-screen";
 const rule = "─".repeat(60);
 type Enter = "send" | "newline" | "pick" | "ignore" | "dialog";
 /** A CLI with an input box between two rules, drawn on a real screen. */
-function cli(enters: Enter[], options: { bracketed?: boolean; lag?: number; typed?: string } = {}) {
+function cli(enters: Enter[], options: { bracketed?: boolean; lag?: number; typed?: string; band?: boolean } = {}) {
   const screen = new TerminalScreen();
   screen.resize(60, 12);
   const sent: string[] = [], writes: string[] = [];
   let box = options.typed ?? "", dialog = false;
   const draw = () => {
+    // Codex where it knows the terminal's colours: a band instead of rules.
+    const band = (line: string) => `\x1b[48;5;236m${line}\x1b[K\x1b[49m`;
+    if (options.band) {
+      const lines = dialog
+        ? ["", "› 1. Yes, proceed (y)", "  2. No", ""]
+        : ["", ...(box ? box.split("\n").map((line, i) => (i ? "  " : "› ") + line) : ["› \x1b[2mAsk Codex to do anything\x1b[22m"]), ""];
+      const said = [band(""), band("› 앞에서 한 말"), band(""), "", "• 답"];
+      screen.append(`\x1b[?25l\x1b[2J\x1b[H${[...said, ...lines.map(band), "  status"].join("\r\n")}` + (dialog ? "" : `\x1b[${said.length + lines.length - 1};3H\x1b[?25h`));
+      return;
+    }
     const body = dialog
       ? ["Allow this command?", "  1. Yes", "  2. No"]
       : [rule, ...(box ? box.split("\n").map((line, i) => (i ? "  " : "› ") + line) : ["› \x1b[2mAsk anything\x1b[0m"]), rule, "  status"];
@@ -69,6 +79,21 @@ test("a message that leaves the input box gets exactly one Enter", async () => {
   assert.equal(await c.run("질문\n둘째 줄"), "sent");
   assert.deepEqual(c.sent, ["질문\n둘째 줄"]);
   assert.deepEqual(c.writes, ["\x1b[200~질문\n둘째 줄\x1b[201~", "\r"], "the screen knows bracketed paste even when the phone does not");
+});
+
+test("Codex's band of colour is its input box, and an approval drawn as one is not", async () => {
+  const state = async (c: ReturnType<typeof cli>) => ({ ...(await c.screen.messageScreen())! });
+  const c = cli(["newline"], { band: true });
+  assert.equal((await state(c)).state, "empty");
+  assert.equal(await c.screen.promptInput(), "empty");
+  assert.equal(await c.run("질문\n둘째 줄"), "sent");
+  assert.deepEqual(c.sent, ["질문\n둘째 줄"], "Enter is pressed again when the box still holds it");
+  assert.equal(c.enters(), 2);
+  c.write("적던 글");
+  assert.deepEqual([(await state(c)).state, (await state(c)).text], ["draft", "적던 글"]);
+  const asked = cli(["dialog"], { band: true, typed: "해 줘" });
+  asked.write("\r");
+  assert.equal(await asked.screen.promptInput(), "unknown");
 });
 
 for (const swallowed of ["newline", "pick", "ignore"] as const)

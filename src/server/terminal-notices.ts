@@ -1,3 +1,4 @@
+import { plainLine } from "../shared/answer-markdown.js";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import type { TerminalNotice } from "../shared/notices.js";
@@ -185,10 +186,10 @@ export class TerminalNotices extends EventEmitter {
     }
   }
   private push(terminalId: string, title: string, value: string) {
-    const body = value
-      .replace(/[\x00-\x1f\x7f]/g, " ")
-      .trim()
-      .slice(0, 1000);
+    const body = plainLine(value.replace(/[\x00-\x1f\x7f]/g, " ")).slice(
+      0,
+      1000,
+    );
     if (!body) return;
     const skip = this.skip(terminalId);
     if (skip === false) this.add(terminalId, title, body);

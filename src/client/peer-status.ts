@@ -32,7 +32,7 @@ export function messageDelivery(
 export function peerHint(terminal: TerminalInfo) {
   if (!reachable(terminal))
     return "이 터미널에서 Codex, Claude, agy 가운데 하나를 먼저 실행하세요.";
-  return terminal.peerDelivery === "poll"
+  return terminal.peerDelivery === "poll" && terminal.agentKind !== "codex"
     ? "상대에게 ‘받은 메시지 확인해줘’라고 요청해야 읽습니다."
     : "";
 }

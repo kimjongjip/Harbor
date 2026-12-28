@@ -1,5 +1,6 @@
 import type { MailboxMessage } from "../shared/mailbox.js";
 import { MAILBOX_TEXT_LIMIT } from "../shared/mailbox.js";
+import { withoutAppMarks } from "../shared/answer-markdown.js";
 import {
   ordinaryPeerMessage,
   parsePeerPrompt,
@@ -128,7 +129,7 @@ export class PeerTalk {
       this.mailbox.replyAgent(
         terminalId,
         id,
-        bounded(text?.trim() || PEER_NO_ANSWER),
+        bounded(withoutAppMarks(text ?? "").trim() || PEER_NO_ANSWER),
         sessionId ?? message.recipient.sessionId,
       );
     } catch (error) {

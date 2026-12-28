@@ -1,4 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
+import { readableColor } from "./readable-color";
+import { terminalColors, useTheme } from "./Theme";
 
 const basic = [
   "#000000",
@@ -31,9 +33,19 @@ const cube = (n: number) => {
   return `rgb(${levels[Math.floor(c / 36)]},${levels[Math.floor(c / 6) % 6]},${levels[c % 6]})`;
 };
 
+const readable = (style: CSSProperties, paper: string): CSSProperties =>
+  style.color
+    ? {
+        ...style,
+        color: readableColor(style.color, String(style.backgroundColor ?? paper)),
+      }
+    : style;
+
 /** Saved tool output keeps SGR colors as spans; other control sequences are dropped. */
 export function AnsiText({ text }: { text: string }) {
+  const { theme } = useTheme();
   if (!text.includes("\x1b")) return <>{text}</>;
+  const paper = terminalColors(theme).background;
   const nodes: ReactNode[] = [];
   let style: CSSProperties = {};
   let at = 0;
@@ -43,7 +55,7 @@ export function AnsiText({ text }: { text: string }) {
     if (end > at)
       nodes.push(
         Object.keys(style).length ? (
-          <span key={nodes.length} style={style}>
+          <span key={nodes.length} style={readable(style, paper)}>
             {text.slice(at, end)}
           </span>
         ) : (

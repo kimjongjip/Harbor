@@ -260,7 +260,7 @@ test("Stop dispatches deferred lab work synchronously, while paused or obsolete 
   assert.equal(claudeHookMessageActive(m, undefined), false);
 });
 
-test("annotation failure offers nothing, preparation remains planning only, and channels do not duplicate hook delivery", async (t) => {
+test("annotation failure offers nothing, preparation remains planning only, and a hook brings what sessions say also beside a channel", async (t) => {
   const f = await fixture(t);
   await f.hook("SessionStart");
   const lab = f.labs.prepare(
@@ -298,16 +298,19 @@ test("annotation failure offers nothing, preparation remains planning only, and 
   const m = f.bridge.peers.send(
     "terminal-1",
     "terminal-0",
-    "Channel only",
+    "Beside a channel",
     "question",
   );
-  assert.deepEqual((await f.hook("PostToolUse")).body, {});
-  assert.equal(f.mailbox.find(m.id)!.offeredAt, undefined);
   assert.ok(
-    f.bridge
+    !f.bridge
       .peerEvents("terminal-0", "native-0")
       .messages.some((entry) => entry.id === m.id),
   );
+  assert.match(
+    (await f.hook("PostToolUse")).body.hookSpecificOutput.additionalContext,
+    /Beside a channel/,
+  );
+  assert.ok(f.mailbox.find(m.id)!.offeredAt);
 });
 
 test("hook context bounds a burst of messages and says when one was cut", () => {

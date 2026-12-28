@@ -484,7 +484,8 @@ export class Mailbox extends EventEmitter {
   }
 
   /** Reserve durably before writing to a queue that can outlive Harbor. */
-  reserveQueue(terminalId: string, messageId: string, sessionId: string) {
+  /** `sessionId` is the conversation it was sent to, if that was known. */
+  reserveQueue(terminalId: string, messageId: string, sessionId?: string) {
     const item = this.messages.find((m) => m.id === messageId);
     if (
       !item ||

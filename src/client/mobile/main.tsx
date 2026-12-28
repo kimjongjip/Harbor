@@ -735,6 +735,7 @@ function App() {
       fontSize: font,
       lineHeight: 1.35,
       scrollback: 10000,
+      minimumContrastRatio: 4.5,
       theme: {
         background: "#ffffff",
         foreground: "#182235",

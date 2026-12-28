@@ -3,6 +3,7 @@ import { visibleMarkdownText } from "../terminal-transcript-boundary";
 import type { CSSProperties } from "react";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { richFragments } from "../terminal-rich-layout";
+import { isDrawing, readableColor } from "../readable-color";
 
 export type FlowPart =
   | { kind: "answer"; id: string; block?: RichTerminalBlock }
@@ -272,6 +273,7 @@ export function nativeRow(
         ? backdrop
         : ansiColor(cell.getBgColor(), cell.isBgRGB(), theme);
     if (cell?.isInverse()) [color, background] = [background, color];
+    if (!isDrawing(text)) color = readableColor(color, background);
     const bold = !!cell?.isBold(),
       italic = !!cell?.isItalic(),
       dim = !!cell?.isDim(),

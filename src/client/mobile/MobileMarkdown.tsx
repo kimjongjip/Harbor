@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import { normalizeMath } from "../../shared/math";
+import { answerMarkdown, remarkAnswer } from "../../shared/answer-markdown";
 import { katexOptions } from "../katex-options";
 import "katex/dist/katex.min.css";
 
@@ -12,7 +12,11 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="markdown">
       <ReactMarkdown
-        remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]}
+        remarkPlugins={[
+          [remarkGfm, { singleTilde: false }],
+          remarkMath,
+          remarkAnswer,
+        ]}
         rehypePlugins={[[rehypeKatex, katexOptions]]}
         components={{
           a: ({ children }) => <span>{children}</span>,
@@ -36,7 +40,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
           ),
         }}
       >
-        {normalizeMath(text)}
+        {answerMarkdown(text)}
       </ReactMarkdown>
     </div>
   );

@@ -4,7 +4,7 @@ import serialize from "@xterm/addon-serialize";
 import { TerminalReplay } from "./terminal-replay.js";
 import { codexWorkingFooter } from "../shared/codex-working-footer.js";
 import { claudeTitleRests, claudeTitleWorks, claudeWorkingFooter } from "../shared/claude-working-footer.js";
-import { promptInput, promptView } from "../shared/cli-prompt-input.js";
+import { promptView } from "../shared/cli-prompt-input.js";
 import { codexQueue } from "../shared/codex-queue.js";
 import type { MessageScreen } from "./submit-message.js";
 import {
@@ -44,11 +44,20 @@ export class TerminalScreen {
   private prefix = "";
   /** The window title the program set last. */
   private title = "";
+  private cursorHidden = false;
   private disposed = false;
   constructor(limit?: number) {
     this.history = new TerminalReplay(limit);
     this.terminal.loadAddon(this.serializer);
     this.terminal.onTitleChange((title) => (this.title = title));
+    for (const final of ["h", "l"])
+      this.terminal.parser.registerCsiHandler(
+        { prefix: "?", final },
+        (params) => {
+          if (params.includes(25)) this.cursorHidden = final === "l";
+          return false;
+        },
+      );
     // This emulator observes output only. Its device-query replies must never
     // reach the process; the visible terminal is the sole interactive client.
   }
@@ -208,11 +217,7 @@ export class TerminalScreen {
     return this.schedule(() =>
       this.disposed
         ? ("unknown" as const)
-        : promptInput(
-            this.terminal.buffer.active,
-            this.terminal.rows,
-            this.terminal.cols,
-          ),
+        : this.prompt().state,
     );
   }
   /** What sending a message needs to know: the input box and paste mode. */
@@ -221,14 +226,19 @@ export class TerminalScreen {
       this.disposed
         ? undefined
         : {
-            ...promptView(
-              this.terminal.buffer.active,
-              this.terminal.rows,
-              this.terminal.cols,
-            ),
+            ...this.prompt(),
             bracketedPaste: this.terminal.modes.bracketedPasteMode,
             ...(codexQueue(this.rows()).panel ? { answering: true } : {}),
           },
+    );
+  }
+  private prompt() {
+    const buffer = this.terminal.buffer.active;
+    return promptView(
+      buffer,
+      this.terminal.rows,
+      this.terminal.cols,
+      this.cursorHidden ? -1 : buffer.cursorY,
     );
   }
   private rows() {

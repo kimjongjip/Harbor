@@ -4,6 +4,8 @@ interface Cell {
   isInverse(): number | boolean;
   isFgDefault(): boolean;
   getFgColor(): number;
+  isBgDefault(): boolean;
+  getBgColor(): number;
 }
 interface Line {
   translateToString(trimRight: boolean): string;
@@ -34,6 +36,27 @@ export function promptRow(
   return -1;
 }
 
+const band = (b: Rows, row: number) => {
+  const cell = b.getLine(b.baseY + row)?.getCell(0);
+  return cell && !cell.isBgDefault() ? cell.getBgColor() : undefined;
+};
+
+/** Codex paints its box as a band of colour where it knows the terminal's
+ * colours, and draws the two rules only where it does not. Its approvals and
+ * lists are such bands with a "›" too, but they hide the cursor. */
+function bandRow(b: Rows, cursor: number) {
+  const color = band(b, cursor);
+  if (color === undefined) return -1;
+  let row = cursor;
+  while (row > 0 && band(b, row - 1) === color) row--;
+  const text = (at: number) =>
+    b.getLine(b.baseY + at)?.translateToString(true) ?? "";
+  // The band begins with an empty row.
+  return row < cursor && !text(row).trim() && /^›(?=\s|$)/u.test(text(row + 1))
+    ? row + 1
+    : -1;
+}
+
 export interface PromptView {
   state: "empty" | "draft" | "unknown";
   /** The rows of a draft as shown, "" otherwise. A CLI can show a long paste
@@ -48,11 +71,19 @@ export interface PromptView {
  * - "unknown": no input box (a dialog, an approval, another program).
  * The nightly CLI update reopens a conversation only when it is "empty", and
  * a message from a phone counts as sent only when it has left the box.
+ * `cursor` is the cursor's row on the screen, -1 while it is hidden.
  */
-export function promptView(b: Rows, rows: number, cols: number): PromptView {
+export function promptView(
+  b: Rows,
+  rows: number,
+  cols: number,
+  cursor = -1,
+): PromptView {
   const text = (row: number) =>
     b.getLine(b.baseY + row)?.translateToString(true) ?? "";
-  const row = promptRow(b, rows);
+  const ruled = promptRow(b, rows);
+  const banded = cursor < 0 ? -1 : bandRow(b, cursor);
+  const row = Math.max(ruled, banded);
   if (row < 0) return { state: "unknown", text: "" };
   const match = prompt.exec(text(row))!;
   const line = b.getLine(b.baseY + row)!;
@@ -80,10 +111,12 @@ export function promptView(b: Rows, rows: number, cols: number): PromptView {
 
   function draftText(first: number, glyph: number) {
     const lines = [text(first).slice(glyph)];
-    for (let row = first + 1; row < rows && !rule.test(text(row)); row++)
+    const ends = (row: number) =>
+      first === banded
+        ? band(b, row) !== band(b, first)
+        : rule.test(text(row));
+    for (let row = first + 1; row < rows && !ends(row); row++)
       lines.push(text(row));
     return lines.join("\n").trim();
   }
 }
-export const promptInput = (b: Rows, rows: number, cols: number) =>
-  promptView(b, rows, cols).state;
