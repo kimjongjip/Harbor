@@ -200,3 +200,67 @@ test("long-running ANSI output retains the exact bounded tail and resize timelin
   });
   assert.equal(replay.read(), expected);
 });
+
+test("any output, however it is cut, keeps exactly the newest part that fits, with whole sequences", () => {
+  let seed = 7;
+  const random = (below: number) =>
+    (seed = (seed * 48271) % 0x7fffffff) % below;
+  for (const limit of [60, 700, 90_000])
+    for (let round = 0; round < 6; round++) {
+      const replay = new TerminalReplay(limit);
+      let output = "";
+      /** The sequences: the history can begin at any character, but not in one. */
+      const inside: [number, number][] = [];
+      const resizes: { offset: number; cols: number; rows: number }[] = [];
+      for (let step = 0; step < 70; step++) {
+        if (random(6) === 0) {
+          const [cols, rows] = [40 + random(9), 20 + random(9)];
+          const last = resizes.at(-1) ?? { cols: 100, rows: 30 };
+          if (replay.resize(cols, rows)) {
+            assert.ok(cols !== last.cols || rows !== last.rows);
+            if (resizes.at(-1)?.offset === output.length) resizes.pop();
+            resizes.push({ offset: output.length, cols, rows });
+          }
+        }
+        let chunk = "";
+        for (let n = random(limit > 1000 ? 60 : 6); n >= 0; n--) {
+          const piece = [
+            "한글 plain",
+            "\x1b[38;5;12m",
+            "x".repeat(random(limit / 4)),
+            "\x1b]1337;File=inline=1:" + "a".repeat(random(limit / 8)) + "\x07",
+            "\x1b[0m",
+            "\r\n",
+            "🙂🙂🙂",
+          ][random(7)];
+          if (piece.startsWith("\x1b") && piece.length > 1)
+            inside.push([output.length + chunk.length, output.length + chunk.length + piece.length]);
+          chunk += piece;
+        }
+        output += chunk;
+        for (let at = 0; at < chunk.length; ) {
+          const length = random(3) ? chunk.length : 1 + random(9);
+          replay.append(chunk.slice(at, at + length));
+          at += length;
+        }
+        if (random(4) || !output) continue;
+        let from = Math.max(0, output.length - limit);
+        if (/[\uDC00-\uDFFF]/.test(output[from]) && from) from++;
+        for (const [start, end] of inside) if (from > start && from < end) from = end;
+        const { data, replay: kept } = replay.snapshot();
+        assert.equal(data, output.slice(from));
+        assert.equal(replay.read(), data);
+        assert.equal(!!kept.truncated, from > 0);
+        // The size that it begins with can also stand as a change right there.
+        const { cols, rows } = kept.resizes.filter(({ offset }) => !offset).at(-1) ?? kept;
+        const base = resizes.filter(({ offset }) => offset <= from).at(-1);
+        assert.deepEqual([cols, rows], base ? [base.cols, base.rows] : [100, 30]);
+        assert.deepEqual(
+          kept.resizes.filter(({ offset }) => offset),
+          resizes
+            .filter(({ offset }) => offset > from)
+            .map((resize) => ({ ...resize, offset: resize.offset - from })),
+        );
+      }
+    }
+});

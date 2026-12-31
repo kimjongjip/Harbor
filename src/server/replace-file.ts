@@ -23,14 +23,16 @@ function patiently<T>(work: () => T, attempts: number): T {
 }
 
 /** Writes a file whole or not at all. The new text is on the disk before it
- * takes the old file's place, so a power cut leaves one of the two. */
-export function replaceFile(file: string, text: string, attempts = 7) {
+ * takes the old file's place, so a power cut leaves one of the two. That wait
+ * for the disk holds everything up, often for 5 to 30 ms; without `flush` it is
+ * left out, for a file that is worth nothing after a power cut. */
+export function replaceFile(file: string, text: string, attempts = 7, flush = true) {
   const temp = `${file}.tmp`;
   patiently(() => {
     const handle = openSync(temp, "w", 0o600);
     try {
       writeFileSync(handle, text);
-      fsyncSync(handle);
+      if (flush) fsyncSync(handle);
     } finally {
       closeSync(handle);
     }

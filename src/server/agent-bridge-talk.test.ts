@@ -160,7 +160,7 @@ test("agy on a server has the same tools, and its hooks tell the turns", async (
   const { agy, call, bridge, mailbox } = await rig(t, {
     works: (id) => id === "agy",
     onAntigravityTurn: (id, working) => turns.push(`${id} ${working ? "works" : "rests"}`),
-    onAntigravityStop: (id) => turns.push(`${id} stopped`),
+    onAntigravityStop: (id, _conversation, finished) => turns.push(`${id} ${finished ? "is done" : "was stopped"}`),
   });
   const tool = (name: string, to?: string) =>
     agy({ event: "PreToolUse", tool: `harbor:harbor_${name}`, ...(to ? { to } : {}) });
@@ -176,7 +176,8 @@ test("agy on a server has the same tools, and its hooks tell the turns", async (
   assert.equal(await tool("ask", "로그인"), undefined);
   assert.deepEqual(await agy({ event: "PreInvocation", prompt: "peer" }), {});
   assert.deepEqual(await agy({ event: "Stop", finished: true }), {});
-  assert.deepEqual(turns, ["agy works", "agy rests", "agy stopped"]);
+  assert.deepEqual(await agy({ event: "Stop", finished: false }), {});
+  assert.deepEqual(turns, ["agy works", "agy rests", "agy is done", "agy rests", "agy was stopped"]);
 });
 
 test("a session can be opened only where Harbor can, and only for the one that asks", async (t) => {

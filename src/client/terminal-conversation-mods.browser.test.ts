@@ -251,6 +251,10 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       assert.equal(await page.locator('[data-native-mods="preserved"][data-native-menu="true"]').count(), 1);
       assert.equal(await page.locator(".terminal-conversation").isVisible(), false,
         "opening slash commands keeps the live right dock visible");
+      assert.equal(
+        await page.locator(".xterm-rows > div").first().evaluate((e) => e.checkVisibility()),
+        true,
+      );
       await page.screenshot({ path: join(root, "mods-slash-picker.png") });
       // The CLI can leave sync output open; xterm's safety timeout commits
       // without another parsed write. The reader must recover with that paint.

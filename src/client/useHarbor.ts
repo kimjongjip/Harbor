@@ -3,6 +3,7 @@ import type { AppState, ServerEvent, SessionView } from "../shared/types";
 import { setToken, setConnectionMonitoring, reportViewConnection } from "./api";
 import { SocketWatchdog } from "./socket-watchdog";
 import { remoteDesktop } from "./desktop-session";
+import { keep } from "./team-data";
 import type { DesktopWorkspace } from "../shared/desktop-workspace";
 
 const empty: AppState = {
@@ -69,6 +70,14 @@ export function useHarbor(
   const [claudeIntegration, setClaudeIntegration] = useState(
     !!initial?.capabilities?.claudeIntegration,
   );
+  const stateRef = useRef(state);
+  /** The whole state comes again with every change of any part of it. What did
+   * not change stays the same object, so that only what has news is drawn. */
+  const take = (next: AppState) => {
+    const kept = keep(stateRef.current, next);
+    // React would hold on to a state it need not draw until it draws another.
+    if (kept !== stateRef.current) setState((stateRef.current = kept));
+  };
   const socketRef = useRef<WebSocket | null>(null);
   const idsRef = useRef(openIds);
   idsRef.current = openIds;
@@ -111,7 +120,7 @@ export function useHarbor(
         setConnectionMonitoring(
           data.capabilities?.connectionMonitoring === true,
         );
-        setState(data.state);
+        take(data.state);
         setWorkspace(data.workspace);
         setAliases(data.sshAliases);
         setLocalCwd(data.localCwd);
@@ -152,7 +161,7 @@ export function useHarbor(
           if (!current()) return;
           watchdog?.message();
           const message: ServerEvent = JSON.parse(event.data);
-          if (message.type === "state") setState(message.state);
+          if (message.type === "state") take(message.state);
           else if (message.type === "session")
             setViews((prev) => ({
               ...prev,

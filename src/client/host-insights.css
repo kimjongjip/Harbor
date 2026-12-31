@@ -204,7 +204,7 @@
 .work-pulse {
   flex-shrink: 0;
   color: #03b26c;
-  animation: work-pulse 1.8s ease-in-out infinite;
+  animation: work-pulse 1.8s steps(4, jump-none) infinite;
 }
 @keyframes work-pulse {
   50% {

@@ -126,7 +126,7 @@
 }
 .transcript-step.running .transcript-step-bullet {
   color: var(--muted);
-  animation: transcript-step-pulse 1.2s ease-in-out infinite;
+  animation: transcript-step-pulse 1.2s steps(4, jump-none) infinite;
 }
 @keyframes transcript-step-pulse {
   50% {

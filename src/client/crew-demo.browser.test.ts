@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -9,7 +9,7 @@ import { build } from "esbuild";
 import { _electron } from "playwright";
 
 test(
-  "Crew demo uses the real artwork and facts components without agents, network calls or parent/input changes",
+  "the characters of the panel do what the agents do, and their preview changes nothing else",
   { skip: process.platform !== "win32", timeout: 90000 },
   async () => {
     const root = resolve(".cache/crew-demo-browser-tests");
@@ -61,6 +61,7 @@ test(
       apiCalls++;
       res.sendStatus(403);
     });
+    app.use("/crew", express.static(resolve("public/crew")));
     app.use(express.static(directory));
     app.get("/", (_req, res) =>
       res
@@ -88,9 +89,25 @@ test(
       const page = await desktop.firstWindow(),
         errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.waitForSelector(".crew-main .crew-robot");
-      assert.equal(await page.locator(".crew-agent .crew-robot").count(), 1);
-      assert.equal(await page.locator(".crew-agent .crew-cat").count(), 1);
+      const terminal = page.locator(".crew-main .crew-art");
+      const helper = (id: string) => page.locator(`[data-agent-id="${id}"] .crew-art`);
+      /** Whether another picture of a figure is shown within a while. */
+      const moves = (figure: typeof terminal, ms: number) =>
+        figure.locator("image").evaluate(
+          (e, ms) =>
+            new Promise<boolean>((done) => {
+              const watch = new MutationObserver(() => done(true));
+              watch.observe(e, { attributes: true, attributeFilter: ["x"] });
+              setTimeout(() => done(false), ms);
+            }),
+          ms,
+        );
+      const doing = (figure: typeof terminal) =>
+        figure.evaluate((e) => [e.dataset.character, e.dataset.pose]);
+      await terminal.waitFor();
+      assert.deepEqual(await doing(terminal), ["robot", "stretch"], "nobody saw it work yet");
+      assert.deepEqual(await doing(helper("reviewer")), ["cat", "read"]);
+      assert.deepEqual(await doing(helper("waiting")), ["robot", "call"]);
       assert.deepEqual(
         await page.locator(".crew-agent-title").allTextContents(),
         ["키보드 입력과 화면 갱신을 검토해요", "검토 결과를 기다려요"],
@@ -113,14 +130,6 @@ test(
         ["파일 읽기", "입력 대기"],
         "a helper at work says what it does, once",
       );
-      assert.equal(await page.locator(".crew-main .crew-crown").count(), 1);
-      assert.equal(await page.locator(".crew-agent .crew-crown").count(), 0);
-      assert.equal(
-        await page
-          .locator(".crew-main .crew-coffee")
-          .evaluate((e) => getComputedStyle(e).display),
-        "block",
-      );
       assert.match(
         await page.locator(".crew-agent").first().innerText(),
         /키보드 입력.*화면 갱신/s,
@@ -139,43 +148,14 @@ test(
         "nothing stands for what is not known",
       );
       const parentRenders = await page.evaluate(() => (window as any).renders);
-      const workingPaw = page.locator(
-        '[data-agent-id="reviewer"] .crew-paw-left',
-      );
-      assert.equal(
-        await page
-          .locator('[data-agent-id="reviewer"] .crew-mini-workstation')
-          .evaluate((e) => getComputedStyle(e).display),
-        "block",
-      );
-      assert.equal(
-        await workingPaw.evaluate((e) => getComputedStyle(e).animationName),
-        "crew-type",
-      );
-      const pawBefore = await workingPaw.evaluate(
-        (e) => getComputedStyle(e).transform,
-      );
-      await page.waitForFunction(
-        (before) =>
-          getComputedStyle(
-            document.querySelector(
-              '[data-agent-id="reviewer"] .crew-paw-left',
-            )!,
-          ).transform !== before,
-        pawBefore,
-      );
+      assert.ok(await moves(helper("reviewer"), 6000));
       await page.evaluate(() => {
         (window as any).visibility = "hidden";
         document.dispatchEvent(new Event("visibilitychange"));
       });
-      await page.waitForFunction(
-        () =>
-          getComputedStyle(
-            document.querySelector(
-              '[data-agent-id="reviewer"] .crew-paw-left',
-            )!,
-          ).animationPlayState === "paused",
-      );
+      await page.waitForSelector('.terminal-crew[data-motion="off"]');
+      await page.waitForTimeout(100);
+      assert.equal(await moves(helper("reviewer"), 3000), false, "nobody sees it");
       await page.evaluate(() => {
         (window as any).visibility = "visible";
         document.dispatchEvent(new Event("visibilitychange"));
@@ -189,34 +169,36 @@ test(
       await demo.click();
       const dialog = page.getByRole("dialog", { name: "캐릭터 미리보기" });
       await dialog.waitFor();
-      assert.match(await dialog.innerText(), /예시입니다. 토큰을 쓰지 않습니다./);
-      assert.equal(await dialog.locator(".crew-demo-card").count(), 8);
-      assert.equal(await dialog.locator(".crew-crown").count(), 1);
+      assert.deepEqual(await dialog.locator("h3").allTextContents(), [
+        "일할 때",
+        "알릴 때",
+        "쉴 때 · 쉰 시간",
+        "여럿이 쉴 때",
+      ]);
+      const alone = dialog.locator(".crew-demo-grid .crew-art");
+      assert.equal(await alone.count(), 21);
       assert.equal(
-        await dialog.locator(".crew-robot").count(),
-        8,
-        "demo follows the selected team character",
+        await dialog.locator('.crew-demo-grid [data-character="robot"]').count(),
+        21,
+        "the preview shows the character of the panel",
       );
-      assert.match(
-        await dialog.locator(".crew-demo-card-heading").nth(1).innerText(),
-        /입력 성능 분석/,
+      assert.equal(await dialog.locator(".crew-scene").count(), 2);
+      // Every figure has its picture, and each of them can be drawn.
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll(".crew-demo :is(.crew-art, .crew-player)")].every((one) =>
+          one.querySelector("image"),
+        ),
       );
-      await dialog
-        .getByRole("button", { name: "일시정지", exact: true })
-        .click();
-      const frame = await dialog
-        .locator(".crew-demo")
-        .getAttribute("data-frame");
-      await page.waitForTimeout(2700);
-      assert.equal(
-        await dialog.locator(".crew-demo").getAttribute("data-frame"),
-        frame,
+      await dialog.locator("image").evaluateAll((images) =>
+        Promise.all(
+          images.map((one) => {
+            const picture = new Image();
+            picture.src = (one as SVGImageElement).href.baseVal;
+            return picture.decode();
+          }),
+        ),
       );
-      await dialog.getByRole("button", { name: "다음 장면" }).click();
-      assert.equal(
-        Number(await dialog.locator(".crew-demo").getAttribute("data-frame")),
-        Number(frame) + 1,
-      );
+      assert.ok(await moves(alone.first(), 6000));
       await dialog.screenshot({ path: join(directory, "crew-demo-light.png") });
       await page.evaluate(() => {
         document.documentElement.style.cssText =
@@ -248,17 +230,17 @@ test(
       assert.equal(
         await page.evaluate(() => (window as any).renders),
         parentRenders,
-        "demo frames never render the parent or real agent list",
+        "the preview never renders the parent",
       );
       assert.equal(
         await demo.evaluate((e) => e === document.activeElement),
         true,
-        "focus returns to the demo button",
+        "focus returns to the button",
       );
       assert.match(
         await page.locator(".crew-agent-tokens").first().innerText(),
         /^12k/,
-        "demo never overwrites real counters",
+        "the real counters stand as they were",
       );
       await page.setViewportSize({ width: 1180, height: 940 });
       for (const [label, character] of [
@@ -271,18 +253,11 @@ test(
         ["개구리", "frog"],
       ]) {
         await page.getByRole("button", { name: label, exact: true }).click();
+        assert.equal((await doing(terminal))[0], character);
         assert.equal(
-          await page.locator(".crew-main .crew-" + character).count(),
-          1,
-        );
-        assert.equal(
-          await page.locator(".crew-agent .crew-" + character).count(),
+          await page.locator(`.crew-agent [data-character="${character}"]`).count(),
           2,
         );
-        if (character === "human")
-          await page
-            .locator(".crew-main")
-            .screenshot({ path: join(directory, "human-character.png") });
       }
       await page.getByRole("button", { name: "고양이", exact: true }).click();
       await page.getByRole("button", { name: "캐릭터 설정" }).click();
@@ -295,38 +270,18 @@ test(
           document.querySelector(".crew-main")?.getAttribute("data-state") ===
           "working",
       );
-      assert.equal(
-        await page
-          .locator(".crew-main .crew-coffee")
-          .evaluate((e) => getComputedStyle(e).display),
-        "none",
-      );
+      assert.deepEqual(await doing(terminal), ["cat", "think"], "a turn begins with a thought");
       await page.getByRole("button", { name: "캐릭터 설정" }).click();
       await demo.click();
-      assert.equal(await dialog.locator(".crew-cat").count(), 8);
+      assert.equal(await dialog.locator('.crew-demo-grid [data-character="cat"]').count(), 21);
       await page.emulateMedia({ reducedMotion: "reduce" });
-      await page.waitForFunction(
-        () =>
-          document.querySelector(".crew-demo")?.getAttribute("data-motion") ===
-          "off",
-      );
-      assert.equal(
-        await dialog
-          .locator(".crew-coffee")
-          .first()
-          .evaluate((e) => getComputedStyle(e).animationName),
-        "none",
-      );
+      await page.waitForTimeout(150);
+      assert.equal(await moves(alone.first(), 2000), false, "the system asks for calm");
       await page.keyboard.press("Escape");
       assert.equal(
         await page.evaluate(() => (window as any).renders),
         parentRenders + 1,
         "character changes never rerender the parent; only the fixture's work-state change does",
-      );
-      assert.equal(
-        await workingPaw.evaluate((e) => getComputedStyle(e).animationName),
-        "none",
-        "reduced motion disables miniature typing too",
       );
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await page.clock.install();
@@ -336,24 +291,7 @@ test(
       await page.waitForSelector(
         '.terminal-crew > .crew-agent-list > [data-agent-id="reviewer"][data-recent-completion="true"]',
       );
-      assert.equal(
-        await page
-          .locator('[data-agent-id="reviewer"] .crew-celebration')
-          .evaluate((e) => getComputedStyle(e).display),
-        "block",
-      );
-      assert.equal(
-        await page
-          .locator('[data-agent-id="reviewer"] .crew-happy-eyes')
-          .evaluate((e) => getComputedStyle(e).display),
-        "block",
-      );
-      assert.equal(
-        await page
-          .locator('[data-agent-id="reviewer"] .crew-mini-workstation')
-          .evaluate((e) => getComputedStyle(e).display),
-        "none",
-      );
+      assert.deepEqual(await doing(helper("reviewer")), ["cat", "cheer"]);
       await page
         .locator(".terminal-crew")
         .screenshot({ path: join(directory, "completed-team.png") });
@@ -369,11 +307,9 @@ test(
       );
       await page.locator(".crew-finished > summary").click();
       assert.equal(
-        await page
-          .locator('[data-agent-id="reviewer"] .crew-cheer-left')
-          .evaluate((e) => getComputedStyle(e).animationPlayState),
-        "paused",
-        "old completed agents do not celebrate again",
+        await moves(helper("reviewer"), 3000),
+        false,
+        "one that was done long ago does not cheer again",
       );
       await page.evaluate(() =>
         (window as any).updateAgent("waiting", "failed"),
@@ -381,6 +317,7 @@ test(
       await page.waitForSelector('.crew-finished [data-agent-id="waiting"]', {
         state: "attached",
       });
+      assert.equal((await doing(helper("waiting")))[1], "oops");
       assert.equal(
         await page
           .locator('[data-agent-id="waiting"]')
@@ -434,7 +371,7 @@ test(
       assert.equal(await page.locator(".crew-main").getAttribute("aria-label"), "Codex 작업 중");
       const desks = page.locator(".crew-native-row .crew-art");
       await desks.first().waitFor();
-      assert.deepEqual(await desks.locator("[data-scene]").evaluateAll(nodes => nodes.map(n=>n.getAttribute("data-scene"))), ["read","write","test"]);
+      assert.deepEqual(await desks.evaluateAll(nodes => nodes.map(n=>(n as SVGElement).dataset.pose)), ["read","write","run"]);
       await desks.first().evaluate(node => (window as any).originalDesk = node);
       roster.agents[0].tokens = "100k";
       await page.evaluate(data => (window as any).setNativeCrew(data), roster);
@@ -444,37 +381,14 @@ test(
       await page.evaluate(() => (window as any).setNativeCrew(undefined));
       // Restore preferences only in this isolated fixture; never reload Harbor.
       await page.reload();
-      await page.waitForSelector(".crew-main .crew-cat");
-      assert.equal(await page.locator(".crew-agent .crew-cat").count(), 2);
+      await page.waitForSelector('.crew-main [data-character="cat"]');
+      assert.equal(await page.locator('.crew-agent [data-character="cat"]').count(), 2);
       assert.equal(apiCalls, 0);
       assert.deepEqual(errors, []);
-      console.log(`Crew demo preview: ${directory}`);
     } finally {
       await desktop?.close();
       server.closeAllConnections();
       await new Promise<void>((done) => server.close(() => done()));
     }
-
-    // Portable preview uses the production demo and needs no running Harbor/server.
-    await build({
-      stdin: {
-        contents: `import React,{useState}from'react';import{createRoot}from'react-dom/client';import{CrewDemo}from'./src/client/CrewDemo';import'./src/client/terminal-crew.css';import'./src/client/themes.css';function App(){const[open,setOpen]=useState(true);return <><button style={{margin:24,padding:12}} onClick={()=>setOpen(true)}>Harbor Crew 데모 열기</button>{open&&<CrewDemo onClose={()=>setOpen(false)}/>}</>}createRoot(document.getElementById('root')).render(<App/>);`,
-        sourcefile: "standalone-demo.tsx",
-        resolveDir: process.cwd(),
-        loader: "tsx",
-      },
-      bundle: true,
-      format: "esm",
-      minify: true,
-      define: { "process.env.NODE_ENV": '"production"' },
-      outfile: join(directory, "standalone.js"),
-      logLevel: "silent",
-    });
-    const js = await readFile(join(directory, "standalone.js"), "utf8"),
-      css = await readFile(join(directory, "standalone.css"), "utf8");
-    await writeFile(
-      join(directory, "Harbor-Crew-Demo.html"),
-      `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Harbor Crew Demo</title><style>body{margin:0;font-family:Arial,sans-serif}button{font:inherit}${css.replaceAll("</style", "<\\/style")}</style><body><div id="root"></div><script type="module">${js.replaceAll("</script", "<\\/script")}</script></body></html>`,
-    );
   },
 );

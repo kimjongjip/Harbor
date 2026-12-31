@@ -807,6 +807,11 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
             { timeout: 2500 },
           );
           assert.equal(await reader.isVisible(), false);
+          assert.equal(
+            await page.locator(".xterm-rows > div").first().evaluate((e) => e.checkVisibility()),
+            true,
+            "the menu is the terminal itself",
+          );
           await page.keyboard.press(command === "/model" ? "Enter" : "Escape");
           await surface.waitFor();
           assert.equal(await report.isVisible(), true);

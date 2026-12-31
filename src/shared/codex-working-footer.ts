@@ -31,6 +31,10 @@ const hinted = /(?:^|[·•]\s*)esc to interrupt(?=\s*(?:$|[·•])|\s{2,})/i;
  * submit answer`, then `esc to interrupt` alone. */
 const questionKeys = /^(?:tab|enter|ctrl|←\/→)\s/i;
 
+/** The row that counts the time of a running turn. */
+export const codexWorkingRow = (line: string) =>
+  interruptible.test(line.trim()) || plain.test(line.trim());
+
 // Read the live cursor area even when the reader is looking back through history.
 export function codexWorkingFooter(b: CursorRows, rows: number) {
   const row = (i: number) =>
@@ -48,7 +52,20 @@ export function codexWorkingFooter(b: CursorRows, rows: number) {
       /^(?:[•◦·]\s*)?(?:Worked for\s+\d|Conversation interrupted\b)/i.test(line)
     )
       break;
-    if (interruptible.test(line) || plain.test(line)) return true;
+    if (codexWorkingRow(line)) return true;
   }
   return false;
+}
+
+/** Codex's own words under an answer that did not end well, right above its
+ * input: "■ Conversation interrupted - …", "■ You've hit your usage limit". */
+export function codexEnding(rows: readonly string[]): "failed" | "stopped" | undefined {
+  let row = rows.length - 1;
+  while (row >= 0 && !/^›(?:\s|$)/u.test(rows[row])) row--;
+  do row--;
+  while (row >= 0 && !/[^\s─]/u.test(rows[row]));
+  while (row > 0 && rows[row - 1].trim() && !rows[row].startsWith("■")) row--;
+  const words = /^■\s*(\S.*)$/u.exec(rows[row] ?? "")?.[1];
+  if (!words) return undefined;
+  return /^Conversation interrupted\b/i.test(words) ? "stopped" : "failed";
 }

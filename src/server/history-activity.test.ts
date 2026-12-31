@@ -60,3 +60,35 @@ test("history projection reads saved tool text but excludes private reasoning, i
   assert.ok(!JSON.stringify(publicItem).includes("secret-"));
   assert.ok(!JSON.stringify(historyItem({ id: "unknown", type: "collabAgentToolCall" })).includes("undefined"));
 });
+
+test("an item that is read again keeps its output and its place among the newest", () => {
+  let now = 0;
+  const store = new HistoryActivities(32000, 1000, () => now);
+  const large = (id: string, detail: string) => ({ ...item, id, detail });
+  const read = (ref?: string) => store.read(host, "claude", "session", ref!).text;
+  const view = (value: MessageItem) => store.preview(host, "claude", "session", value, activityBudget()).activityRef;
+  const first = view(large("a", "x".repeat(5000)));
+  // Read again, not the same object: the same reference, and it lives on.
+  now = 900;
+  assert.equal(view(large("a", "x".repeat(5000))), first);
+  now = 1800;
+  assert.equal(read(first), "npm test\n" + "x".repeat(5000));
+  // Other text under the same name is another output; the old one stays readable.
+  const other = view(large("a", "y".repeat(5000)));
+  assert.notEqual(other, first);
+  assert.equal(read(first), "npm test\n" + "x".repeat(5000));
+  assert.equal(read(other), "npm test\n" + "y".repeat(5000));
+  assert.equal(view(large("a", "x".repeat(5000))), first);
+  // The same words divided otherwise are the same output.
+  assert.equal(view({ ...item, id: "a", text: "npm test\n" + "x".repeat(5000), detail: undefined }), first);
+  // Room for three: the one that was read longest ago goes.
+  view(large("b", "b".repeat(5000)));
+  view(large("a", "x".repeat(5000)));
+  view(large("c", "c".repeat(5000)));
+  assert.throws(() => read(other), /다시 불러/);
+  assert.equal(read(first), "npm test\n" + "x".repeat(5000));
+  now = 9000;
+  assert.throws(() => read(first), /다시 불러/);
+  assert.equal(view(large("a", "x".repeat(5000))), first);
+  assert.equal(read(first), "npm test\n" + "x".repeat(5000));
+});

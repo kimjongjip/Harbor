@@ -549,7 +549,16 @@
 .ide-spinner {
   animation: ide-spin 1s linear infinite;
 }
+/* This one turns as long as the AI works. */
+.ide-chat-progress .ide-spinner {
+  animation: ide-work 1.2s steps(8) infinite;
+}
 @keyframes ide-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes ide-work {
   to {
     transform: rotate(360deg);
   }

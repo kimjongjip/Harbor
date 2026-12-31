@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 const CHUNK = 256 * 1024;
-const PAGE_BYTES = 8 * 1024 * 1024;
+export const PAGE_BYTES = 8 * 1024 * 1024;
 const RECORD_BYTES = 8 * 1024 * 1024;
 type Read = (start: number, length: number) => Promise<string | Buffer>;
 export interface ClaudePageCursor {
@@ -32,6 +32,13 @@ export function encodeClaudePageCursor(value: ClaudePageCursor): string {
 async function range(read: Read, start: number, length: number): Promise<Buffer> {
   const raw = await read(start, length);
   return Buffer.isBuffer(raw) ? raw : Buffer.from(raw, "utf8");
+}
+/** What was written since the last page, in pieces that a closed connection
+ * can interrupt. It is shorter than asked for when the file is. */
+export async function readClaudeTail(read: Read, start: number, end: number): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  for (let at = start; at < end; at += CHUNK) parts.push(await range(read, at, Math.min(CHUNK, end - at)));
+  return Buffer.concat(parts);
 }
 /** Check stable bytes at the original snapshot boundaries while allowing append. */
 export async function claudeHistoryFingerprint(read: Read, size: number, binding: string): Promise<string> {
@@ -91,4 +98,21 @@ export async function readClaudeRecordsBackwards(
   }
   finish(0);
   return { at: 0, skip: false, oversized };
+}
+
+/**
+ * The same page from lines that were read before, oldest first. Undefined when
+ * it begins before the first of them.
+ */
+export function walkClaudeLines<T extends { start: number }>(
+  lines: T[],
+  end: number,
+  take: (line: T) => boolean,
+): { at: number; skip: boolean; oversized: boolean } | undefined {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const { start } = lines[i];
+    // The page ends in the chunk that completes PAGE_BYTES.
+    if (take(lines[i]) || start === 0 || (end >= PAGE_BYTES && start <= end - PAGE_BYTES + CHUNK))
+      return { at: start, skip: false, oversized: false };
+  }
 }

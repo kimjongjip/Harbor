@@ -30,6 +30,35 @@ export interface NativeChromeFrame {
 const solidRule = /^\s*[─━]{12,}\s*$/;
 const promptRow = /^\s{0,2}[❯›>»](?:\s|$)/;
 
+/** A rule of Claude's input. It can carry the place in the history, how many
+ * rows are out of sight on its side, or the name of the conversation. */
+const inputRule = /^[─━]{12,}\s*$|^[─━]{2,} \S.* [─━]+\s*$/;
+const rowsAbove = /^[─━]+ ↑ \d+ more [─━]/;
+
+/**
+ * Claude's input: its two rules. These and the prompt are all that stands in
+ * the first column there. What the user wrote is indented, also a line of
+ * dashes and one that begins with a prompt sign, so neither ends or begins it.
+ * One above the choices of a dialog is left over: they have taken its place.
+ */
+export function claudeInputBox(
+  lines: readonly string[],
+  end: number,
+  floor: number,
+): { top: number; bottom: number } | undefined {
+  for (let bottom = end - 1; bottom >= floor + 2; bottom--) {
+    if (!inputRule.test(lines[bottom])) continue;
+    let top = bottom - 1;
+    while (top >= floor && !inputRule.test(lines[top])) top--;
+    if (top < floor) return;
+    if (top === bottom - 1 || !(/^[❯!](?:\s|$)/u.test(lines[top + 1]) || rowsAbove.test(lines[top]))) continue;
+    let row = top + 2;
+    while (row < bottom && !/^\S/.test(lines[row])) row++;
+    if (row < bottom) continue;
+    return lines.slice(bottom + 1, end).some((line) => selectedChoiceRow.test(line)) ? undefined : { top, bottom };
+  }
+}
+
 /** Claude replaces the top composer rule with “── History 1/3 ──” and may
  * leave its terminal cursor on the spinner. Use the composer frame itself. */
 export function promptHistoryStart(
@@ -693,16 +722,17 @@ export function nativeChrome(
       framed: false,
     };
   const floor = Math.max(0, last - 45);
-  let rule = -1;
+  const box = claudeInputBox(lines, last + 1, viewport);
+  let rule = box?.bottom ?? -1;
   // A dialog can be as tall as the screen, a composer cannot.
   const choice = lines.slice(viewport, last + 1).some((line) => selectedChoiceRow.test(line));
-  for (let row = last; row >= (choice ? viewport : Math.max(floor, last - 30)); row--)
+  for (let row = last; rule < 0 && row >= (choice ? viewport : Math.max(floor, last - 30)); row--)
     if (solidRule.test(lines[row])) {
       rule = row;
       break;
     }
   if (rule >= 0) {
-    let start = rule;
+    let start = box?.top ?? rule;
     // A composer is a prompt row (plus wrapped draft) between two rules; a
     // permission dialog starts at a single rule and encloses everything below.
     // History recall can expand Claude's draft to the whole viewport. The
@@ -715,7 +745,7 @@ export function nativeChrome(
       frame.cursorRow < rule
         ? Math.max(0, frame.baseY)
         : Math.max(floor, rule - 16);
-    for (let row = rule - 1; row >= composerFloor; row--) {
+    for (let row = rule - 1; !box && row >= composerFloor; row--) {
       if (!solidRule.test(lines[row])) continue;
       if (lines.slice(row + 1, rule).some((line) => promptRow.test(line)))
         start = row;

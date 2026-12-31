@@ -21,8 +21,8 @@ import {
 import { setToken, setConnectionMonitoring } from "./api";
 
 // React listens to every kind of event, and Chromium wakes a page that listens
-// to this one at each round of every animation. Nothing here uses it, and a
-// resting figure would cost the page a tenth of a second of work each second.
+// to this one at each round of every animation. Nothing here uses it, and marks
+// that blink as long as an AI works would each cost the page work all the time.
 const listen = EventTarget.prototype.addEventListener;
 EventTarget.prototype.addEventListener = function (type, listener, options) {
   if (type !== "animationiteration") listen.call(this, type, listener, options);

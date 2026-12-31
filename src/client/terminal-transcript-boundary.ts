@@ -38,7 +38,7 @@ const comparable = (text: string) =>
   text.replace(/[*`#_]/g, "").replace(/\s+/g, "");
 const promptPrefix = /^\s*[›❯»>]\s?/;
 /** The rule above a composer, or its prompt. */
-const composerEdge = /^\s*[─━]{12,}|^\s{0,2}[❯›»>](?:\s|$)/;
+const composerEdge = /^\s*[─━]{12,}|^[─━]{2,} \S.* [─━]+\s*$|^\s{0,2}[❯›»>](?:\s|$)/;
 const markdownListPrefix = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+/;
 const nativeListPrefix = /^\s*(?:[-+*•·]|\d{1,9}[.)])[ \t]+/;
 /** What a turn's saved records put on the CLI's screen, in order. */
@@ -127,7 +127,7 @@ function runningTail(
     dialog:
       state.provider === "claude" &&
       /^\s*[─━]{12,}\s*$/.test(frame.lines[limit] ?? "") &&
-      !/^\s{0,2}❯(?:\s|$)/.test(frame.lines[limit + 1] ?? ""),
+      !/^\s{0,2}[❯!](?:\s|$)/.test(frame.lines[limit + 1] ?? ""),
   });
 }
 

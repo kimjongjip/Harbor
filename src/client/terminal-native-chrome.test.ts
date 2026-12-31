@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   agyComposerStart,
   agyPickerPanel,
+  claudeInputBox,
   codexComposerTop,
   codexPanelStart,
   codexStatusRows,
@@ -47,6 +48,46 @@ test("a framed recalled prompt starts at the History rule even with the cursor o
     promptHistoryStart(idle, idle.length, { baseY: 0, cursorRow: 8 }, true),
     undefined,
   );
+});
+// Rows of Claude Code 2.1.358 with synthetic prompts; rules shortened.
+test("Claude's input is found by its own rules, whatever is typed in it", () => {
+  const above = ["● 합성 답변입니다.", "", "✻ Considering… (4s · ↓ 26 tokens)", ""],
+    footer = "  ⏸ manual mode on",
+    named = "─".repeat(28) + " synthetic ─",
+    up = "─── ↑ 5 more " + "─".repeat(27),
+    down = "─── ↓ 3 more " + "─".repeat(27);
+  const inputs: [string, string[]][] = [
+    ["empty", [rule, "❯\u00a0", rule]],
+    ["a shell command", [rule, "!\u00a0echo 한글", rule]],
+    ["dashes in the text", [rule, "❯\u00a0앞 줄", "  ---------------", "  뒤 줄", rule]],
+    ["a pasted rule in the text", [rule, "❯\u00a0앞 줄", "  " + rule, "  뒤 줄", rule]],
+    ["a quoted line", [rule, "❯\u00a0이 말을", "  > 인용한 줄", rule]],
+    ["a list", [rule, "❯\u00a01. 하나", "  2. 둘", rule]],
+    ["a named conversation", [named, "❯\u00a0표를", rule]],
+    ["an earlier prompt", ["─── History 2/3 " + "─".repeat(24), "❯\u00a0앞 줄", "", "  뒤 줄", rule]],
+    ["its first rows out of sight", [up, "  줄 6", "  줄 7", rule]],
+    ["and its last ones", [up, "  줄 6", "  줄 7", down]],
+  ];
+  for (const [name, input] of inputs) {
+    const lines = [...above, ...input, footer],
+      top = above.length;
+    assert.deepEqual(claudeInputBox(lines, lines.length, 0), { top, bottom: top + input.length - 1 }, name);
+    // With the status right above it.
+    for (const cursorRow of [2, top + 1])
+      assert.deepEqual(
+        nativeChrome(lines, lines.length, { baseY: 0, cursorRow, bracketedPasteMode: true }),
+        { start: 2, framed: true },
+        name,
+      );
+  }
+  const none: [string, string[]][] = [
+    ["a question", [rule, " Do you want to proceed?", "   1. Yes", " ❯ 2. No", " esc to cancel"]],
+    ["one with rules in it", [rule, " Bash command", "╌".repeat(40), " git status", "╌".repeat(40), " ❯ 1. Yes"]],
+    ["half of a frame", [rule, "❯\u00a0표를"]],
+    ["the question of a turn below a divider", ["── compacted ──", "❯ 안녕", "● 답", rule, " Do you want to proceed?"]],
+    ["an input that a question has replaced", [rule, "❯\u00a0", rule, " Do you want to proceed?", " ❯ 1. Yes", "   2. No"]],
+  ];
+  for (const [name, lines] of none) assert.equal(claudeInputBox(lines, lines.length, 0), undefined, name);
 });
 test("an already open Claude effort slider and a hidden-cursor command composer work after tab switching", () => {
   const frame = { baseY: 0, cursorRow: 0, cursorColumn: 0 };

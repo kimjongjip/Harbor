@@ -386,6 +386,30 @@ test("a restart keeps the day and says which turn it cut", async (t) => {
   second.close();
 });
 
+test("a tool that adds nothing but its number waits for the heartbeat, a new file does not", async (t) => {
+  const f = fixture(t);
+  f.terminals = [f.terminal("a", "claude", { agentState: "working", screenWorking: true })];
+  const day = f.open();
+  const file = join(f.directory, "2026-01-15.json");
+  const saved = () => JSON.parse(readFileSync(file, "utf8")).tasks[0];
+  day.prompt("a", { sessionId: "s-a", provider: "claude", text: "고쳐줘" });
+  await f.pass(day, 10 * S);
+  day.tool("a", "s-a", { file: "/work/shop/a.ts" });
+  await f.pass(day, 5 * S);
+  assert.deepEqual([saved().files, saved().tools], [["a.ts"], 1]);
+  const before = readFileSync(file, "utf8");
+  for (let n = 0; n < 4; n++) {
+    day.tool("a", "s-a", { file: "/work/shop/a.ts" });
+    await f.pass(day, 5 * S);
+  }
+  assert.equal(readFileSync(file, "utf8"), before);
+  await f.pass(day, 60 * S);
+  assert.equal(saved().tools, 5);
+  day.tool("a", "s-a");
+  day.close();
+  assert.equal(saved().tools, 6);
+});
+
 test("a day's file that cannot be read is kept beside a new one, and an old day stays", async (t) => {
   const f = fixture(t);
   writeFileSync(join(f.directory, "2026-01-15.json"), "{ broken");

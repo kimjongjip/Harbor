@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -230,4 +231,22 @@ test("one Harbor conducts, and another one takes over when it is gone", (t) => {
   assert.equal(first.hold(), true, "that program is gone");
   writeFileSync(file, "{ half");
   assert.equal(second.hold(), true, "nobody can read who has it");
+  writeFileSync(file, "");
+  assert.equal(first.hold(), true, "what a power cut can leave");
+});
+
+test("only what must outlast a power cut waits for the disk: the lock, renewed every ten seconds, does not", (t) => {
+  const directory = folder(t);
+  mkdirSync(directory, { recursive: true });
+  const flushes = t.mock.method(fs, "fsyncSync");
+  syncBuiltinESMExports();
+  t.after(() => {
+    flushes.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const lock = new TeamLock(directory);
+  assert.deepEqual([lock.hold(), lock.hold()], [true, true]);
+  assert.equal(flushes.mock.callCount(), 0);
+  new TeamStore(directory).forget(["a"]);
+  assert.equal(flushes.mock.callCount(), 1);
 });

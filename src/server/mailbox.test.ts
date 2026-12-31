@@ -319,3 +319,23 @@ test("scoped MCP clients exchange real messages without PTY writes and cannot im
   assert.equal((await request(b.token, {})).status, 401);
   assert.equal(JSON.stringify(mailbox.list()).includes(a.token), false);
 });
+
+test("the list for readers stays the same until a message changes", async (t) => {
+  const { mailbox } = await setup(t);
+  mailbox.send({ fromTerminalId: "a", toTerminalId: "b", text: "첫 번째" });
+  const second = mailbox.send({ fromTerminalId: "a", toTerminalId: "b", text: "두 번째" });
+  const before = mailbox.latest();
+  assert.equal(mailbox.latest(), before);
+  assert.deepEqual(before, mailbox.list());
+  assert.deepEqual(before.map(({ text }) => text), ["두 번째", "첫 번째"]);
+  const copy = structuredClone(before);
+  mailbox.mark(second.id, "read");
+  assert.notEqual(mailbox.latest(), before);
+  assert.deepEqual(mailbox.latest(), mailbox.list());
+  assert.ok(mailbox.latest()[0].readAt);
+  const read = mailbox.latest();
+  mailbox.consume("b");
+  assert.ok(mailbox.latest().every((message) => message.consumedAt));
+  assert.equal(read[0].consumedAt, undefined);
+  assert.deepEqual(before, copy, "a list that was handed out does not change");
+});

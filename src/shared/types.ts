@@ -207,6 +207,14 @@ export interface TerminalInfo {
     | "antigravity-cli";
   agentKind?: import("./agent-provider.js").AgentProvider;
   agentState?: "working" | "idle" | "waiting";
+  /** When the AI's last work ended. Missing while it works, and when nobody
+   * saw it work or saw it end. */
+  restsSince?: number;
+  /** That work ended with an error, or the user stopped it. */
+  restsAfter?: "failed" | "stopped";
+  /** Its screen shows a question to the user, and nothing else tells of it.
+   * Only in the lists sent to a screen. */
+  screenAsks?: boolean;
   /** The CLI's screen shows a running turn, whatever its hooks said last.
    * Only in the lists sent to a screen; the phone's names it for Claude. */
   screenWorking?: boolean;

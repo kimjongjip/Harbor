@@ -850,7 +850,7 @@ h3 + .team-task {
 :is(.team-opinion, .team-gathering) > header > .team-face {
   align-self: center;
 }
-.team-face > svg {
+.team-face > .crew-face {
   width: 100%;
   height: 100%;
 }

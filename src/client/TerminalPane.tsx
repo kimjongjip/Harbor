@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { insetChoiceDialog } from "./terminal-native-chrome";
 import { watchClaudeClock } from "./claude-clock-recovery";
 import { TerminalSideChat } from "./TerminalSideChat";
@@ -23,6 +23,7 @@ import {
 } from "./api";
 import { SocketWatchdog } from "./socket-watchdog";
 import { settledResize } from "./settled-resize";
+import { applySize, drawHiddenRows, restWhileHidden } from "./hidden-terminal";
 import { registerTerminalDraft } from "./terminalDraft";
 import { registerIdeAnnotation } from "./ide/annotationBridge";
 import { selectionText } from "./ide/state";
@@ -123,7 +124,11 @@ function mergeRichBlocks(
     .slice(-64);
 }
 
-export default function TerminalPane({
+/** Every pane is there all the time: one that has no news must not draw its
+ * whole conversation again because another terminal has some. */
+export default memo(TerminalPane);
+
+function TerminalPane({
   info,
   active,
   focused = active,
@@ -140,7 +145,7 @@ export default function TerminalPane({
   showHarborPanel?: boolean;
   /** This terminal's unread alert. */
   notice?: string;
-  onNoticeRead?(): void;
+  onNoticeRead?(id: string): void;
   hostName?: string;
 }) {
   const open = usePreview();
@@ -263,6 +268,7 @@ export default function TerminalPane({
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(element.current!);
+    restWhileHidden(term);
     term.loadAddon(
       new ImageAddon({
         sixelSupport: true,
@@ -1121,6 +1127,7 @@ export default function TerminalPane({
       if (!element.current?.clientWidth || !element.current?.clientHeight)
         return;
       fit.fit();
+      applySize(term);
       const size = fittedSize();
       const tui =
         infoRef.current.agentConnected ||
@@ -1516,6 +1523,11 @@ export default function TerminalPane({
     if (termRef.current) termRef.current.options.theme = terminalTheme(theme);
     sendColorsRef.current?.();
   }, [theme, terminalColorsSupported]);
+  useLayoutEffect(() => {
+    // Rows that the conversation covers can wait for xterm's own next frame.
+    if (active && termRef.current && !element.current?.dataset.covered)
+      drawHiddenRows(termRef.current);
+  }, [active]);
   useEffect(() => {
     if (!active) return;
     const frame = requestAnimationFrame(() => {
@@ -1912,7 +1924,7 @@ export default function TerminalPane({
               {notice && (
                 <div className="terminal-attention" role="status">
                   <span title={notice}>{notice}</span>
-                  <button type="button" onClick={onNoticeRead}>
+                  <button type="button" onClick={() => onNoticeRead?.(info.id)}>
                     읽음
                   </button>
                 </div>
@@ -1923,6 +1935,7 @@ export default function TerminalPane({
         {(info.agentKind || info.screenAgent) && !info.exited && (
           <TerminalUsageBar
             terminal={nativeTerminal}
+            drafts={liveDrafts}
             visible={showHarborPanel}
             onRosterShown={setMirroredCrew}
             hostId={info.hostId}
@@ -1934,7 +1947,10 @@ export default function TerminalPane({
             }
             active={active}
             working={info.agentState === "working" || !!info.screenWorking}
-            waiting={info.agentState === "waiting" && !info.screenWorking}
+            waiting={(info.agentState === "waiting" || !!info.screenAsks) && !info.screenWorking}
+            talking={info.awaitsPeer}
+            restsSince={info.restsSince}
+            restsAfter={info.restsAfter}
           />
         )}
       </div>

@@ -42,6 +42,7 @@ export function TerminalReader({
         info={info}
         blocks={blocks}
         covered={reading && !menu}
+        active={active}
         raw={raw}
         nativeMenu={reading && menu}
       />

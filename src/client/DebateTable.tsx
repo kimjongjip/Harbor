@@ -242,9 +242,11 @@ export const DebateTable = memo(function DebateTable({
                 strokeWidth={Math.min(4, 1.4 + (e.count - 1) * 0.7)}
               />
               {e.pending && motion && (
-                <circle r={2.6} className="debate-table-spark">
-                  <animateMotion dur="1.8s" repeatCount="indefinite" path={path} />
-                </circle>
+                <circle
+                  r={2.6}
+                  className="debate-table-spark"
+                  style={{ offsetPath: `path("${path}")` }}
+                />
               )}
               {scope === "topic" && e.count > 1 && (
                 <text className="debate-table-count" x={mid.x} y={mid.y} textAnchor="middle">

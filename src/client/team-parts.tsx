@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Anchor, ChevronRight } from "lucide-react";
-import { CrewFace, crewKind } from "./crew-figure";
+import { CrewFace, crewKind } from "./CrewCharacter";
 import { Markdown } from "./RichMarkdown";
 import { usePreview } from "./ResourcePreview";
 import { parseDiff } from "./transcript-steps";

@@ -7,7 +7,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
   type ReactElement,
@@ -35,9 +34,11 @@ import { Markdown } from "./RichMarkdown";
 import {
   CrewCharacter,
   crewCharacters,
+  crewOf,
   type CrewCharacterKind,
 } from "./CrewCharacter";
-import { useCrewMotion } from "./crew-motion";
+import { CrewMotion, useCrewMotion, useRestPose } from "./crew-motion";
+import { statePose, workPose, type CrewPose } from "./crew-poses";
 import { DebateTable } from "./DebateTable";
 import { keepDebate } from "./debate-keep";
 import { modelName } from "./team-words";
@@ -226,17 +227,12 @@ const gib = (mib: number) =>
   mib >= 1024 ? `${(mib / 1024).toFixed(1)} GiB` : `${mib} MiB`;
 const gpuText = (g: DebateGpu) =>
   `${g.host} GPU ${g.gpu}${g.memoryMiB ? `, ${gib(g.memoryMiB)}` : ""}`;
-const providerCharacter: Record<DebateProvider, CrewCharacterKind> = {
-  claude: "cat",
-  codex: "robot",
-  antigravity: "fox",
-};
 /** Each provider keeps its usual character; a second one of a kind gets another. */
 function characters(participants: readonly DebateParticipant[]) {
   const used = new Set<CrewCharacterKind>();
   const result = new Map<string, CrewCharacterKind>();
   for (const p of participants) {
-    let kind = providerCharacter[p.provider];
+    let kind: CrewCharacterKind = crewOf[p.provider];
     if (used.has(kind))
       kind = crewCharacters.find((k) => !used.has(k)) || kind;
     used.add(kind);
@@ -567,6 +563,34 @@ function artState(
   return "idle";
 }
 
+/** "파일 읽는 중: 찾기.md": what is behind the colon is only a name. */
+const activityPose = (activity: string) => workPose(activity.split(": ")[0]);
+/** Somebody at the table: at work as `works` says, else as its state is. */
+const Seated = memo(function Seated({
+  id,
+  character,
+  state,
+  works,
+  since,
+}: {
+  id: string;
+  character: CrewCharacterKind;
+  state: TerminalAgentState;
+  works: CrewPose;
+  /** When it last answered: since then it has its break. */
+  since?: number;
+}) {
+  const rest = useRestPose(id, state === "idle", state === "idle", since);
+  return (
+    <CrewCharacter
+      character={character}
+      pose={rest || (state === "working" ? works : statePose(state))}
+      seed={id}
+      still={state === "stopped" || state === "unknown"}
+    />
+  );
+});
+
 /** The model that answered last, else the one chosen, and the effort. After
  * a change the last answer is still the old model's. */
 function ModelLine({
@@ -699,14 +723,20 @@ const Member = memo(function Member({
     >
       <div className="debate-member-row">
         <div className="debate-member-stage">
-          <CrewCharacter
+          <Seated
+            id={p.id}
             character={character}
             state={state}
-            activity={
-              summarizing ? "정리 문서 작성" : debate.round <= 1 ? "답변 작성" : "의견 검토"
+            works={
+              status?.activity
+                ? activityPose(status.activity)
+                : summarizing
+                  ? "write"
+                  : debate.round <= 1
+                    ? "type"
+                    : "read"
             }
-            leader={summarizing}
-            miniature
+            since={status?.lastAnswerAt}
           />
         </div>
         <div className="debate-member-main">
@@ -865,12 +895,12 @@ function ModeratorCard({
     >
       <div className="debate-member-row">
         <div className="debate-member-stage">
-          <CrewCharacter
+          <Seated
+            id={moderator.id}
             character="human"
             state={state}
-            activity={working ? moderatorTask(debate) : "토론 진행"}
-            leader
-            miniature
+            works={status?.activity ? activityPose(status.activity) : "write"}
+            since={status?.lastAnswerAt}
           />
         </div>
         <div className="debate-member-main">
@@ -2128,122 +2158,123 @@ export function DebateRoom({
           )}
         </form>
       </section>
-      <aside
-        className="debate-cast"
-        aria-label="토론 참여자"
-        data-motion={motion ? "on" : "off"}
-        style={{ "--crew-scale": 1 } as CSSProperties}
-      >
-        <DebateTable debate={d} motion={motion} />
-        {!d.moderator && (
-          <div className="debate-cast-heading debate-moderator-heading">
-            <b>{DEBATE_MODERATOR_NAME}</b>
+      <CrewMotion.Provider value={motion}>
+        <aside
+          className="debate-cast"
+          aria-label="토론 참여자"
+          data-motion={motion ? "on" : "off"}
+        >
+          <DebateTable debate={d} motion={motion} />
+          {!d.moderator && (
+            <div className="debate-cast-heading debate-moderator-heading">
+              <b>{DEBATE_MODERATOR_NAME}</b>
+              <button
+                type="button"
+                className="button secondary small"
+                title="주제를 함께 다듬고 라운드마다 정리합니다"
+                aria-expanded={editing === "moderator"}
+                onClick={() => setEditing((v) => (v === "moderator" ? "" : "moderator"))}
+              >
+                <Gavel size={13} /> 사회자 두기
+              </button>
+            </div>
+          )}
+          {!d.moderator && editing === "moderator" && (
+            <ParticipantEditor
+              hostId={d.hostId}
+              moderator
+              onSave={saveModerator}
+              onCancel={() => setEditing("")}
+            />
+          )}
+          {d.moderator && (
+            <ModeratorCard
+              debate={d}
+              moderator={d.moderator}
+              now={now}
+              editing={editing === "moderator"}
+              onEdit={() => setEditing((v) => (v === "moderator" ? "" : "moderator"))}
+              onSave={saveModerator}
+              onRemove={() => void patch({ moderator: null })}
+              onSkip={() => void act(`/participants/${encodeURIComponent(d.moderator!.id)}/skip`)}
+            />
+          )}
+          <div className="debate-cast-heading">
+            <b>참여자</b>
             <button
               type="button"
               className="button secondary small"
-              title="주제를 함께 다듬고 라운드마다 정리합니다"
-              aria-expanded={editing === "moderator"}
-              onClick={() => setEditing((v) => (v === "moderator" ? "" : "moderator"))}
+              title={atLimit ? `참여자는 ${DEBATE_MAX_PARTICIPANTS}명까지입니다` : undefined}
+              disabled={atLimit}
+              aria-expanded={adding}
+              onClick={() => setAdding((v) => !v)}
             >
-              <Gavel size={13} /> 사회자 두기
+              <Plus size={13} /> 참여자 추가
             </button>
           </div>
-        )}
-        {!d.moderator && editing === "moderator" && (
-          <ParticipantEditor
-            hostId={d.hostId}
-            moderator
-            onSave={saveModerator}
-            onCancel={() => setEditing("")}
-          />
-        )}
-        {d.moderator && (
-          <ModeratorCard
-            debate={d}
-            moderator={d.moderator}
-            now={now}
-            editing={editing === "moderator"}
-            onEdit={() => setEditing((v) => (v === "moderator" ? "" : "moderator"))}
-            onSave={saveModerator}
-            onRemove={() => void patch({ moderator: null })}
-            onSkip={() => void act(`/participants/${encodeURIComponent(d.moderator!.id)}/skip`)}
-          />
-        )}
-        <div className="debate-cast-heading">
-          <b>참여자</b>
-          <button
-            type="button"
-            className="button secondary small"
-            title={atLimit ? `참여자는 ${DEBATE_MAX_PARTICIPANTS}명까지입니다` : undefined}
-            disabled={atLimit}
-            aria-expanded={adding}
-            onClick={() => setAdding((v) => !v)}
-          >
-            <Plus size={13} /> 참여자 추가
-          </button>
-        </div>
-        {adding && (
-          <ParticipantEditor
-            hostId={d.hostId}
-            readOnly={d.settings.files === "read"}
-            onSave={(value) => participants([...d.participants, value])}
-            onCancel={() => setAdding(false)}
-          />
-        )}
-        {d.participants.map((p) => (
-          <Member
-            key={p.id}
-            debate={d}
-            participant={p}
-            character={cast.get(p.id) || "robot"}
-            asked={asked.has(p.id) && d.participantStatus[p.id]?.state !== "working"}
-            askedBy={asked.get(p.id) || []}
-            now={now}
-            editing={editing === p.id}
-            onEdit={() => setEditing((v) => (v === p.id ? "" : p.id))}
-            onRemove={() => void participants(d.participants.filter((x) => x.id !== p.id))}
-            onSkip={() => void act(`/participants/${encodeURIComponent(p.id)}/skip`)}
-            onSave={(value) =>
-              participants(d.participants.map((x) => (x.id === p.id ? value : x)))
-            }
-          />
-        ))}
-        {!d.scribe && (
-          <div className="debate-cast-heading debate-scribe-heading">
-            <b>{DEBATE_SCRIBE_NAME}</b>
-            <button
-              type="button"
-              className="button secondary small"
-              title="토론 내용을 Markdown 파일로 남깁니다"
-              aria-expanded={editing === "scribe"}
-              onClick={() => setEditing((v) => (v === "scribe" ? "" : "scribe"))}
-            >
-              <FilePenLine size={13} /> 서기 두기
-            </button>
-          </div>
-        )}
-        {!d.scribe && editing === "scribe" && (
-          <ParticipantEditor
-            hostId={d.hostId}
-            scribe={{ suggested: debateRecordFile(d.title) }}
-            onSave={saveScribe}
-            onCancel={() => setEditing("")}
-          />
-        )}
-        {d.scribe && (
-          <ScribeCard
-            debate={d}
-            scribe={d.scribe}
-            now={now}
-            editing={editing === "scribe"}
-            onEdit={() => setEditing((v) => (v === "scribe" ? "" : "scribe"))}
-            onSave={saveScribe}
-            onRemove={() => void patch({ scribe: null })}
-            onSkip={() => void act("/scribe/skip")}
-            onRecord={() => void act("/scribe")}
-          />
-        )}
-      </aside>
+          {adding && (
+            <ParticipantEditor
+              hostId={d.hostId}
+              readOnly={d.settings.files === "read"}
+              onSave={(value) => participants([...d.participants, value])}
+              onCancel={() => setAdding(false)}
+            />
+          )}
+          {d.participants.map((p) => (
+            <Member
+              key={p.id}
+              debate={d}
+              participant={p}
+              character={cast.get(p.id) || "robot"}
+              asked={asked.has(p.id) && d.participantStatus[p.id]?.state !== "working"}
+              askedBy={asked.get(p.id) || []}
+              now={now}
+              editing={editing === p.id}
+              onEdit={() => setEditing((v) => (v === p.id ? "" : p.id))}
+              onRemove={() => void participants(d.participants.filter((x) => x.id !== p.id))}
+              onSkip={() => void act(`/participants/${encodeURIComponent(p.id)}/skip`)}
+              onSave={(value) =>
+                participants(d.participants.map((x) => (x.id === p.id ? value : x)))
+              }
+            />
+          ))}
+          {!d.scribe && (
+            <div className="debate-cast-heading debate-scribe-heading">
+              <b>{DEBATE_SCRIBE_NAME}</b>
+              <button
+                type="button"
+                className="button secondary small"
+                title="토론 내용을 Markdown 파일로 남깁니다"
+                aria-expanded={editing === "scribe"}
+                onClick={() => setEditing((v) => (v === "scribe" ? "" : "scribe"))}
+              >
+                <FilePenLine size={13} /> 서기 두기
+              </button>
+            </div>
+          )}
+          {!d.scribe && editing === "scribe" && (
+            <ParticipantEditor
+              hostId={d.hostId}
+              scribe={{ suggested: debateRecordFile(d.title) }}
+              onSave={saveScribe}
+              onCancel={() => setEditing("")}
+            />
+          )}
+          {d.scribe && (
+            <ScribeCard
+              debate={d}
+              scribe={d.scribe}
+              now={now}
+              editing={editing === "scribe"}
+              onEdit={() => setEditing((v) => (v === "scribe" ? "" : "scribe"))}
+              onSave={saveScribe}
+              onRemove={() => void patch({ scribe: null })}
+              onSkip={() => void act("/scribe/skip")}
+              onRecord={() => void act("/scribe")}
+            />
+          )}
+        </aside>
+      </CrewMotion.Provider>
     </div>
   );
 }

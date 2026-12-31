@@ -1165,7 +1165,7 @@ nav button[aria-current] {
   height: 6px;
   border-radius: 50%;
   background: currentColor;
-  animation: chat-live-dot 1.2s infinite ease-in-out;
+  animation: chat-live-dot 1.2s steps(3, jump-none) infinite;
 }
 .chat-live-dots i:nth-child(2) {
   animation-delay: 0.15s;

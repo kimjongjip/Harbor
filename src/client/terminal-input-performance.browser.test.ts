@@ -85,7 +85,8 @@ test(
 import React from 'react';import{createRoot}from'react-dom/client';import{Terminal}from'@xterm/xterm';import TerminalPane from'./src/client/TerminalPane';
 import'./src/client/styles.css';import'./src/client/themes.css';import'./src/client/terminal-layout.css';import'./src/client/workspace.css';
 Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'visible'});
-window.markdownRenders=0;window.samples=[];window.probe=null;
+window.markdownRenders=0;window.measuredRows=0;window.samples=[];window.probe=null;
+const measureText=CanvasRenderingContext2D.prototype.measureText;CanvasRenderingContext2D.prototype.measureText=function(text){window.measuredRows++;return measureText.call(this,text);};
 const open=Terminal.prototype.open;Terminal.prototype.open=function(...args){window.term=this;const result=open.apply(this,args);this.onData(()=>{if(window.probe)window.probe.inputAt=performance.now();});this.onWriteParsed(()=>{if(window.probe)window.probe.parsedAt=performance.now();});return result;};
 const NativeSocket=window.WebSocket;window.WebSocket=new Proxy(NativeSocket,{construct(target,args){const socket=new target(...args);socket.addEventListener('message',()=>{if(window.probe&&!window.probe.outputAt)window.probe.outputAt=performance.now();});return socket;}});
 document.addEventListener('keydown',()=>{if(window.probe)window.probe.keyAt=performance.now();},true);
@@ -246,6 +247,7 @@ createRoot(document.getElementById('root')).render(<div style={{height:'100vh',d
           const state = window as any;
           state.samples = [];
           state.markdownRenders = 0;
+          state.measuredRows = 0;
           state.savedQuestion = document.querySelector(
             '[data-rich-block="conversation-user-q0"]',
           );
@@ -267,6 +269,7 @@ createRoot(document.getElementById('root')).render(<div style={{height:'100vh',d
         }
         const result = await page.evaluate(() => ({
           renders: (window as any).markdownRenders,
+          measured: (window as any).measuredRows,
           samples: (window as any).samples.map(
             (sample: any) => sample.domAt - sample.keyAt,
           ),
@@ -284,6 +287,10 @@ createRoot(document.getElementById('root')).render(<div style={{height:'100vh',d
           result.renders,
           0,
           `${scenario}: typing must not render saved or retained native Markdown again`,
+        );
+        assert.ok(
+          result.measured < word.length * 10,
+          `${scenario}: a key must not measure the scrollback again (${result.measured} rows)`,
         );
         assert.equal(
           result.retained,

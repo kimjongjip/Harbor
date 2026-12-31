@@ -8,6 +8,7 @@ import {
   conversationTurns,
   mergeTimeline,
   expandTimeline,
+  keptTurns,
   runningTurns,
   stoppedTurn,
   unsavedAnswers,
@@ -414,6 +415,33 @@ test("after a picture Claude's screen counts parts in the ids of its answers", (
   const blocks = ["71b4aec7-9409-4cfa-af1d-39045b3fe67f", id("000000000000")].map((one) => received(one));
   assert.deepEqual(unsavedAnswers(turns, blocks, "s"), []);
   assert.deepEqual(unsavedAnswers(turns, [...blocks, received(next)], "s").map((block) => block.requestId), [next]);
+});
+
+test("a turn in which nothing changed stays the same object", () => {
+  const saved = Array.from({ length: 4 }, (_, i) => [
+    item(`q${i}`, "user", { turnId: `t${i}` }),
+    item(`a${i}`, "assistant", { turnId: `t${i}`, phase: "final_answer", turnStatus: i < 3 ? "completed" : "inProgress" }),
+  ]).flat();
+  const before = conversationTurns(saved);
+  assert.equal(keptTurns(before, conversationTurns([...saved])), before);
+  // New work, and an older page above: only the last turn and the new one differ.
+  const later = keptTurns(
+    before,
+    conversationTurns([item("old", "user", { turnId: "t" }), ...saved, item("w", "tool", { turnId: "t3" })]),
+  );
+  assert.deepEqual(later.map((turn) => turn.id), ["t", "t0", "t1", "t2", "t3"]);
+  assert.deepEqual(later.slice(1).map((turn, i) => turn === before[i]), [true, true, true, false]);
+  assert.deepEqual(later[4].items.map(({ id }) => id), ["q3", "a3", "w"]);
+  // The same records can end a turn later, when its answer is proved to be the last.
+  const loose = [item("q", "user"), item("a", "assistant")];
+  const open = conversationTurns(loose),
+    ended = keptTurns(open, conversationTurns(loose, "a"));
+  assert.deepEqual([open[0].complete, ended[0].complete], [false, true]);
+  assert.deepEqual([...ended[0].finalIds], ["a"]);
+  // A corrected text is another record.
+  const corrected = keptTurns(before, conversationTurns(saved.map((one) => (one.id === "a1" ? { ...one, text: "new" } : one))));
+  assert.deepEqual(corrected.map((turn, i) => turn === before[i]), [true, false, true, true]);
+  assert.deepEqual(keptTurns(before, []), []);
 });
 
 test("the first answer of a conversation is new before anything is saved", () => {

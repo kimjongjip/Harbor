@@ -1,12 +1,25 @@
 import type { TerminalReplayMetadata } from "../shared/types.js";
 
-type ReplayPart =
-  { value: string; atomic: boolean } | { cols: number; rows: number };
+/** Many parts as one text. A part is its length, with the last bit set where
+ * it may only be evicted whole. `next` and `from` are the first part that is
+ * left and where it begins. */
+interface ReplayText {
+  text: string;
+  parts: Uint32Array;
+  next: number;
+  from: number;
+}
+type ReplayBlock = ReplayText | { cols: number; rows: number };
+const BLOCK_PARTS = 4096;
+const BLOCK_CHARS = 32 * 1024;
 
 /** Bounded terminal history. Escape sequences, including inline images, are evicted whole. */
 export class TerminalReplay {
-  private parts: (ReplayPart | undefined)[] = [];
+  private blocks: (ReplayBlock | undefined)[] = [];
   private head = 0;
+  // The newest parts. A text can still grow here.
+  private open: { value: string; atomic: boolean }[] = [];
+  private openSize = 0;
   private size = 0;
   private resizeCount = 0;
   private baseCols = 100;
@@ -39,14 +52,30 @@ export class TerminalReplay {
     return true;
   }
   private pushResize(dimensions: { cols: number; rows: number }) {
-    const last = this.parts.at(-1);
-    if (last && !("value" in last))
-      this.parts[this.parts.length - 1] = dimensions;
+    this.seal();
+    const last = this.blocks.at(-1);
+    if (last && "cols" in last) this.blocks[this.blocks.length - 1] = dimensions;
     else {
-      this.parts.push(dimensions);
+      this.blocks.push(dimensions);
       this.resizeCount++;
     }
     this.trim();
+  }
+  /** Full TUI histories contain hundreds of thousands of small ANSI parts. As
+   * objects they take ten times the memory of their text. */
+  private seal() {
+    if (!this.open.length) return;
+    this.blocks.push({
+      text: this.open.map((part) => part.value).join(""),
+      parts: Uint32Array.from(
+        this.open,
+        (part) => part.value.length * 2 + (part.atomic ? 1 : 0),
+      ),
+      next: 0,
+      from: 0,
+    });
+    this.open = [];
+    this.openSize = 0;
   }
   private capture(value: string) {
     if (this.dropped) return;
@@ -58,61 +87,61 @@ export class TerminalReplay {
   }
   private push(value: string, atomic = false) {
     if (!value) return;
-    const last = this.parts.at(-1);
+    const last = this.open.at(-1);
     if (
       !atomic &&
       last &&
-      "value" in last &&
       !last.atomic &&
       last.value.length + value.length < 8192
     )
       last.value += value;
-    else this.parts.push({ value, atomic });
+    else {
+      if (this.open.length >= BLOCK_PARTS || this.openSize >= BLOCK_CHARS)
+        this.seal();
+      this.open.push({ value, atomic });
+    }
+    this.openSize += value.length;
     this.size += value.length;
     this.trim();
   }
   private trim() {
-    while (
-      this.head < this.parts.length &&
-      (this.size > this.limit ||
-        this.resizeCount > 256 ||
-        !("value" in this.parts[this.head]!))
-    ) {
-      const first = this.parts[this.head]!;
-      if (!("value" in first)) {
+    for (;;) {
+      const full = this.size > this.limit || this.resizeCount > 256;
+      if (full && this.head === this.blocks.length) this.seal();
+      const first = this.blocks[this.head];
+      if (!first) return;
+      if ("cols" in first) {
         this.baseCols = first.cols;
         this.baseRows = first.rows;
         this.removeFirst();
         this.resizeCount--;
         continue;
       }
+      if (!full) return;
       this.truncated = true;
       const excess = this.size - this.limit;
-      if (
-        this.resizeCount > 256 ||
-        first.atomic ||
-        first.value.length <= excess
-      ) {
-        this.size -= first.value.length;
-        this.removeFirst();
-      } else {
-        const cut =
-          excess + (/^[\uDC00-\uDFFF]/.test(first.value.slice(excess)) ? 1 : 0);
-        first.value = first.value.slice(cut);
-        this.size -= cut;
+      const part = first.parts[first.next];
+      let cut = part >>> 1;
+      if (this.resizeCount > 256 || part & 1 || cut <= excess) first.next++;
+      else {
+        const code = first.text.charCodeAt(first.from + excess);
+        cut = excess + (code >= 0xdc00 && code <= 0xdfff ? 1 : 0);
+        first.parts[first.next] = part - cut * 2;
       }
+      first.from += cut;
+      this.size -= cut;
+      if (first.next === first.parts.length) this.removeFirst();
     }
   }
   private removeFirst() {
-    // Full TUI histories contain hundreds of thousands of small ANSI parts.
-    // Array.shift() moves them all for every eviction and blocks PTY input.
+    // Array.shift() moves all others for every eviction and blocks PTY input.
     // Release old payloads immediately and compact only in amortized batches.
-    this.parts[this.head++] = undefined;
-    if (this.head === this.parts.length) {
-      this.parts = [];
+    this.blocks[this.head++] = undefined;
+    if (this.head === this.blocks.length) {
+      this.blocks = [];
       this.head = 0;
-    } else if (this.head >= 4096 && this.head * 2 >= this.parts.length) {
-      this.parts = this.parts.slice(this.head);
+    } else if (this.head >= 256 && this.head * 2 >= this.blocks.length) {
+      this.blocks = this.blocks.slice(this.head);
       this.head = 0;
     }
   }
@@ -170,10 +199,11 @@ export class TerminalReplay {
   read() {
     // Keep a new viewer inside an oversized unfinished control string until its terminator arrives.
     const values: string[] = [];
-    for (let index = this.head; index < this.parts.length; index++) {
-      const part = this.parts[index]!;
-      if ("value" in part) values.push(part.value);
+    for (let index = this.head; index < this.blocks.length; index++) {
+      const block = this.blocks[index]!;
+      if ("text" in block) values.push(block.text.slice(block.from));
     }
+    for (const part of this.open) values.push(part.value);
     return values.join("") + (this.dropped ? this.prefix : this.pending);
   }
   pendingControl() {
@@ -183,10 +213,10 @@ export class TerminalReplay {
     const data = this.read();
     let offset = 0;
     const resizes: TerminalReplayMetadata["resizes"] = [];
-    for (let index = this.head; index < this.parts.length; index++) {
-      const part = this.parts[index]!;
-      if ("value" in part) offset += part.value.length;
-      else resizes.push({ offset, cols: part.cols, rows: part.rows });
+    for (let index = this.head; index < this.blocks.length; index++) {
+      const block = this.blocks[index]!;
+      if ("text" in block) offset += block.text.length - block.from;
+      else resizes.push({ offset, cols: block.cols, rows: block.rows });
     }
     // The live PTY has already resized even if its last control string is still
     // arriving. A fresh viewer must reach that geometry before the next chunk.

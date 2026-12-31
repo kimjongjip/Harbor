@@ -83,7 +83,7 @@ interface BridgeOptions {
   /** AgY on a server began or ended a turn. */
   onAntigravityTurn?(terminalId: string, working: boolean): void;
   /** Its answer is in its own record. */
-  onAntigravityStop?(terminalId: string, conversationId: string): void;
+  onAntigravityStop?(terminalId: string, conversationId: string, finished: boolean): void;
   annotations?: TerminalAnnotations;
   research?(): ResearchLabs | undefined;
   manager?(): ResearchLabManager | undefined;
@@ -1006,7 +1006,7 @@ export class AgentBridge {
             );
         if (!reason) {
           this.options.onAntigravityTurn?.(credential.terminalId, false);
-          this.options.onAntigravityStop?.(credential.terminalId, conversationId);
+          this.options.onAntigravityStop?.(credential.terminalId, conversationId, finished);
         }
         if (!reason)
           this.withDay((day) =>
@@ -1371,7 +1371,7 @@ export class AgentBridge {
   }
 
   connections(): TerminalConnection[] {
-    const messages = this.mailbox.list();
+    const messages = this.mailbox.latest();
     const requests = this.options.requests?.list() || [];
     return this.options.terminals().map((terminal) => {
       const credential = this.credentials.get(terminal.id);
@@ -1386,9 +1386,6 @@ export class AgentBridge {
               : "shell",
         ...(credential?.connectedAt
           ? { connectedAt: credential.connectedAt }
-          : {}),
-        ...(credential?.lastSeenAt
-          ? { lastSeenAt: credential.lastSeenAt }
           : {}),
         pendingMessages: messages.filter(
           (message) =>

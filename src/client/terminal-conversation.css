@@ -21,6 +21,11 @@
 .terminal-conversation[hidden] {
   display: none;
 }
+/* Nobody sees the terminal's own rows below it. They stay current, but the
+   browser need not lay out and paint them each time a CLI draws. */
+.terminal-mount[data-covered] .xterm-rows {
+  content-visibility: hidden;
+}
 /* The native helper includes the composing text and the OS candidate anchor.
    It must sit above the conversation that covers xterm's original screen. */
 .xterm .xterm-helpers.terminal-native-ime {
@@ -80,6 +85,13 @@
 .conversation-question {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* After each change of the layout the browser goes through every box of the same
+   paint layer, and the whole conversation was one: a row that a CLI redraws ten
+   times a second cost more with every turn above it. A stacking context is a
+   layer of its own, so what did not change is passed over. */
+.conversation-turn {
+  isolation: isolate;
 }
 .conversation-turn + .conversation-turn {
   margin-top: 18px;
@@ -154,7 +166,7 @@
   border-radius: 50%;
   background: var(--accent);
   vertical-align: middle;
-  animation: transcript-step-pulse 1.2s ease-in-out infinite;
+  animation: transcript-step-pulse 1.2s steps(4, jump-none) infinite;
 }
 /* Steps that only the CLI's screen has yet go on with the group above. A
    message that only the screen has looks like a saved one. */

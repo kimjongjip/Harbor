@@ -156,7 +156,7 @@ const Head = memo(function Head({ member, onClose }: { member: Member; onClose()
         <span>돌아가기</span>
         <X size={16} aria-hidden="true" />
       </button>
-      <div className="team-portrait" data-crew-motion={motion ? "on" : "off"} aria-hidden="true">
+      <div className="team-portrait" aria-hidden="true">
         {figure && <TeamPortrait member={figure} members={members} motion={motion} />}
       </div>
       <div>

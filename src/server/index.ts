@@ -78,6 +78,7 @@ import { historyActivities } from "./history-activity.js";
 import { HistoryResumer } from "./history-resume.js";
 import { ClaudeHistory } from "./claude-history.js";
 import { Mailbox } from "./mailbox.js";
+import { StateMessages } from "./state-messages.js";
 import { AgentBridge } from "./agent-bridge.js";
 import { PeerOpener } from "./peer-open.js";
 import { PeerKnocks } from "./peer-talk.js";
@@ -333,6 +334,7 @@ const codexPeers = new CodexPeerRuntime({
     void flushPeerMessages(id);
   },
   onTurnFailed: (id, sessionId, notice) => {
+    terminals.markTurnEnding(id, sessionId, "failed");
     research?.nativeFailure(id, sessionId, notice);
   },
   onTurnCompleted: (id, sessionId, turnId) => {
@@ -343,8 +345,11 @@ const codexPeers = new CodexPeerRuntime({
     if (!bridge.talk.quiet(id, sessionId))
       mobile.completions.completed(id, sessionId, `codex-turn:${turnId}`);
   },
-  onTurnStopped: (id, sessionId, turnId) =>
-    bridge.talk.ended(id, sessionId, turnId),
+  // A turn that failed comes here first, then to onTurnFailed.
+  onTurnStopped: (id, sessionId, turnId) => {
+    terminals.markTurnEnding(id, sessionId, "stopped");
+    bridge.talk.ended(id, sessionId, turnId);
+  },
   onAnswer: (id, answer) => {
     if (answer.phase !== "commentary") codexAnswers.set(id, answer.text);
     const terminal = terminals
@@ -723,7 +728,8 @@ const bridge: AgentBridge = new AgentBridge(mailbox, {
     if (working) agyWorks.add(id);
     else agyWorks.delete(id);
   },
-  onAntigravityStop: (id) => {
+  onAntigravityStop: (id, conversationId, finished) => {
+    if (!finished) terminals.markTurnEnding(id, conversationId, "stopped");
     readAnswer(id);
     peerKnocks.look(id);
   },
@@ -1183,7 +1189,7 @@ app.use("/html-preview", htmlPreviews.router);
 app.use(express.json({ limit: "30mb" }));
 /** A terminal whose AI waits for another session's answer is not at rest, also
  * when it has ended its turn: Harbor starts it again with the answer. */
-const withTalks = (opened: TerminalInfo[], messages = mailbox.list()) => {
+const withTalks = (opened: TerminalInfo[], messages = mailbox.latest()) => {
   const awaiting = bridge.peers.awaiting(messages, (id) =>
     opened.some(
       (t) => t.id === id && !t.exited && t.connectionState === "connected",
@@ -1198,7 +1204,7 @@ const withTalks = (opened: TerminalInfo[], messages = mailbox.list()) => {
 const state = () => {
   const current = hub.state();
   const opened = terminals.activityList();
-  const messages = mailbox.list();
+  const messages = mailbox.latest();
   return {
     ...current,
     hosts: current.hosts.map((host) => ({
@@ -1220,6 +1226,7 @@ const state = () => {
     teams: teams.list(),
   };
 };
+const stateMessages = new StateMessages(state);
 const mobileRuntimeId = randomUUID();
 const mobileConversations = new MobileConversations(
   (id) => terminals.list().find((item) => item.id === id),
@@ -1989,6 +1996,8 @@ const subscriptions = new Map<
     terminals: Set<string>;
     pending: Map<string, { events: ServerEvent[]; bytes: number }>;
     state: boolean;
+    /** The version of the state it has (StateMessages). */
+    shown?: number;
   }
 >();
 function send(socket: WebSocket, event: ServerEvent | string) {
@@ -2010,8 +2019,12 @@ function broadcastState() {
       ([socket, sub]) => sub.state && socket.readyState === WebSocket.OPEN,
     );
     if (!recipients.length) return;
-    const message = JSON.stringify({ type: "state", state: state() });
-    for (const [socket] of recipients) send(socket, message);
+    const { text, version } = stateMessages.next();
+    for (const [socket, sub] of recipients) {
+      if (sub.shown === version) continue;
+      sub.shown = version;
+      send(socket, text);
+    }
   }, 20);
 }
 function sendTerminal(socket: WebSocket, id: string, event: ServerEvent) {
@@ -2155,15 +2168,17 @@ const clientMessage = z.discriminatedUnion("type", [
 ]);
 wsServer.on("connection", (socket: WebSocket, request: IncomingMessage) => {
   desktop.socket(request, socket);
+  const { text, version } = stateMessages.next();
   subscriptions.set(socket, {
     sessions: new Set(),
     terminals: new Set(),
     pending: new Map(),
     state: true,
+    shown: version,
   });
   pongReceived.add(socket);
   socket.on("pong", () => pongReceived.add(socket));
-  send(socket, { type: "state", state: state() });
+  send(socket, text);
   socket.on("message", (data) => {
     try {
       if (!desktop.validSocket(socket)) return;
@@ -2174,11 +2189,13 @@ wsServer.on("connection", (socket: WebSocket, request: IncomingMessage) => {
           sessions: new Set(message.sessions),
           terminals: new Set(message.terminals),
           state: message.state !== false,
+          shown: prev.shown,
           pending: new Map(
             [...prev.pending].filter(([id]) => message.terminals.includes(id)),
           ),
         };
         subscriptions.set(socket, next);
+        if (next.state && !prev.state) broadcastState();
         for (const id of next.sessions) {
           const s = hub.sessions.get(id);
           if (s) send(socket, { type: "session", session: s });
@@ -2319,7 +2336,7 @@ const hostInput = z.object({
     .default("#93baf0"),
 });
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, name: "codex-harbor", version: "2.10.2" }),
+  res.json({ ok: true, name: "codex-harbor", version: "2.11.0" }),
 );
 // The desktop window broker only needs IDs to validate tab ownership.
 app.get("/api/terminals/ids", (_req, res) =>
@@ -3778,6 +3795,13 @@ if (development) {
         if (/-[\w-]{8,}\.[\w]+$/.test(file))
           res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
       },
+    }),
+  );
+  // The pictures of the characters: asked for again and again, seldom changed.
+  app.use(
+    "/crew",
+    express.static(join(clientDirectory, "crew"), {
+      setHeaders: (res) => res.setHeader("Cache-Control", "public, max-age=86400"),
     }),
   );
   app.use(express.static(clientDirectory));

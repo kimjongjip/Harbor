@@ -89,6 +89,30 @@ export function conversationTurns(
   return result;
 }
 
+/** The turns as they were before, wherever nothing in them changed: a long
+ * conversation draws only a turn with news again. */
+export function keptTurns(
+  before: ConversationTurn[],
+  now: ConversationTurn[],
+): ConversationTurn[] {
+  const known = new Map(before.map((turn) => [turn.id, turn]));
+  const next = now.map((turn) => {
+    const old = known.get(turn.id);
+    return old &&
+      old.complete === turn.complete &&
+      old.items.length === turn.items.length &&
+      old.items.every((item, index) => item === turn.items[index]) &&
+      old.finalIds.size === turn.finalIds.size &&
+      [...old.finalIds].every((id) => turn.finalIds.has(id))
+      ? old
+      : turn;
+  });
+  return next.length === before.length &&
+    next.every((turn, index) => turn === before[index])
+    ? before
+    : next;
+}
+
 /** The last text of a turn that is over, when its record has a time. The turns
  * before another one are over, whatever their record says. */
 export function answerEnd(

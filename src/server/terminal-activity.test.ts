@@ -32,6 +32,9 @@ test("a tab is red while its AI works and green when it waits for input", () => 
   // It has ended its turn, and goes on when another session answers.
   assert.equal(tabActivity(info("i", { agentKind: "antigravity", awaitsPeer: true })), "talking");
   assert.equal(tabActivity(info("j", { agentKind: "claude", agentState: "waiting", awaitsPeer: true })), "ready");
+  assert.equal(tabActivity(info("k", { agentKind: "antigravity", screenAsks: true, awaitsPeer: true })), "ready");
+  // It tells of its work, and has a question on the screen.
+  assert.equal(tabActivity(info("l", { agentKind: "antigravity", agentState: "working", screenAsks: true })), "ready");
 });
 
 test("the desktop list marks an AI working from its screen only for the conversation it has open", () => {
@@ -725,15 +728,29 @@ test("Codex that writes a text works, though its working line is gone meanwhile"
       screen.append(`\x1b[?1049h\x1b[?2004h\x1b[2J${rows.map((row, i) => `\x1b[${30 - rows.length + i + 1};1H${row}`).join("")}\x1b[27;3H`);
       return screen.codexScreen();
     };
-  assert.deepEqual(await draw("← for agents · esc to interrupt"), { alternate: true, status: true, working: true });
+  assert.deepEqual(await draw("← for agents · esc to interrupt"), {
+    alternate: true,
+    status: true,
+    working: true,
+    asks: false,
+    ending: undefined,
+  });
   assert.equal((await draw("esc to interrupt")).working, true);
   assert.equal((await draw("← for agents · esc to interrupt                ⚠ 1 warning · f2 to view")).working, true);
   // At rest, also with these words in a draft or in the text above.
-  assert.deepEqual(await draw("← for agents · ? for shortcuts"), { alternate: true, status: true, working: false });
+  assert.deepEqual(await draw("← for agents · ? for shortcuts"), {
+    alternate: true,
+    status: true,
+    working: false,
+    asks: false,
+    ending: undefined,
+  });
+  assert.equal((await draw("← for agents · ? for shortcuts", "1. 하나")).asks, false, "a draft with a list");
   assert.equal((await draw("← for agents · ? for shortcuts", "esc to interrupt")).working, false);
   // The keys of a question end with these words too, in a narrow window alone.
   screen.append("\x1b[2J\x1b[26;1H  › 1. Red\x1b[27;1H    2. Blue\x1b[29;1H  tab to add notes | enter to submit answer\x1b[30;1H  esc to interrupt\x1b[26;3H");
-  assert.equal((await screen.codexScreen()).working, false);
+  const { working, asks } = await screen.codexScreen();
+  assert.deepEqual({ working, asks }, { working: false, asks: true });
   screen.dispose();
 });
 

@@ -71,6 +71,51 @@ const host = {
   createdAt: 0,
 } as HostConfig;
 
+test("a server terminal is written down when something of it changed, and again after a write that failed", () => {
+  const parent = resolve(".cache/durable-tests");
+  mkdirSync(parent, { recursive: true });
+  const dir = mkdtempSync(join(parent, "registry-"));
+  const file = join(dir, "durable-terminals.json");
+  try {
+    const registry = new DurableRegistry(dir);
+    const id = "11111111-1111-4111-8111-111111111111";
+    const record: DurableRecord = {
+      info: { id, hostId: host.id, title: "작업", cwd: "/work", exited: false },
+      target: hostFingerprint(host),
+      ...durableNames(id),
+      remotePort: 0,
+    };
+    registry.put(record);
+    const saved = () => JSON.parse(readFileSync(file, "utf8")).terminals[0].info;
+    assert.equal(saved().title, "작업");
+    // Whether it writes again shows in a file that was changed meanwhile.
+    writeFileSync(file, "");
+    registry.put({ ...record, info: { ...record.info } });
+    assert.equal(readFileSync(file, "utf8"), "");
+    record.info.title = "다른 작업";
+    registry.put(record);
+    assert.equal(saved().title, "다른 작업");
+    mkdirSync(`${file}.tmp`);
+    record.info.agentState = "working";
+    assert.throws(() => registry.put(record));
+    rmSync(`${file}.tmp`, { recursive: true });
+    assert.equal(saved().agentState, undefined);
+    registry.put(record);
+    assert.equal(saved().agentState, "working");
+    registry.remove(id);
+    registry.put(record);
+    assert.equal(saved().id, id);
+    // A closed terminal is gone, whether the file can be written or not.
+    mkdirSync(`${file}.tmp`);
+    registry.remove(id);
+    assert.deepEqual(registry.list(), []);
+    rmSync(`${file}.tmp`, { recursive: true });
+    registry.put({ ...record, info: { ...record.info, id: "22222222-2222-4222-8222-222222222222" } });
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).terminals.length, 1);
+  } finally {
+    if (resolve(dir).startsWith(parent + sep)) rmSync(dir, { recursive: true, force: true });
+  }
+});
 test("tmux exact session targets retain the colon required by window-aware commands", () => {
   assert.equal(
     tmuxTarget({ session: "h-00000000-0000-0000-0000-000000000000" }),
@@ -1179,6 +1224,30 @@ test(
     }
   },
 );
+
+test("a server terminal that cannot be written down is not started and leaves nothing behind", async () => {
+  const root = resolve(".cache/durable-session-tests");
+  mkdirSync(root, { recursive: true });
+  const directory = mkdtempSync(join(root, "held-")),
+    fixture = await sshFixture(),
+    held = join(directory, "durable-terminals.json.tmp");
+  const terminals = new Terminals({ directory, connect: fixture.connect });
+  try {
+    mkdirSync(held);
+    await assert.rejects(terminals.create(host, "~"));
+    rmSync(held, { recursive: true });
+    assert.equal(fixture.sessions, 0);
+    assert.deepEqual(terminals.list(), []);
+    const { id } = await terminals.create(host, "~");
+    assert.deepEqual(new DurableRegistry(directory).list().map(({ info }) => info.id), [id]);
+    await terminals.close(id);
+  } finally {
+    await terminals.shutdown();
+    await fixture.cleanup();
+    assert.ok(directory.startsWith(root + sep));
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test("a verified missing remote session can be closed without retaining an unusable tab", async () => {
   const root = resolve(".cache/durable-session-tests");

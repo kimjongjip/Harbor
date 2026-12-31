@@ -29,22 +29,68 @@ export function nativeRowSpacing(
   return spacing ? Math.floor(spacing * 1000) / 1000 : 0;
 }
 
-const contexts = new WeakMap<Document, CanvasRenderingContext2D | null>();
-const widths = new Map<string, number>();
-/** Text width as the browser lays it out in `font`, fallback glyphs included. */
-function textWidth(document: Document, font: string, text: string) {
-  const key = font + "\0" + text;
-  const known = widths.get(key);
-  if (known !== undefined) return known;
-  if (!contexts.has(document))
-    contexts.set(document, document.createElement("canvas").getContext("2d"));
-  const context = contexts.get(document);
-  if (!context) return 0;
-  context.font = font;
-  const width = context.measureText(text).width;
-  if (widths.size > 4000) widths.clear();
-  widths.set(key, width);
-  return width;
+interface MeasuredRow {
+  width: number;
+  length: number;
+  /** When a terminal last had it. */
+  seen: number;
+}
+const canvases = new WeakMap<
+  Document,
+  { context: CanvasRenderingContext2D | null; texts: number }
+>();
+/** A row as the browser lays it out in `font`, fallback glyphs included. */
+function measureRow(document: Document, font: string, line: string): MeasuredRow {
+  let canvas = canvases.get(document);
+  // The browser holds on to the texts that a canvas has measured, to hundreds
+  // of megabytes, and a CLI at work draws new ones several times a second.
+  if (!canvas || canvas.texts >= 1000) {
+    const context = document.createElement("canvas").getContext("2d");
+    canvases.set(document, (canvas = { context, texts: 0 }));
+  }
+  if (!canvas.context) return { width: 0, length: 0, seen: 0 };
+  canvas.texts++;
+  canvas.context.font = font;
+  const text = line.trimEnd();
+  return {
+    width: canvas.context.measureText(text).width,
+    length: [...text].length,
+    seen: 0,
+  };
+}
+
+/** By font, then by row: old rows are the same strings at every frame and are
+ * found at once, while a key made of both would be new and read in full. */
+const measured = new Map<
+  string,
+  { rows: Map<string, MeasuredRow>; limit: number }
+>();
+/** The rows of a terminal, its whole scrollback among them, each measured once. */
+export function measureRows(
+  document: Document,
+  font: string,
+  lines: readonly string[],
+) {
+  const now = Date.now();
+  let known = measured.get(font);
+  if (!known) {
+    if (measured.size > 4) measured.clear();
+    measured.set(font, (known = { rows: new Map(), limit: 10_000 }));
+  }
+  const { rows } = known;
+  if (rows.size > known.limit) {
+    // Rows that no terminal has any more are forgotten. A limit below the
+    // number of the others would have them measured again at every frame.
+    for (const [line, row] of rows)
+      if (now - row.seen > 10_000) rows.delete(line);
+    known.limit = Math.max(10_000, 2 * rows.size);
+  }
+  return lines.map((line) => {
+    let row = rows.get(line);
+    if (!row) rows.set(line, (row = measureRow(document, font, line)));
+    row.seen = now;
+    return row;
+  });
 }
 
 /** Keeps `nativeRowSpacing` current for one container of native rows. */
@@ -63,7 +109,7 @@ export function useNativeRowSpacing(
     // A web font that finishes loading changes every measurement.
     const set = element.ownerDocument.fonts;
     const loaded = () => {
-      widths.clear();
+      measured.clear();
       setFonts((n) => n + 1);
     };
     set?.addEventListener("loadingdone", loaded);
@@ -74,16 +120,13 @@ export function useNativeRowSpacing(
   }, [element]);
   const spacing = useMemo(() => {
     if (!element || !font || !lines?.length || !box) return 0;
-    const document = element.ownerDocument;
+    const rows = measureRows(element.ownerDocument, font, [
+      ...lines,
+      "W".repeat(100),
+    ]);
+    const advance = rows.pop()!.width / 100;
     // A pixel of slack: subpixel text layout can differ from the canvas.
-    return nativeRowSpacing(
-      box - 1,
-      lines.map((line) => {
-        const text = line.trimEnd();
-        return { width: textWidth(document, font, text), length: [...text].length };
-      }),
-      textWidth(document, font, "W".repeat(100)) / 100,
-    );
+    return nativeRowSpacing(box - 1, rows, advance);
     // `fonts` invalidates measurements taken before a web font loaded.
   }, [element, font, lines, box, fonts]);
   return spacing ? `${spacing}px` : undefined;

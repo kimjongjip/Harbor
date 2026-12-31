@@ -107,8 +107,13 @@ createRoot(document.getElementById('root')).render(<App/>);`,
     app.post("/api/debates", async (req, res) => {
       res.json({ debate: await debates.create(debateCreate.parse(req.body)) });
     });
+    /** So much longer ago everybody has answered. */
+    let older = 0;
     app.get("/api/debates/:id", (req, res) => {
-      res.json({ debate: debates.get(req.params.id) });
+      const debate = structuredClone(debates.get(req.params.id));
+      for (const status of Object.values(debate.participantStatus))
+        if (status.lastAnswerAt) status.lastAnswerAt -= older;
+      res.json({ debate });
     });
     app.patch("/api/debates/:id", async (req, res) => {
       res.json({ debate: await debates.update(req.params.id, debateUpdate.parse(req.body)) });
@@ -171,6 +176,7 @@ createRoot(document.getElementById('root')).render(<App/>);`,
     app.use((error: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
       res.status(error instanceof z.ZodError ? 400 : error.status || 400).json({ error: error.message });
     });
+    app.use("/crew", express.static(resolve("public/crew")));
     app.use(express.static(directory));
     app.get("/", (_req, res) =>
       res
@@ -215,7 +221,7 @@ createRoot(document.getElementById('root')).render(<App/>);`,
         ["사회자", "Claude", "Codex", "Gemini"],
       );
       assert.match(await table.locator("svg").getAttribute("aria-label") || "", /준비/);
-      assert.equal(await chair.locator(".crew-human").count(), 1);
+      assert.equal(await chair.locator('[data-character="human"]').count(), 1);
       await page.getByRole("button", { name: "사회자 설정" }).click();
       const chairForm = page.getByRole("form", { name: "사회자 설정" });
       await chairForm.getByRole("radio", { name: "Claude" }).waitFor();
@@ -223,9 +229,9 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       assert.equal(await chairForm.getByLabel("역할").count(), 0);
       await chairForm.getByLabel("모델").waitFor();
       await chairForm.getByRole("button", { name: "취소" }).click();
-      assert.equal(await page.locator(".debate-member .crew-cat").count(), 1);
-      assert.equal(await page.locator(".debate-member .crew-robot").count(), 1);
-      assert.equal(await page.locator(".debate-member .crew-fox").count(), 1);
+      assert.equal(await page.locator('.debate-member [data-character="cat"]').count(), 1);
+      assert.equal(await page.locator('.debate-member [data-character="robot"]').count(), 1);
+      assert.equal(await page.locator('.debate-member [data-character="fox"]').count(), 1);
       assert.equal(await page.locator(".debate-transcript").innerText(), "아직 주제가 없습니다.");
       assert.equal(await page.locator(".debate-list button").count(), 1);
 
@@ -351,7 +357,7 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       const briefText = page.getByLabel("주제안 고치기");
       await briefText.fill("**목표:** 탭 상태 표시 방식 정하기\n**정한 것:** 색맹 사용자도 고려");
       await page.getByRole("button", { name: "고친 내용으로 토론 시작" }).click();
-      await page.waitForSelector('.debate-member[data-state="working"] .crew-art[data-state="working"]');
+      await page.waitForSelector('.debate-member[data-state="working"] .crew-art[data-pose="type"]');
       await page.waitForSelector(".debate-typing");
       assert.match(await page.locator(".debate-title .debate-chip").innerText(), /진행 중/);
       await page.locator(".debate-list .debate-chip", { hasText: "진행 중" }).waitFor();
@@ -367,6 +373,26 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       await gpu.waitFor({ timeout: 30000 });
       assert.equal(await gpu.innerText(), "Gpu1 GPU 1, 8.8 GiB");
       await page.locator(".debate-cast").screenshot({ path: join(directory, "table-running.png") });
+      // Those at the table move, but not where the system asks for calm. A
+      // window that is not shown hears of that with its next frame.
+      /** Whether another picture is shown before `still` ms have passed without one. */
+      const moves = (still: number, times = 1) =>
+        page.locator(".debate-cast").evaluate(
+          (cast, [still, times]) =>
+            new Promise<boolean>((done) => {
+              let last = performance.now();
+              new MutationObserver(() => {
+                last = performance.now();
+                if (!--times) done(true);
+              }).observe(cast, { subtree: true, attributes: true, attributeFilter: ["x"] });
+              setInterval(() => performance.now() - last > still && done(false), 100);
+            }),
+          [still, times],
+        );
+      assert.equal(await moves(3000), true);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      assert.equal(await moves(1500, 100), false);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
       await page.waitForFunction(
         () => document.querySelector(".debate-title .debate-chip")?.textContent?.includes("정리 완료"),
         undefined,
@@ -499,6 +525,17 @@ createRoot(document.getElementById('root')).render(<App/>);`,
       assert.match(results[0].prompt, /점과 배지를 함께 씁니다/, "the moderator reads its summary");
       assert.match(results[0].prompt, /점과 배지를 같이 쓰면 뭐부터 해 볼까요/);
       await page.screenshot({ path: join(directory, "results-talk.png") });
+
+      // Whoever opens it days later finds nobody who has just stopped.
+      older = 2 * 24 * 60 * 60_000;
+      await page.reload();
+      await page.locator(".debate-list button").first().click();
+      await page.waitForSelector('.debate-member .crew-art[data-pose="holiday"]');
+      assert.deepEqual(
+        [...new Set(await page.locator(".debate-member .crew-art").evaluateAll((all) => all.map((one) => one.getAttribute("data-pose"))))],
+        ["holiday"],
+      );
+      older = 0;
 
       // One more round, then delete with the two-step button.
       await page.getByRole("button", { name: "한 라운드 더" }).click();

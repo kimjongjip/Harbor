@@ -36,6 +36,24 @@ export function promptRow(
   return -1;
 }
 
+const chosen = /^\s*[›❯>]\s+(\d+)[.)]\s+\S/u;
+const other = /^\s*(\d+)[.)]\s+\S/u;
+
+/** Whether the screen ends with numbered choices, one of them marked. In place
+ * of the input box that is a question to the user. */
+export function choicesShown(rows: readonly string[]) {
+  let last = rows.length - 1;
+  while (last > 0 && !rows[last].trim()) last--;
+  for (let row = last; row >= Math.max(0, last - 20); row--) {
+    const number = Number(chosen.exec(rows[row])?.[1]);
+    if (!number) continue;
+    return rows
+      .slice(Math.max(0, row - 4), row + 5)
+      .some((line) => Math.abs(Number(other.exec(line)?.[1]) - number) === 1);
+  }
+  return false;
+}
+
 const band = (b: Rows, row: number) => {
   const cell = b.getLine(b.baseY + row)?.getCell(0);
   return cell && !cell.isBgDefault() ? cell.getBgColor() : undefined;

@@ -350,6 +350,7 @@ export function TerminalRich({
   info,
   blocks,
   covered = false,
+  active = true,
   raw = false,
   nativeMenu = false,
 }: {
@@ -362,6 +363,8 @@ export function TerminalRich({
   /** The conversation view hides this layer: skip per-write repositioning.
    * New answers are still measured so the CLI receives its row allocation. */
   covered?: boolean;
+  /** In sight: there is nothing to reposition in a hidden tab. */
+  active?: boolean;
   raw?: boolean;
 }) {
   const [frame, setFrame] = useState(0);
@@ -417,7 +420,7 @@ export function TerminalRich({
       root.ownerDocument.removeEventListener("selectionchange", changed);
   }, [term]);
   useEffect(() => {
-    if (covered) return;
+    if (covered || !active) return;
     let scheduled = 0;
     const update = () => {
       if (!scheduled)
@@ -442,7 +445,7 @@ export function TerminalRich({
       subscriptions.forEach((sub) => sub.dispose());
       resize.disconnect();
     };
-  }, [term, covered]);
+  }, [term, covered, active]);
   useEffect(() => {
     const root = layer.current;
     if (!root) return;

@@ -29,6 +29,7 @@ import {
 } from "./terminal-native-flow";
 import {
   agyComposerStart,
+  claudeInputBox,
   claudeWorkTimer,
   codexComposerTop,
   codexPanelStart,
@@ -42,6 +43,7 @@ import { NativeRow } from "./TerminalNativeRow";
 import { useNativeRowSpacing } from "./native-row-spacing";
 import { nativeComposerFill } from "./terminal-native-composer";
 import { projectNativeComposition } from "./terminal-native-ime";
+import { claudeCaret, type Caret } from "./claude-caret";
 import { answerKey } from "./conversation-turns";
 import { letters, waitingAbove, type LiveQuestion, type LiveTail, type LiveTextRange, type LiveTool } from "./terminal-live-tail";
 import { LiveTexts, questionText, type LiveText } from "./terminal-live-text";
@@ -117,7 +119,11 @@ interface View {
   agyPromptRow?: number;
   /** First row of the panel in which Codex takes an answer. */
   panel?: number;
-  agyCaret?: { row: number; offset: number };
+  /** The rules of Claude's input. */
+  box?: ReturnType<typeof claudeInputBox>;
+  /** Where the CLI's own input has its caret, whatever the cursor of the
+   * terminal does. Null: it has one, but not in these rows. */
+  caret?: Caret | null;
   composerFill?: ReturnType<typeof nativeComposerFill>;
 }
 // Echo right after a key must not wait; repaint storms (spinners, streamed
@@ -144,6 +150,7 @@ const lostInputMs = 1500;
 function composerStart(view: View) {
   const { lines, end, baseY } = view.frame;
   if (view.panel !== undefined) return Math.max(view.split, view.panel);
+  if (view.box) return Math.max(view.split, view.box.top);
   for (let row = end - 1; row >= Math.max(view.split, baseY); row--) {
     if (!/^\s{0,2}[❯›»>](?:\s|$)/u.test(lines[row])) continue;
     if (row > view.split && nativeSeparator(lines[row - 1])) return row - 1;
@@ -464,7 +471,8 @@ export function TerminalNativeFlow({
     const selected = () => {
       const selection = root.current?.ownerDocument.getSelection();
       return (
-        !!selection &&
+        // Its type is known at once; the rest first lays the page out.
+        selection?.type === "Range" &&
         !selection.isCollapsed &&
         (inside(selection.anchorNode) || inside(selection.focusNode))
       );
@@ -663,16 +671,16 @@ export function TerminalNativeFlow({
       }
       if (again < Infinity) timer = setTimeout(capture, Math.max(1, again));
       const cursorOffset = nativeFlowCursorOffset(term.buffer.active.getLine(frame.cursorRow), frame.cursorColumn);
-      let agyCaret: View["agyCaret"];
+      let caret: View["caret"];
       if (agyPromptRow !== undefined) {
         let bottom = agyPromptRow + 1;
         while (bottom < end && !nativeSeparator(frame.lines[bottom])) bottom++;
         if (frame.cursorRow >= agyPromptRow && frame.cursorRow < bottom) {
-          agyCaret = {row:frame.cursorRow, offset:cursorOffset};
-        } else if (old?.agyCaret && old.agyPromptRow !== undefined && old.frame.bufferType === frame.bufferType) {
-          const row = agyPromptRow + old.agyCaret.row - old.agyPromptRow;
-          if (row >= agyPromptRow && row < bottom && frame.lines[row] === old.frame.lines[old.agyCaret.row])
-            agyCaret = {row,offset:old.agyCaret.offset};
+          caret = {row:frame.cursorRow, offset:cursorOffset};
+        } else if (old?.caret && old.agyPromptRow !== undefined && old.frame.bufferType === frame.bufferType) {
+          const row = agyPromptRow + old.caret.row - old.agyPromptRow;
+          if (row >= agyPromptRow && row < bottom && frame.lines[row] === old.frame.lines[old.caret.row])
+            caret = {row,offset:old.caret.offset};
         }
       }
       const next: View = {
@@ -680,10 +688,13 @@ export function TerminalNativeFlow({
         historyIdentity:latest.current.historyIdentity,
         shownTexts: latest.current.shownTexts,
         agyPromptRow,
-        agyCaret,
+        caret,
         panel: latest.current.codexComposer
           ? codexPanelStart(frame.lines, frame.end - 1, Math.max(0, frame.baseY), frame.marks)
           : undefined,
+        box: latest.current.codexComposer || latest.current.agyComposer
+          ? undefined
+          : claudeInputBox(frame.lines, end, Math.max(0, frame.baseY)),
         promptHistory: range.promptHistory,
         historyBase: range.promptHistory
           ? previous.current?.promptHistory
@@ -722,6 +733,8 @@ export function TerminalNativeFlow({
       // deliver the replacement over subsequent PTY writes. Keep just that
       // activity mounted while the real composer continues to echo input.
       const outputEnd=composerStart(next);
+      if (!latest.current.codexComposer && !latest.current.agyComposer)
+        next.caret = claudeCaret(term.buffer.active, displayFrame, next.box) ?? (next.box ? null : undefined);
       for(let i=Math.max(start,outputEnd-100);i<outputEnd;i++)
         if(!hidden?.has(i))next.outputSize+=frame.lines[i].trim().length;
       const committed=old?.outputBase ?? old;
@@ -741,7 +754,7 @@ export function TerminalNativeFlow({
       // is one when its input does not begin with a prompt.
       const input = nativeSeparator(frame.lines[outputEnd] || "") ? outputEnd + 1 : outputEnd;
       const asks = next.panel !== undefined ||
-        !/^\s{0,2}[❯›»>](?:\s|$)/u.test(frame.lines[input] || "");
+        (!next.box && !/^\s{0,2}[❯›»>](?:\s|$)/u.test(frame.lines[input] || ""));
       if(committed && !begins && !asks && !next.promptHistory && !committed.promptHistory &&
           committed.historyIdentity===next.historyIdentity && committed.frame.bufferType===frame.bufferType &&
           outputEnd<next.frame.end && (shrinks || missing)) {
@@ -910,7 +923,13 @@ export function TerminalNativeFlow({
     if (!active || frozen || nativeInteraction || !root.current) return;
     return projectNativeComposition(
       term,
-      () => root.current?.querySelector<HTMLElement>("[data-native-cursor]"),
+      () => {
+        const cursor = "[data-native-cursor]";
+        return (
+          root.current?.querySelector<HTMLElement>(cursor) ??
+          root.current?.closest(".terminal-conversation")?.querySelector<HTMLElement>(cursor)
+        );
+      },
       root.current,
     );
   }, [term, active, frozen, hasView, nativeInteraction]);
@@ -1138,8 +1157,8 @@ export function TerminalNativeFlow({
           ? clipNativeRuns(rowRuns, part.start)
           : rowRuns,
         cursorOffset:
-          view.agyCaret
-            ? (showCursor && !output && origin !== undefined && row === view.agyCaret.row ? view.agyCaret.offset : undefined)
+          view.caret !== undefined
+            ? (showCursor && row === view.caret?.row ? view.caret.offset : undefined)
             : (showCursor && row === view.frame.cursorRow ? view.cursorOffset : undefined),
         lineHeight: view.lineHeight,
         separator: nativeSeparator(view.frame.lines[row] || ""),
@@ -1207,6 +1226,8 @@ export function TerminalNativeFlow({
       ? partsFor(transcript, transcript.start, transcript.split)
       : [];
   if (transcript.heldTool) workParts.push({ kind: "tool", tool: transcript.heldTool });
+  // Rows kept from an earlier frame have a cursor of that time.
+  const current = transcript === view;
   const boundary = transcript.promptHistory
     ? transcript.split
     : composerStart(transcript);
@@ -1217,14 +1238,14 @@ export function TerminalNativeFlow({
       ? renderParts(
           transcript,
           workParts,
-          !view.historyBase,
+          current,
           transcript.start, true,
         )
       : null;
   const activity = renderParts(
     transcript,
     activityParts,
-    !view.historyBase,
+    current,
     transcript.split, true,
   );
   // None of them is on the screen: what is there, a dialog, stands below them.
@@ -1239,7 +1260,8 @@ export function TerminalNativeFlow({
   if (!agyComposer && !codexComposer && !view.promptHistory && inputStart < view.frame.end) {
     const lines = view.frame.lines;
     const prompt = nativeSeparator(lines[inputStart]) ? inputStart + 1 : inputStart;
-    if (/^\s*[❯›»>]\s*/u.test(lines[prompt] || "")) {
+    if (view.box) claudeFooterStart = view.box.bottom + 1;
+    else if (/^\s*[❯›»>]\s*/u.test(lines[prompt] || "")) {
       for (let row = prompt + 1; row < view.frame.end; row++) {
         if (nativeSeparator(lines[row])) { claudeFooterStart = row + 1; break; }
       }

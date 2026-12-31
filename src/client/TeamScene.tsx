@@ -8,10 +8,10 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { CrewCharacter, CrewFace, crewKind } from "./CrewCharacter";
+import { CrewCharacter, CrewFace, FRAME_WIDTH, crewKind, useStrips } from "./CrewCharacter";
 import { CrewScene } from "./CrewScene";
-import { useCrewClock, useInSight } from "./crew-motion";
-import { idleGroups, idlePose, type CrewGroup, type CrewPose } from "./crew-poses";
+import { CrewMotion, useCalm, useCrewClock, useInSight } from "./crew-motion";
+import { idleGroups, restPose, type CrewGroup, type CrewPose } from "./crew-poses";
 import {
   FIGURE_HEIGHT,
   bubblePlaces,
@@ -22,7 +22,6 @@ import {
   type SceneLayout,
 } from "./team-scene-layout";
 import { standingOf, type SceneMember } from "./team-scene-member";
-import type { TerminalAgentState } from "../shared/terminal-agents";
 import "./terminal-crew.css";
 import "./team-scene.css";
 
@@ -38,14 +37,26 @@ const WORDS = 3;
 /** The way to another place; the same time stands in team-scene.css. */
 const WALK_MS = 1200;
 
-const drawn: Record<Exclude<Look, "asleep" | "done">, readonly [TerminalAgentState, CrewPose?]> = {
-  working: ["working"],
-  thinking: ["working", "think"],
-  calling: ["waiting", "call"],
-  queued: ["idle", "queue"],
-  failed: ["failed"],
-  paused: ["stopped"],
+const drawn: Record<Exclude<Look, "asleep" | "done">, CrewPose> = {
+  working: "type",
+  thinking: "think",
+  calling: "call",
+  queued: "phone",
+  failed: "oops",
+  paused: "coffee",
 };
+
+/** What one alone does now. `seen`: its break goes on, also where nothing
+ * moves. */
+const useAlone = (
+  { id, look, scene, since }: Pick<SceneMember, "id" | "look" | "scene" | "since">,
+  seen: boolean,
+): CrewPose =>
+  useCrewClock(seen && free(look), () => {
+    if (!free(look)) return (look === "working" && scene) || drawn[look];
+    const time = Date.now() - since;
+    return look === "done" && time < CHEER_MS ? "cheer" : restPose(id, time);
+  });
 
 /** One member with nothing but its picture. A change of what it does in its
  * break draws only this again. */
@@ -53,39 +64,27 @@ const Figure = memo(function Figure({
   id,
   animal,
   outfit,
-  leader,
   look,
   scene,
   since,
+  seen,
   moves,
-  walking,
-}: Pick<SceneMember, "id" | "animal" | "outfit" | "leader" | "look" | "scene" | "since"> & {
+  walks,
+}: Pick<SceneMember, "id" | "animal" | "outfit" | "look" | "scene" | "since"> & {
+  seen: boolean;
   moves: boolean;
-  walking: boolean;
+  /** On its way to another place, to the left or to the right. */
+  walks?: "left" | "right";
 }) {
-  const kind = crewKind(animal);
-  const pause = useCrewClock(moves && free(look), () => {
-    const time = Date.now() - since;
-    if (!free(look)) return undefined;
-    return look === "done" && time < CHEER_MS ? "cheer" : idlePose(id, time, kind);
-  });
-  const [state, pose] = walking
-    ? (["idle", "walk"] as const)
-    : pause === "cheer"
-      ? (["completed"] as const)
-      : pause
-        ? (["idle", pause] as const)
-        : drawn[look as Exclude<Look, "asleep" | "done">];
+  const alone = useAlone({ id, look, scene, since }, seen);
   return (
     <CrewCharacter
-      character={kind}
+      character={crewKind(animal)}
       outfit={outfit}
-      leader={leader}
       seed={id}
-      miniature
-      scene={scene}
-      state={state}
-      pose={pose}
+      pose={walks ? "walk" : alone}
+      still={!moves || look === "paused"}
+      flip={walks === "left"}
     />
   );
 });
@@ -98,12 +97,20 @@ const deal = (members: SceneMember[]) =>
       Date.now(),
     ),
   );
-const player = ({ id, animal, outfit, leader }: SceneMember) => ({
+const player = ({ id, animal, outfit }: SceneMember) => ({
   id,
   kind: crewKind(animal),
   outfit,
-  leader,
 });
+/** The pictures of what they do together, and of the way there. They begin when
+ * these can be drawn, or somebody would be gone for a moment. */
+const stripsOf = (groups: readonly CrewGroup[], members: readonly SceneMember[]) =>
+  groups.flatMap(({ play, ids }) =>
+    ids.flatMap((id) => {
+      const kind = crewKind(members.find((one) => one.id === id)!.animal);
+      return [[kind, play] as const, [kind, "walk"] as const];
+    }),
+  );
 /** One member somewhere else on the page, as it is in the office at the same
  * moment: with `members` it may be playing. */
 export const TeamPortrait = ({
@@ -115,23 +122,34 @@ export const TeamPortrait = ({
   members: SceneMember[];
   motion: boolean;
 }) => {
-  const { id, animal, outfit, leader, look, scene, since } = member;
-  const dealt = useCrewClock(motion && free(look), () => (free(look) ? deal(members) : "[]"));
+  const { id, animal, outfit, look } = member;
+  const calm = useCalm();
+  const dealt = useCrewClock(motion && free(look), () =>
+    free(look) && !calm ? deal(members) : "[]",
+  );
   const group = (JSON.parse(dealt) as CrewGroup[]).find(({ ids }) => ids.includes(id));
-  if (group)
-    return (
-      <CrewScene
-        play={group.play}
-        members={group.ids.map((one) => player(members.find(({ id }) => id === one)!))}
-        only={id}
-      />
-    );
+  const ready = useStrips(stripsOf(group ? [group] : [], members));
+  // Its own picture is there when the play is over.
+  const alone = useAlone(member, true);
+  useStrips([[crewKind(animal), alone]]);
   return (
-    <Figure
-      {...{ id, animal, outfit, leader, look, scene, since }}
-      moves={motion}
-      walking={false}
-    />
+    <CrewMotion.Provider value={motion}>
+      {group && ready ? (
+        <CrewScene
+          play={group.play}
+          members={group.ids.map((one) => player(members.find(({ id }) => id === one)!))}
+          only={id}
+        />
+      ) : (
+        <CrewCharacter
+          character={crewKind(animal)}
+          outfit={outfit}
+          seed={id}
+          pose={alone}
+          still={look === "paused"}
+        />
+      )}
+    </CrewMotion.Provider>
   );
 };
 
@@ -146,24 +164,28 @@ function useWay(
   group: string | undefined,
   moves: boolean,
 ) {
-  const [at, setAt] = useState<{ x?: number; y?: number; group?: string; way?: "walk" | "glide" }>({
-    x,
-    y,
-    group,
-  });
+  const [at, setAt] = useState<{
+    x?: number;
+    y?: number;
+    group?: string;
+    way?: "walk" | "glide";
+    /** It walks to the left. */
+    back?: boolean;
+  }>({ x, y, group });
   if (at.x !== x || at.y !== y || at.group !== group)
     setAt({
       x,
       y,
       group,
       way: !moves ? undefined : group && at.group === group ? "glide" : "walk",
+      back: (x ?? 0) < (at.x ?? 0),
     });
   useEffect(() => {
     if (!at.way) return;
     const timer = setTimeout(() => setAt((there) => ({ ...there, way: undefined })), WALK_MS);
     return () => clearTimeout(timer);
   }, [at]);
-  return at.way;
+  return at;
 }
 
 /** A member with its name and what it does. A click opens it. */
@@ -173,6 +195,7 @@ const Seat = memo(function Seat({
   y,
   group,
   selected,
+  seen,
   moves,
   walks,
   onPick,
@@ -184,13 +207,14 @@ const Seat = memo(function Seat({
   /** The group it plays in, which draws it. */
   group?: string;
   selected: boolean;
+  seen: boolean;
   moves: boolean;
   /** It walks to its new place, or steps from foot to foot until the others
    * of its new group have come. Otherwise it is there at once. */
   walks: boolean;
   onPick(id: string): void;
 }) {
-  const way = useWay(x, y, group, walks);
+  const { way, back } = useWay(x, y, group, walks);
   const { id, name, job, animal, outfit, leader, look, scene, doing, since } = member;
   const away = !!group && way !== "walk";
   // What is true of the whole team stands in the head of its page.
@@ -211,20 +235,20 @@ const Seat = memo(function Seat({
       <span
         className="team-figure"
         data-away={away || undefined}
-        data-crew-motion={away ? "off" : undefined}
       >
         {x === undefined ? (
-          <CrewFace kind={crewKind(animal)} outfit={outfit} leader={leader} size={24} />
+          <CrewFace kind={crewKind(animal)} outfit={outfit} size={24} />
         ) : (
           <Figure
-            {...{ id, animal, outfit, leader, look, scene, since }}
+            {...{ id, animal, outfit, look, scene, since }}
+            seen={seen}
             moves={moves && !away}
-            walking={way === "walk"}
+            walks={way === "walk" ? (back ? "left" : "right") : undefined}
           />
         )}
       </span>
       <span className="team-name-line">
-        <b>{name}</b>
+        <b data-leader={leader || undefined}>{name}</b>
         {job && <span>{job}</span>}
       </span>
       {text && (
@@ -248,13 +272,13 @@ const Office = memo(function Office({ layout, width }: { layout: SceneLayout; wi
     things.push(
       <g key={i} transform={`translate(${x} 0) scale(${scale})`}>
         <g transform="translate(-118 14)">
-          <rect className="crew-window-frame" width="78" height="44" rx="5" />
-          <path className="crew-window" d="M4 4h33v36H4zM41 4h33v36H41z" />
-          <path className="crew-cloud" d="M9 30h16v-3h-4v-3h-7v3H9zM49 24h18v-3h-5v-3h-7v3h-6z" />
-          <circle className="crew-sun" cx="29" cy="13" r="4.5" />
+          <rect className="team-window-frame" width="78" height="44" rx="5" />
+          <path className="team-window" d="M4 4h33v36H4zM41 4h33v36H41z" />
+          <path className="team-cloud" d="M9 30h16v-3h-4v-3h-7v3H9zM49 24h18v-3h-5v-3h-7v3h-6z" />
+          <circle className="team-sun" cx="29" cy="13" r="4.5" />
         </g>
         <g transform="translate(46 25)">
-          <path className="crew-shelf" d="M0 22h72v4H0z" />
+          <path className="team-shelf" d="M0 22h72v4H0z" />
           <path fill="#9b8bce" d="M7 8h7v14H7z" />
           <path fill="#dfb36d" d="M16 4h7v18h-7z" />
           <path fill="#8bb6ae" d="M25 10h7v12h-7z" />
@@ -266,7 +290,7 @@ const Office = memo(function Office({ layout, width }: { layout: SceneLayout; wi
   }
   return (
     <svg className="team-office" width={width} height={height} aria-hidden="true">
-      <rect className="crew-wall" width={width} height={wall} />
+      <rect className="team-wall" width={width} height={wall} />
       <g className="team-wall-things">{things}</g>
       <rect className="team-skirting" y={wall} width={width} height="3" />
       {/* A small team leaves much of a wide room empty. */}
@@ -395,7 +419,9 @@ export const TeamScene = memo(function TeamScene({
     observer.observe(letter.current!);
     return () => observer.disconnect();
   }, []);
-  const moves = useInSight(box) && motion;
+  const seen = useInSight(box),
+    moves = seen && motion,
+    calm = useCalm();
 
   const [order, setOrder] = useState<readonly string[]>([]);
   const nextOrder = keepOrder(
@@ -403,20 +429,22 @@ export const TeamScene = memo(function TeamScene({
     members.filter((one) => atDesk(one.look)).map((one) => one.id),
   );
   if (nextOrder !== order) setOrder(nextOrder);
-  const dealt = useCrewClock(moves, () => deal(members));
+  const dealt = useCrewClock(moves, () => (calm ? "[]" : deal(members)));
+  const ready = useStrips(stripsOf(JSON.parse(dealt) as CrewGroup[], members));
+  const playing = ready ? dealt : "[]";
   const layout = useMemo(
     () =>
       width
         ? sceneLayout({
             desks: nextOrder,
             resting: members.filter((one) => !atDesk(one.look)).map((one) => one.id),
-            groups: JSON.parse(dealt) as CrewGroup[],
+            groups: JSON.parse(playing) as CrewGroup[],
             width,
             height,
             em,
           })
         : undefined,
-    [nextOrder, members, dealt, width, height, em],
+    [nextOrder, members, playing, width, height, em],
   );
   // They walk to another place, but not when only the room changes its size.
   const room = `${width} ${height}`;
@@ -453,78 +481,82 @@ export const TeamScene = memo(function TeamScene({
   }));
   const groupOf = new Map(groups.flatMap((group) => group.ids.map((id) => [id, group] as const)));
   return (
-    <div
-      ref={box}
-      className="team-scene"
-      role="group"
-      aria-label="팀원"
-      data-view={!width ? undefined : layout ? "office" : "list"}
-      data-crew-motion={moves ? "on" : "off"}
-    >
-      <i ref={letter} className="team-letter" />
-      {layout ? (
-        <div
-          className="team-space"
-          data-tight={layout.tight || undefined}
-          style={
-            {
-              height: layout.height,
-              "--cell": `${layout.cell}px`,
-              "--figure": `${layout.figure}px`,
-              "--place": `${layout.place}px`,
-            } as CSSProperties
-          }
-        >
-          <Office layout={layout} width={width} />
-          {groups.map((group) => (
-            <Play
-              key={group.key}
-              group={group}
-              layout={layout}
-              members={byId}
-              comes={group.comes}
-              walks={goes(group.ids[0])}
-            />
-          ))}
-          {members.map((member) => (
+    <CrewMotion.Provider value={moves}>
+      <div
+        ref={box}
+        className="team-scene"
+        role="group"
+        aria-label="팀원"
+        data-view={!width ? undefined : layout ? "office" : "list"}
+        data-crew-motion={moves ? "on" : "off"}
+      >
+        <i ref={letter} className="team-letter" />
+        {layout ? (
+          <div
+            className="team-space"
+            data-tight={layout.tight || undefined}
+            style={
+              {
+                height: layout.height,
+                "--cell": `${layout.cell}px`,
+                "--figure": `${layout.figure}px`,
+                "--place": `${layout.place}px`,
+              } as CSSProperties
+            }
+          >
+            <Office layout={layout} width={width} />
+            {groups.map((group) => (
+              <Play
+                key={group.key}
+                group={group}
+                layout={layout}
+                members={byId}
+                comes={group.comes}
+                walks={goes(group.ids[0])}
+              />
+            ))}
+            {members.map((member) => (
+              <Seat
+                key={member.id}
+                member={member}
+                x={layout.at[member.id].x}
+                y={layout.at[member.id].y}
+                group={groupOf.get(member.id)?.key}
+                selected={member.id === selected}
+                seen={seen}
+                moves={moves}
+                walks={goes(member.id) || !!groupOf.get(member.id)?.comes}
+                onPick={onPick}
+              />
+            ))}
+            {words.map(({ id, member, text, name }) => (
+              <Saying
+                key={id}
+                from={member}
+                to={name}
+                text={text}
+                bubble={bubbles![id]}
+                height={layout.height}
+                onPick={onPick}
+              />
+            ))}
+          </div>
+        ) : (
+          !!width &&
+          members.map((member) => (
             <Seat
               key={member.id}
               member={member}
-              x={layout.at[member.id].x}
-              y={layout.at[member.id].y}
-              group={groupOf.get(member.id)?.key}
               selected={member.id === selected}
-              moves={moves}
-              walks={goes(member.id) || !!groupOf.get(member.id)?.comes}
+              seen={seen}
+              moves={false}
+              walks={false}
               onPick={onPick}
             />
-          ))}
-          {words.map(({ id, member, text, name }) => (
-            <Saying
-              key={id}
-              from={member}
-              to={name}
-              text={text}
-              bubble={bubbles![id]}
-              height={layout.height}
-              onPick={onPick}
-            />
-          ))}
-        </div>
-      ) : (
-        !!width &&
-        members.map((member) => (
-          <Seat
-            key={member.id}
-            member={member}
-            selected={member.id === selected}
-            moves={false}
-            walks={false}
-            onPick={onPick}
-          />
-        ))
-      )}
-    </div>
+          ))
+        )}
+      </div>
+    </CrewMotion.Provider>
   );
 });
 
@@ -544,7 +576,7 @@ function Play({
   walks: boolean;
 }) {
   const { cell, figure } = layout;
-  const way = useWay(group.x, group.y, group.play, walks);
+  const { way } = useWay(group.x, group.y, group.play, walks);
   const [late] = useState(comes);
   return (
     <div
@@ -558,7 +590,7 @@ function Play({
     >
       <CrewScene
         play={group.play}
-        pitch={Math.round((130 * cell) / figure)}
+        pitch={Math.round((FRAME_WIDTH * cell) / figure)}
         members={group.ids.map((id) => player(members.get(id)!))}
       />
     </div>

@@ -1,4 +1,4 @@
-import type { DeskScene } from "./CrewCharacter";
+import type { CrewPose } from "./crew-poses";
 import { hearerOf, isTalk, memberStanding, peopleOf, saidOf } from "./team-words";
 import type { TeamFeed } from "./team-data";
 import {
@@ -20,7 +20,8 @@ export type SceneMember = {
   outfit: number;
   leader: boolean;
   look: "working" | "calling" | "thinking" | "asleep" | "queued" | "failed" | "done" | "paused";
-  scene?: DeskScene;
+  /** What its picture shows it doing. */
+  scene?: CrewPose;
   doing?: string;
   since: number;
   says?: { id: string; text: string; to?: string };
@@ -57,10 +58,11 @@ const brief = (doing: string) =>
     })
     .replace(/(?<=(?:^|\s)-*)-(?=\S)/g, "-\u2060");
 /** The sentence ends with what is done: "… 읽는 중". */
-function sceneOf(doing: string): DeskScene {
-  if (/(?:읽는|찾는|보는) 중$/.test(doing)) return "read";
+function sceneOf(doing: string): CrewPose {
+  if (/찾는 중$/.test(doing)) return "search";
+  if (/(?:읽는|보는) 중$/.test(doing)) return "read";
   if (/(?:고치는|쓰는|적는|정리하는) 중$/.test(doing)) return "write";
-  return /(?:실행 중|검사.* 중)$/.test(doing) ? "test" : "code";
+  return /(?:실행 중|검사.* 중)$/.test(doing) ? "run" : "type";
 }
 /** Words without the marks of Markdown. */
 const bare = (text: string) =>

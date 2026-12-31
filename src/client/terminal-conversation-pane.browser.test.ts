@@ -576,10 +576,16 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
         ),
         false,
       );
+      const drawn = () =>
+        page.evaluate(() =>
+          (window as any).term.element.querySelector(".xterm-rows > div").checkVisibility(),
+        );
+      assert.equal(await drawn(), false, "nobody pays for rows that are covered");
       await page
         .getByRole("button", { name: "터미널 원문", exact: true })
         .click();
       await page.locator(".terminal-conversation").waitFor({ state: "hidden" });
+      assert.equal(await drawn(), true);
       await page.evaluate(() => (window as any).term.focus());
       await page.keyboard.type("must stay local");
       await page.waitForTimeout(150);

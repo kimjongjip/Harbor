@@ -1,7 +1,7 @@
 import type { Terminal } from "@xterm/xterm";
 import { terminalModelFooter } from "../shared/terminal-model-footer";
 import { providerName as agentLabel } from "../shared/agent-provider";
-import { memo, useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api, ApiError } from "./api";
 import { TerminalPanelResize } from "./TerminalPanelResize";
@@ -17,11 +17,16 @@ import {
   type TerminalUsageResponse,
 } from "../shared/terminal-usage";
 import { nativeCrewFooter, type NativeCrewFooter } from "./native-crew-footer";
+import type { CrewPose } from "./crew-poses";
+import { screenPose } from "./crew-screen";
+import type { LiveDrafts } from "./live-drafts";
 import { clock, when } from "./when";
 
 interface Props {
   onRosterShown?(key: string | undefined): void;
   terminal?:Terminal|null;
+  /** What Claude writes at this moment. */
+  drafts?: LiveDrafts;
   terminalId: string;
   /** The AI terminal's folder, where its side shell starts. */
   cwd?: string;
@@ -32,6 +37,11 @@ interface Props {
   visible?: boolean;
   working: boolean;
   waiting?: boolean;
+  /** It waits for another session's answer. */
+  talking?: boolean;
+  /** When its last work ended, and how when it did not end well. */
+  restsSince?: number;
+  restsAfter?: "failed" | "stopped";
 }
 
 /** Own state only: a usage tick never invalidates TerminalPane or its transcript. */
@@ -40,6 +50,7 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
   cwd = "~",
   onRosterShown,
   terminal,
+  drafts,
   hostId,
   provider,
   sessionId,
@@ -47,6 +58,9 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
   visible = true,
   working,
   waiting = false,
+  talking = false,
+  restsSince,
+  restsAfter,
 }: Props) {
   const mobileQuery = "(max-width: 760px), (hover: none) and (pointer: coarse)";
   const [mobile, setMobile] = useState(() => matchMedia(mobileQuery).matches);
@@ -78,6 +92,15 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
     onRosterShown?.(nativeCrew?.key);
     return () => onRosterShown?.(undefined);
   }, [onRosterShown, nativeCrew?.key]);
+  const [doing, setDoing] = useState<CrewPose>();
+  // What it did in one turn says nothing about the next.
+  if (!working && doing) setDoing(undefined);
+  const works = useRef(working);
+  const look = useRef<() => void>(undefined);
+  useLayoutEffect(() => {
+    works.current = working;
+    if (working) look.current?.();
+  }, [working]);
   const [footer,setFooter]=useState<{scope:string;model:string;effort?:string}>();
   useEffect(()=>{
     if(!terminal || !active || collapsed)return;
@@ -85,8 +108,8 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
     let lastRosterAt = 0;
     const read=()=>{
       timer=undefined;
-      const b=terminal.buffer.active,lines:string[]=[];
-      for(let row=Math.max(b.baseY,b.baseY+terminal.rows-64);row<Math.min(b.length,b.baseY+terminal.rows);row++)
+      const b=terminal.buffer.active,lines:string[]=[],first=Math.max(b.baseY,b.baseY+terminal.rows-64);
+      for(let row=first;row<Math.min(b.length,b.baseY+terminal.rows);row++)
         lines.push(b.getLine(row)?.translateToString(true) || "");
       const crew = nativeCrewFooter(provider, lines);
       if (crew) {
@@ -97,14 +120,23 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
       } else {
         setRoster(undefined);
       }
+      if (works.current) {
+        // Claude's screen on Windows has a text only when all of it is written.
+        const draft = drafts?.list().at(-1);
+        const pose = draft && !draft.done && Date.now() - draft.at < 2000
+          ? "type"
+          : screenPose(provider, lines, row => !b.getLine(first + row)?.getCell(0)?.isBgDefault());
+        if (pose) setDoing(pose);
+      }
       const value=terminalModelFooter(provider,lines.slice(-12));
       if(value)setFooter(old=>old?.scope===scope && old.model===value.model && old.effort===value.effort ? old : {scope,...value});
     };
     const schedule=()=>{if(!timer)timer=setTimeout(read,300);};
+    look.current=schedule;
     read();
     const sub=terminal.onWriteParsed(schedule),resize=terminal.onResize(schedule);
-    return ()=>{sub.dispose();resize.dispose();clearTimeout(timer);};
-  },[terminal,scope,active,collapsed,provider]);
+    return ()=>{look.current=undefined;sub.dispose();resize.dispose();clearTimeout(timer);};
+  },[terminal,drafts,scope,active,collapsed,provider]);
   const nativeFooter=footer?.scope===scope ? footer : undefined;
   useEffect(() => {
     if (!active || !sessionId) return;
@@ -389,8 +421,13 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
           )}
           <TerminalCrew
             key={scope}
+            id={terminalId}
             provider={provider}
             state={waiting ? "waiting" : working ? "working" : "idle"}
+            doing={doing}
+            talking={talking}
+            restsSince={restsSince}
+            restsAfter={restsAfter}
             active={active}
             crew={usage?.crew}
             nativeCrew={nativeCrew}

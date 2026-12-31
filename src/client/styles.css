@@ -433,7 +433,7 @@ small {
 .status-badge.running .status-dot {
   background: var(--muted);
   box-shadow: 0 0 0 3px var(--shadow-color);
-  animation: pulse 2s ease-in-out infinite;
+  animation: pulse 2s steps(4, jump-none) infinite;
 }
 .connection-dot.error,
 .session-state-dot.error {
@@ -1122,7 +1122,7 @@ small {
   height: 3px;
   border-radius: 50%;
   background: var(--accent);
-  animation: pulse 1.3s infinite;
+  animation: pulse 1.3s steps(3, jump-none) infinite;
 }
 .working-indicator > span:nth-child(2) {
   animation-delay: 0.15s;

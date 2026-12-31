@@ -81,7 +81,7 @@ test("an office as large as the room allows, and a list where it could not be re
   // Another row only when they are much larger then, and when there is height for it.
   assert.deepEqual(sizes(5, 540, 460), [1, 90]);
   assert.deepEqual(sizes(6, 540, 460), [2, 110]);
-  assert.deepEqual(sizes(12, 1150, 500), [2, 140]);
+  assert.deepEqual(sizes(12, 1150, 500), [2, 130]);
   assert.deepEqual(sizes(12, 1150, 400), [1, 90]);
   assert.deepEqual(sizes(12, 540, 700), [3, 90]);
   // Too low, too narrow, too many.
@@ -118,7 +118,7 @@ test("a bubble is over the head of the one who speaks and covers no other", () =
           const head = box.x + room.cell / 2;
           assert.ok(Math.abs(box.left + box.tail - head) <= 1, `${what}: point`);
           assert.ok(box.tail >= 12 && box.tail <= box.width - 12, `${what}: over its head`);
-          assert.ok(box.bottom < box.y + room.figure * 0.05 && box.width >= 44, what);
+          assert.ok(box.bottom < box.y + room.figure * 0.06 && box.width >= 44, what);
           for (const other of boxes.slice(i + 1))
             assert.ok(
               box.row !== other.row ||
@@ -208,13 +208,14 @@ test("what a member does is what its CLI shows, short enough for its place", () 
     "read",
     "docs.python.org 읽는 중",
   ]);
-  assert.deepEqual(doing("npm test 실행 중"), ["working", "test", "npm test 실행 중"]);
+  assert.deepEqual(doing("npm test 실행 중"), ["working", "run", "npm test 실행 중"]);
   assert.deepEqual(doing("node --test tests/word-list.ts 실행 중"), [
     "working",
-    "test",
+    "run",
     "node -\u2060-\u2060test word-list.ts 실행 중",
   ]);
-  assert.deepEqual(doing("그림 만드는 중"), ["working", "code", "그림 만드는 중"]);
+  assert.deepEqual(doing("그림 만드는 중"), ["working", "type", "그림 만드는 중"]);
+  assert.deepEqual(doing("src에서 색인 찾는 중"), ["working", "search", "src에서 색인 찾는 중"]);
   assert.deepEqual(doing("생각하는 중"), ["thinking", undefined, undefined]);
   assert.equal(view({ state: "working" }).look, "thinking");
 });

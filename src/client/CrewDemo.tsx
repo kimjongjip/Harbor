@@ -1,87 +1,48 @@
 import { useEffect, useState } from "react";
 import { Modal } from "./Dialogs";
-import {
-  CrewCharacter,
-  crewCharacters,
-  type CrewCharacterKind,
-} from "./CrewCharacter";
-import { CrewAgentFacts, crewStatus } from "./CrewAgentFacts";
+import { CrewCharacter, crewCharacters, type CrewCharacterKind } from "./CrewCharacter";
 import { CrewScene } from "./CrewScene";
-import { useCrewMotion } from "./crew-motion";
-import { crewBreaks, type CrewBreak, type CrewPlay } from "./crew-poses";
-import type {
-  TerminalAgent,
-  TerminalAgentState,
-} from "../shared/terminal-agents";
+import { CrewMotion, useCrewMotion } from "./crew-motion";
+import { crewRests, type CrewPlay, type CrewPose } from "./crew-poses";
 
-const roles = [
-  "작업 조율",
-  "입력 성능 분석",
-  "테스트 실행",
-  "상태 연결 검토",
-  "캐릭터 디자인",
-  "사용량 표시",
-  "IDE 화면 검토",
-  "문서 정리",
+const span = (minutes: number) =>
+  !minutes
+    ? "방금"
+    : minutes < 60
+      ? `${minutes}분`
+      : minutes < 24 * 60
+        ? `${minutes / 60}시간`
+        : "하루 넘게";
+/** Every rest with how long it has been when it begins. */
+const rests = crewRests.flatMap(([, ...poses], i) =>
+  poses.map((pose): [CrewPose, string] => [pose, span(i ? crewRests[i - 1][0] : 0)]),
+);
+export const crewGallery: readonly (readonly [title: string, readonly [CrewPose, string][]])[] = [
+  [
+    "일할 때",
+    [
+      ["think", "생각"],
+      ["search", "찾기"],
+      ["read", "읽기"],
+      ["write", "고치기"],
+      ["run", "실행"],
+      ["type", "답 쓰기"],
+      ["talk", "다른 AI와 대화"],
+    ],
+  ],
+  [
+    "알릴 때",
+    [
+      ["call", "질문 있음"],
+      ["cheer", "끝남"],
+      ["oops", "실패"],
+    ],
+  ],
+  ["쉴 때 · 쉰 시간", rests],
 ];
-export function crewDemoFrame(
-  frame: number,
-  character: CrewCharacterKind = "cat",
-): (TerminalAgent & {
-  character: CrewCharacterKind;
-  leader: boolean;
-  pose?: CrewBreak;
-})[] {
-  return roles.map((name, index) => {
-    const tick = frame + index * 2,
-      phase = tick % 12,
-      cycle = Math.floor(tick / 12);
-    const state: TerminalAgentState =
-      phase < 5
-        ? "working"
-        : phase < 7
-          ? "waiting"
-          : phase < 9
-            ? "completed"
-            : "idle";
-    const total = 1200 + index * 1450 + (cycle * 5 + Math.min(phase, 5)) * 210;
-    const output = Math.floor(total / 5);
-    return {
-      id: `demo-${index}`,
-      character,
-      leader: index === 0,
-      name,
-      state,
-      // Each break of each one is another.
-      pose:
-        state === "idle"
-          ? crewBreaks[(index * 3 + cycle) % crewBreaks.length]
-          : undefined,
-      activity: ["코드 검토", "명령 실행", "파일 수정"][index % 3],
-      tokens: {
-        total,
-        input: total - output,
-        output,
-        cached: Math.floor(total / 4),
-        scope: "session",
-      },
-    };
-  });
-}
+const playNames: Record<CrewPlay, string> = { pingpong: "탁구", chat: "수다" };
 
-const playNames: Record<CrewPlay, string> = {
-  pingpong: "탁구 치기",
-  catch: "공 주고받기",
-  gym: "함께 체조하기",
-  chat: "커피 마시며 쉬기",
-};
-/** Two groups at their break. They change every 15 seconds, not both at once. */
-const crewDemoPlays = (frame: number): CrewPlay[] => [
-  Math.floor(frame / 6) % 2 ? "catch" : "pingpong",
-  Math.floor((frame + 3) / 6) % 2 ? "chat" : "gym",
-];
-
-/** Pure local demo: no API calls, agents, conversations or usage writes. */
+/** What the pictures mean, with the chosen character. Nothing is started for it. */
 export function CrewDemo({
   onClose,
   character = "cat",
@@ -89,20 +50,10 @@ export function CrewDemo({
   onClose: () => void;
   character?: CrewCharacterKind;
 }) {
-  const [frame, setFrame] = useState(0),
-    [paused, setPaused] = useState(false);
-  const moves = useCrewMotion(true),
-    playing = moves && !paused;
-  useEffect(() => {
-    if (!playing) return;
-    const timer = setInterval(() => setFrame((value) => value + 1), 2500);
-    return () => clearInterval(timer);
-  }, [playing]);
-  const agents = crewDemoFrame(frame, character);
-  const others = crewCharacters
-    .filter((kind) => kind !== character)
-    .reverse()
-    .map((kind) => ({ id: kind, kind }));
+  const [kind, setKind] = useState(character);
+  useEffect(() => setKind(character), [character]);
+  const others = crewCharacters.filter((one) => one !== kind).map((one) => ({ id: one, kind: one }));
+  const me = { id: kind, kind };
   return (
     <Modal
       title="캐릭터 미리보기"
@@ -111,71 +62,39 @@ export function CrewDemo({
       isolateEvents
       backdropClassName="crew-demo-backdrop"
     >
-      <div
-        className="crew-demo"
-        data-motion={playing ? "on" : "off"}
-        data-frame={frame}
-      >
-        <div className="crew-demo-toolbar">
-          <span>예시입니다. 토큰을 쓰지 않습니다.</span>
-          <div>
-            <button
-              type="button"
-              disabled={!moves}
-              onClick={() => setPaused((value) => !value)}
-            >
-              {paused ? "재생" : "일시정지"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setFrame((value) => value + 1)}
-            >
-              다음 장면
-            </button>
-            <button type="button" onClick={() => setFrame(0)}>
-              처음부터
-            </button>
-          </div>
-        </div>
-        <div className="crew-demo-grid">
-          {agents.map((agent) => (
-            <article
-              key={agent.id}
-              className={`crew-demo-card${agent.leader ? " leader" : ""}`}
-              data-state={agent.state}
-            >
-              <div className="crew-demo-card-heading">
-                <strong>{agent.name}</strong>
-                <span className="crew-state">{crewStatus[agent.state]}</span>
+      <CrewMotion.Provider value={useCrewMotion(true)}>
+        <div className="crew-demo">
+          {crewGallery.map(([title, poses]) => (
+            <section key={title}>
+              <h3>{title}</h3>
+              <div className="crew-demo-grid">
+                {poses.map(([pose, name]) => (
+                  <figure key={pose}>
+                    <CrewCharacter character={kind} pose={pose} seed={pose} />
+                    <figcaption>{name}</figcaption>
+                  </figure>
+                ))}
               </div>
-              <CrewCharacter
-                character={agent.character}
-                state={agent.state}
-                pose={agent.pose}
-                // The one who leads does a little of everything.
-                activity={agent.leader ? undefined : agent.activity}
-                seed={agent.id}
-                leader={agent.leader}
-              />
-              <CrewAgentFacts agent={agent} />
-            </article>
+            </section>
           ))}
+          <section>
+            <h3>여럿이 쉴 때</h3>
+            <div className="crew-demo-plays">
+              {(["pingpong", "chat"] as const).map((play) => (
+                <figure key={play}>
+                  <CrewScene
+                    play={play}
+                    members={
+                      play === "pingpong" ? [me, others[0]] : [others[1], others[2], others[3]]
+                    }
+                  />
+                  <figcaption>{playNames[play]}</figcaption>
+                </figure>
+              ))}
+            </div>
+          </section>
         </div>
-        <div className="crew-demo-breaks">
-          {crewDemoPlays(frame).map((play, nth) => (
-            <figure key={nth} aria-label={playNames[play]}>
-              <CrewScene
-                play={play}
-                members={
-                  nth
-                    ? others.slice(2, play === "gym" ? 6 : 5)
-                    : others.slice(0, 2)
-                }
-              />
-            </figure>
-          ))}
-        </div>
-      </div>
+      </CrewMotion.Provider>
     </Modal>
   );
 }

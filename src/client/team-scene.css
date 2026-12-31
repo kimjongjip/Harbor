@@ -26,11 +26,26 @@
   inset: 0;
   display: block;
 }
-.team-office .crew-wall {
+.team-wall {
   fill: color-mix(in srgb, var(--crew-accent) 9%, var(--bg));
 }
 .team-wall-things {
   opacity: 0.75;
+}
+.team-window-frame {
+  fill: color-mix(in srgb, var(--muted) 22%, var(--panel));
+}
+.team-window {
+  fill: color-mix(in srgb, #87b9c9 25%, var(--panel));
+}
+.team-cloud {
+  fill: color-mix(in srgb, #fff 65%, var(--panel));
+}
+.team-sun {
+  fill: #e6c47d;
+}
+.team-shelf {
+  fill: color-mix(in srgb, #a27d5e 55%, var(--panel));
 }
 .team-skirting {
   fill: color-mix(in srgb, var(--text) 9%, var(--bg));
@@ -82,13 +97,8 @@
 }
 [data-view="office"] .team-figure {
   width: var(--figure);
-  height: calc(var(--figure) * 110 / 130);
+  height: calc(var(--figure) * 292 / 320);
   margin: 0 auto;
-}
-.team-figure > .crew-art {
-  display: block;
-  width: 100%;
-  height: 100%;
 }
 /* It is drawn with its group. */
 .team-figure[data-away] {
@@ -99,10 +109,6 @@
   top: 0;
   left: 0;
   pointer-events: none;
-}
-.team-play > .crew-scene {
-  display: block;
-  width: 100%;
 }
 .team-play[data-late] {
   animation: team-appear 0.2s ease-out 1.15s backwards;

@@ -21,9 +21,9 @@ const LARGEST = 208;
 const MUCH = 1.3;
 const ROWS = 3;
 /** Height of a figure's picture for a width of 1. */
-export const FIGURE_HEIGHT = 110 / 130;
-/** Where a head begins in it, with a crown. */
-const HEAD = 0.05;
+export const FIGURE_HEIGHT = 292 / 320;
+/** Where a head begins in it. */
+const HEAD = 0.06;
 
 /** Ids in the order they came: who stays keeps the place among the others. */
 export function keepOrder(had: readonly string[], now: readonly string[]): readonly string[] {

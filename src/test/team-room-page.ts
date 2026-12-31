@@ -37,6 +37,7 @@ export async function openTeamRoom(
   });
   const server = await teamServer(fixture, (app) => {
     app.use("/fonts", express.static(resolve("public/fonts")));
+    app.use("/crew", express.static(resolve("public/crew")));
     app.use(express.static(directory));
     app.get("/api/hosts/:id/debate-models", (_req, res) => void res.json({ catalog: catalog }));
     app.get(

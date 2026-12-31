@@ -53,7 +53,6 @@ export interface HarborConnection {
   state: "closed" | "unavailable" | "shell" | "connected";
   /** A native MCP initialization, not an inference from terminal output. */
   connectedAt?: number;
-  lastSeenAt?: number;
   pendingMessages: number;
   /** Outgoing root messages without a recorded reply, not task completion. */
   unansweredMessages: number;

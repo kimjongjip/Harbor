@@ -1281,13 +1281,14 @@ export class MobileGateway {
           res.setHeader("Cache-Control", "public, max-age=31536000, immutable"),
       }),
     );
-    app.use(
-      "/fonts",
-      express.static(resolve(this.assets, "fonts"), {
-        setHeaders: (res) =>
-          res.setHeader("Cache-Control", "public, max-age=86400"),
-      }),
-    );
+    for (const folder of ["fonts", "crew"])
+      app.use(
+        `/${folder}`,
+        express.static(resolve(this.assets, folder), {
+          setHeaders: (res) =>
+            res.setHeader("Cache-Control", "public, max-age=86400"),
+        }),
+      );
     app.use("/pdfjs", express.static(resolve(this.assets, "pdfjs")));
     app.use((_req, res) => res.sendStatus(404));
     app.use(

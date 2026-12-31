@@ -5,7 +5,7 @@ import type { SFTPWrapper, Client } from 'ssh2';
 import type { HostConfig } from '../shared/types.js';
 import type { HistoryThread, HistoryPage, HistoryDetail, HistoryReadOptions } from '../shared/history.js';
 import { passwordConnection } from './ssh-connect.js';
-import { claudeHistoryFingerprint, decodeClaudePageCursor, encodeClaudePageCursor, readClaudeRecordsBackwards } from './claude-history-pages.js';
+import { PAGE_BYTES, claudeHistoryFingerprint, decodeClaudePageCursor, encodeClaudePageCursor, readClaudeRecordsBackwards, readClaudeTail, walkClaudeLines } from './claude-history-pages.js';
 import { assembleClaudeHistory, belongsToClaudeSession, claudeProgressUpdates, claudeUserRow, claudeWaiting, projectClaudeRecord, type ClaudeHistoryRecord } from './claude-history-items.js';
 import { historyActivities } from './history-activity.js';
 import { readSftpRange } from './sftp-range.js';
@@ -133,6 +133,43 @@ function titleValues(text: string, id: string): Titles {
   return titles;
 }
 type Entry = { file: string; size: number; thread: HistoryThread; titles: Titles };
+/** What a page takes from one line of the file. The row itself is let go: it
+ * can hold a whole file or a picture, and both twice. */
+interface Line {
+  start: number;
+  title?: [keyof Titles, string];
+  cwd?: string;
+  uuid?: string;
+  queuedId?: string;
+  /** A note of Claude's queue, or a prompt, which empties it (claudeWaiting). */
+  queue?: { type: string; operation?: unknown; content?: string };
+  record?: ClaudeHistoryRecord;
+}
+function readLine(bytes: Buffer, start: number, id: string, options: HistoryReadOptions): Line {
+  const line: Line = { start };
+  let row: any; try { row = JSON.parse(bytes.toString('utf8')); } catch { return line; }
+  if (!belongsToClaudeSession(row, id)) return line;
+  const field = titleFields[row.type as keyof Titles];
+  if (field && typeof row[field] === 'string') line.title = [row.type, row[field].replace(/\s+/g, ' ').trim().slice(0, 180)];
+  if (typeof row.cwd === 'string') line.cwd = row.cwd;
+  if (row.type === 'queue-operation') {
+    line.queue = { type: row.type, operation: row.operation, ...(typeof row.content === 'string' ? { content: row.content } : {}) };
+    return line;
+  }
+  if (typeof row.uuid === 'string') line.uuid = row.uuid;
+  row = claudeUserRow(row);
+  if (row.midTurn && row.queuedId) line.queuedId = row.queuedId;
+  line.record = projectClaudeRecord(row, line.uuid ?? `${id}-byte-${start}`, messageText(row), ideUserInput(row), !!options.includeActivity);
+  if (!line.record) return line;
+  if (line.record.prompt && !line.record.items[0]?.origin) line.queue = { type: row.type };
+  const at = options.times ? Date.parse(row.timestamp) : NaN;
+  if (at) for (const item of line.record.items) item.at = at;
+  return line;
+}
+/** The lines of the newest page as it was read last. `complete` is the end of
+ * the last whole line, `before` what stood in front of it: Claude only appends,
+ * so a file without it there was replaced. */
+interface Recent { size: number; modified: number; fingerprint: string; lines: Line[]; complete: number; before: Buffer; timer?: NodeJS.Timeout }
 const missing = (error: any) => error?.code === 'ENOENT' || error?.code === 2;
 /** Only a session's own transcript below the history root may be read. */
 function permitted(reader: ClaudeHistoryReader, host: HostConfig, id: string, file: string) {
@@ -156,6 +193,9 @@ export class ClaudeHistory {
   private previousModelReading = new Map<string,{file:string;size:number;modified:number;checkedAt:number;value:ReturnType<typeof claudeUsageTail>}>();
   private usageFiles = new Map<string, string>();
   private leases = new Map<string, Lease>();
+  // A page can take 8 MB of the file, and a window asks for the newest one
+  // every two seconds while Claude writes. Only what is new is read then.
+  private recent = new Map<string, Recent>();
   constructor(private readonly create = connect, private readonly idleMs = 60_000) {}
   private release(hostId: string, lease: Lease) {
     if (this.leases.get(hostId) === lease) this.leases.delete(hostId);
@@ -220,6 +260,30 @@ export class ClaudeHistory {
     this.sessions.delete(key);
     this.sessions.set(key, entry);
     if (this.sessions.size > 256) this.sessions.delete(this.sessions.keys().next().value!);
+  }
+  private keep(key: string, recent: Recent | undefined) {
+    clearTimeout(this.recent.get(key)?.timer);
+    this.recent.delete(key);
+    if (!recent || this.stopped) return;
+    this.recent.set(key, recent);
+    recent.timer = setTimeout(() => this.recent.delete(key), this.idleMs);
+    recent.timer.unref?.();
+    if (this.recent.size > 8) this.keep(this.recent.keys().next().value!, undefined);
+  }
+  /** The lines of the last page and those written since. Undefined when they
+   * cannot be told from the last reading alone. */
+  private async grown(recent: Recent, read: (start: number, length: number) => Promise<string | Buffer>, now: Pick<Recent, 'size' | 'modified' | 'fingerprint'>, id: string, options: HistoryReadOptions): Promise<Pick<Recent, 'lines' | 'complete' | 'before'> | undefined> {
+    if (now.size === recent.size && now.modified === recent.modified && now.fingerprint === recent.fingerprint) return recent;
+    const start = recent.complete - recent.before.length;
+    if (now.size <= recent.size || now.size - start > PAGE_BYTES) return;
+    const bytes = await readClaudeTail(read, start, now.size);
+    let from = recent.before.length + 1;
+    if (bytes.length !== now.size - start || bytes[from - 1] !== 10 || !recent.before.equals(bytes.subarray(0, from - 1))) return;
+    const lines = recent.lines.filter(line => line.start < recent.complete);
+    for (let to = bytes.indexOf(10, from); to >= 0; from = to + 1, to = bytes.indexOf(10, from))
+      if (to > from) lines.push(readLine(bytes.subarray(from, to), start + from, id, options));
+    if (from < bytes.length) lines.push(readLine(bytes.subarray(from), start + from, id, options));
+    return { lines, complete: start + from - 1, before: Buffer.from(bytes.subarray(Math.max(0, from - 257), from - 1)) };
   }
   private async catalog(reader: ClaudeHistoryReader, hostId: string): Promise<Entry[]> {
     const cached = this.cache.get(hostId);
@@ -349,39 +413,50 @@ export class ClaudeHistory {
         titles = titleValues(sample, id);
         this.remember(sessionKey(host.id, id), { file: entry.file, size: current.size, thread, titles });
       }
-      const projected: ClaudeHistoryRecord[] = [], seen = new Set<string>(), latestTitles: Titles = {}, queue: any[] = [];
+      let projected: ClaudeHistoryRecord[] = [], seen = new Set<string>(), latestTitles: Titles = {}, queue: NonNullable<Line['queue']>[] = [];
       let remaining = snapshot.remaining, fallbackCwd = '', visibleCount = 0, activityCount = 0;
-      const scanned = await readClaudeRecordsBackwards(read, snapshot.at, snapshot.skip, alive, (line, start) => {
-        let row: any; try { row = JSON.parse(line.toString('utf8')); } catch { return false; }
-        if (!belongsToClaudeSession(row, id)) return false;
-        if (!row.isSidechain) {
-          const field = titleFields[row.type as keyof Titles];
-          if (field && latestTitles[row.type as keyof Titles] === undefined && typeof row[field] === 'string') latestTitles[row.type as keyof Titles] = row[field].replace(/\s+/g, ' ').trim().slice(0, 180);
-          if (typeof row.cwd === 'string') fallbackCwd = row.cwd;
-        }
-        if (row.type === 'queue-operation') { queue.unshift(row); return false; }
-        if (typeof row.uuid === 'string') { if (seen.has(row.uuid)) return false; seen.add(row.uuid); }
-        row = claudeUserRow(row);
+      const take = (line: Line) => {
+        if (line.title && latestTitles[line.title[0]] === undefined) latestTitles[line.title[0]] = line.title[1];
+        if (line.cwd !== undefined) fallbackCwd = line.cwd;
+        if (line.queue?.type === 'queue-operation') { queue.unshift(line.queue); return false; }
+        if (line.uuid !== undefined) { if (seen.has(line.uuid)) return false; seen.add(line.uuid); }
         // Read backwards: a message stored again later has been seen by now.
-        if (row.midTurn && row.queuedId) {
-          if (seen.has(row.queuedId)) return false;
-          seen.add(row.queuedId);
+        if (line.queuedId) {
+          if (seen.has(line.queuedId)) return false;
+          seen.add(line.queuedId);
         }
-        const input = ideUserInput(row);
-        const record = projectClaudeRecord(row, typeof row.uuid === 'string' ? row.uuid : `${id}-byte-${start}`, messageText(row), input, !!options.includeActivity);
+        const { record } = line;
         if (!record) return false;
-        if (record.prompt && !record.items[0]?.origin) queue.unshift(row);
-        const at = options.times ? Date.parse(row.timestamp) : NaN;
-        if (at) for (const item of record.items) item.at = at;
+        if (line.queue) queue.unshift(line.queue);
         const visible = record.items.some(item => item.kind === 'user' || item.kind === 'assistant');
         if (remaining > 0) { if (visible) remaining--; return false; }
         projected.push(record);
         if (visible) visibleCount++;
         activityCount += record.items.filter(item => item.kind !== 'user' && item.kind !== 'assistant').length;
         return visibleCount >= 50 || (options.includeActivity === true && activityCount >= 250);
-      });
+      };
+      const recentKey = page === 0 ? `${key}\0${entry.file}\0${!!options.includeActivity}\0${!!options.times}` : undefined;
+      const last = recentKey ? this.recent.get(recentKey) : undefined;
+      let recent = last && await this.grown(last, read, { size: snapshot.size, modified: snapshot.modified, fingerprint }, id, options);
+      let scanned = recent && walkClaudeLines(recent.lines, snapshot.at, take);
+      if (!scanned) {
+        projected = []; seen = new Set(); latestTitles = {}; queue = []; recent = undefined;
+        remaining = snapshot.remaining; fallbackCwd = ''; visibleCount = activityCount = 0;
+        const lines: Line[] = [];
+        scanned = await readClaudeRecordsBackwards(read, snapshot.at, snapshot.skip, alive, (bytes, start) => {
+          const end = start + bytes.length, line = readLine(bytes, start, id, options);
+          if (recentKey) lines.push(line);
+          if (!recent && end < snapshot.at) recent = { lines, complete: end, before: Buffer.from(bytes.subarray(-256)) };
+          return take(line);
+        });
+        lines.reverse();
+      }
       const after = r.stat ? await r.stat(entry.file) : current;
       if (after.directory || after.size < snapshot.size || (after.size === snapshot.size && after.modified !== snapshot.modified) || await claudeHistoryFingerprint(read, snapshot.size, `${host.id}\0${id}\0${entry.file}`) !== fingerprint) throw changed();
+      if (recentKey) {
+        const { at } = scanned;
+        this.keep(recentKey, recent && { ...recent, size: snapshot.size, modified: snapshot.modified, fingerprint, lines: recent.lines.filter(line => line.start >= at) });
+      }
       const combined = snapshot.at === snapshot.size ? { ...titles, ...latestTitles } : { ...latestTitles, ...titles };
       const { activityOmitted, ...messages } = assembleClaudeHistory(projected.reverse(), !!options.includeActivity);
       if (messages.timeline) {
@@ -406,6 +481,7 @@ export class ClaudeHistory {
   close(hostId: string) {
     this.generations.set(hostId, (this.generations.get(hostId) || 0) + 1);
     this.cache.delete(hostId);
+    for (const key of this.recent.keys()) if (key.startsWith(sessionKey(hostId, ''))) this.keep(key, undefined);
     const lease = this.leases.get(hostId);
     if (lease) this.release(hostId, lease);
     for (const key of this.sessions.keys()) if (key.startsWith(sessionKey(hostId, ''))) this.sessions.delete(key);
@@ -413,5 +489,5 @@ export class ClaudeHistory {
     for (const key of this.usageFiles.keys()) if (key.startsWith(sessionKey(hostId, ''))) this.usageFiles.delete(key);
     for (const [reader, id] of this.active) if (id === hostId) { this.active.delete(reader); reader.close(); }
   }
-  shutdown() { this.stopped = true; for (const [hostId, lease] of this.leases) this.release(hostId, lease); for (const reader of this.active.keys()) reader.close(); this.active.clear(); this.cache.clear(); this.sessions.clear(); this.usageFiles.clear(); }
+  shutdown() { this.stopped = true; for (const [hostId, lease] of this.leases) this.release(hostId, lease); for (const reader of this.active.keys()) reader.close(); this.active.clear(); this.cache.clear(); this.sessions.clear(); this.usageFiles.clear(); for (const key of this.recent.keys()) this.keep(key, undefined); }
 }

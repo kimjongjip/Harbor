@@ -520,7 +520,7 @@
   height: 5px;
   border-radius: 50%;
   background: var(--muted);
-  animation: debate-dot 1.2s infinite ease-in-out;
+  animation: debate-dot 1.2s steps(3, jump-none) infinite;
 }
 .debate-typing > i:nth-of-type(2) {
   animation-delay: 0.15s;
@@ -663,12 +663,6 @@
   border-radius: 12px;
   background: color-mix(in srgb, var(--crew-accent) 5%, var(--bg));
 }
-.debate-member-stage > .crew-art {
-  display: block;
-  width: 100%;
-  height: auto;
-  max-height: 52px;
-}
 .debate-member-head {
   display: flex;
   align-items: center;
@@ -761,7 +755,7 @@
 .debate-member[data-state="working"] .debate-member-status i {
   background: var(--success);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent);
-  animation: debate-pulse 1.4s infinite;
+  animation: debate-pulse 1.4s steps(4, jump-none) infinite;
 }
 .debate-member[data-state="waiting"] .debate-member-status i {
   background: var(--accent);
@@ -1021,7 +1015,7 @@
   color: var(--debate-pane);
 }
 .debate-tab-icon[data-working] {
-  animation: debate-tab-pulse 1.4s ease-in-out infinite;
+  animation: debate-tab-pulse 1.4s steps(4, jump-none) infinite;
 }
 @keyframes debate-tab-pulse {
   50% {
@@ -1216,7 +1210,7 @@
   stroke: var(--success);
   stroke-width: 2;
   opacity: 0.7;
-  animation: debate-table-halo 1.6s ease-in-out infinite;
+  animation: debate-table-halo 1.6s steps(4, jump-none) infinite;
   transform-box: fill-box;
   transform-origin: center;
 }
@@ -1261,7 +1255,7 @@
 }
 .debate-table-arrow[data-pending][data-kind="question"] path {
   stroke-dasharray: 6 4;
-  animation: debate-table-flow 0.9s linear infinite;
+  animation: debate-table-flow 0.9s steps(5) infinite;
 }
 @keyframes debate-table-flow {
   to {
@@ -1294,9 +1288,17 @@
 .debate-table-head.tone-moderator {
   fill: var(--debate-moderator);
 }
+/* It goes along the arrow of a question that waits for its answer. */
 .debate-table-spark {
   fill: var(--text);
   opacity: 0.85;
+  offset-rotate: 0deg;
+  animation: debate-table-spark 1.8s steps(16) infinite;
+}
+@keyframes debate-table-spark {
+  to {
+    offset-distance: 100%;
+  }
 }
 .debate-table-count {
   fill: var(--text);

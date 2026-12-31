@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { Client, ClientChannel } from "ssh2";
 import type {
   HostConfig,
@@ -108,6 +109,8 @@ export const hostFingerprint = (host: HostConfig) =>
 /** Private metadata contains identifiers only; bridge secrets stay in tmux's environment. */
 export class DurableRegistry {
   private records = new Map<string, DurableRecord>();
+  /** False after a write that failed: the next one tries again. */
+  private saved = true;
   private readonly file: string;
   private readonly diagnostics: string;
   constructor(readonly directory: string) {
@@ -142,14 +145,24 @@ export class DurableRegistry {
     return [...this.records.values()].map((record) => structuredClone(record));
   }
   put(record: DurableRecord) {
+    // Every tool that a CLI ran comes here, and most of them change nothing.
+    if (this.saved && isDeepStrictEqual(this.records.get(record.info.id), record))
+      return;
     this.records.set(record.info.id, structuredClone(record));
     this.save();
   }
+  /** Another program can hold the file for a moment. The terminal is closed all
+   * the same, and the next change takes it out of the file too. */
   remove(id: string) {
     this.records.delete(id);
-    this.save();
+    try {
+      this.save();
+    } catch {
+      /* `saved` keeps in mind that the file is behind. */
+    }
   }
   private save() {
+    this.saved = false;
     const temp = `${this.file}.tmp`;
     writeFileSync(
       temp,
@@ -157,6 +170,7 @@ export class DurableRegistry {
       { mode: 0o600 },
     );
     renameSync(temp, this.file);
+    this.saved = true;
   }
   diagnose(
     id: string,

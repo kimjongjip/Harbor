@@ -193,7 +193,7 @@ body > .terminal-side-chat.is-wide {
   background: var(--accent, #467957);
 }
 .side-chat-launch[data-state="pending"]::after {
-  animation: side-chat-pulse 1.2s ease-in-out infinite;
+  animation: side-chat-pulse 1.2s steps(4, jump-none) infinite;
 }
 @keyframes side-chat-pulse {
   50% {

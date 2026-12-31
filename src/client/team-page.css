@@ -504,10 +504,10 @@ textarea.flat-input:focus {
   border-radius: 50%;
   background: var(--surface);
 }
-.teams-face > svg {
+.teams-face > .crew-face {
   display: block;
 }
-.teams-face:is([data-state="asleep"], [data-state="queued"]) > svg {
+.teams-face:is([data-state="asleep"], [data-state="queued"]) > .crew-face {
   filter: grayscale(0.3);
   opacity: 0.55;
 }

@@ -1110,6 +1110,8 @@ details[open] > summary > .journal-end svg {
   }
   .journal-head :is(button, summary) {
     min-height: 44px;
+    /* A day of the last year has a long name. */
+    white-space: normal;
   }
   .journal-title {
     display: flex;

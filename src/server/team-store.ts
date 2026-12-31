@@ -650,7 +650,7 @@ export class TeamLock {
       alive(Number(holder.pid))
     )
       return false;
-    replaceFile(this.file, JSON.stringify({ id: this.id, pid: process.pid, at: this.clock() }), 2);
+    replaceFile(this.file, JSON.stringify({ id: this.id, pid: process.pid, at: this.clock() }), 2, false);
     return true;
   }
   release() {

@@ -42,6 +42,7 @@ import {
   mergeTimeline,
   expandTimeline,
   answerKey,
+  keptTurns,
   runningTurns,
   unsavedAnswers,
   type ConversationTurn,
@@ -55,6 +56,8 @@ import {
 import "./terminal-conversation.css";
 import { useClaudeModSurface } from "./useClaudeModSurface";
 import { frameWithoutModPanels } from "./terminal-mod-surface";
+import { drawHiddenRows } from "./hidden-terminal";
+import { keep } from "./team-data";
 import {
   agyComposerStart,
   insetChoiceDialog,
@@ -116,6 +119,7 @@ const WorkGroup = memo(function WorkGroup({
   reported = false,
   below = emptyTools,
   view,
+  viewKey,
   onView,
   props,
 }: {
@@ -129,7 +133,8 @@ const WorkGroup = memo(function WorkGroup({
   /** Steps of this run that only the CLI's screen has yet, drawn below it. */
   below?: readonly LiveTool[];
   view: WorkView;
-  onView(view: WorkView): void;
+  viewKey: string;
+  onView(key: string, view: WorkView): void;
   props: Omit<TranscriptItemsProps, "items">;
 }) {
   const open = view !== "closed";
@@ -147,7 +152,7 @@ const WorkGroup = memo(function WorkGroup({
           node.getBoundingClientRect().top - body.getBoundingClientRect().top;
       node.focus({ preventScroll: true });
     }
-    onView("closed");
+    onView(viewKey, "closed");
   };
   return (
     <details
@@ -161,6 +166,7 @@ const WorkGroup = memo(function WorkGroup({
         onClick={(event) => {
           event.preventDefault();
           onView(
+            viewKey,
             open ? "closed" : state === "live" && !reported ? "lines" : "full",
           );
         }}
@@ -176,9 +182,9 @@ const WorkGroup = memo(function WorkGroup({
           newest={
             view === "newest" ? Math.max(1, newestSteps - below.length) : undefined
           }
-          onAll={() => onView("lines")}
+          onAll={() => onView(viewKey, "lines")}
           // Its output is being read: the next text must not fold it away.
-          onOpened={() => onView(view)}
+          onOpened={() => onView(viewKey, view)}
         />
       )}
       {open && view !== "newest" && (
@@ -191,6 +197,132 @@ const WorkGroup = memo(function WorkGroup({
         </button>
       )}
     </details>
+  );
+});
+
+/** One turn of the transcript. A conversation has hundreds of them, and only
+ * one with news of its own is drawn again. */
+const TranscriptTurn = memo(function TranscriptTurn({
+  turn,
+  last,
+  live,
+  provider,
+  hostId,
+  cwd,
+  sessionId,
+  selected,
+  hiddenCalls,
+  busy,
+  writing,
+  below,
+  summaries,
+  views,
+  onView,
+}: {
+  turn: ConversationTurn;
+  /** No other turn follows. */
+  last: boolean;
+  /** Its CLI still works on it. */
+  live: boolean;
+  provider: AgentProvider;
+  hostId: string;
+  cwd: string;
+  sessionId?: string;
+  selected: boolean;
+  /** Calls that the native rows show. */
+  hiddenCalls?: readonly string[];
+  busy: boolean;
+  /** A newer text has begun. */
+  writing: boolean;
+  /** Steps that only the CLI's screen has yet. */
+  below?: readonly LiveTool[];
+  summaries: ReadonlyMap<string, string[]>;
+  views: Readonly<Record<string, WorkView>>;
+  onView(key: string, view: WorkView): void;
+}) {
+  const props = useMemo(
+    () => ({
+      provider: agentLabel(provider),
+      hostId,
+      cwd,
+      sessionId,
+      historical: true,
+      completed: turn.complete,
+      selectionActive: selected,
+    }),
+    [provider, hostId, cwd, sessionId, turn.complete, selected],
+  );
+  const question = turn.items.find(item => item.kind === "user");
+  const nativeRows = question && !turn.items.some(item => item.kind === "tool" || item.kind === "command")
+    ? summaries.get(question.id) : undefined;
+  const state = turn.complete ? "done" : live ? "live" : "saved";
+  const end = live ? undefined : answerEnd(turn, last);
+  const sections = useMemo(
+    () =>
+      transcriptSections(
+        hiddenCalls
+          ? turn.items.filter((item) => !hiddenCalls.includes(item.id))
+          : turn.items,
+      ),
+    [turn.items, hiddenCalls],
+  );
+  // A text from the agent after a run of work means that run is
+  // over, and so does what the user said while the agent worked.
+  // While the turn goes on it folds, so the reports stay in view
+  // and only the run still going is open. It folds as soon as the
+  // text begins: the page then moves once, not twice. A final
+  // answer is saved before its turn is known to have ended.
+  const reported: boolean[] = [];
+  for (let index = sections.length - 1, later = live && writing; index >= 0; index--) {
+    reported[index] = later;
+    later ||=
+      sections[index].kind === "message" &&
+      sections[index].items.some((item) => ["assistant", "talk"].includes(item.kind) || item.midTurn);
+  }
+  return (
+    <section
+      className={`conversation-turn${live ? " running" : ""}`}
+      data-turn-id={turn.id}
+    >
+      {sections.map((section, index) => {
+        const workKey = `${turn.id}:${state}:${section.key}`;
+        const folded = state === "live" && reported[index];
+        return section.kind === "work" ? (
+          <WorkGroup
+            key={section.key}
+            items={section.items}
+            state={state}
+            busy={live && busy}
+            reported={folded}
+            below={live && index === sections.length - 1 ? below : undefined}
+            view={
+              views[workKey] ??
+              (folded
+                ? "closed"
+                : live
+                  ? provider === "antigravity"
+                    ? "lines"
+                    : "newest"
+                  : provider === "antigravity" && last
+                    ? "full"
+                    : "closed")
+            }
+            viewKey={workKey}
+            onView={onView}
+            props={props}
+          />
+        ) : (
+          <Fragment key={section.key}>
+            <TranscriptItems items={section.items} {...props} />
+            {end && section.items.includes(end) && <AnswerTime at={end.at!} />}
+            {nativeRows && question && section.items.includes(question) &&
+              <details open className="conversation-work"><summary>작업 과정</summary>
+                {nativeRows.map((row,i)=><div key={i} className="agy-work-summary-row">{row}</div>)}
+              </details>}
+          </Fragment>
+        );
+      })}
+    </section>
   );
 });
 
@@ -280,7 +412,8 @@ export function TerminalConversation({
   const hasSelection = () => {
     const selection = body.current?.ownerDocument.getSelection();
     return (
-      !!selection &&
+      // Its type is known at once; the rest first lays the page out.
+      selection?.type === "Range" &&
       !selection.isCollapsed &&
       !!body.current?.contains(selection.anchorNode)
     );
@@ -580,7 +713,16 @@ export function TerminalConversation({
       if (followingRef.current && !pending.current) return;
       if (!hasSelection()) resumeFollowing();
     });
-    return () => input?.dispose();
+    // A letter that is still being composed has not been sent, but it is
+    // written at the prompt like any other.
+    const composes = () => {
+      if (!hasSelection() && (!followingRef.current || pending.current)) resumeFollowing();
+    };
+    term.textarea?.addEventListener("compositionstart", composes);
+    return () => {
+      input?.dispose();
+      term.textarea?.removeEventListener("compositionstart", composes);
+    };
   }, [term]);
   const timeline = detail?.timeline || detail?.items || emptyTimeline;
   const candidate = useMemo(
@@ -638,8 +780,13 @@ export function TerminalConversation({
   ]);
   // A verified earlier Stop stays folded when the next prompt starts. The map
   // belongs only to this native session and also checks unchanged message text.
+  const knownTurns = useRef<ConversationTurn[]>([]);
   const computedTurns = useMemo(
-    () => conversationTurns(timeline, verifiedHistory.current),
+    () =>
+      (knownTurns.current = keptTurns(
+        knownTurns.current,
+        conversationTurns(timeline, verifiedHistory.current),
+      )),
     [timeline, proofRevision],
   );
   const retainedTurns = useRef<ReturnType<typeof conversationTurns>>([]);
@@ -1179,8 +1326,11 @@ export function TerminalConversation({
       joiningTools,
     );
   };
-  const hiddenCalls =
-    shown.toolNative && shownCalls.length ? new Set(callsOnScreen()) : undefined;
+  const hidden = useRef<string[] | undefined>(undefined);
+  hidden.current =
+    shown.toolNative && shownCalls.length
+      ? keep(hidden.current, callsOnScreen())
+      : undefined;
   // Compare against what is actually on screen (including a frozen history
   // view), not every message in the most recently fetched page.
   const renderedAnswers = useMemo(() => {
@@ -1217,6 +1367,11 @@ export function TerminalConversation({
     return () => clearInterval(timer);
   }, [refreshing, provider]);
   const [workViews, setWorkViews] = useState<Record<string, WorkView>>({});
+  const chooseView = useCallback(
+    (key: string, view: WorkView) =>
+      setWorkViews((value) => ({ ...value, [key]: view })),
+    [],
+  );
   // Recorded after the native rows published their part of this frame.
   useLayoutEffect(() => {
     const current = publishedLayout.current;
@@ -1274,6 +1429,16 @@ export function TerminalConversation({
     return () => observer.disconnect();
   }, [following, visible, term]);
   const mount = term.element?.parentElement;
+  const aside = !visible || nativeMenu,
+    covers = !aside && !modSurface;
+  useLayoutEffect(() => {
+    if (!mount || !covers) return;
+    mount.dataset.covered = "true";
+    return () => {
+      delete mount.dataset.covered;
+      drawHiddenRows(term);
+    };
+  }, [mount, covers, term]);
   if (!mount) return null;
   return createPortal(
     <section
@@ -1286,7 +1451,7 @@ export function TerminalConversation({
       data-native-live={layout.live ? layout.chromeStart : undefined}
       data-following={following}
       data-selected={selected}
-      hidden={!visible || nativeMenu}
+      hidden={aside}
       data-native-menu={visible && nativeMenu ? true : undefined}
       data-native-mods={modSurface ? "preserved" : undefined}
       style={
@@ -1367,94 +1532,31 @@ export function TerminalConversation({
           )}
           {detail?.notice && <p role="status">{detail.notice}</p>}
           {shown.turns.slice(0, shown.count).map((turn, turnIndex) => {
-            const props = {
-              provider: agentLabel(provider),
-              hostId: info.hostId,
-              cwd: detail?.thread.cwd || info.cwd,
-              sessionId,
-              historical: true,
-              completed: turn.complete,
-              selectionActive: selected,
-            };
-            const question = turn.items.find(item => item.kind === "user");
-            const nativeRows = question && !turn.items.some(item => item.kind === "tool" || item.kind === "command")
-              ? nativeWorkSummary.get(question.id) : undefined;
-            const live = running && turnIndex === shown.turns.length - 1;
-            const state = turn.complete ? "done" : live ? "live" : "saved";
-            const end = live ? undefined : answerEnd(turn, turnIndex === shown.turns.length - 1);
-            const sections = transcriptSections(
-              live && hiddenCalls
-                ? turn.items.filter((item) => !hiddenCalls.has(item.id))
-                : turn.items,
-            );
-            // A text from the agent after a run of work means that run is
-            // over, and so does what the user said while the agent worked.
-            // While the turn goes on it folds, so the reports stay in view
-            // and only the run still going is open. It folds as soon as the
-            // text begins: the page then moves once, not twice. A final
-            // answer is saved before its turn is known to have ended.
-            const reported: boolean[] = [];
-            for (let index = sections.length - 1, later = live && writing; index >= 0; index--) {
-              reported[index] = later;
-              later ||=
-                sections[index].kind === "message" &&
-                sections[index].items.some((item) => ["assistant", "talk"].includes(item.kind) || item.midTurn);
-            }
+            const last = turnIndex === shown.turns.length - 1,
+              live = running && last;
             return (
-              <section
+              <TranscriptTurn
                 key={
                   turn.items.some((item) => item.turnId)
                     ? turn.id
                     : turnKey(turn)
                 }
-                className={`conversation-turn${live ? " running" : ""}`}
-                data-turn-id={turn.id}
-              >
-                {sections.map((section, index) => {
-                  const workKey = `${turn.id}:${state}:${section.key}`;
-                  const folded = state === "live" && reported[index];
-                  return section.kind === "work" ? (
-                    <WorkGroup
-                      key={section.key}
-                      items={section.items}
-                      state={state}
-                      busy={live && agentBusy}
-                      reported={folded}
-                      below={
-                        live && index === sections.length - 1
-                          ? joiningTools
-                          : undefined
-                      }
-                      view={
-                        workViews[workKey] ??
-                        (folded
-                          ? "closed"
-                          : live
-                            ? provider === "antigravity"
-                              ? "lines"
-                              : "newest"
-                            : provider === "antigravity" &&
-                                turnIndex === shown.turns.length - 1
-                              ? "full"
-                              : "closed")
-                      }
-                      onView={(view) =>
-                        setWorkViews((value) => ({ ...value, [workKey]: view }))
-                      }
-                      props={props}
-                    />
-                  ) : (
-                    <Fragment key={section.key}>
-                      <TranscriptItems items={section.items} {...props} />
-                      {end && section.items.includes(end) && <AnswerTime at={end.at!} />}
-                      {nativeRows && question && section.items.includes(question) &&
-                        <details open className="conversation-work"><summary>작업 과정</summary>
-                          {nativeRows.map((row,i)=><div key={i} className="agy-work-summary-row">{row}</div>)}
-                        </details>}
-                    </Fragment>
-                  );
-                })}
-              </section>
+                turn={turn}
+                last={last}
+                live={live}
+                provider={provider}
+                hostId={info.hostId}
+                cwd={detail?.thread.cwd || info.cwd}
+                sessionId={sessionId}
+                selected={selected}
+                hiddenCalls={live ? hidden.current : undefined}
+                busy={live && agentBusy}
+                writing={live && writing}
+                below={live ? joiningTools : undefined}
+                summaries={nativeWorkSummary}
+                views={workViews}
+                onView={chooseView}
+              />
             );
           })}
           {/* Unsaved live prose must stay visible when saved tools are folded. */}

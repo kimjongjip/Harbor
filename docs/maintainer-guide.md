@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.10.2)
+## 현재 기준 (2.11.0)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -39,6 +39,66 @@
 
 남기는 것은 잃거나 되돌릴 수 없는 일의 경고, 오류의 뜻과 다음에 할 일, 사용자의 답이 필요한 상태, 이름, 사용자가 찾는 숫자(한도와 다시 차는 때, 컨텍스트, 비용), 시각, 화면 낭독기를 위한 이름이다. 가끔 필요한 자세한 것은 그 요소의 `title`에 둔다(PC만). 시각은 `src/client/when.ts`의 `clock`("15:12")과 `when`("어제 15:12")으로만 쓴다. 브라우저의 한국어 형식은 판마다 다르다("PM 3:12").
 
+### 캐릭터 그림과 움직임 (2.11.0)
+
+사용자가 원한 것은 "일할 때는 진짜 일하는 것처럼, 쉴 때는 얼마나 쉬었는지에 따라 다르게"다. 그림은 Codex가 그렸다. 전에는 SVG 조각을 CSS 애니메이션으로 움직였는데, 애니메이션이 하나라도 보이면 창 전체가 1초에 60번 다시 그려졌다.
+
+| 파일 | 하는 일 |
+|---|---|
+| `public/crew/<캐릭터>-<자세>.webp` | 자세마다 그림 네 장을 옆으로 이은 띠(1280×292, 한 장 320×292, 투명, 발은 y=287). `<캐릭터>-face.webp`는 얼굴 |
+| `src/client/crew-cast.ts` | 캐릭터 일곱, CLI마다의 기본 캐릭터, 동료에게 캐릭터 나눠 주기, 그림의 판 번호 `crewEdition` |
+| `src/client/crew-poses.ts` | 자세마다 네 장을 언제 바꾸는지, 쉰 시간에 따른 자세, 도구 이름과 상태를 자세로 바꾸기, 함께 놀기 |
+| `src/client/crew-screen.ts` | 터미널 화면의 줄을 읽어 지금 하는 일을 자세로 바꾸기 |
+| `src/client/crew-motion.ts` | 캐릭터 설정, 움직여도 되는지, 그림을 바꾸는 타이머 하나, 쉰 시간을 보는 시계 하나 |
+| `src/client/CrewCharacter.tsx`, `CrewScene.tsx` | 캐릭터 하나, 둘 이상이 함께 있는 장면 |
+| `src/client/TerminalCrew.tsx`, `CrewDemo.tsx` | 터미널 오른쪽 패널, 미리보기 |
+| `src/server/terminal-rest.ts` | 언제부터 쉬는지, 마지막 일이 어떻게 끝났는지 |
+
+- **움직임은 그림을 바꾸는 것뿐이다.** `onStage`의 타이머 하나가 다음에 바꿀 때까지 자고, 그때 `<image>`의 `x`만 옮긴다. React는 다시 그리지 않는다. 시간을 모두 60ms의 배수로 두어 여럿이 같은 순간에 바뀐다. 끝없이 도는 CSS 애니메이션을 여기에도 다른 화면에도 넣지 않는다.
+- 앞에 있지 않은 터미널에는 타이머도 시계도 없다. 팀과 토론의 방은 앞에 없어도 5초마다 쉰 시간만 본다. 동작 줄이기와 애니메이션 끄기에서는 그림이 멈춰 있고 함께 놀지도 않지만, 쉰 시간에 따라 자세는 바뀐다.
+- 그림은 불러온 뒤에 바꾼다. 새 그림을 그릴 수 있을 때까지 앞의 그림을 그대로 두고, 함께 놀기는 모두의 그림이 있을 때 시작한다. 그러지 않으면 캐릭터가 잠깐 사라진다. 받지 못한 그림은 간격을 늘려 가며 다시 청한다.
+- **일하는 자세:** 패널의 메인은 `TerminalUsageBar`가 화면을 읽는 김에 `screenPose`로 정한다. 훅이나 app-server의 도구 이벤트는 CLI마다 다르고 빠지는 것이 있어서, 세 CLI가 모두 그리는 화면의 줄을 쓴다. 동료와 팀원은 CLI와 `team-stream.ts`가 준 도구 이름을 `workPose`로 바꾼다. 자세 하나는 적어도 2.4초 이어지고, 차례의 첫 자세(생각)는 바로 나온다.
+- **화면을 읽는 법:** 입력칸(`workEnd`)에서 위로 올라가며 마지막 일의 줄을 찾는다. 입력칸이 없으면 반쯤 그린 화면이므로 `undefined`를 돌려주고 자세를 그대로 둔다. 헷갈리기 쉬운 것은 이렇다.
+  - 보내 놓은 메시지는 일과 입력칸 사이에 끼어든다. 사용자의 말로 읽으면 일하던 캐릭터가 생각에 잠긴다. Claude는 여러 개가 기다려도 안내(`⎿ Queued …`)를 마지막 것 아래에만 적으므로, 안내를 만나면 그 위에 이어진 메시지를 모두 건너뛴다(`waitingStart`).
+  - Claude의 도구 줄은 글머리표가 깜빡여 두 번에 한 번은 없다. `thought for 4s`는 도구가 도는 동안에도 남으므로 `thinking`만 생각으로 본다. 시간을 세는 줄의 낱말이 우연히 `Thinking`일 때도 있어서 `…` 뒤만 본다.
+  - Windows의 Claude는 답을 다 쓴 뒤에야 화면에 그린다. 그동안은 대화 화면에 쓰는 글(`LiveDrafts`)이 최근 2초 안에 늘었는지를 본다.
+  - agy는 도구의 출력을 도구 줄 안에 접어 두므로, 그 아래에 표시 없이 있는 글은 모두 답이다. 상태 줄의 `Reading file...`은 답을 쓰기 시작한 뒤에도 남고, 문장이 있으면 모델이 하는 생각이다.
+  - Codex는 긴 답 위에 질문의 첫 줄을 붙여 둔다. 바탕색이 칠해진 줄(`filled`)이라 구별된다.
+  - 답에 든 코드나 표를 도구의 줄로 읽지 않는다. `Running the tests takes…` 같은 문장도 마찬가지다.
+  - CLI의 화면이 바뀌면 `crew-screen.test.ts`에 새 줄부터 넣는다. 실제 CLI의 줄을 쓰되 내용은 지어낸다.
+- **쉰 시간**은 백엔드가 잰다(`TerminalInfo.restsSince`, `terminal-rest.ts`). 훅, app-server, 화면 가운데 무엇으로 알았든 일이 끝난 때다. 일하거나 물을 때, AI가 없을 때, 다른 대화나 다른 CLI로 바뀌었을 때는 없다. 연결이 끊긴 사이에 끝난 일도 없다. 서버 터미널의 것은 저장하므로 Harbor를 다시 켜도 이어진다.
+- **어떻게 끝났는지**는 `restsAfter`다. 오류로 끝나면 `failed`(Claude의 `StopFailure`, Codex의 실패한 차례나 화면의 `■ …`), 사용자가 멈추면 `stopped`(Esc, `■ Conversation interrupted`)다. 둘 다 없을 때만 엄지를 든다.
+- **화면에서만 보이는 질문**은 `screenAsks`다. Codex와 agy가 입력칸 자리에 선택지를 띄우면 훅 없이도 "승인 대기"가 되고, 쉬는 것으로 세지 않는다. 쉴 때 사용자가 연 목록은 질문이 아니다. 일지와 휴대폰의 목록은 이 값을 쓰지 않는다.
+- **그림을 더하거나 바꿀 때:** 네 장의 몸 크기와 발의 자리가 같아야 한다. 다르면 움직일 때 몸이 커졌다 작아졌다 한다. 테두리에 바탕색이 남으면 어두운 테마에서 흰 줄로 보인다. `crew-poses.test.ts`가 파일이 모두 있는지, 크기가 맞는지, 어느 자세도 쓰이지 않는 것이 없는지 본다. 그림을 하나라도 바꾸면 `crewEdition`도 바꾼다(모든 파일의 이름과 내용으로 만든 값이고, 틀리면 시험이 맞는 값을 알려 준다). 주소에 이 값이 붙어 있어서 브라우저가 하루 동안 옛 그림을 쓰는 일(`max-age=86400`)이 없다.
+- 말이나 설명은 그림 옆에 적지 않는다. 쉬기 시작한 때만 마우스를 올리면 나온다.
+
+### 조합 중인 한글과 Claude의 커서 (2.11.0)
+
+기본 보기에서 Claude에 한글을 치면 음절이 완성되어야 보인다는 문제였다. 영문과 Codex는 괜찮았다.
+
+- 조합 중인 글자는 아직 CLI에 보내지 않은 것이라 CLI가 그려 줄 수 없다. `projectNativeComposition`이 xterm의 조합 칸을 화면의 커서 자리(`[data-native-cursor]`)로 옮겨 보여 준다. 그 자리를 전에는 터미널 커서로만 정했다.
+- Claude는 터미널 커서를 숨기고, 반전된 칸 하나를 커서로 직접 그린다. 숨은 커서는 대개 같은 자리에 있지만 버전과 화면 모드에 따라 줄의 마지막 칸, 시간을 세는 줄, 맨 아래에 있기도 하다. 그러면 조합 중인 글자가 엉뚱한 곳에 나오거나 대화 뒤에 가려진다.
+- 그래서 Claude의 입력칸에서는 `claude-caret.ts`가 커서를 찾는다. 터미널 커서가 반전된 칸 위에 있으면 그 자리, 아니면 입력칸 안에 하나만 있는 반전된 칸, 그것도 없으면 입력칸 안의 터미널 커서다. 입력칸 밖의 커서는 쓰지 않는다. 기록이 된 줄은 읽지 않는다. 키를 누를 때마다 도는 코드다.
+- 입력칸은 `claudeInputBox`(`terminal-native-chrome.ts`)가 찾는다. 첫 칸에 있는 것은 위아래 실선과 `❯`(명령 모드는 `!`)뿐이고, 사용자의 글은 두 칸 들어가 있다. 실선에 이름표가 끼기도 한다(`─── ↑ 5 more ───`, `─── History 2/2 ───`, 세션 이름). 질문 창에서는 고른 답이 글을 쓰는 칸일 수 있어서, 거기 반전된 칸도 커서다.
+- 조합하는 동안에는 글자를 감추지 않는다. 화면을 반만 그린 순간처럼 커서가 없으면 마지막에 있던 자리, 그것도 없으면 맨 아래 줄에 둔다. CLI의 메뉴처럼 터미널 자체가 보일 때만 xterm이 놓은 자리를 그대로 쓴다.
+- 위로 올려 읽던 중에 조합을 시작하면 맨 아래로 돌아온다. 완성된 글자를 칠 때와 같다.
+- `terminal-native-ime.browser.test.ts`가 커서가 있을 수 있는 자리마다 빈 입력칸과 글이 있는 입력칸에서 `ㅎ → 하 → 한`을 확인하고, `terminal-native-chrome.test.ts`가 입력칸의 여러 모양을 본다. Claude의 새 버전에서 다시 어긋나면 먼저 그 버전의 화면을 녹화해 커서와 반전된 칸이 어디 있는지부터 본다.
+
+### 창을 가볍게 (2.11.0)
+
+"가끔 버벅인다"의 원인은 한 곳이 아니라 화면이 조금씩, 그러나 쉬지 않고 일하는 것이었다. 터미널은 열어 둔 만큼 모두 마운트되어 있고 AI는 1초에 열 번쯤 화면을 바꾸므로, 한 번에 드는 일이 작아도 합치면 커진다.
+
+- **끝없이 도는 CSS 애니메이션은 `steps()`로만 쓴다.** 매끄러운 것이 하나라도 보이면 Chromium은 창 전체를 1초에 60번 그린다. 점 하나가 깜빡여도 그렇다. SVG의 `<animateMotion>` 같은 것은 단계를 나눠도 매번 그리므로 쓰지 않는다. 길을 따라 움직일 것은 CSS의 `offset-path`로 한다. `endless-motion.test.ts`가 모든 CSS와 화면 코드를 본다. 잠깐 나왔다 끝나는 움직임은 상관없다.
+- **대화에 가려진 xterm의 줄은 그리지 않는다.** 대화 화면이 덮고 있는 동안 `.terminal-mount`에 `data-covered`가 붙고 `.xterm-rows`가 `content-visibility: hidden`이 된다. xterm의 내용은 계속 맞다. CLI의 메뉴나 Mods 패널처럼 터미널 자체를 보일 때는 표시를 뗀다.
+- **보이지 않는 탭은 쉰다.** xterm은 숨어 있을 때 출력을 그리지 않지만, 스크롤할 때마다 선택 표시 때문에 모든 줄을 다시 그리고 글자의 폭까지 쟀다. `hidden-terminal.ts`가 이것을 보일 때까지 미루고, 탭을 열거나 대화가 비켜설 때 곧바로 그린다. xterm 안쪽의 이름을 쓰므로, 이름이 바뀌면 아무것도 하지 않고 원래대로 돈다.
+- **탭을 연 순간의 크기는 바로 적용한다**(`applySize`). xterm은 자기가 보인다는 것을 한 프레임 뒤에 알고, 그때까지 새 크기를 미뤄 둔다. 그 사이에 출력이 오면 옛 크기로 자리를 잡아 끝보다 몇 줄 위에 멈추고 더는 따라가지 않았다.
+- **소식이 있는 차례만 다시 그린다.** `TranscriptTurn`과 `TerminalPane`은 `memo`다. 넘기는 값이 렌더마다 새로 만들어지면 소용이 없으므로, 전과 같은 부분은 `keep`(`team-data.ts`)과 `keptTurns`로 전의 것을 그대로 넘긴다. 함수는 `useCallback`이나 바깥의 것을 쓴다. 상태 방송도 `useHarbor`가 `keep`으로 받는다.
+- **차례마다 층을 나눈다.** `.conversation-turn`의 `isolation: isolate`다. 배치가 바뀔 때마다 브라우저가 같은 층의 상자를 모두 훑으므로, 한 줄이 바뀌는 값이 대화의 길이만큼 커졌다.
+- **줄의 폭은 한 번만 잰다.** `measureRows`는 글꼴마다, 줄마다 잰 값을 기억한다. 나란히 있는 터미널들이 함께 쓴다. 한도를 넘으면 10초 동안 어느 터미널에도 없던 줄만 잊는다. 지금 있는 줄까지 버리면 매번 모두 다시 재게 된다. 캔버스는 잰 글을 붙들고 있으므로 천 개마다 새로 만든다.
+- **배치를 억지로 앞당기지 않는다.** `Selection.isCollapsed`는 물어볼 때마다 배치를 끝내게 한다. `selection.type`을 먼저 본다.
+- 백엔드가 덜 보내고 덜 읽는 방법은 "`state-messages.ts`", "`ClaudeHistory`"를 찾아 본다. 보관하는 터미널 출력은 `terminal-replay.ts`가 큰 덩어리로 둔다.
+- **다시 재려면** 격리한 백엔드와 Electron에 실제 CLI를 지어낸 모델로 붙이고, 숨긴 창의 `paint` 이벤트 수와 `app.getAppMetrics()`, CDP의 `Performance.getMetrics`를 본다. 사용자의 앱에는 붙이지 않는다. `terminal-input-performance.browser.test.ts`는 키 하나에 기록을 다시 그리거나 재지 않는지, `terminal-unseen-work.browser.test.ts`는 소식이 없거나 보이지 않는 것을 다시 그리지 않는지 본다.
+
 ### 에이전트 팀 (2.6.0)
 
 목표 하나를 Claude Code와 Codex 여러 명이 역할을 나눠 함께 한다. 사용자는 누가 무엇을 하고 어떤 의견이 오갔는지 지켜본다. 토론 기능이 아니다. 개발, 조사, 실험, 아이디어 내기 같은 실제 일을 하고, 말은 그 일 때문에 오간다.
@@ -63,7 +123,7 @@
 | `src/server/teams-router.ts`, `team-terminal-tools.ts`, `team-notes.ts` | `/api/teams`, 터미널 AI의 `harbor_team_*`, 프로젝트 노트 |
 | `src/client/Team*.tsx`, `team-data.ts` | 팀 화면 |
 | `src/client/TeamScene.tsx`, `team-scene-layout.ts`, `team-scene-member.ts` | 팀의 사무실: 자리 계산(순수 함수), 팀원의 상태를 자세와 말로 바꾸기 |
-| `src/client/crew-figure.tsx`, `CrewScene.tsx`, `crew-poses.ts`, `crew-motion.ts` | 캐릭터의 몸, 함께 노는 장면, 쉴 때 무엇을 할지, 움직임을 켜고 끄는 한 곳 |
+| `src/client/Crew*.tsx`, `crew-*.ts` | 캐릭터([캐릭터 그림과 움직임](#캐릭터-그림과-움직임-2110)) |
 | `desktop/background.cjs` | 창을 닫아도 남아 있기 |
 
 **차례 하나 (`team-runner.ts`)**
@@ -116,7 +176,7 @@
 - `team-guard.ts`는 흔한 경우를 붙잡는 그물이지 벽이 아니다. "이 명령은 계속 허용"은 글자까지 같은 명령만 연다. 그래서 규칙이 평범한 명령을 붙잡으면 사용자가 그때마다 질문을 받는다. 규칙을 더할 때는 통과해야 하는 평범한 명령도 시험에 함께 넣는다. 실제 AI와 해 본 네 팀에서 붙잡힌 명령은 모두 평범한 명령이었다. 파일에 쓰는 글(heredoc)은 그 파일을 뒤에서 실행할 때만 명령으로 보고, 스스로 만든 임시 폴더를 지우는 것은 묻지 않는다. Harbor가 돌리는 검사 명령(`set_check`)도 같은 규칙으로 본다. 규칙은 JavaScript와 Python에서 똑같이 읽히는 정규식이어야 한다. 사본에서 일하는 팀원에게만 거는 규칙(`user`, `repository`, `stash`, `link`)은 사용자의 폴더와 저장소를 지키는 것이다. 사본은 worktree라서 브랜치, 설정, stash를 사용자의 저장소와 함께 쓴다.
 - 팀원 도구를 더하거나 바꾸면 `team-tools.ts`의 표만 고친다. 설명은 AI가 읽는 글이다. 짧고 구체적으로 쓴다.
 - 시험에서 실제 CLI를 부르지 않는다. 시험용 백엔드는 데이터 폴더에 있는 팀만 이어 간다.
-- 캐릭터를 그리는 곳은 `terminal-crew.css`를 부르고 둘레 요소에 `data-crew-motion`을 둔다(`useCrewMotion`). 보이지 않거나 동작 줄이기면 `off`이고, 그러면 아무 애니메이션도 돌지 않는다.
+- 캐릭터를 그리는 곳은 `terminal-crew.css`를 부르고 `useCrewMotion(보이는가)`의 답을 `<CrewMotion.Provider>`로 준다. 주지 않으면 그림이 멈춰 있다.
 - `src/client/main.tsx`는 `animationiteration`을 듣지 못하게 한다. React는 모든 이벤트를 듣는데, 이것을 듣는 페이지는 CSS 애니메이션이 한 바퀴 돌 때마다 깨어난다.
 - 옛 공동 작업(`research-lab.ts`)은 전에 만든 기록을 읽고 마무리하는 데만 남아 있다. 새로 만들지 않는다.
 
@@ -562,7 +622,7 @@
 
 ### 터미널 탭의 작업 상태 점 (2.0.81)
 
-- `tabActivity(info)`(`terminal-activity.ts`): 종료·연결 끊김 → `offline`, `agentState === "working"` 또는 `screenWorking` → `working`(빨강, `--red`), `awaitsPeer` → `talking`(빨강, 2.10.2), `agentKind`가 있으면 `ready`(초록, `--success`; 승인 대기 포함), 그 밖에는 `shell`(빈 원). 탭의 `.tab-activity-dot[data-activity]`로 그린다.
+- `tabActivity(info)`(`terminal-activity.ts`): 종료·연결 끊김 → `offline`, `agentState === "working"` 또는 `screenWorking` → `working`(빨강, `--red`; 화면에 질문이 떠 있으면(`screenAsks`) 아니다), `awaitsPeer` → `talking`(빨강, 2.10.2), `agentKind`가 있으면 `ready`(초록, `--success`; 승인 대기 포함), 그 밖에는 `shell`(빈 원). 탭의 `.tab-activity-dot[data-activity]`로 그린다.
 - `screenWorking`은 저장하지 않고 상태를 보낼 때만 붙인다. `Terminals.activityList()`가 Codex 화면의 작업 표시줄이 지금 열린 대화(`agentSessionId` 또는 `resumeThreadId`)에 대한 것일 때만 붙인다. 승인 대기 중에는 붙이지 않는다. 휴대폰의 `mobileList()`는 같은 조건으로 `agentState`를 `working`으로 바꿔 보낸다. 데스크톱은 `agentState`를 그대로 두어 대화 화면의 판단에 영향을 주지 않는다.
 - Codex 화면 검사(`codexWorking`, 출력 후 200ms)가 바뀌면 `mobileActivity`가 나고, 데스크톱도 `broadcastState`로 상태를 다시 보낸다.
 
@@ -860,15 +920,15 @@ Graft(현재 Trail-code)는 독립 CLI 연결 안내 카드다. 해당 커밋의
 
 `App`의 IDE 상태를 `showHarborPanel`로 기존 `TerminalWorkspace`·`TerminalPane`에 전달한다. `TerminalUsageBar`는 숨긴 경우 공간과 Crew/리사이즈 자원을 해제하고 사용량 폴링을 취소하되 캐시·접힘 상태를 유지한다. 기존 터미널 DOM·입력·WebSocket은 그대로 둔다. 모바일 전용 화면은 패널을 만들지 않으며 데스크톱 페이지에서도 760px 이하 또는 hover 없는 주 터치 포인터를 감지해 숨긴다. 터미널 셀 폭 변경은 기존 resize 경로를 따른다. 기존 IDE 전환·패널 브라우저 테스트로 숨김·조회 중단·복귀·입력 보존을 확인한다.
 
-사람 SVG를 짧은 머리·눈썹·턱선의 남자 모습으로 수정했다. 저장된 `human` 값은 유지하고 선택 이름만 남자로 바꾼다. 새 그림은 기존 왕관·커피·타이핑 동작을 함께 사용한다.
+사람 그림을 짧은 머리·눈썹·턱선의 남자 모습으로 수정했다(2.11.0에서 모든 그림을 새로 그렸다). 저장된 `human` 값은 유지하고 선택 이름만 남자로 바꾼다.
 
 ## 1.18.14 캐릭터 통일과 작업 제목
 
-`TerminalCrew`에서 결정한 캐릭터를 메인·동료·`CrewDemo`에 전달한다. ID별 캐릭터 해시는 제거했다. 동료 제목은 이미 수신한 짧은 `task`를 우선하며 이름·모델은 보조 정보로 표시한다. 추가 CLI 호출이나 AI 요약 요청 없이 적용하며 긴 제목은 두 줄과 tooltip으로 제공한다. 데모도 캐릭터 종류 대신 역할별 이름을 쓴다. 기존 격리 브라우저 테스트에서 일곱 캐릭터의 동료 적용·데모 8명 통일·설정 복원·서로 다른 작업 제목·입력과 부모 렌더 보존을 확인한다.
+`TerminalCrew`에서 결정한 캐릭터를 메인·동료·`CrewDemo`에 전달한다. ID별 캐릭터 해시는 제거했다(2.6.0부터 자동 선택은 `castAgents`가 동료마다 다른 캐릭터를 준다). 동료 제목은 이미 수신한 짧은 `task`를 우선하며 이름·모델은 보조 정보로 표시한다. 추가 CLI 호출이나 AI 요약 요청 없이 적용하며 긴 제목은 두 줄과 tooltip으로 제공한다. 기존 격리 브라우저 테스트에서 일곱 캐릭터의 동료 적용·미리보기의 통일·설정 복원·서로 다른 작업 제목·입력과 부모 렌더 보존을 확인한다.
 
 ## 1.18.13 Harbor Crew 상세 정보와 데모
 
-`CrewCharacter`는 사람·펭귄·강아지·개구리, 메인 왕관과 CSS 커피 동작을 추가한다. `CrewDemo`는 같은 그림/정보 컴포넌트를 사용하되 합성 데이터만 자체 상태에 보관한다. 2.5초 장면 타이머는 열린 데모 내부에만 있고, 비활성·동작 줄이기에서 멈춘다. 실제 에이전트 실행 API를 호출하거나 부모·터미널 입력을 갱신하지 않는다. `crew-demo.browser.test.ts`는 8명·7종·왕관·커피·테마·좁은 화면·키보드·실제 목록 불변·네트워크 0회를 검증한다.
+캐릭터에 사람·펭귄·강아지·개구리를 추가하고 미리보기(`CrewDemo`)를 넣었다. 2.11.0부터 미리보기는 고른 캐릭터의 모든 자세를 한 번에 보인다. 실제 에이전트 실행 API를 호출하거나 부모·터미널 입력을 갱신하지 않는다. `crew-demo.browser.test.ts`가 일곱 캐릭터·테마·좁은 화면·키보드·실제 목록 불변·네트워크 0회를 검증한다.
 
 Claude는 네이티브 목록의 짧은 작업 설명과 `tool.call`의 도구 이름을 사용한다. 자식 `turn.step` 응답의 입력/캐시 쓰기/캐시 읽기/출력을 중복 없이 합산하며 모듈 연결 이후의 관측값으로 표시한다. 반환 객체와 스트림을 바꾸지 않고 도구 인자·결과를 저장하지 않는다. `harbor_agent_details: 1`로 상세 정보 지원을 구분하고 최대 32개, UTF-8 **16KiB 이하** 스냅샷을 유지한다. 세션 변경 시 누적과 타이머를 초기화한다. 기존 서버는 인증된 스냅샷 파일로 새 상세 정보를 보완할 수 있다.
 
@@ -880,7 +940,7 @@ Codex는 부모 이벤트로 확인한 자식 ID에 한해 `thread/tokenUsage/up
 
 `TerminalPanelResize`는 같은 aside의 CSS 너비만 바꾼다. 드래그 프레임마다 React 상태·전역 상태를 갱신하지 않는다. 선호 너비를 로컬에 저장하고 `ResizeObserver`로 가용 폭에 맞춰 제한한다. 좁아졌다 다시 넓어지는 경우 선호 너비를 보존하며, 최초 자식 layout effect에서 부모 ref가 아직 연결되지 않은 경우도 처리한다. 기존 xterm·입력·소켓은 유지한다.
 
-`CrewCharacter`는 Harbor에서 새로 그린 SVG다. [Agent Crew](https://github.com/kimjongjip/agent-crew)의 책상 앞 작업·눈 깜빡임·상태 표현을 참고했으며 원본 소스·그림은 포함하지 않는다. 고양이·로봇·여우와 크기·동작 설정을 `TerminalCrew` 안에서 관리한다. CSS transform/opacity로 움직이며 React 프레임 타이머나 터미널 재렌더를 만들지 않는다. 비활성 탭·문서 숨김·사용자의 동작 끄기·reduced-motion을 반영한다.
+캐릭터는 [Agent Crew](https://github.com/kimjongjip/agent-crew)의 책상 앞 작업·상태 표현을 참고했으며 원본 소스·그림은 포함하지 않는다. 고양이·로봇·여우와 크기·동작 설정을 `TerminalCrew` 안에서 관리한다. 움직임은 터미널 재렌더를 만들지 않는다(2.11.0부터 그림을 바꿔 움직인다). 비활성 탭·문서 숨김·사용자의 동작 끄기·reduced-motion을 반영한다.
 
 Claude 모듈은 기존 사용량 큐에서 `$.agent.list()`의 ID·짧은 이름·상태만 최대 32개 전송한다(현재는 작업 설명·모델·관측 토큰·도구 활동·작업 시간도 함께 보낸다). 2.5초 간격의 네이티브 상태 확인을 사용하며 세션 변경 시 타이머를 교체하고 종료 시 취소한다. 대화·프롬프트·도구 결과는 포함하지 않고 16KiB 스냅샷 범위를 유지한다. 상태 확인은 `ui.invalidate`를 호출하지 않는다. 실행 중인 구서버도 기존 인증된 파일 읽기로 이 작은 스냅샷을 이용할 수 있다.
 
@@ -1102,6 +1162,8 @@ HTTP 응답은 `serializeHistoryDetailForRead`가 Q/A를 `items`에 한 번만 �
 ## 개발 환경과 수정
 
 1.15.4의 `ClaudeHistory.read`는 전체 JSONL 크기를 이유로 거부하거나 전체 파일을 메모리에 읽지 않는다. `claude-history-pages.ts`가 256KiB 단위로 뒤에서 읽고, 페이지 탐색과 개별 항목 크기를 제한한다. 원본 바이트를 합친 뒤 UTF-8을 해석하며, 파일 경계의 fingerprint와 고정된 읽기 끝 위치를 포함한 커서로 추가 기록 중에도 이전 페이지를 읽는다. 변경된 파일은 재조회하도록 안내한다. 개별 항목이 8MiB를 넘으면 원본을 보존하고 `HistoryDetail.notice`를 터미널·모바일·IDE까지 전달한다. 이전 페이지의 중복 ID가 이미 읽은 최신 내용을 덮어쓰면 안 된다.
+
+창은 작업 중인 대화의 최신 페이지를 2초마다 다시 읽는다. 그때마다 최대 8MiB를 읽고 해석하지 않도록 `ClaudeHistory`는 최신 페이지의 줄에서 쓰는 것만 기억하고(`Line`, `Recent`), 다음에는 마지막 온전한 줄 뒤에 붙은 부분만 읽는다. 그 줄 끝의 256바이트가 그 자리에 그대로 없거나 파일이 자라지 않고 바뀌었으면 페이지 전체를 다시 읽는다. 1분 동안 읽지 않거나 호스트를 닫으면 버린다. 뒤에 덧붙이기만 하는 파일에서는 전체를 다시 읽은 것과 답이 같고, `claude-history-large.test.ts`가 둘을 비교한다. 이미 있던 줄을 같은 길이로 고쳐 쓰는 것은 대화가 열려 있는 동안 알아보지 못한다. 그렇게 하는 CLI는 아직 보지 못했다.
 
 화면과 서버 버전이 다른 업데이트 중에는 구버전의 정확한 Claude 16MB 제한 오류만 호환 처리한다. 해당 대화의 자동 재요청과 오류 배너를 중단하고 읽은 내용을 보존하되 수동 재시도는 허용한다. 다른 인증·연결·파일 오류까지 숨기지 않는다. 화면 적용만으로 실행 중인 구버전 서버의 기록 읽기 제한이 제거됐다고 보고하지 않는다.
 
@@ -1546,7 +1608,7 @@ Claude의 `rows-v2` 표식은 답변 위치를 위한 내부 예약이다. `rich
 
 화면 연결은 SSH 수명과 구분한다. `SocketWatchdog`는 open 12초·replay 30초·주기 응답 45초를 확인하며, 서버가 `connectionMonitoring`을 제공할 때만 주기 응답을 요구한다. 예전 서버의 정상 유휴 소켓을 강제로 재연결하지 않는다. 화면 재연결은 입력·SSH reconnect/close API를 호출하지 않고 새 WebSocket과 필요할 때 xterm 뷰만 만든다. 복원 쓰기는 취소 신호·시간 제한을 가지고 이전 연결의 대기 Promise를 해제한다. `useHarbor`의 bootstrap도 12초 제한과 세대 검사를 사용한다. 서버는 15초 heartbeat/pong을 확인하되 서버 이벤트 루프가 늦어진 직후에는 한 주기 여유를 둔다.
 
-터미널 뷰는 `subscribe.state=false`로 자신이 사용하지 않는 전체 AppState 방송을 제외한다. 메인 구독은 종전처럼 전체 상태를 받고 같은 20ms 안의 갱신을 합친다. `view-connections.jsonl`은 허용한 reason/code/terminalId/시각만 기록하며 분당 건수와 파일 크기를 제한한다. 사용자 대화·주소·token·원래 예외 메시지를 추가하지 않는다. `npx.cmd tsx --test src/client/socket-watchdog.test.ts src/server/view-connections.test.ts`와 빌드 후 `node scripts/verify-view-recovery.mjs`로 검증한다. 후자는 독립 백엔드·Electron·ConPTY에서 최초 replay 누락과 close 이벤트 없는 연결 정지를 재현하며, 같은 프로세스 보존·키보드 미전송·상태 방송 제외·자동 복구를 확인한다. 기존 사용자 앱이나 SSH 서버를 테스트 대상으로 쓰지 않는다.
+터미널 뷰는 `subscribe.state=false`로 자신이 사용하지 않는 전체 AppState 방송을 제외한다. 메인 구독은 종전처럼 전체 상태를 받고 같은 20ms 안의 갱신을 합친다. 내용이 그대로인 상태는 다시 보내지 않는다(`state-messages.ts`). CLI의 인증된 요청마다 방송이 예약되지만 대부분 바뀐 것이 없고, 메시지함까지 담긴 상태는 1MB를 넘는데, 창은 받을 때마다 전부 해석하고 App을 다시 렌더링한다. 그래서 상태에 요청마다 바뀌는 값(마지막 요청 시각 등)을 넣지 않는다. 상태를 다시 구독한 소켓은 그사이 바뀐 것이 있으면 바로 받는다. `view-connections.jsonl`은 허용한 reason/code/terminalId/시각만 기록하며 분당 건수와 파일 크기를 제한한다. 사용자 대화·주소·token·원래 예외 메시지를 추가하지 않는다. `npx.cmd tsx --test src/client/socket-watchdog.test.ts src/server/view-connections.test.ts`와 빌드 후 `node scripts/verify-view-recovery.mjs`로 검증한다. 후자는 독립 백엔드·Electron·ConPTY에서 최초 replay 누락과 close 이벤트 없는 연결 정지를 재현하며, 같은 프로세스 보존·키보드 미전송·상태 방송 제외·자동 복구를 확인한다. 기존 사용자 앱이나 SSH 서버를 테스트 대상으로 쓰지 않는다.
 
 Codex의 네이티브 Mermaid 지원 범위와 Harbor 브라우저의 Mermaid 지원 범위는 다르다. 완료 답변 구독이 없는 기존 네이티브 세션에서도 지원 불가 안내가 보이면 `TerminalDiagramFallback`이 현재 host/session의 저장 기록을 읽는다. ANSI 출력에서 그림 소스를 복원하거나 예약 행·입력을 주입하지 않는다. 일반 화면에서 주기적으로 기록을 조회하지 않으며, 저장 지연은 최대 세 번 읽고 수동 재시도를 제공한다. 완결된 Mermaid fence가 있는 최종 assistant 메시지만 사용한다. 현재 대화가 바뀌면 컴포넌트 키로 상태를 분리하고 늦은 응답을 취소한다. `npx.cmd tsx --test src/client/terminal-diagrams.test.ts src/client/terminal-diagrams.browser.test.ts src/client/terminal-rich-layout.browser.test.ts`로 그림 조판·저장 지연·세션 전환·입력 비침범과 기존 Claude 조판을 함께 검증한다.
 

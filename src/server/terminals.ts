@@ -51,6 +51,7 @@ import {
 import { shellDirectory } from "./ssh.js";
 import { TerminalScreen } from "./terminal-screen.js";
 import { submitMessage } from "./submit-message.js";
+import { noteRest, type WorkSeen } from "./terminal-rest.js";
 import { isTerminalProtocolResponse } from "../shared/terminal-protocol-response.js";
 import { TerminalColorResponder } from "./terminal-colors.js";
 import { ConsoleQueryResponder } from "./terminal-queries.js";
@@ -105,6 +106,10 @@ interface Entry {
   unclear?: number;
   /** Codex runs here but its launch never reached Harbor: seen on screen. */
   screenAgent?: "codex";
+  /** An AI that only its screen tells of asks the user something. */
+  asks?: boolean;
+  /** For how long the AI rests. */
+  seen?: WorkSeen;
   colors: TerminalColorResponder;
   /** This PC on Windows: ConPTY and Codex startup queries, answered here. */
   queries?: ConsoleQueryResponder;
@@ -179,6 +184,35 @@ export class Terminals extends EventEmitter {
       this.registry = new DurableRegistry(resolve(options.directory));
     this.connect = options.connect || passwordConnection;
     this.monitorInterval = Math.max(100, options.monitorIntervalMs || 15000);
+    // Before anybody else hears of the change.
+    this.on("change", this.noteRests);
+    this.on("mobileActivity", this.noteRests);
+  }
+  private noteRests = () => {
+    for (const entry of this.entries.values()) {
+      const { info } = entry;
+      const now = {
+        kind: info.agentKind ?? entry.screenAgent,
+        works:
+          info.agentState === "working" ||
+          info.agentState === "waiting" ||
+          !!entry.asks ||
+          this.screenWorking(entry),
+        clear: info.agentKind !== "antigravity" || !entry.unclear,
+      };
+      if (noteRest(info, (entry.seen ??= {}), now)) this.persist(entry);
+    }
+  };
+  /** Codex tells how a turn ended right after it told that it did, and AgY's
+   * hook while its screen still shows the work. */
+  markTurnEnding(id: string, sessionId: string, ending: "failed" | "stopped") {
+    const entry = this.entries.get(id);
+    if (!entry || (entry.info.agentSessionId ?? sessionId) !== sessionId) return;
+    (entry.seen ??= {}).ending = ending;
+    if (!entry.info.restsSince || entry.info.restsAfter === ending) return;
+    entry.info.restsAfter = ending;
+    this.persist(entry);
+    this.emit("change");
   }
   configureLocalEnvironment(environment: () => NodeJS.ProcessEnv) {
     this.localEnvironment = environment;
@@ -228,6 +262,9 @@ export class Terminals extends EventEmitter {
         if (entry.info.agentKind) {
           delete entry.info.agentSessionId;
           delete entry.info.resumeThreadId;
+          delete entry.info.agentState;
+          entry.workingConversation = undefined;
+          entry.asks = false;
         }
       }
       entry.info.agentConnected = true;
@@ -288,8 +325,17 @@ export class Terminals extends EventEmitter {
       entry.info.agentKind = runtime.kind;
       if (runtime.kind === "antigravity") entry.info.agentConnected = true;
       if (runtime.sessionId) entry.info.agentSessionId = runtime.sessionId;
-      if (runtime.kind !== "claude" || !entry.info.agentState)
+      if (runtime.kind !== "claude" || !entry.info.agentState) {
+        // The same again can be what was last known before the line was lost.
+        if (runtime.state !== "idle" && entry.info.agentState !== runtime.state) {
+          const seen = (entry.seen ??= {});
+          seen.away = false;
+          // A message that waited begins the next turn before a rest is seen.
+          if (runtime.state === "working" && entry.info.agentState !== "waiting")
+            seen.ending = undefined;
+        }
         entry.info.agentState = runtime.state;
+      }
     }
     this.persist(entry);
     this.emit("change");
@@ -420,6 +466,11 @@ export class Terminals extends EventEmitter {
       info.agentSessionId !== event.session_id
     )
       return;
+    // The end of an agent that it started is not its own.
+    if (event.agent_id && ["Stop", "StopFailure"].includes(event.hook_event_name)) return;
+    const seen = (entry.seen ??= {});
+    seen.away = false;
+    seen.ending = event.hook_event_name === "StopFailure" ? "failed" : undefined;
     if (
       [
         "SessionStart",
@@ -476,7 +527,7 @@ export class Terminals extends EventEmitter {
       } else if (
         event.hook_event_name === "PermissionRequest" ||
         (event.hook_event_name === "Notification" &&
-          event.notification_type !== "idle_prompt")
+          !["idle_prompt", "auth_success"].includes(event.notification_type ?? ""))
       )
         info.agentState = "waiting";
       else if (
@@ -532,6 +583,7 @@ export class Terminals extends EventEmitter {
       // A hook that came meanwhile knows better.
       if (!screen.rest || entry.resting || info.agentState !== state) return;
       info.agentState = "idle";
+      (entry.seen ??= {}).ending = "stopped";
       this.emit("rest", info.id, info.agentSessionId);
       this.persist(entry);
       this.emit("change");
@@ -566,9 +618,11 @@ export class Terminals extends EventEmitter {
     workingPrompt,
     screenAgent,
   }: Entry) {
+    // Its name can become known while it works.
     if (
       workingConversation === undefined ||
-      workingConversation !== (info.agentSessionId || info.resumeThreadId || "")
+      (workingConversation &&
+        workingConversation !== (info.agentSessionId || info.resumeThreadId))
     )
       return false;
     const kind = info.agentKind ?? screenAgent;
@@ -579,20 +633,22 @@ export class Terminals extends EventEmitter {
     // AgY on a server has no other word for it.
     return kind === "antigravity";
   }
-  /** The desktop list: each terminal with `screenAgent` and
-   * `screenWorking`. */
+  /** The desktop list: each terminal with `screenAgent`, `screenWorking` and
+   * `screenAsks`. */
   activityList() {
     return [...this.entries.values()].map((entry) => {
       const screenAgent =
         !entry.info.agentKind && !entry.info.exited
           ? entry.screenAgent
           : undefined;
-      const working = this.screenWorking(entry);
-      return screenAgent || working
+      const working = this.screenWorking(entry),
+        asks = !!entry.asks && !working;
+      return screenAgent || working || asks
         ? {
             ...entry.info,
             ...(screenAgent ? { screenAgent } : {}),
             ...(working ? { screenWorking: true } : {}),
+            ...(asks ? { screenAsks: true } : {}),
           }
         : entry.info;
     });
@@ -686,12 +742,14 @@ export class Terminals extends EventEmitter {
           entry.info.agentSessionId || entry.info.resumeThreadId || "";
         const codex =
           kind === "codex" ? await entry.buffer.codexState() : undefined;
-        const agy = kind === "antigravity" && (await entry.buffer.agyWorking());
+        const agy = kind === "antigravity" ? await entry.buffer.agyState() : undefined;
+        if (kind !== "antigravity") entry.unclear = undefined;
+        const unclear = !!entry.unclear;
         const screen =
           kind === "claude"
             ? await entry.buffer.claudeWorking()
             : {
-                working: codex ? codex.working : this.agyTurn(entry, agy),
+                working: codex ? codex.working : this.agyTurn(entry, agy?.working),
                 prompt: false,
                 rest: false,
                 jobs: false,
@@ -715,14 +773,23 @@ export class Terminals extends EventEmitter {
           this.emit("change");
         }
         entry.jobs = screen.jobs;
+        if (screen.working) (entry.seen ??= {}).away = false;
+        // Until a new turn is drawn, the end of the one before is still there.
+        else if (codex?.ending && entry.info.agentState !== "working")
+          (entry.seen ??= {}).ending = codex.ending;
         const current = screen.working ? session : undefined;
         const prompt = screen.working && screen.prompt;
+        const asks = !screen.working && this.asksNow(entry, codex ?? agy);
         if (
           entry.workingConversation !== current ||
-          !!entry.workingPrompt !== prompt
+          !!entry.workingPrompt !== prompt ||
+          !!entry.asks !== asks ||
+          // Its input box is back: only now is it known that the work ended.
+          (unclear && !entry.unclear && !screen.working && entry.seen?.worked)
         ) {
           entry.workingConversation = current;
           entry.workingPrompt = prompt;
+          entry.asks = asks;
           this.emit("mobileActivity");
         }
       } finally {
@@ -735,6 +802,19 @@ export class Terminals extends EventEmitter {
           this.checkScreen(entry);
       }
     }, 200).unref();
+  }
+  /** Choices in the place of the input box are a question to the user when they
+   * came up during work, or right after its mark went in a half-drawn frame.
+   * At rest it is a list that the user has opened. */
+  private asksNow(entry: Entry, screen?: { asks: boolean }) {
+    return (
+      !!screen?.asks &&
+      (!!entry.asks ||
+        // No rest was seen since: AgY's question was away for half a frame.
+        !!entry.seen?.worked ||
+        entry.workingConversation !== undefined ||
+        Date.now() - (entry.info.restsSince ?? 0) < 1000)
+    );
   }
   /** What stands in place of AgY's input box is a question to the user, once it
    * is still there a second later: until then it can be half a frame. */
@@ -756,14 +836,18 @@ export class Terminals extends EventEmitter {
   private async watchScreenAgent(entry: Entry) {
     const screen = await entry.buffer.codexScreen();
     if (entry.info.agentKind || entry.info.exited) return;
-    const before = [entry.screenAgent, entry.workingConversation];
+    const before = [entry.screenAgent, entry.workingConversation, !!entry.asks];
     if (screen.status) entry.screenAgent = "codex";
     else if (!screen.alternate) entry.screenAgent = undefined;
+    entry.asks = !!entry.screenAgent && this.asksNow(entry, screen);
     entry.workingConversation =
       entry.screenAgent && screen.working ? "" : undefined;
+    if (screen.working) (entry.seen ??= {}).away = false;
+    else if (screen.ending) (entry.seen ??= {}).ending = screen.ending;
     if (
       before[0] !== entry.screenAgent ||
-      before[1] !== entry.workingConversation
+      before[1] !== entry.workingConversation ||
+      before[2] !== entry.asks
     )
       this.emit("mobileActivity");
   }
@@ -1167,7 +1251,13 @@ export class Terminals extends EventEmitter {
     if (entry.durable && !entry.info.exited) {
       const { agentCompletion: _completion, ...savedInfo } = entry.info;
       entry.durable.record.info = savedInfo;
-      this.registry?.put(entry.durable.record);
+      try {
+        this.registry?.put(entry.durable.record);
+      } catch {
+        /* Another program holds the file for a moment. Many of these come from
+           a timer or the line, where an error ends Harbor and all terminals on
+           this PC. The registry keeps it, and the next change saves it too. */
+      }
     }
   }
   private async forward(
@@ -1373,6 +1463,13 @@ export class Terminals extends EventEmitter {
       );
       entry.connection = connection;
       entry.durable!.sockets = sockets;
+      // Without it Harbor could not find the session again: nothing is started.
+      try {
+        this.registry?.put(record);
+      } catch (error) {
+        this.registry?.remove(info.id);
+        throw error;
+      }
       this.entries.set(info.id, entry);
       this.state(entry, "connecting");
       try {

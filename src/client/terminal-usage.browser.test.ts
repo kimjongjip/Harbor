@@ -10,7 +10,7 @@ import { _electron } from "playwright";
 
 test(
   "Harbor's right status panel keeps input and parent renders stable, collapses without remounting, and rejects stale usage",
-  { skip: process.platform !== "win32", timeout: 90000 },
+  { skip: process.platform !== "win32", timeout: 120000 },
   async () => {
     const root = resolve(".cache/terminal-usage-browser-tests");
     await mkdir(root, { recursive: true });
@@ -19,9 +19,13 @@ test(
       second = "22222222-2222-4333-8444-555555555555";
     await build({
       stdin: {
-        contents: `import React,{useState}from'react';import{createRoot}from'react-dom/client';import{TerminalUsageBar}from'./src/client/TerminalUsageBar';import'./src/client/terminal-layout.css';
+        contents: `import React,{useState}from'react';import{createRoot}from'react-dom/client';import{TerminalUsageBar}from'./src/client/TerminalUsageBar';import{LiveDrafts}from'./src/client/live-drafts';import'./src/client/terminal-layout.css';
 window.renders=0;window.visibility='visible';Object.defineProperty(document,'visibilityState',{get:()=>window.visibility});
-function App(){window.renders++;const[session,setSession]=useState('${first}'),[active,setActive]=useState(true);window.setSession=setSession;window.setActive=setActive;return <main className="terminal-instance terminal-with-footer active" style={{height:'100vh'}}><div className="terminal-surface"><div className="terminal-mount" style={{position:'relative',padding:16}}><h3>Harbor</h3><p>Claude · Codex 공통 상태 표시</p><textarea aria-label="입력" defaultValue="작성 중인 프롬프트" style={{width:'100%',height:90,boxSizing:'border-box'}}/><p>/ 명령 목록을 열어도 오른쪽 패널을 유지합니다.</p></div><TerminalUsageBar terminalId="fixture" hostId="fixture" provider="claude" sessionId={session} active={active} working={true}/></div><div className="terminal-footer">세션 연결됨</div></main>}createRoot(document.getElementById('root')).render(<App/>);`,
+/* A terminal that shows the given rows, and tells when they change. */
+const told=new Set();let rows=[];const cell={isBgDefault:()=>true};
+const terminal={rows:30,buffer:{active:{baseY:0,get length(){return rows.length},getLine:i=>rows[i]===undefined?undefined:{translateToString:()=>rows[i],getCell:()=>cell}}},onWriteParsed:f=>(told.add(f),{dispose:()=>told.delete(f)}),onResize:()=>({dispose(){}})};
+window.draw=lines=>{rows=lines;for(const f of told)f()};window.drafts=new LiveDrafts();
+function App(){window.renders++;const[session,setSession]=useState('${first}'),[active,setActive]=useState(true),[work,setWork]=useState({working:true});window.setSession=setSession;window.setActive=setActive;window.setWork=setWork;return <main className="terminal-instance terminal-with-footer active" style={{height:'100vh'}}><div className="terminal-surface"><div className="terminal-mount" style={{position:'relative',padding:16}}><h3>Harbor</h3><p>Claude · Codex 공통 상태 표시</p><textarea aria-label="입력" defaultValue="작성 중인 프롬프트" style={{width:'100%',height:90,boxSizing:'border-box'}}/><p>/ 명령 목록을 열어도 오른쪽 패널을 유지합니다.</p></div><TerminalUsageBar terminalId="fixture" hostId="fixture" provider="claude" sessionId={session} active={active} terminal={terminal} drafts={window.drafts} {...work}/></div><div className="terminal-footer">세션 연결됨</div></main>}createRoot(document.getElementById('root')).render(<App/>);`,
         resolveDir: process.cwd(),
         sourcefile: "usage-fixture.tsx",
         loader: "tsx",
@@ -94,6 +98,7 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
           : '{"partial":',
       }),
     );
+    app.use("/crew", express.static(resolve("public/crew")));
     app.use(express.static(directory));
     app.get("/", (_req, res) =>
       res
@@ -196,13 +201,26 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
         name: "애니메이션",
         exact: true,
       });
+      const picture = page.locator(".crew-main .crew-art image");
+      /** Whether another picture is shown within a while. */
+      const moves = (ms: number) =>
+        picture.evaluate(
+          (e, ms) =>
+            new Promise<boolean>((done) => {
+              const watch = new MutationObserver(() => done(true));
+              watch.observe(e, { attributes: true, attributeFilter: ["x"] });
+              setTimeout(() => done(false), ms);
+            }),
+          ms,
+        );
+      /** It goes back to its first picture, and no other one comes. */
+      const stands = async () => {
+        await page.waitForSelector('.terminal-crew[data-motion="off"]');
+        await page.waitForTimeout(150);
+        assert.equal(await moves(1500), false);
+      };
       await motion.uncheck();
-      assert.equal(
-        await page
-          .locator(".crew-main .crew-body")
-          .evaluate((e) => getComputedStyle(e).animationPlayState),
-        "paused",
-      );
+      await stands();
       await motion.check();
       await page.locator(".crew-main").scrollIntoViewIfNeeded();
       await page.waitForFunction(
@@ -211,24 +229,14 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
             .querySelector(".terminal-crew")
             ?.getAttribute("data-motion") === "on",
       );
-      const before = await page
-        .locator(".crew-main .crew-body")
-        .evaluate((e) => e.getAnimations()[0].currentTime as number);
-      await page.waitForTimeout(170);
-      const after = await page
-        .locator(".crew-main .crew-body")
-        .evaluate((e) => e.getAnimations()[0].currentTime as number);
-      assert.ok(
-        after > before,
-        `CSS animation advances independently of usage polling and React (${before} -> ${after})`,
+      assert.ok(await moves(6000), "it moves without usage polling and React");
+      assert.equal(
+        await page.evaluate(() => document.getAnimations().length),
+        0,
+        "a timer changes the picture; an animation would draw the window at every frame",
       );
       await page.emulateMedia({ reducedMotion: "reduce" });
-      assert.equal(
-        await page
-          .locator(".crew-main .crew-body")
-          .evaluate((e) => getComputedStyle(e).animationName),
-        "none",
-      );
+      await stands();
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await page.evaluate(() => {
         (window as any).visibility = "hidden";
@@ -256,7 +264,7 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
       );
       await page.getByRole("button", { name: "상태 패널 펼치기" }).click();
       assert.equal(await resize.getAttribute("aria-valuenow"), "420");
-      assert.equal(await page.locator(".crew-main .crew-fox").count(), 1);
+      assert.equal(await page.locator('.crew-main [data-character="fox"]').count(), 1);
       assert.equal(
         await page.evaluate(
           () =>
@@ -385,12 +393,7 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
       );
       await page.evaluate(() => (window as any).setActive(false));
       await page.waitForTimeout(100);
-      assert.equal(
-        await page
-          .locator(".crew-main .crew-body")
-          .evaluate((e) => getComputedStyle(e).animationPlayState),
-        "paused",
-      );
+      await stands();
       const paused = reads;
       await page.waitForTimeout(2200);
       assert.equal(reads, paused, "inactive panes stop polling");
@@ -423,7 +426,7 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
       );
       await page.setViewportSize({ width: 850, height: 800 });
       await page.reload();
-      await page.waitForSelector(".crew-main .crew-fox");
+      await page.waitForSelector('.crew-main [data-character="fox"]');
       assert.equal(
         await resize.getAttribute("aria-valuenow"),
         "420",
@@ -436,6 +439,88 @@ function App(){window.renders++;const[session,setSession]=useState('${first}'),[
       );
       await resize.dblclick();
       assert.equal(await resize.getAttribute("aria-valuenow"), "280");
+      // Its figure does what the terminal shows, and ends as the work ends.
+      const figure = page.locator(".crew-main");
+      const pose = (wanted: string) =>
+        page.waitForSelector(`.crew-main .crew-art[data-pose="${wanted}"]`, { timeout: 6000 });
+      const now = () => figure.locator(".crew-art").getAttribute("data-pose");
+      const work = (state: object) => page.evaluate((state) => (window as any).setWork(state), state);
+      const draw = (lines: string[]) => page.evaluate((lines) => (window as any).draw(lines), lines);
+      const rule = "─".repeat(40);
+      const claude = (...doing: string[]) => [
+        "❯ 표를 고쳐 줘",
+        "",
+        ...doing,
+        "",
+        "✻ Baking… (12s · ↓ 340 tokens)",
+        "",
+        rule,
+        "❯ ",
+        rule,
+        "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt",
+      ];
+      assert.equal(await now(), "think", "nothing is drawn yet");
+      await draw(claude("● Bash(npm test)", "  ⎿  Running…"));
+      await pose("run");
+      await draw(["● Update(src/table.ts)"]);
+      await page.waitForTimeout(3000);
+      assert.equal(await now(), "run", "half of a frame says nothing");
+      await draw(claude("● Update(src/table.ts)", "  ⎿  Added 2 lines"));
+      await pose("write");
+      // On Windows Claude's screen has a text only when all of it is written.
+      const tested = claude("● Bash(npm test)", "  ⎿  ok");
+      const says = (event: object) =>
+        page.evaluate((event) => (window as any).drafts.apply({ sessionId: "s", answer: "a", ...event }), event);
+      await says({ from: 0, text: "표에 빠진 값이" });
+      await draw(tested);
+      await pose("type");
+      await page.waitForTimeout(2100);
+      await draw(tested);
+      await pose("run");
+      await says({ from: 8, text: " 두 개 있습니다.", done: true });
+      await draw(claude("● Update(src/table.ts)", "  ⎿  Added 2 lines"));
+      await pose("write");
+      await work({ working: false, waiting: true });
+      assert.equal(await now(), "call");
+      // The next turn begins anew, also when nothing is drawn after its start.
+      await draw(claude("● Read(src/table.ts)", "  ⎿  Read 120 lines"));
+      await work({ working: true });
+      assert.equal(await now(), "think");
+      await pose("read");
+      const at = await page.evaluate(() => Date.now());
+      await work({ working: false, restsSince: at });
+      assert.equal(await now(), "cheer");
+      assert.match((await figure.getAttribute("title"))!, /부터 쉬는 중$/);
+      for (const [restsAfter, seen] of [
+        ["failed", "oops"],
+        ["stopped", "stretch"],
+      ]) {
+        await work({ working: true });
+        await work({ working: false, restsSince: at, restsAfter });
+        assert.equal(await now(), seen);
+      }
+      // Nobody saw its last work end.
+      await work({ working: true });
+      await work({ working: false });
+      assert.equal(await now(), "stretch");
+      assert.equal(await figure.getAttribute("title"), null);
+      await work({ working: false, talking: true, restsSince: at });
+      assert.equal(await now(), "talk");
+      assert.equal(await figure.getAttribute("aria-label"), "Claude 상대 답 기다리는 중");
+      assert.equal(await figure.getAttribute("title"), null);
+      // How long it has rested shows, wherever it is looked at first.
+      for (const [minutes, poses] of [
+        [3, ["coffee"]],
+        [10, ["phone", "snack"]],
+        [30, ["game", "book", "plant"]],
+        [50, ["doze"]],
+        [120, ["nap"]],
+        [600, ["bed"]],
+        [3000, ["holiday"]],
+      ] as const) {
+        await work({ working: false, restsSince: at - minutes * 60000, restsAfter: "stopped" });
+        assert.ok((poses as readonly string[]).includes((await now())!), `${minutes}: ${await now()}`);
+      }
       assert.deepEqual(errors, []);
       console.log(`Usage preview: ${directory}`);
     } finally {

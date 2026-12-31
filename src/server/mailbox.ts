@@ -89,6 +89,7 @@ interface Resolver {
 export class Mailbox extends EventEmitter {
   readonly file: string;
   private messages: MailboxMessage[] = [];
+  private shown?: { of: MailboxMessage[]; latest: MailboxMessage[] };
 
   constructor(
     directory: string,
@@ -128,6 +129,14 @@ export class Mailbox extends EventEmitter {
         )
       : this.messages;
     return structuredClone(selected).reverse();
+  }
+
+  /** All of them, latest first, for readers that change nothing in them. A
+   * change makes a new list, so the same list has the same messages. */
+  latest(): MailboxMessage[] {
+    if (this.shown?.of !== this.messages)
+      this.shown = { of: this.messages, latest: [...this.messages].reverse() };
+    return this.shown.latest;
   }
 
   send(input: MailboxSendInput): MailboxMessage {

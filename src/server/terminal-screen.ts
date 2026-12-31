@@ -2,10 +2,10 @@ import { terminalModelFooter } from "../shared/terminal-model-footer.js";
 import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
 import { TerminalReplay } from "./terminal-replay.js";
-import { codexWorkingFooter } from "../shared/codex-working-footer.js";
+import { codexEnding, codexWorkingFooter } from "../shared/codex-working-footer.js";
 import { agyWorkingFooter } from "../shared/agy-status-footer.js";
 import { claudeTitleRests, claudeTitleWorks, claudeWorkingFooter } from "../shared/claude-working-footer.js";
-import { promptView } from "../shared/cli-prompt-input.js";
+import { choicesShown, promptView } from "../shared/cli-prompt-input.js";
 import { codexQueue } from "../shared/codex-queue.js";
 import type { MessageScreen } from "./submit-message.js";
 import {
@@ -250,25 +250,32 @@ export class TerminalScreen {
         buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? "",
     );
   }
-  /** Whether a turn of AgY runs; undefined when its screen does not tell. */
-  agyWorking() {
-    return this.schedule(() =>
-      this.disposed ? false : agyWorkingFooter(this.rows()),
-    );
+  /** Whether a turn of AgY runs, undefined when its screen does not tell, and
+   * whether it asks the user something. */
+  agyState() {
+    return this.schedule(() => {
+      const rows = this.disposed ? [] : this.rows(),
+        working = this.disposed ? false : agyWorkingFooter(rows);
+      return { working, asks: working === undefined && choicesShown(rows) };
+    });
   }
-  /** Whether a turn of Codex runs, and how many of its questions are open. */
+  /** Something else stands in the place of Codex's input. */
+  private codexAsks(rows: readonly string[]) {
+    return this.prompt().state === "unknown" && (choicesShown(rows) || codexQueue(rows).panel);
+  }
+  /** Whether a turn of Codex runs or how the last one ended, whether it asks the
+   * user something, and how many of its questions are open. */
   codexState() {
-    return this.schedule(() =>
-      this.disposed
-        ? { working: false, questions: 0 }
-        : {
-            working: codexWorkingFooter(
-              this.terminal.buffer.active,
-              this.terminal.rows,
-            ),
-            questions: codexQueue(this.rows()).questions,
-          },
-    );
+    return this.schedule(() => {
+      const rows = this.disposed ? [] : this.rows(),
+        working = !this.disposed && codexWorkingFooter(this.terminal.buffer.active, this.terminal.rows);
+      return {
+        working,
+        asks: !this.disposed && !working && this.codexAsks(rows),
+        ending: working ? undefined : codexEnding(rows),
+        questions: codexQueue(rows).questions,
+      };
+    });
   }
   /** Codex's full-screen view: whether it is open, shows Codex's status
    * line, and runs a turn. For a Codex whose launch never reached Harbor. */
@@ -276,7 +283,8 @@ export class TerminalScreen {
     return this.schedule(() => {
       const buffer = this.terminal.buffer.active;
       if (this.disposed || buffer.type !== "alternate")
-        return { alternate: false, status: false, working: false };
+        return { alternate: false, status: false, working: false, asks: false, ending: undefined };
+      const working = codexWorkingFooter(buffer, this.terminal.rows);
       const rows: string[] = [];
       const bottom = buffer.baseY + this.terminal.rows - 1;
       for (
@@ -285,12 +293,15 @@ export class TerminalScreen {
         row--
       )
         rows.push(buffer.getLine(row)?.translateToString(true) || "");
+      const screen = this.rows();
       return {
         alternate: true,
         status:
           this.terminal.modes.bracketedPasteMode &&
           codexStatusTitle(rows) !== null,
-        working: codexWorkingFooter(buffer, this.terminal.rows),
+        working,
+        asks: !working && this.codexAsks(screen),
+        ending: working ? undefined : codexEnding(screen),
       };
     });
   }

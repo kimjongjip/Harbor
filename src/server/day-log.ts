@@ -505,7 +505,8 @@ export class DayLog {
       checks !== JSON.stringify(task.checks)
     )
       this.touch(live.date);
-    else this.dirty.add(live.date);
+    // The count alone waits for the heartbeat of a turn that goes on.
+    else if (!live.open) this.dirty.add(live.date);
   }
   /** The CLI shows a question of its own that only its terminal can answer. */
   asking(terminalId: string, sessionId: string, asking: NonNullable<Live["asking"]>) {
