@@ -32,6 +32,7 @@ import {
   claudeInputBox,
   claudeWorkTimer,
   codexComposerTop,
+  codexEndsAtInput,
   codexPanelStart,
   codexStatusRows,
   nativeChoiceDialog,
@@ -524,6 +525,16 @@ export function TerminalNativeFlow({
         partialEditorSince ??= now;
         const left = 250 - (now-partialEditorSince);
         if (left>0) {timer=setTimeout(capture,left);return;}
+      } else if (latest.current.codexComposer && !atFrameEnd && old?.frame.bufferType === frame.bufferType &&
+          codexEndsAtInput(frame) && !codexEndsAtInput(old.frame)) {
+        partialEditorSince ??= now;
+        const left = 250 - (now - partialEditorSince);
+        if (left > 0) {
+          // The rest is shown as soon as it comes, not with the next batch.
+          lastCapture = 0;
+          timer = setTimeout(capture, left);
+          return;
+        }
       } else partialEditorSince=undefined;
       const requested =
         typeof latest.current.startRow === "function"

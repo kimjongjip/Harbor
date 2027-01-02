@@ -5,6 +5,7 @@ import {
   agyPickerPanel,
   claudeInputBox,
   codexComposerTop,
+  codexEndsAtInput,
   codexPanelStart,
   codexStatusRows,
   foregroundTask,
@@ -848,6 +849,21 @@ test("Codex's input between two rules is its input, wherever the cursor is", () 
   const draft = panelScreen("• Done.", "", rule, "› 1. first", "  2. second", rule, ...input.slice(3));
   draft.frame.cursorRow = 4;
   assert.equal(chromeOf(draft)?.start, 3);
+});
+
+test("a Codex screen that ends with its input is only half drawn", () => {
+  const cut = (...rows: string[]) => {
+    const { lines, frame } = panelScreen(...rows);
+    return codexEndsAtInput({ ...frame, lines });
+  };
+  const input = ["• An answer", "", "#", "#› Ask Codex to do anything"];
+  assert.equal(cut(...input), true);
+  assert.equal(cut(...input, "#"), true);
+  assert.equal(cut("• An answer", "", "#", "#› a draft", "#  of two lines"), true);
+  assert.equal(cut(...input, "#", "  gpt-6 · ~/project"), false);
+  assert.equal(cut(...input, "#", "  ← for agents · esc to interrupt"), false);
+  assert.equal(cut("• An answer", "", "#", "#  Should I run it?", "#  › 1. Yes", "#    2. No", "#  enter submit"), false);
+  assert.equal(cut("• An answer that is still written"), false);
 });
 
 test("arrows in a panel recall no earlier prompt", () => {

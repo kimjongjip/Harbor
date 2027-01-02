@@ -602,6 +602,21 @@ export function codexPanelStart(
   return codexQueueRow.test(lines[row]) ? row + 1 : undefined;
 }
 
+/**
+ * Whether the screen ends with Codex's input. Its hints always stand below it,
+ * so it is then only half drawn: a server's tmux passes a repaint on in pieces
+ * and does not say where one ends.
+ */
+export function codexEndsAtInput(
+  { lines, marks, baseY }: Pick<NativeChromeFrame, "marks"> & { lines: readonly string[]; baseY: number },
+) {
+  let row = lines.length - 1;
+  while (row > baseY && !lines[row].trim()) row--;
+  while (row > baseY && marks?.[row]?.filled && !codexPromptRow.test(lines[row])) row--;
+  // The choice of a panel has a number.
+  return codexPromptRow.test(lines[row] || "") && !/^ {0,2}[›»] \d+[.)]\s/.test(lines[row]);
+}
+
 /** Codex's live area begins above its composer or panel, with its status and
  * with what waits to be sent or answered. */
 function codexStart(lines: readonly string[], row: number, floor: number) {

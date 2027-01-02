@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import headless from "@xterm/headless";
-import { nativeRow } from "./mobile/terminal-flow.js";
+import { nativeRow, terminalContentEnd } from "./mobile/terminal-flow.js";
 import { readableColor } from "./readable-color.js";
 
 const channels = (color: string) =>
@@ -65,5 +65,36 @@ test("a CLI's status line made for a dark screen is drawn for the theme in use",
     assert.ok(contrast(String(prompt.color), "#282828") >= 4.5);
   } finally {
     term.dispose();
+  }
+});
+
+test("Codex's input is shown as the whole block that it paints, in one colour", async () => {
+  const band = "\x1b[48;2;238;238;238m",
+    hint = `${band}\x1b[K\r\n${band}› \x1b[2mAsk Codex to do anything\x1b[22m\x1b[K\r\n${band}\x1b[K\x1b[0m`,
+    theme = { foreground: "#20242c", background: "#fffdf7" };
+  const open = async (text: string) => {
+    const term = new headless.Terminal({ cols: 60, rows: 12, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(text, done));
+    return term;
+  };
+  // Nothing below it, as where Codex shows no status line: its foot is there.
+  const bare = await open(`● An answer\r\n\r\n${hint}\x1b[4;3H`),
+    status = await open(`● An answer\r\n\r\n${hint}\r\n  gpt-6 · /fixture\x1b[4;3H`),
+    plain = await open("● An answer\r\n\r\n› \r\n\r\n\x1b[3;3H");
+  try {
+    assert.equal(terminalContentEnd(bare.buffer.active as never), 5);
+    assert.equal(terminalContentEnd(status.buffer.active as never), 6);
+    assert.equal(terminalContentEnd(plain.buffer.active as never), 3);
+    const runs = nativeRow(bare.buffer.active.getLine(3) as never, 60, 0, theme),
+      faint = runs.find((run) => run.text.includes("Ask"))!.style;
+    assert.deepEqual([...new Set(runs.map((run) => run.style.backgroundColor))], ["#eeeeee"]);
+    // Opacity would let the page through.
+    assert.ok(runs.every((run) => run.style.opacity === undefined));
+    assert.ok(contrast(String(faint.color), "#eeeeee") < contrast("#20242c", "#eeeeee"));
+    const beside = await open("\x1b[2mfaint\x1b[0m");
+    assert.equal(nativeRow(beside.buffer.active.getLine(0) as never, 60, 0, theme)[0].style.opacity, 0.65);
+    beside.dispose();
+  } finally {
+    for (const term of [bare, status, plain]) term.dispose();
   }
 });

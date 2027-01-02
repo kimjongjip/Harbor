@@ -140,6 +140,12 @@ test("the input box is empty with a dim placeholder, a draft with typed text, un
     assert.equal(await screen(["", "", "", "", rule, `${grey}❯\u00a0\x1b[39m${typed}`, rule, ""]), "draft");
   // agy's box.
   assert.equal(await screen(["", "", "", "", rule, "> ", rule, "? for shortcuts"]), "empty");
+  // A new conversation of agy 1.6.7 names its mode there; what is typed has
+  // the default colour, a command of its own another one.
+  const agy = (text: string) => screen(["", "", "", "", rule, `\x1b[94m>\x1b[39m ${text}`, rule, "? for shortcuts"]);
+  assert.equal(await agy("\x1b[90mAuto mode: edits & safe commands (shift+tab)\x1b[39m"), "empty");
+  for (const typed of ["보내지 않은 글", "Auto mode: edits", "\x1b[94m/usage\x1b[39m"])
+    assert.equal(await agy(typed), "draft");
   // A CLI without a full-screen view begins at the top of a tall window.
   assert.equal(await screen(["● 합성", "", rule, "❯\u00a0", rule, "  ? for shortcuts"], 50), "empty");
   assert.equal(await screen(["● 합성", "", rule, "❯\u00a0보내지 않은 글", rule, "  ? for shortcuts"], 50), "draft");

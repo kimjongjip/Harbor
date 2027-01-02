@@ -84,7 +84,7 @@ export interface PromptView {
 
 /**
  * Reads a CLI's input box, the last thing on the screen.
- * - "empty": the box shows no typed text, a dim placeholder at most.
+ * - "empty": the box shows no typed text, a placeholder of the CLI at most.
  * - "draft": text the user typed and has not sent.
  * - "unknown": no input box (a dialog, an approval, another program).
  * The nightly CLI update reopens a conversation only when it is "empty", and
@@ -109,9 +109,12 @@ export function promptView(
   const glyph = line.getCell(match[1].length)!;
   // Claude Code writes its own hints ("Press up to edit queued messages")
   // in the glyph's grey instead of dim, with the cursor drawn on the first
-  // letter. Typed text has the default colour.
+  // letter. agy names its mode in a new conversation ("Auto mode: … (shift+tab
+  // to cycle)") in bright black, until something is typed (1.6.7). Typed text
+  // has the default colour.
   const hint = (cell: Cell) =>
     !!cell.isDim() ||
+    (glyph.getChars() === ">" && !cell.isFgDefault() && cell.getFgColor() === 8) ||
     (glyph.getChars() === "❯" &&
       !glyph.isFgDefault() &&
       !cell.isFgDefault() &&

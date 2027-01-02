@@ -78,6 +78,14 @@ function adjusted(color: string, background: string) {
   return `rgb(${best.join(",")})`;
 }
 
+/** How a letter looks with only `share` of its colour on that background. */
+export function fadedColor(color: string, background: string, share: number) {
+  const letter = parse(color),
+    behind = parse(background);
+  if (!letter || !behind) return color;
+  return `rgb(${letter.map((channel, i) => Math.round(channel * share + behind[i] * (1 - share))).join(",")})`;
+}
+
 /** Lines, blocks and the shapes of a status bar are drawings, not letters:
  * a pale one is meant to be pale. */
 export const isDrawing = (text: string) => {

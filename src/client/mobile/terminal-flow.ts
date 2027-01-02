@@ -3,7 +3,7 @@ import { visibleMarkdownText } from "../terminal-transcript-boundary";
 import type { CSSProperties } from "react";
 import type { RichTerminalBlock } from "../../shared/rich-terminal";
 import { richFragments } from "../terminal-rich-layout";
-import { isDrawing, readableColor } from "../readable-color";
+import { fadedColor, isDrawing, readableColor } from "../readable-color";
 
 export type FlowPart =
   | { kind: "answer"; id: string; block?: RichTerminalBlock }
@@ -65,12 +65,21 @@ export function mobileFlowParts(
   return result;
 }
 
+/** The row after the last one that shows something. */
 export function terminalContentEnd(buffer: IBuffer) {
   let end = buffer.baseY + buffer.cursorY + 1;
-  for (let row = buffer.length - 1; row >= buffer.baseY; row--)
-    if (buffer.getLine(row)?.translateToString(true).trim())
-      return Math.max(end, row + 1);
-  return end;
+  for (let row = buffer.length - 1; row >= end; row--)
+    if (buffer.getLine(row)?.translateToString(true).trim()) {
+      end = row + 1;
+      break;
+    }
+  // Codex paints its input as a block of colour with an empty row at its foot.
+  // With nothing below it the block would end at the letters.
+  const last = buffer.getLine(end - 1)?.getCell(0),
+    next = buffer.getLine(end)?.getCell(0);
+  return last && next && !next.isBgDefault() && next.getBgColor() === last.getBgColor()
+    ? end + 1
+    : end;
 }
 
 type PhoneSignature = {text:string; table:boolean};
@@ -243,6 +252,7 @@ export function clipNativeRuns(runs: NativeRun[], start: number): NativeRun[] {
   });
   return [{ text: " ".repeat(start), style: {} }, ...suffix];
 }
+const DIM = 0.65;
 /** Read documented cells, not scraped ANSI/HTML. Preserve color, wide chars and spacing. */
 export function nativeRow(
   line: IBufferLine | undefined,
@@ -284,12 +294,14 @@ export function nativeRow(
       result[result.length - 1].text += text;
       continue;
     }
+    // Opacity would fade the colour behind the letters too.
+    const filled = background !== backdrop;
     const style: CSSProperties = {
-      color,
+      color: dim && filled ? fadedColor(color, background, DIM) : color,
       backgroundColor: background,
       ...(bold ? { fontWeight: 700 } : {}),
       ...(italic ? { fontStyle: "italic" } : {}),
-      ...(dim ? { opacity: 0.65 } : {}),
+      ...(dim && !filled ? { opacity: DIM } : {}),
       textDecoration:
         [underline && "underline", strike && "line-through"]
           .filter(Boolean)

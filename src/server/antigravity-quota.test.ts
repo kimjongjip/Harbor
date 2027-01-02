@@ -39,7 +39,22 @@ test("actual /usage panel retains independent provider groups, exact remaining p
   assert.equal(q.windows[1].resetsAt, undefined);
   assert.equal(parseAntigravityQuota("context remaining: 80%"), undefined);
 });
-function simulated(trusted: boolean, validMenu: boolean) {
+const rule = "─".repeat(60);
+/** What agy shows in an empty box, and under its limits. */
+const older = { ready: "Antigravity CLI 1.5.15\n>", panel: quota };
+const newer = {
+  ready: [
+    "  ▀▀▀▀▀▀  Antigravity CLI 1.6.7",
+    rule,
+    "\x1b[94m>\x1b[39m \x1b[90mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)\x1b[39m",
+    rule,
+    "? for shortcuts",
+  ].join("\n"),
+  panel: quota
+    .replace("Models & Quota", "└ Models & Quota")
+    .replace("esc Close", "↑/↓ scroll · pgup/pgdown page · esc close"),
+};
+function simulated(trusted: boolean, validMenu: boolean, looks = older) {
   const writes: string[] = [];
   let close = false;
   let data: (s: string) => void, exit: () => void;
@@ -65,7 +80,7 @@ function simulated(trusted: boolean, validMenu: boolean) {
     },
     write: (s) => {
       writes.push(s);
-      if (writes.length === 1) show("Antigravity CLI 1.5.15\n>");
+      if (writes.length === 1) show(looks.ready);
       else if (s === "/usage") {
         show(
           validMenu
@@ -73,21 +88,29 @@ function simulated(trusted: boolean, validMenu: boolean) {
             : "Please sign in\n> /usage",
         );
         if (!validMenu) setTimeout(() => exit(), 25);
-      } else show(quota);
+      } else {
+        show(looks.panel);
+        if (!looks.panel.includes("Limit")) setTimeout(() => exit(), 25);
+      }
     },
   };
   return { transport, writes, closed: () => close };
 }
 test("confirms only the empty quota workspace and selects the locally declared built-in menu, never submits an unknown command", async () => {
-  const good = simulated(true, true);
-  await readQuotaConsole(good.transport);
-  assert.deepEqual(good.writes, ["\r", "/usage", "\r"]);
-  assert.ok(good.closed());
+  for (const looks of [older, newer]) {
+    const good = simulated(true, true, looks);
+    assert.equal((await readQuotaConsole(good.transport)).windows.length, 4);
+    assert.deepEqual(good.writes, ["\r", "/usage", "\r"]);
+    assert.ok(good.closed());
+  }
   const other = simulated(false, true);
   await assert.rejects(readQuotaConsole(other.transport));
   assert.deepEqual(other.writes, []);
   const unknown = simulated(true, false);
-  await assert.rejects(readQuotaConsole(unknown.transport));
+  await assert.rejects(readQuotaConsole(unknown.transport), /응답을 확인할 수 없습니다/);
   assert.deepEqual(unknown.writes, ["\r", "/usage"]);
   assert.ok(unknown.closed());
+  // Its page opened, so signing in again would not help.
+  const changed = simulated(true, true, { ...newer, panel: "└ Something new\nesc close" });
+  await assert.rejects(readQuotaConsole(changed.transport), /한도 화면을 읽지 못했습니다/);
 });

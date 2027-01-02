@@ -181,6 +181,30 @@ createRoot(document.getElementById('root')).render(<div style={{height:'100vh',d
       assert.equal(gap.text, "", detail);
       assert.notEqual(gap.color, input.color, detail);
       assert.ok(edge.top - result.answerBottom >= input.height * 0.9, detail);
+
+      // A server's tmux can pass a repaint on in two pieces. Until the second
+      // one comes the block would end at the prompt, as if it was cut off.
+      const halves = await page.evaluate(async () => {
+        const term = (window as any).term, row = term.buffer.active.cursorY + 1;
+        const seen = { cut: 0, frames: 0 };
+        for (let word = 1; word <= 5; word++) {
+          term.write(`\x1b[1;1H\x1b[K› ${word}\x1b[${row + 1};1H\x1b[J\x1b[${row};3H`);
+          for (const end = performance.now() + 100; performance.now() < end; ) {
+            await new Promise(requestAnimationFrame);
+            seen.frames++;
+            if (!document.querySelector("#root")!.textContent!.includes("for agents")) seen.cut++;
+          }
+          term.write(`\x1b[${row + 1};1H\x1b[48;5;255m\x1b[K\x1b[0m\x1b[${row + 3};1H  ← for agents\x1b[${row};3H`);
+          await new Promise((done) => setTimeout(done, 60));
+        }
+        term.write(`\x1b[${row + 1};1H\x1b[J\x1b[${row};3H`);
+        await new Promise((done) => setTimeout(done, 500));
+        return { ...seen, held: document.querySelector("#root")!.textContent!.includes("for agents") };
+      });
+      assert.ok(halves.frames > 5, JSON.stringify(halves));
+      assert.equal(halves.cut, 0, JSON.stringify(halves));
+      assert.equal(halves.held, false, "a screen that stays like this is shown as it is");
+      assert.deepEqual(errors, []);
     } finally {
       await desktop?.close();
       await new Promise<void>((done) => server.close(() => done()));

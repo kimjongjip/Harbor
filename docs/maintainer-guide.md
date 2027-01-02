@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.11.0)
+## 현재 기준 (2.11.1)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -334,6 +334,8 @@
   - Claude의 창은 위쪽 구분선으로 찾는다. 선택지(`selectedChoiceRow`)가 있으면 화면 높이만큼, 없으면 30줄까지만 올라간다. 창에 밀려 질문과 앞 글이 화면에서 사라져도 진행 중인 차례는 기록에서 그린다.
   - 창이 열리면 앞 상태 줄을 350ms 붙잡아 두지 않는다(`asks`). 입력이 `❯`로 시작하지 않으면 창이다. `1. …`로 시작하는 초안은 창이 아니다.
   - `codexStart`는 입력란·창 위로 대기 목록(`codexQueueRow`)과 상태 줄까지 올라간다. 대기 목록은 답변이 아니다. Codex는 터미널의 배경색을 알면 입력칸을 칠하고, 모르면 가로줄 두 개로 감싼다(0.180.0에서 확인). 두 모양을 모두 입력칸으로 본다(2.8.0).
+  - **반쪽 화면 (2.11.1):** 실제 Codex(0.180)의 입력칸 아래에는 쉴 때도, 일할 때도, 글을 적는 중에도 안내 줄이 하나는 있다. 그래서 입력칸에서 끝나는 화면(`codexEndsAtInput`)은 덜 그린 것으로 보고 나머지를 최대 250ms 기다린다. 나머지가 오면 묶음을 기다리지 않고 바로 그린다. 그 모습이 계속되면 그대로 보여 준다. 질문 창에서 고른 줄(`› 1. …`)은 입력칸이 아니다.
+  - 입력칸의 아래 여백은 글자 없이 칠만 된 행이다. `terminalContentEnd`가 마지막 글자 행과 같은 색으로 칠해진 다음 한 행까지 화면으로 친다. 칠해진 바탕 위의 흐린 글자는 `opacity` 대신 섞은 색(`fadedColor`)으로 그린다. `opacity`는 바탕까지 비치게 한다.
   - Codex가 물어본 내용은 화면에 `? 질문`과 강조색 `•` 목록으로 나오고 저장 기록에는 글 하나다. `codexQuestions`(`terminal-live-tail.ts`)가 줄 모양을 맞춘다. 보낸 답은 화면에 `↪ Re: 질문`으로, 기록에 `<send_user_message_question_reply>` JSON으로 남는다. `codexQuestionReply`(`user-message-origin.ts`)가 화면과 같은 글로 바꾼다.
   - 입력 영역을 잃으면(`defer: "lost"`) 앞 화면을 1.5초(`lostInputMs`)까지만 유지하고 화면의 줄을 그대로 보여 준다. 무한정 유지하면 모르는 창이 영영 보이지 않는다.
   - 위로 스크롤한 화면은 글자뿐 아니라 화살표(수정키 포함)를 눌러도 맨 아래로 돌아온다.
@@ -829,7 +831,7 @@ agy 자체 선택 창(`/model`의 모델 목록과 강도 막대 등)은 편집�
 
 - 옆 대화: 질문 실행은 `src/server/side-question.ts`, 보관은 `src/server/side-chats.ts`(데이터 폴더의 `side-chats.json`, 터미널별 여러 대화), 화면은 `src/client/TerminalSideChat.tsx`. 답변은 서버가 백그라운드로 받아 저장하고 화면은 목록을 다시 읽는다. 질문마다 터미널의 현재 연결 정보(`sideBinding`)를 서버가 정하며, 터미널을 닫을 때(`Terminals`의 `closed` 이벤트)와 시작 시 없는 터미널의 기록을 지운다. 백엔드 종료는 `closed`를 내지 않으므로 기록을 지우지 않는다. 재시작 때 진행 중이던 질문은 다시 보낼 수 있는 실패로 되돌린다.
 - Linux 재부팅 뒤 대화 재개: `durable-ssh.ts`의 `readLinuxBootId`, `terminals.ts`의 `rebootPending`·`shutdownConversation`.
-- Antigravity 남은 한도: `src/server/antigravity-quota.ts`, `HostInsights.tsx`의 `AccountUsagePanel`.
+- Antigravity 남은 한도: `src/server/antigravity-quota.ts`, `HostInsights.tsx`의 `AccountUsagePanel`. agy를 빈 폴더에서 열고 `/usage`를 쳐서 화면을 읽으므로 agy의 문구가 바뀌면 못 읽는다. 1.6.7은 `esc Close`를 `esc close`로 바꾸고, 빈 입력칸에 회색(팔레트 8번) 안내 문구를 적는다(2.11.1). 못 읽을 때는 `~/.gemini/antigravity-cli/log`에서 `agy-quota-view`로 연 것이 몇 초 만에 닫혔는지 본다. 3~4초면 읽은 것이고 18초면 기다리다 포기한 것이다.
 - SSH agy 기록: `native-agy-transcript.ts`, `files.ts`의 `nativeAgyPage`.
 
 ## 1.18.36 중간 보고

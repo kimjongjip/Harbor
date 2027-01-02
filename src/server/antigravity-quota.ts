@@ -4,6 +4,7 @@ import path from "node:path";
 import headless from "@xterm/headless";
 import type { AccountQuota, QuotaWindow } from "../shared/host-insights.js";
 import type { HostConfig } from "../shared/types.js";
+import { promptView } from "../shared/cli-prompt-input.js";
 import { findAntigravity } from "./antigravity.js";
 import { spawnLocalPty } from "./local-pty.js";
 import type { Files } from "./files.js";
@@ -75,6 +76,9 @@ export function parseAntigravityQuota(
   };
 }
 
+/** agy opened the page of its limits, but not as it is known here, or without them. */
+class UnreadPage extends Error {}
+
 /** Drive only the CLI's own verified /usage menu in this dedicated empty workspace. */
 export async function readQuotaConsole(
   console: QuotaConsole,
@@ -111,7 +115,11 @@ export async function readQuotaConsole(
         clearTimeout(timeout);
         if (result) resolve(result);
         else
-          reject(Error("Antigravity CLI의 /usage 응답을 확인할 수 없습니다."));
+          reject(
+            step === "panel"
+              ? new UnreadPage("agy는 열렸지만 한도 화면을 읽지 못했습니다.")
+              : Error("Antigravity CLI의 /usage 응답을 확인할 수 없습니다."),
+          );
       };
       const timeout = setTimeout(() => finish(), 18000);
       term.onData((reply) => {
@@ -138,7 +146,9 @@ export async function readQuotaConsole(
           } else if (
             step === "start" &&
             /Antigravity CLI \d+\.\d+/.test(screen) &&
-            lines.some((line) => line === ">") &&
+            // Nobody types here: what stands in the box is a hint of the CLI.
+            (lines.includes(">") ||
+              promptView(term.buffer.active, rows, cols).state !== "unknown") &&
             !screen.includes("Do you trust")
           ) {
             step = "menu";
@@ -151,7 +161,7 @@ export async function readQuotaConsole(
           ) {
             step = "panel";
             console.write("\r");
-          } else if (step === "panel" && screen.includes("esc Close")) {
+          } else if (step === "panel" && /\besc close\b/i.test(screen)) {
             const result = parseAntigravityQuota(screen);
             if (result) finish(result);
           }
@@ -251,12 +261,15 @@ export class AntigravityQuota {
             : (await this.password(host.id),
               await this.files.antigravityQuotaConsole(host, cols, rows));
         return await readQuotaConsole(console);
-      } catch {
+      } catch (error) {
         return {
           provider: "antigravity" as const,
           windows: [],
           updatedAt: Date.now(),
-          error: "한도를 읽지 못했습니다. 설치와 로그인을 확인하세요.",
+          error:
+            error instanceof UnreadPage
+              ? error.message
+              : "한도를 읽지 못했습니다. 설치와 로그인을 확인하세요.",
         };
       }
     })();
