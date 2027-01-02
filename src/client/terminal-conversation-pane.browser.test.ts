@@ -541,15 +541,27 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
       );
       await latest.click();
       await latest.waitFor({ state: "hidden" });
-      await readAbove();
+      const beforeTyping = await readAbove();
       await page.evaluate(() => (window as any).term.focus());
       await page.keyboard.type("g");
-      await latest.waitFor({ state: "hidden" });
-      assert.ok(
-        await reader.evaluate(
-          (el) => el.scrollHeight - el.clientHeight - el.scrollTop < 2,
-        ),
+      await page.waitForTimeout(120);
+      assert.equal(
+        await reader.evaluate((el) => el.scrollTop),
+        beforeTyping,
+        "what is typed while reading further up keeps the reading position",
       );
+      assert.ok(
+        await reader.evaluate((el) => {
+          const view = el.getBoundingClientRect(),
+            caret = el
+              .querySelector(".terminal-flow-input [data-native-cursor]")!
+              .getBoundingClientRect();
+          return caret.top >= view.top && caret.bottom <= view.bottom;
+        }),
+        "and the input is in sight, however low the window",
+      );
+      await latest.click();
+      await latest.waitFor({ state: "hidden" });
       await page.evaluate(async () => {
         await new Promise<void>((done) =>
           (window as any).term.write("\x1b[?1004l", done),

@@ -26,6 +26,10 @@
 .terminal-mount[data-covered] .xterm-rows {
   content-visibility: hidden;
 }
+/* Its scroll bar would stand above the conversation while a CLI writes. */
+.terminal-mount[data-covered] .xterm-scrollable-element > .scrollbar {
+  visibility: hidden;
+}
 /* The native helper includes the composing text and the OS candidate anchor.
    It must sit above the conversation that covers xterm's original screen. */
 .xterm .xterm-helpers.terminal-native-ime {
@@ -46,7 +50,7 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 6px 10px 12px;
+  padding: 6px 10px 0;
   user-select: text;
   overflow-anchor: none;
   font-family: var(--font-ui, sans-serif);
@@ -57,7 +61,56 @@
   width: 100%;
   min-width: 0;
   margin: 0;
+  padding-bottom: 12px;
   text-align: left;
+}
+/* Its input stays at the lower edge of the whole document while somebody reads
+   further up, not only of the newest rows. It always stands this far from the
+   edge, so nothing moves when they begin to. */
+.terminal-native-flow:not(.terminal-native-work) {
+  display: contents;
+}
+.terminal-flow-input[data-pinned] {
+  position: sticky;
+  z-index: 1;
+  bottom: 12px;
+  margin: 0 -10px;
+  padding: 0 10px;
+  background: var(--bg);
+}
+.terminal-flow-input[data-pinned]::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 12px;
+  background: inherit;
+}
+.terminal-conversation[data-following="false"] .terminal-flow-input[data-pinned]::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 100%;
+  height: 16px;
+  background: linear-gradient(to top, var(--bg), transparent);
+  pointer-events: none;
+}
+/* A long text leaves room for what is read, and ends with a whole line. */
+.terminal-conversation[data-following="false"] .terminal-flow-input[data-pinned] > .terminal-flow-composer {
+  max-height: round(down, var(--input-room), var(--native-row-height));
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.terminal-conversation[data-following="false"] .terminal-flow-input[data-pinned][data-cut]::before {
+  border-bottom: 1px solid var(--border);
+}
+/* The text being selected goes on below the input, or is the input's own. */
+.terminal-conversation[data-following="false"] [data-selecting="text"] .terminal-flow-input[data-pinned] {
+  pointer-events: none;
+}
+.terminal-conversation[data-following="false"] [data-selecting="input"] .terminal-conversation-document {
+  user-select: none;
+}
+.terminal-conversation[data-following="false"] [data-selecting="input"] .terminal-flow-input {
+  user-select: text;
 }
 .terminal-conversation-body .history-message {
   padding: 8px 0;
@@ -139,6 +192,7 @@
 }
 .conversation-bottom {
   position: absolute;
+  z-index: 2;
   bottom: 12px;
   right: 20px;
   display: flex;

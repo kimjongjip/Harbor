@@ -1,7 +1,7 @@
 import {
   Fragment,
   memo,
-  useCallback,
+  useMemo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -30,12 +30,15 @@ import {
 import {
   agyComposerStart,
   claudeInputBox,
+  codexInputRow,
+  suggestionsTop,
   claudeWorkTimer,
   codexComposerTop,
   codexEndsAtInput,
   codexPanelStart,
   codexStatusRows,
   nativeChoiceDialog,
+  nativeChrome,
   selectedChoiceRow,
 } from "./terminal-native-chrome";
 import { agyStatusFooter } from "../shared/agy-status-footer";
@@ -90,10 +93,17 @@ export interface NativeFlowRange {
    * committed frame briefly; a persistent replacement still becomes visible. */
   defer?: boolean | "repaint" | "lost";
 }
+/** What the CLI takes now: a text at its input, or an answer to what it asks. */
+export type InputKind = "text" | "answer";
 interface View {
   /** Last ordinary frame; never chain snapshots as the user moves up/down. */
   historyBase?: View;
   outputBase?: View;
+  /** Somebody reads further up: the rows are those of `outputBase`, and only
+   * the input is of this frame. */
+  inputOnly?: boolean;
+  /** Undefined: neither was found on the screen. */
+  input?: InputKind;
   historyIdentity?: object;
   /** Texts that were on display when these rows were read. */
   shownTexts?: readonly string[];
@@ -120,6 +130,8 @@ interface View {
   agyPromptRow?: number;
   /** First row of the panel in which Codex takes an answer. */
   panel?: number;
+  /** First row of the input, where the CLI draws it unlike any text. */
+  editor?: number;
   /** The rules of Claude's input. */
   box?: ReturnType<typeof claudeInputBox>;
   /** Where the CLI's own input has its caret, whatever the cursor of the
@@ -147,11 +159,17 @@ const maxSynchronizedPaintMs = 1000;
 /** A CLI whose input is gone for longer shows something the reader does not
  * know. The user may be answering it, so it is better shown raw than not. */
 const lostInputMs = 1500;
+/** And what is typed then belongs to it. A server can pass a repaint on in
+ * pieces that take this long. */
+const unknownScreenMs = 500;
+
+/** The view that has the rows above the input. */
+const displayed = (view: View) => view.historyBase ?? view.outputBase ?? view;
 
 function composerStart(view: View) {
   const { lines, end, baseY } = view.frame;
-  if (view.panel !== undefined) return Math.max(view.split, view.panel);
-  if (view.box) return Math.max(view.split, view.box.top);
+  const known = view.panel ?? view.editor;
+  if (known !== undefined) return Math.max(view.split, known);
   for (let row = end - 1; row >= Math.max(view.split, baseY); row--) {
     if (!/^\s{0,2}[❯›»>](?:\s|$)/u.test(lines[row])) continue;
     if (row > view.split && nativeSeparator(lines[row - 1])) return row - 1;
@@ -160,6 +178,67 @@ function composerStart(view: View) {
     return selectedChoiceRow.test(lines[row]) ? view.split : row;
   }
   return end;
+}
+
+/** The first row that belongs to the input: Codex colours some above its prompt. */
+function inputTop(view: View, floor = Math.max(view.split, view.frame.baseY, 0)) {
+  return view.promptHistory ? view.split : codexComposerTop(view.frame.lines, composerStart(view), floor);
+}
+
+function inputKind(view: View, codex: boolean): InputKind | undefined {
+  const { frame } = view,
+    { lines, end } = frame;
+  if (view.panel !== undefined) return "answer";
+  if (view.editor !== undefined) return "text";
+  if (codex) {
+    const top = composerStart({ ...view, split: nativeChrome(lines, end, frame)?.start ?? end }),
+      prompt = nativeSeparator(lines[top] || "") ? top + 1 : top;
+    // The choices of a picker have numbers.
+    if (/^ {0,2}[›»](?: (?!\d+[.)]\s)|$)/.test(lines[prompt] || "")) return "text";
+  }
+  return nativeChoiceDialog(lines, end, Math.max(0, frame.baseY), frame) ? "answer" : undefined;
+}
+
+const caretOf = (view: View) =>
+  view.caret === undefined ? { row: view.frame.cursorRow, offset: view.cursorOffset } : view.caret;
+
+/** Nothing is written there: the caret stands right behind the prompt. */
+function emptyInput(view: View) {
+  const { lines } = view.frame,
+    caret = caretOf(view),
+    top = composerStart(view),
+    row = nativeSeparator(lines[top] || "") ? top + 1 : top,
+    prompt = /^ {0,2}[❯›»>!]/u.exec(lines[row] || "");
+  return !!prompt && caret?.row === row && caret.offset <= prompt[0].length + 1;
+}
+
+/** All that is drawn of an input, wherever on the screen it stands. */
+function drawnInput(view: View) {
+  const at = (row: number | undefined) => (row === undefined ? null : Math.max(-1, row - view.start)),
+    caret = caretOf(view);
+  return JSON.stringify([
+    view.rows,
+    caret && caret.row >= view.start && [at(caret.row), caret.offset],
+    at(view.box?.top),
+    at(view.box?.bottom),
+    at(view.agyPromptRow),
+    view.composerFill && [at(view.composerFill.first), at(view.composerFill.last), view.composerFill.color],
+    view.fontFamily,
+    view.fontSize,
+    view.lineHeight,
+  ]);
+}
+
+/** The CLI has written something since. Only the newest rows above the input
+ * are compared: what somebody types is not news, also when it takes more rows. */
+function wroteSince(held: View, frame: NativeFlowFrame, top: number) {
+  // Claude offers its editor there as soon as the text has a second row.
+  const offer = /^\s+ctrl\+g to edit\b/;
+  const newest = (lines: string[], end: number) =>
+    lines.slice(Math.max(0, end - 40), end).filter((line) => line.trim() && !offer.test(line)).slice(-12).reverse();
+  const before = newest(held.frame.lines, inputTop(held)),
+    now = newest(frame.lines, top);
+  return !before.length !== !now.length || now.some((line, index) => index < before.length && line !== before[index]);
 }
 
 /** Claude shows that messages wait, though perhaps none of them: it asks
@@ -316,7 +395,10 @@ export function TerminalNativeFlow({
   blocks = emptyBlocks,
   active = true,
   frozen = false,
+  pinsInput = false,
   nativeInteraction = false,
+  onInputKind,
+  onInputHeight,
   onFrozenFrame,
   observeFrame,
   codexComposer = false,
@@ -353,9 +435,18 @@ export function TerminalNativeFlow({
   };
   blocks?: RichTerminalBlock[];
   active?: boolean;
+  /** Somebody reads further up: the rows stay as they are. */
   frozen?: boolean;
+  /** The input stays in sight then, and goes on. */
+  pinsInput?: boolean;
   nativeInteraction?: boolean;
-  onFrozenFrame?(): void;
+  /** What the CLI takes now. Undefined also when its input is not in sight. */
+  onInputKind?(kind: InputKind | undefined): void;
+  /** How much of the view it covers. */
+  onInputHeight?(height: number): void;
+  /** The CLI has drawn while the rows are held. `wrote`: not only the input.
+   * `empty`: nothing is written there. */
+  onFrozenFrame?(frame?: NativeFlowFrame, wrote?: boolean, empty?: boolean): void;
   observeFrame?(frame: NativeFlowFrame): void;
   codexComposer?: boolean;
   agyComposer?: boolean;
@@ -383,11 +474,8 @@ export function TerminalNativeFlow({
 }) {
   const { theme } = useTheme();
   const root = useRef<HTMLDivElement>(null);
-  const [rootNode, setRootNode] = useState<HTMLDivElement | null>(null);
-  const rootRef = useCallback((node: HTMLDivElement | null) => {
-    root.current = node;
-    setRootNode(node);
-  }, []);
+  const [rowsNode, setRowsNode] = useState<HTMLDivElement | null>(null);
+  const [inputNode, setInputNode] = useState<HTMLDivElement | null>(null);
   const [workNode, setWorkNode] = useState<HTMLDivElement | null>(null);
   const composer = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View | null>(null);
@@ -403,10 +491,13 @@ export function TerminalNativeFlow({
     historyIdentity,
     agyComposer,
     observeFrame,
+    onInputKind,
+    onInputHeight,
     onFrozenFrame,
     blocks,
     active,
     frozen,
+    pinsInput,
     codexComposer,
     startRow,
     onFrame,
@@ -424,10 +515,13 @@ export function TerminalNativeFlow({
     historyIdentity,
     agyComposer,
     observeFrame,
+    onInputKind,
+    onInputHeight,
     onFrozenFrame,
     blocks,
     active,
     frozen,
+    pinsInput,
     codexComposer,
     startRow,
     onFrame,
@@ -440,7 +534,9 @@ export function TerminalNativeFlow({
   const previous = useRef<View | null>(null);
   const refresh = useRef(() => {});
   useLayoutEffect(() => {
-    previous.current = null;
+    // Whoever reads further up keeps the rows they read, also when the view was
+    // connected anew.
+    if (!latest.current.frozen) previous.current = null;
     const reader = new NativeFlowReader(term);
     const liveTexts = new LiveTexts();
     let scheduled = false,
@@ -469,17 +565,102 @@ export function TerminalNativeFlow({
       !!node &&
       (!!root.current?.contains(node) ||
         !!latest.current.workTarget?.contains(node));
-    const selected = () => {
+    const selected = (within = inside) => {
       const selection = root.current?.ownerDocument.getSelection();
       return (
         // Its type is known at once; the rest first lays the page out.
         selection?.type === "Range" &&
         !selection.isCollapsed &&
-        (inside(selection.anchorNode) || inside(selection.focusNode))
+        (within(selection.anchorNode) || within(selection.focusNode))
       );
     };
-    selecting.current = selected;
+    selecting.current = () => selected();
     let hadSelection = selected();
+    /** The input on the screen, and how its rows are drawn. */
+    const readInput = (frame: NativeFlowFrame, old: View | null, agyPromptRow: number | undefined) => {
+      const { codexComposer, agyComposer } = latest.current,
+        { lines, end, cursorRow } = frame,
+        floor = Math.max(0, frame.baseY),
+        fontSize = term.options.fontSize || 14,
+        cursorOffset = nativeFlowCursorOffset(term.buffer.active.getLine(cursorRow), frame.cursorColumn),
+        box = codexComposer || agyComposer ? undefined : claudeInputBox(lines, end, floor),
+        prompt = codexComposer ? codexInputRow(lines, frame, end - 1) : agyPromptRow;
+      let caret: View["caret"];
+      if (agyPromptRow !== undefined) {
+        let bottom = agyPromptRow + 1;
+        while (bottom < end && !nativeSeparator(lines[bottom])) bottom++;
+        if (cursorRow >= agyPromptRow && cursorRow < bottom) {
+          caret = {row:cursorRow, offset:cursorOffset};
+        } else if (old?.caret && old.agyPromptRow !== undefined && old.frame.bufferType === frame.bufferType) {
+          const row = agyPromptRow + old.caret.row - old.agyPromptRow;
+          if (row >= agyPromptRow && row < bottom && lines[row] === old.frame.lines[old.caret.row])
+            caret = {row,offset:old.caret.offset};
+        }
+      } else if (!codexComposer && !agyComposer)
+        caret = claudeCaret(term.buffer.active, frame, box) ?? (box ? null : undefined);
+      return {
+        agyPromptRow,
+        box,
+        caret,
+        cursorOffset,
+        panel: codexComposer ? codexPanelStart(lines, end - 1, floor, frame.marks) : undefined,
+        editor: box?.top ?? (prompt && nativeSeparator(lines[prompt - 1] || "") ? prompt - 1 : prompt),
+        composerFill: codexComposer ? nativeComposerFill(term, frame) : undefined,
+        fontSize,
+        fontFamily: term.options.fontFamily || "monospace",
+        lineHeight: Math.max(fontSize, cellHeight || fontSize * (term.options.lineHeight || 1.2)),
+      };
+    };
+    /** Somebody reads further up. Those rows stay, and the input below them goes
+     * on, so that they can write meanwhile. */
+    const captureInput = (frame: NativeFlowFrame, old: View, agyPromptRow: number | undefined, now: number) => {
+      // Words of it are selected.
+      const still = selected((node) => !!node && !!composer.current?.contains(node));
+      const held = displayed(old),
+        input = readInput(frame, old, agyPromptRow),
+        split = input.panel ?? input.editor ?? nativeChrome(frame.lines, frame.end, frame)?.start ?? frame.end;
+      let next: View = {
+        ...input,
+        inputOnly: true,
+        outputBase: held,
+        outputSize: 0,
+        frame,
+        rows: [],
+        start: split,
+        split,
+        blocks: emptyBlocks,
+      };
+      next.input = inputKind(next, latest.current.codexComposer);
+      if (next.input === "text") {
+        if (lostSince !== undefined) latest.current.onInputKind?.("text");
+        lostSince = undefined;
+        const floor = Math.max(0, frame.baseY);
+        next.split = inputTop(next, floor);
+        next.start = suggestionsTop(frame.lines, next.split, floor, latest.current.codexComposer);
+        next.rows = reader.rows(frame, next.start);
+      } else {
+        // A repaint takes it away for a moment, a question for longer.
+        lostSince ??= now;
+        const lost = now - lostSince,
+          brief = next.input ? incompleteFrameGraceMs : unknownScreenMs,
+          left = (lost < brief ? brief : next.input ? 0 : lostInputMs) - lost;
+        // What is typed from now on goes to something that is not in sight.
+        if (lost >= brief) latest.current.onInputKind?.(next.input);
+        if (left > 0) {
+          latest.current.onFrozenFrame?.(frame, false);
+          timer = setTimeout(capture, left);
+          return;
+        }
+        next = { ...held, inputOnly: true, outputBase: held, input: next.input };
+      }
+      const text = next.input === "text";
+      latest.current.onFrozenFrame?.(frame, !text || wroteSince(held, frame, next.start), text && emptyInput(next));
+      if (text && still) return;
+      if (old.inputOnly && old.input === next.input && (old.rows === next.rows || (text && drawnInput(old) === drawnInput(next))))
+        return;
+      previous.current = next;
+      setView(next);
+    };
     const capture = (atFrameEnd = false) => {
       scheduled = false;
       clearTimeout(timer);
@@ -488,7 +669,9 @@ export function TerminalNativeFlow({
       // A parsed write can observe a selection before selectionchange is
       // delivered. Remember it so clearing that range releases deferred output.
       if (hasSelection) hadSelection = true;
-      if (!latest.current.active || latest.current.frozen) lostSince = undefined;
+      const reading = latest.current.frozen,
+        held = reading && !latest.current.pinsInput;
+      if (!latest.current.active || held) lostSince = undefined;
       if (disposed || !latest.current.active) return;
       // Codex can replace the placeholder, paste badge and cursor in separate
       // writes. Commit the settled rows together, even if the last write is quiet.
@@ -509,13 +692,14 @@ export function TerminalNativeFlow({
         }
       }
       lastCapture = performance.now();
-      if (latest.current.frozen || hasSelection) {
+      // The rows somebody reads are held anyway, whatever of them is selected.
+      if (held || (hasSelection && !reading)) {
         latest.current.onFrozenFrame?.();
         return;
       }
-      setWritten(latest.current.drafts?.list(latest.current.sessionId) ?? noDrafts);
+      if (!reading) setWritten(latest.current.drafts?.list(latest.current.sessionId) ?? noDrafts);
       const frame = reader.frame();
-      latest.current.observeFrame?.(frame);
+      if (!reading) latest.current.observeFrame?.(frame);
       const editor = latest.current.agyComposer ? agyComposerStart(frame.lines,frame.end,frame) : undefined;
       const agyPromptRow = editor === undefined ? undefined : nativeSeparator(frame.lines[editor]) ? editor+1 : editor;
       const old = previous.current;
@@ -536,6 +720,10 @@ export function TerminalNativeFlow({
           return;
         }
       } else partialEditorSince=undefined;
+      if (reading) {
+        if (old) captureInput(frame, old, agyPromptRow, now);
+        return;
+      }
       const requested =
         typeof latest.current.startRow === "function"
           ? latest.current.startRow(frame)
@@ -594,7 +782,7 @@ export function TerminalNativeFlow({
       // An idle Codex composer is shown from its prompt row. Include its top
       // padding row (or rule) and the blank row above it, as in the terminal;
       // otherwise the block sits flush against the answer above it.
-      if (latest.current.codexComposer && !range.promptHistory && start === split)
+      if (latest.current.codexComposer && start === split)
         start = split = codexComposerTop(frame.lines, start, Math.max(0, frame.baseY));
       const displayFrame = end === frame.end ? frame : { ...frame, end };
       const rows = reader.rows(displayFrame, start).map((runs, index) => {
@@ -681,40 +869,22 @@ export function TerminalNativeFlow({
         }
       }
       if (again < Infinity) timer = setTimeout(capture, Math.max(1, again));
-      const cursorOffset = nativeFlowCursorOffset(term.buffer.active.getLine(frame.cursorRow), frame.cursorColumn);
-      let caret: View["caret"];
-      if (agyPromptRow !== undefined) {
-        let bottom = agyPromptRow + 1;
-        while (bottom < end && !nativeSeparator(frame.lines[bottom])) bottom++;
-        if (frame.cursorRow >= agyPromptRow && frame.cursorRow < bottom) {
-          caret = {row:frame.cursorRow, offset:cursorOffset};
-        } else if (old?.caret && old.agyPromptRow !== undefined && old.frame.bufferType === frame.bufferType) {
-          const row = agyPromptRow + old.caret.row - old.agyPromptRow;
-          if (row >= agyPromptRow && row < bottom && frame.lines[row] === old.frame.lines[old.caret.row])
-            caret = {row,offset:old.caret.offset};
-        }
-      }
+      // Whoever has read further up comes back to the rows they left.
+      const ordinary = (old?.inputOnly ? old.outputBase : old) ?? undefined;
       const next: View = {
+        ...readInput(displayFrame, old, agyPromptRow),
         outputSize:0,
         historyIdentity:latest.current.historyIdentity,
         shownTexts: latest.current.shownTexts,
-        agyPromptRow,
-        caret,
-        panel: latest.current.codexComposer
-          ? codexPanelStart(frame.lines, frame.end - 1, Math.max(0, frame.baseY), frame.marks)
-          : undefined,
-        box: latest.current.codexComposer || latest.current.agyComposer
-          ? undefined
-          : claudeInputBox(frame.lines, end, Math.max(0, frame.baseY)),
         promptHistory: range.promptHistory,
         historyBase: range.promptHistory
-          ? previous.current?.promptHistory
-            ? previous.current.historyBase
-            : (previous.current ?? undefined)
+          ? ordinary?.promptHistory
+            ? ordinary.historyBase
+            : ordinary
           : undefined,
         historyHeight: range.promptHistory
-          ? previous.current?.promptHistory
-            ? previous.current.historyHeight
+          ? ordinary?.promptHistory
+            ? ordinary.historyHeight
             : composer.current?.offsetHeight || undefined
           : undefined,
         frame: displayFrame,
@@ -727,25 +897,13 @@ export function TerminalNativeFlow({
         heldTool,
         room,
         rows,
-        cursorOffset,
-        fontSize: term.options.fontSize || 14,
-        fontFamily: term.options.fontFamily || "monospace",
-        lineHeight: Math.max(
-          term.options.fontSize || 14,
-          cellHeight ||
-            (term.options.fontSize || 14) * (term.options.lineHeight || 1.2),
-        ),
         blocks: latest.current.blocks,
-        composerFill: latest.current.codexComposer
-          ? nativeComposerFill(term, frame)
-          : undefined,
       };
+      next.input = inputKind(next, latest.current.codexComposer);
       // A renderer may erase activity above an intact, editable prompt and
       // deliver the replacement over subsequent PTY writes. Keep just that
       // activity mounted while the real composer continues to echo input.
       const outputEnd=composerStart(next);
-      if (!latest.current.codexComposer && !latest.current.agyComposer)
-        next.caret = claudeCaret(term.buffer.active, displayFrame, next.box) ?? (next.box ? null : undefined);
       for(let i=Math.max(start,outputEnd-100);i<outputEnd;i++)
         if(!hidden?.has(i))next.outputSize+=frame.lines[i].trim().length;
       const committed=old?.outputBase ?? old;
@@ -800,6 +958,7 @@ export function TerminalNativeFlow({
       // output batch for full-screen command output and long transcripts.
       const coalesceMs =
         previous.current &&
+        !previous.current.inputOnly &&
         previous.current.frame.end - previous.current.start <= 8
           ? 16
           : outputCoalesceMs;
@@ -877,7 +1036,7 @@ export function TerminalNativeFlow({
   }, [term]);
   useLayoutEffect(() => {
     refresh.current();
-  }, [active, frozen, codexComposer, startRow, blocks]);
+  }, [active, frozen, pinsInput, codexComposer, startRow, blocks]);
   useEffect(() => {
     // TerminalPane applies the palette in its layout effect. Idle rows also
     // need a capture, without waiting for output or subscribing to every paint.
@@ -930,8 +1089,66 @@ export function TerminalNativeFlow({
     return ()=>{clearInterval(timer);window.removeEventListener("focus",check);};
   },[term,active,frozen,clockVisible]);
   const hasView = !!view;
+  const input = active ? view?.input : undefined,
+    pinned = pinsInput && input === "text";
   useLayoutEffect(() => {
-    if (!active || frozen || nativeInteraction || !root.current) return;
+    // Also when somebody begins to read: until then it did not matter.
+    latest.current.onInputKind?.(pinsInput ? input : undefined);
+  }, [input, pinsInput, frozen]);
+  useLayoutEffect(() => () => latest.current.onInputKind?.(undefined), []);
+  // A long text takes its room from what is read, and something floats above it.
+  // A property that the whole transcript inherits would style all of it anew.
+  useLayoutEffect(() => {
+    const reader = inputNode?.closest<HTMLElement>(".terminal-conversation-body");
+    if (!inputNode || !reader || !pinned) return;
+    const content = reader.firstElementChild as HTMLElement | null;
+    let room = 0;
+    const observer = new ResizeObserver(() => {
+      const height = inputNode.offsetHeight,
+        whole = reader.clientHeight,
+        // All that the rest of a short conversation leaves, else half.
+        next = Math.max(whole / 2, whole - 7 - ((content?.offsetHeight ?? whole) - height));
+      if (whole && room !== next) inputNode.style.setProperty("--input-room", `${(room = next)}px`);
+      latest.current.onInputHeight?.(height);
+    });
+    observer.observe(inputNode);
+    observer.observe(reader);
+    if (content) observer.observe(content);
+    return () => {
+      observer.disconnect();
+      latest.current.onInputHeight?.(0);
+    };
+  }, [inputNode, pinned]);
+  const noteCut = () => inputNode?.toggleAttribute("data-cut", !!composer.current && composer.current.scrollTop > 1);
+  /** The line that is written stays in sight. */
+  const showCaret = () => {
+    const node = composer.current;
+    if (!node) return;
+    const caret = node.querySelector("[data-native-cursor]")?.closest(".terminal-native-row");
+    if (caret && node.scrollHeight > node.clientHeight + 1) {
+      const box = node.getBoundingClientRect(),
+        row = caret.getBoundingClientRect(),
+        // With the rule or the line next to it, where there is room for them.
+        next = box.height >= 3 * row.height ? row.height : 0,
+        above = row.top - next - box.top,
+        below = row.bottom + next - box.bottom;
+      if (above < 0) node.scrollTop += above;
+      else if (below > 0) node.scrollTop += below;
+    }
+    noteCut();
+  };
+  const cuts = frozen && pinned;
+  useLayoutEffect(() => {
+    if (cuts) showCaret();
+  }, [view, cuts]);
+  useEffect(() => {
+    // A letter that is still being composed is not in the rows yet.
+    const input = cuts ? term.textarea : undefined;
+    input?.addEventListener("compositionstart", showCaret);
+    return () => input?.removeEventListener("compositionstart", showCaret);
+  }, [term, cuts, inputNode]);
+  useLayoutEffect(() => {
+    if (!active || (frozen && !pinned) || nativeInteraction || !root.current) return;
     return projectNativeComposition(
       term,
       () => {
@@ -943,7 +1160,7 @@ export function TerminalNativeFlow({
       },
       root.current,
     );
-  }, [term, active, frozen, hasView, nativeInteraction]);
+  }, [term, active, frozen && !pinned, hasView, nativeInteraction]);
   const historyEntry = view?.promptHistory
     ? view.frame.lines.slice(view.split, view.split + 2).join("\n")
     : undefined;
@@ -953,11 +1170,22 @@ export function TerminalNativeFlow({
   }, [historyEntry]);
   // Each container of rows fits a full terminal row into its own width.
   const font = view ? `${view.fontSize}px ${view.fontFamily}` : undefined;
-  const rowSpacing = useNativeRowSpacing(rootNode, font, view?.frame.lines);
+  const rowSpacing = useNativeRowSpacing(rowsNode, font, (view?.inputOnly ? displayed(view) : view)?.frame.lines);
+  // What is typed while somebody reads can need less, and a narrower window has
+  // the CLI draw its input anew. The rows that are read stay as they are.
+  const typed = useMemo(
+    () => (view?.inputOnly && view.input === "text" ? view.frame.lines.slice(view.start) : undefined),
+    [view],
+  );
+  const typedSpacing = useNativeRowSpacing(rowsNode, font, typed);
+  const ownSpacing =
+    !!typed &&
+    (displayed(view!).frame.columns !== view!.frame.columns ||
+      parseFloat(typedSpacing ?? "0") < parseFloat(rowSpacing ?? "0"));
   const workSpacing = useNativeRowSpacing(
     workNode,
     font,
-    (view?.historyBase ?? view?.outputBase ?? view)?.frame.lines,
+    view ? displayed(view).frame.lines : undefined,
   );
   const drafting = useRef(false);
   const onDraftingRef = useRef(onDrafting);
@@ -1053,13 +1281,13 @@ export function TerminalNativeFlow({
     work.splice(waits < 0 ? work.length : waits, 0, ...last);
   };
   const emitted = new Set<string>();
-  const onDisplay = view.historyBase ?? view.outputBase ?? view;
+  const onDisplay = displayed(view);
   let unseen = queued?.length
     ? waitingAbove(
         onDisplay.questions ?? [],
         queued,
         onDisplay.frame.lines.slice(onDisplay.start),
-        messagesWait(view.frame),
+        messagesWait((view.inputOnly ? onDisplay : view).frame),
       )
     : [];
   /** The transcript has it by now, though not when these rows were read. */
@@ -1190,8 +1418,8 @@ export function TerminalNativeFlow({
     textAlign: "left" as const,
     width: "100%",
     minWidth: 0,
-    userSelect: "text" as const,
-  };
+    "--native-row-height": `${view.lineHeight}px`,
+  } as CSSProperties;
   const spaced = (spacing: string | undefined) =>
     spacing
       ? ({ ...style, "--native-row-spacing": spacing } as CSSProperties)
@@ -1239,9 +1467,7 @@ export function TerminalNativeFlow({
   if (transcript.heldTool) workParts.push({ kind: "tool", tool: transcript.heldTool });
   // Rows kept from an earlier frame have a cursor of that time.
   const current = transcript === view;
-  const boundary = transcript.promptHistory
-    ? transcript.split
-    : composerStart(transcript);
+  const boundary = inputTop(transcript);
   const activityParts = partsFor(transcript, transcript.split, boundary);
   if (renderText) placeDrafts(transcript, workParts, activityParts);
   const work =
@@ -1261,7 +1487,7 @@ export function TerminalNativeFlow({
   );
   // None of them is on the screen: what is there, a dialog, stands below them.
   activity.unshift(...drawUnseen());
-  const inputStart = view.historyBase ? view.split : view.outputBase ? composerStart(view) : boundary;
+  const inputStart = current ? boundary : view.inputOnly && view.input === "text" ? view.start : inputTop(view);
   const footer = agyComposer && view.agyPromptRow !== undefined && !view.promptHistory
     ? agyStatusFooter(view.frame.lines, view.frame.end) : undefined;
   // Claude may add or remove a shortcuts/status line below the input rule
@@ -1279,7 +1505,7 @@ export function TerminalNativeFlow({
     }
   }
   const inputEnd = claudeFooterStart ?? footer?.start ?? view.frame.end;
-  const input = renderParts(view, partsFor(view, inputStart, inputEnd), true, view.agyPromptRow);
+  const inputRows = renderParts(view, partsFor(view, inputStart, inputEnd), true, view.agyPromptRow);
   let footerFirst = claudeFooterStart ?? view.frame.end;
   let footerEnd = view.frame.end;
   while (footerFirst < footerEnd && !view.frame.lines[footerFirst].trim()) footerFirst++;
@@ -1306,7 +1532,7 @@ export function TerminalNativeFlow({
         : null}
       <div
         className="terminal-native-flow"
-        ref={rootRef}
+        ref={root}
         style={spaced(rowSpacing)}
         onClick={(event) =>
           click(
@@ -1317,33 +1543,43 @@ export function TerminalNativeFlow({
           )
         }
       >
-        {!workTarget && work}
-        {!!transcript.room && <div aria-hidden="true" style={{ height: transcript.room * transcript.lineHeight }} />}
-        {activity}
+        <div ref={setRowsNode}>
+          {!workTarget && work}
+          {!!transcript.room && <div aria-hidden="true" style={{ height: transcript.room * transcript.lineHeight }} />}
+          {activity}
+        </div>
         <div
-          ref={composer}
-          className="terminal-flow-composer"
-          data-history={view.promptHistory ? true : undefined}
-          style={
-            view.promptHistory
-              ? {
-                  height: view.historyHeight,
-                  minHeight: view.lineHeight * 2,
-                  maxHeight: view.historyHeight
-                    ? undefined
-                    : view.lineHeight * 8,
-                  overflowY: "auto",
-                  overscrollBehavior: "contain",
-                }
-              : undefined
-          }
+          ref={setInputNode}
+          className="terminal-flow-input"
+          data-pinned={pinned || undefined}
+          style={ownSpacing ? ({ "--native-row-spacing": typedSpacing ?? "normal" } as CSSProperties) : undefined}
         >
-          {input}
-          {claudeFooter}
-          {footer && <div className="terminal-agy-footer">
-            <span>{footer.hint}</span>
-            <span className="terminal-agy-settings">{footer.mode && <><b>{footer.mode}</b> · </>}{footer.model} · {footer.effort}{mirroredCrew === "agy-tasks" ? "" : footer.extra ? " " + footer.extra : ""}</span>
-          </div>}
+          <div
+            ref={composer}
+            className="terminal-flow-composer"
+            onScroll={noteCut}
+            data-history={view.promptHistory ? true : undefined}
+            style={
+              view.promptHistory
+                ? {
+                    height: view.historyHeight,
+                    minHeight: view.lineHeight * 2,
+                    maxHeight: view.historyHeight
+                      ? undefined
+                      : view.lineHeight * 8,
+                    overflowY: "auto",
+                    overscrollBehavior: "contain",
+                  }
+                : undefined
+            }
+          >
+            {inputRows}
+            {claudeFooter}
+            {footer && <div className="terminal-agy-footer">
+              <span>{footer.hint}</span>
+              <span className="terminal-agy-settings">{footer.mode && <><b>{footer.mode}</b> · </>}{footer.model} · {footer.effort}{mirroredCrew === "agy-tasks" ? "" : footer.extra ? " " + footer.extra : ""}</span>
+            </div>}
+          </div>
         </div>
       </div>
     </>

@@ -25,7 +25,7 @@ import { typedPrompt } from "./user-origin";
 import { LiveSteps } from "./TranscriptWork";
 import { drawnCalls, toolWords, type LiveTool } from "./terminal-live-tail";
 import type { LiveDrafts } from "./live-drafts";
-import { TerminalNativeFlow, type NativeFlowFrame } from "./TerminalNativeFlow";
+import { TerminalNativeFlow, type InputKind, type NativeFlowFrame } from "./TerminalNativeFlow";
 import {
   liveTranscriptLayout,
   unsavedQuestion,
@@ -383,10 +383,37 @@ export function TerminalConversation({
     unreadRef.current = true;
     setUnread(true);
   };
+  // While somebody reads further up, the CLI's input stays in sight at the
+  // lower edge, and what they type there does not take them away. What the CLI
+  // asks is not shown there: it can be longer than the window.
+  const writesInPlace = useRef(false);
+  // Once it is sent, the newest is of interest. Enter does not always send: it
+  // also begins a new line or takes a suggestion. What the CLI does tells.
+  const enteredUntil = useRef(0);
+  const nothingWritten = useRef(true);
+  const [asks, setAsks] = useState(false);
+  const noteInput = useCallback((kind?: InputKind) => {
+    writesInPlace.current = kind === "text";
+    setAsks(kind === "answer");
+  }, []);
   /** The reader sees the end of the document. Fractional display scales
    * leave up to about a pixel at the bottom. */
   const atEnd = (node: HTMLElement) =>
     node.scrollHeight - node.clientHeight - node.scrollTop <= 4;
+  /** A long text at the input takes less room while somebody reads. What it
+   * hides then belongs to the document as well. */
+  const cutInput = (node: HTMLElement) => {
+    const input = node.querySelector(".terminal-flow-input[data-pinned] > .terminal-flow-composer");
+    return input ? input.scrollHeight - input.clientHeight : 0;
+  };
+  const latestButton = useRef<HTMLButtonElement>(null);
+  const inputHeight = useRef(0);
+  const noteInputHeight = useCallback((height: number) => {
+    inputHeight.current = height;
+    if (latestButton.current) latestButton.current.style.bottom = `${12 + height}px`;
+    // A page further is what can be seen above it.
+    if (body.current) body.current.style.scrollPaddingBottom = height ? `${height}px` : "";
+  }, []);
   const [, setBoundaryRevision] = useState(0);
   const [proofRevision, setProofRevision] = useState(0);
   const verifiedHistory = useRef(new Map<string, string>());
@@ -648,16 +675,19 @@ export function TerminalConversation({
       )
         void load.current(true, true);
     });
-    const changed = () => {
-      const present = hasSelection();
+    let present = hasSelection();
+    const changed = (event: Event) => {
+      const had = present;
+      present = hasSelection();
       setSelected(present);
       if (!present && followingRef.current && pending.current) {
         latest.current = pending.current;
         setDetail(pending.current);
         pending.current = null;
       }
-      // A drag-selection that scrolled to the end, then cleared.
-      if (!present && !followingRef.current && body.current && atEnd(body.current))
+      // A drag-selection that scrolled to the end, then cleared. Typing changes
+      // the (empty) selection as well, which is no reason to go anywhere.
+      if (!present && (had || event.type !== "selectionchange") && !followingRef.current && body.current && atEnd(body.current) && !cutInput(body.current))
         resumeFollowing();
     };
     node.ownerDocument.addEventListener("selectionchange", changed);
@@ -673,6 +703,7 @@ export function TerminalConversation({
   const resumeFollowing = () => {
     followingRef.current = true;
     scrollIntentUntil.current = 0;
+    enteredUntil.current = 0;
     setFollowing(true);
     unreadRef.current = false;
     setUnread(false);
@@ -690,20 +721,26 @@ export function TerminalConversation({
   useEffect(() => {
     const input = term.onData?.((data) => {
       // onData also carries focus changes, mouse reports and terminal replies.
-      // Only text edits or submission should take the reader back to the prompt,
-      // and the arrows, which recall one or choose an answer there (Codex opens
-      // its question with Ctrl+Up): what they do would be out of sight.
-      const editsPrompt =
-        /^[^\x00-\x1f\x7f-\x9f]/u.test(data) ||
-        /^\x1b(?:\[(?:1;\d)?|O)[ABCD]$/.test(data) ||
-        data === "\r" ||
-        data === "\b" ||
-        data === "\x7f" ||
-        data === "\x1b[3~" ||
-        (data.startsWith("\x1b[200~") &&
-          data.endsWith("\x1b[201~") &&
-          data.length > 12);
-      if (!editsPrompt) return;
+      // Only these write at the prompt or choose an answer there.
+      const writes =
+          /^[^\x00-\x1f\x7f-\x9f]/u.test(data) ||
+          /^\x1b(?:(?:\[|O)[AB]|(?:\[(?:1;\d)?|O)[CD])$/.test(data) ||
+          data === "\b" ||
+          data === "\x7f" ||
+          data === "\x1b[3~" ||
+          (data.startsWith("\x1b[200~") &&
+            data.endsWith("\x1b[201~") &&
+            data.length > 12),
+        enters =
+          /^[^\x1b]*\r$/.test(data) ||
+          // While Codex works, this has a message wait for it.
+          (data === "\t" && provider === "codex" && !followingRef.current && writesInPlace.current && !nothingWritten.current),
+        // These can leave the input empty too, though nothing was sent.
+        edits = /^(?:[\x01-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]|\x1b(?:\[(?:1;\d)?|O)[A-DFH]|\x1b\[3~)$/.test(data),
+        // Ctrl+Up opens a question of Codex.
+        opens = /^\x1b\[1;\d[AB]$/.test(data);
+      if (edits) enteredUntil.current = 0;
+      if (!writes && !enters && !opens) return;
       if (hasSelection()) {
         body.current?.ownerDocument.getSelection()?.removeAllRanges();
         setSelected(false);
@@ -711,11 +748,16 @@ export function TerminalConversation({
       // Already following: nothing to restore. Reading scrollHeight here would
       // force a synchronous layout of the whole transcript on every key.
       if (followingRef.current && !pending.current) return;
+      if (!followingRef.current && !opens && writesInPlace.current) {
+        if (enters) enteredUntil.current = performance.now() + 2000;
+        return;
+      }
       if (!hasSelection()) resumeFollowing();
     });
     // A letter that is still being composed has not been sent, but it is
     // written at the prompt like any other.
     const composes = () => {
+      if (!followingRef.current && writesInPlace.current) return;
       if (!hasSelection() && (!followingRef.current || pending.current)) resumeFollowing();
     };
     term.textarea?.addEventListener("compositionstart", composes);
@@ -723,7 +765,23 @@ export function TerminalConversation({
       input?.dispose();
       term.textarea?.removeEventListener("compositionstart", composes);
     };
-  }, [term]);
+  }, [term, provider]);
+  useEffect(() => {
+    const node = term.element;
+    if (!node || !asks || following) return;
+    // It would answer a question that nobody has seen. It only shows it.
+    const first = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.altKey || event.metaKey || event.keyCode === 229 ||
+          ["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // What is selected would hold the rows as they are.
+      body.current?.ownerDocument.getSelection()?.removeAllRanges();
+      resumeFollowing();
+    };
+    node.addEventListener("keydown", first, true);
+    return () => node.removeEventListener("keydown", first, true);
+  }, [term, asks, following]);
   const timeline = detail?.timeline || detail?.items || emptyTimeline;
   const candidate = useMemo(
     () =>
@@ -857,6 +915,10 @@ export function TerminalConversation({
     if (!frozen || nativeTurn) wasWorking.current = working;
   }, [nativeWhileWorking, nativeTurn, unfinished, endKey, info.agentState, info.exited, frozen]);
   const visible = automaticView;
+  useEffect(() => {
+    // Sent, and off to another tab before the CLI has answered.
+    if (!visible && !followingRef.current && performance.now() < enteredUntil.current) resumeFollowing();
+  }, [visible]);
   // One place for every text: what the transcript has is drawn from it, also
   // while the turn runs, and the native rows show only what is newer. A text
   // that moved between the two on each redraw would flicker.
@@ -1017,9 +1079,16 @@ export function TerminalConversation({
     },
     [provider, term],
   );
-  const frozenFrame = useCallback(() => {
-    noteUnread();
-    if (provider === "codex" || provider === "antigravity") revealInsetDialog();
+  const frozenFrame = useCallback((frame?: NativeFlowFrame, wrote = true, empty = false) => {
+    if (wrote) noteUnread();
+    nothingWritten.current = empty;
+    if (provider === "codex" || provider === "antigravity") revealInsetDialog(frame);
+    if (
+      (performance.now() < enteredUntil.current && (empty || !writesInPlace.current)) ||
+      // The list of commands is chosen from in the terminal itself.
+      (frame && requestedMenu.current && nativeMenuVisible(frame.lines, frame.end, frame, false))
+    )
+      resumeFollowing();
   }, [provider, revealInsetDialog]);
   const nativeRange = useCallback(
     (frame: NativeFlowFrame) => {
@@ -1422,7 +1491,9 @@ export function TerminalConversation({
       if (visible && followingRef.current && !hasSelection()) {
         node.scrollTop = node.scrollHeight;
         lastScrollTop.current = node.scrollTop;
-      }
+      } else if (visible && !followingRef.current && !hasSelection() && node.clientHeight && node.scrollHeight + cutInput(node) <= node.clientHeight)
+        // All of it is in sight, as after a long question was answered.
+        resumeFollowing();
     });
     observer.observe(node);
     if (node.firstElementChild) observer.observe(node.firstElementChild);
@@ -1580,6 +1651,11 @@ export function TerminalConversation({
             // A selection in its own rows holds it there; one in an earlier
             // saved answer must not stop the live rows below.
             frozen={!nativeMenu && !following}
+            // Beside a panel of Claude, and where the reader has stepped aside,
+            // the terminal itself shows its input.
+            pinsInput={!modSurface && !nativeMenu}
+            onInputKind={noteInput}
+            onInputHeight={noteInputHeight}
             nativeInteraction={nativeMenu}
             onFrozenFrame={frozenFrame}
             startRow={nativeRange}
@@ -1596,8 +1672,15 @@ export function TerminalConversation({
         </div>
       </div>
       {!following && (
-        <button className="conversation-bottom" onClick={resumeFollowing}>
-          <ArrowDown size={14} /> {unread ? "새 출력 · 맨 아래로" : "맨 아래로"}
+        <button
+          ref={latestButton}
+          className="conversation-bottom"
+          style={{ bottom: 12 + inputHeight.current }}
+          // Whoever was writing goes on writing.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={resumeFollowing}
+        >
+          <ArrowDown size={14} /> {asks ? "질문 · 맨 아래로" : unread ? "새 출력 · 맨 아래로" : "맨 아래로"}
         </button>
       )}
     </section>,

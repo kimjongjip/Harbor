@@ -256,18 +256,30 @@ test(
       await window.waitForTimeout(60);
       assert.equal((await window.evaluate(() => (globalThis as any).inputs)).join(""), "봐");
 
-      // Somebody reads further up: the first letter brings the input back, as a
-      // letter that needs no composing does.
+      // Somebody reads further up: the input stays below what they read, with
+      // the letter in it, also while the page moves and the CLI draws again.
       await paint("");
       const body = window.locator(".terminal-conversation-body");
+      const scroll = () => body.evaluate((node) => node.scrollTop);
       await body.hover();
       await window.mouse.wheel(0, -900);
       await window.waitForSelector('.terminal-conversation[data-following="false"]');
-      await compose("ㄱ");
-      await window.waitForSelector('.terminal-conversation[data-following="true"]');
-      await window.waitForTimeout(80);
-      const back = await seen();
-      assert.deepEqual([back.top, back.inRow, back.fromCaret], [true, true, 0]);
+      await window.waitForTimeout(200);
+      const above = await scroll();
+      for (const text of ["ㄱ", "그"]) {
+        await compose(text);
+        await window.waitForTimeout(60);
+        const at = await seen();
+        assert.deepEqual([at.text, at.top, at.inRow, at.fromCaret], [text, true, true, 0]);
+      }
+      assert.equal(await scroll(), above);
+      await window.mouse.wheel(0, -200);
+      await window.waitForTimeout(250);
+      await paint("", { cursor: "spinner", working: true });
+      const below = await seen();
+      assert.deepEqual([below.text, below.top, below.inRow, below.fromCaret], ["그", true, true, 0]);
+      assert.ok((await scroll()) < above);
+      assert.equal(await window.locator('.terminal-conversation[data-following="false"]').count(), 1);
       assert.equal((await window.evaluate(() => (globalThis as any).inputs)).join(""), "봐");
       await window.screenshot({ path: join(root, "composing.png") });
       assert.deepEqual(errors, []);

@@ -6,16 +6,18 @@ import {
   claudeInputBox,
   codexComposerTop,
   codexEndsAtInput,
+  codexInputRow,
   codexPanelStart,
   codexStatusRows,
   foregroundTask,
-  nativeChrome,
-  nativeTranscriptRepaint,
-  nativeInteractiveReplacement,
   nativeChoiceDialog,
+  nativeChrome,
+  nativeInteractiveReplacement,
   nativeMenuVisible,
+  nativeTranscriptRepaint,
   promptHistoryStart,
   showsWork,
+  suggestionsTop,
 } from "./terminal-native-chrome";
 
 // Bottom rows recorded from real fullscreen CLIs (Claude Code 2.1.319, Codex
@@ -64,6 +66,7 @@ test("Claude's input is found by its own rules, whatever is typed in it", () => 
     ["a pasted rule in the text", [rule, "❯\u00a0앞 줄", "  " + rule, "  뒤 줄", rule]],
     ["a quoted line", [rule, "❯\u00a0이 말을", "  > 인용한 줄", rule]],
     ["a list", [rule, "❯\u00a01. 하나", "  2. 둘", rule]],
+    ["lines that begin like another CLI's prompt", [rule, "❯\u00a0하나", "  › 둘", "  ❯ 셋", rule]],
     ["a named conversation", [named, "❯\u00a0표를", rule]],
     ["an earlier prompt", ["─── History 2/3 " + "─".repeat(24), "❯\u00a0앞 줄", "", "  뒤 줄", rule]],
     ["its first rows out of sight", [up, "  줄 6", "  줄 7", rule]],
@@ -74,7 +77,7 @@ test("Claude's input is found by its own rules, whatever is typed in it", () => 
       top = above.length;
     assert.deepEqual(claudeInputBox(lines, lines.length, 0), { top, bottom: top + input.length - 1 }, name);
     // With the status right above it.
-    for (const cursorRow of [2, top + 1])
+    for (const cursorRow of [2, top + 1, top + input.length - 2])
       assert.deepEqual(
         nativeChrome(lines, lines.length, { baseY: 0, cursorRow, bracketedPasteMode: true }),
         { start: 2, framed: true },
@@ -966,4 +969,57 @@ test("a dialog as tall as the screen is found from its rule", () => {
   for (const rows of [4, 28, 36]) assert.deepEqual(nativeChrome(dialog(rows)), { start: 2, framed: true }, String(rows));
   // Without a choice such a rule belongs to the conversation.
   assert.equal(nativeChrome(dialog(36).filter((line) => !/^\s+(?:❯ 1|2)\./.test(line))), undefined);
+});
+
+test("Codex's input begins with the first row of its filled block, whatever is written there", () => {
+  // "#": filled by Codex.
+  const at = (rows: string[], cursorRow: number, baseY = 0) => {
+    const lines = rows.map((row) => row.replace(/^#/, "")),
+      marks = rows.map((row) => ({ filled: row.startsWith("#") }));
+    return codexInputRow(lines, { cursorRow, baseY, marks });
+  };
+  const above = ["#", "#› 보낸 말", "#", "", "• 합성 답변입니다.", ""],
+    footer = ["  gpt-fixture high · /fixture · branch", "  12% context left · a second row of the status", "  ? for shortcuts"],
+    top = above.length + 1;
+  const drafts: [string, string[]][] = [
+    ["empty", ["#› Ask Codex to do anything"]],
+    ["a list", ["#› 1. 하나", "#  2. 둘", "#  3. 셋"]],
+    ["a choice", ["#› 이렇게", "#  › 1. 하나", "#  › 2. 둘"]],
+    ["a quote", ["#› 이 말을", "#  > 인용한 줄", "#  ❯ 다른 줄"]],
+    ["empty lines", ["#› 앞 줄", "#", "#", "#  뒤 줄"]],
+    ["dashes", ["#› 앞 줄", "#  ---------------", "#  뒤 줄"]],
+  ];
+  for (const [name, draft] of drafts)
+    for (let row = 0; row < draft.length; row++)
+      assert.equal(at([...above, "#", ...draft, "#", ...footer], top + row), top, `${name}, ${row}`);
+  // A message that was sent is filled as well, and what follows it is not.
+  assert.equal(at([...above, "#", "#› 적는 글", "#", ...footer], 1), undefined);
+  // No text, and a terminal that does not tell what is filled.
+  assert.equal(at([...above, "#", "#  Which color?", "#", "#  › 1. Red", "#", "#  enter submit"], top + 2), undefined);
+  assert.equal(codexInputRow(["› 적는 글", "  ? for shortcuts"], { cursorRow: 0, baseY: 0 }), undefined);
+  // It can be taller than the screen: its first row is out of sight.
+  assert.equal(at(["#› 앞", "#  줄 2", "#  줄 3", "#", ...footer], 2, 1), undefined);
+});
+
+test("what a CLI lists above its input while somebody writes is found from there", () => {
+  const claude = ["● 합성 답변입니다.", "", "    + src/a.ts", "    * reader (agent)   Reads", "    ◇ notes   A file", rule, "❯\u00a0see @", rule];
+  assert.equal(suggestionsTop(claude, 5, 0, false), 2);
+  assert.equal(suggestionsTop(claude, 5, 4, false), 4, "not above the screen");
+  assert.equal(suggestionsTop(["● 답", "  + a line of it", "", rule, "❯\u00a0", rule], 3, 0, false), 3, "a list in the answer");
+  const keys = "  enter/tab insert · esc close · ↑/↓ select";
+  const codex = ["• 합성 답변입니다.", "", "  Mentions", "  Files and tasks", "", "› src/a.ts   ./src", "  src/b.ts   ./src", "", keys];
+  assert.equal(suggestionsTop([...codex, "", "› see @a", ""], 9, 0, true), 2);
+  // A short one is filled up with empty rows.
+  assert.equal(suggestionsTop([...codex.slice(0, -1), "", "", "", keys, "", "› see @a", ""], 12, 0, true), 2);
+  // Without its title, and right below the answer.
+  assert.equal(suggestionsTop(["• 답", "", "", "› src/a.ts", "  src/b.ts", "", keys, "› @a"], 7, 0, true), 3);
+  assert.equal(suggestionsTop(["• 답", "› src/a.ts", keys, "› @a"], 3, 0, true), 1);
+  assert.equal(suggestionsTop(["• 답", "", "› draft"], 2, 0, true), 2);
+});
+
+test("a question of Claude is one also when its hints name more than its own keys", () => {
+  const plan = (footer: string) => ["  Would you like to proceed?", "", "  ❯ 1. Yes, and accept edits", "    2. No, keep planning", "", footer];
+  assert.equal(nativeChoiceDialog(plan("  ctrl+g to edit in Notepad · ~/plans/made-up.md · esc to cancel")), true);
+  assert.equal(nativeChoiceDialog(plan("  tab to amend · esc to decline")), true);
+  assert.equal(nativeChoiceDialog(plan("  esc to interrupt")), false);
 });

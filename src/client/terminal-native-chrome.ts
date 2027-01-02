@@ -326,7 +326,9 @@ export function nativeChoiceDialog(
   const after = tail
     .slice(options.at(-1)!.index + 1)
     .filter((line) => line.trim());
-  if (after.some(dialogControlRow)) return true;
+  // Claude's hints end with the one that leaves. Before it there can also be
+  // other shortcuts and the path of a plan.
+  if (after.some((line) => dialogControlRow(line) || /·\s*esc to (?:cancel|decline)\s*$/i.test(line))) return true;
   if (after.length) return false;
   const firstOptionRow = firstRow + options[0].index;
   const question = lines
@@ -495,6 +497,54 @@ export function claudeActivityStart(
   return start === undefined ? undefined : Math.max(floor, start);
 }
 
+/**
+ * The prompt of Codex's input: the first thing in the filled block in which
+ * the cursor stands. So a line of the text may begin like a prompt or a choice,
+ * and the rows below (its status can take two) need not be known.
+ */
+export function codexInputRow(
+  lines: readonly string[],
+  { cursorRow, baseY, marks }: NativeChromeFrame,
+  last = lines.length - 1,
+) {
+  if (!marks?.[cursorRow]?.filled) return;
+  let row = cursorRow;
+  while (row > Math.max(0, baseY) && marks[row - 1]?.filled) row--;
+  while (row < cursorRow && !lines[row].trim()) row++;
+  if (!codexPromptRow.test(lines[row] || "")) return;
+  // A message that was sent looks the same. The answer or the input follows it.
+  for (let below = cursorRow + 1; below <= last; below++)
+    if (/^\S/.test(lines[below]) && !solidRule.test(lines[below])) return;
+  return row;
+}
+
+/**
+ * Files, skills and the like to choose from, which a CLI lists above its input
+ * while somebody writes there: the first row of the list, or `input`, the first
+ * row of the input, when there is none.
+ */
+export function suggestionsTop(lines: readonly string[], input: number, floor: number, codex: boolean) {
+  let top = input;
+  if (!codex) {
+    // Claude marks each of them, and nothing stands between them and its input.
+    while (top > floor && /^ {2,6}[+*◇] \S/.test(lines[top - 1])) top--;
+    return top;
+  }
+  // Codex ends the list with its keys: `enter insert · esc close`.
+  if (!/\binsert\b.*\besc close\b/.test(lines[input - 1] || "")) return input;
+  // A short one is filled up with empty rows.
+  do top--;
+  while (top > floor && !lines[top - 1].trim());
+  while (top > floor && input - top < 24 && !/^ {2}Mentions\s*$/.test(lines[top])) {
+    const above = lines[top - 1];
+    if (!above.trim() && !lines[top].trim()) break;
+    if (/^\S/.test(above) && !codexPromptRow.test(above)) break;
+    top--;
+  }
+  while (top < input - 1 && !lines[top].trim()) top++;
+  return top;
+}
+
 /** A long composer can extend above the small footer search window. Follow the
  * live cursor's genuine wraps first. Cursor-positioned TUI rows have no wrap
  * flags, so those additionally need the Codex footer and input parser mode.
@@ -517,7 +567,9 @@ export function cursorComposer(
     final = frame.cursorRow;
   while (first > floor && frame.wrapped?.[first]) first--;
   while (final < last && frame.wrapped?.[final + 1]) final++;
-  if (codexPromptRow.test(lines[first] || "") && last - final <= 6) {
+  const input = codexInputRow(lines, frame, last);
+  if (input !== undefined) first = input;
+  else if (codexPromptRow.test(lines[first] || "") && last - final <= 6) {
     for (let row = final + 1; row <= last; row++)
       if (lines[row].trim() && !/^ {2,}\S/.test(lines[row]) && !solidRule.test(lines[row])) return;
   } else {
@@ -730,14 +782,15 @@ export function nativeChrome(
   const panel = codexPanelStart(lines, last, viewport, frame?.marks);
   if (panel !== undefined)
     return { start: codexStart(lines, panel, viewport), framed: true };
-  const composer = cursorComposer(lines, last, frame);
+  const box = claudeInputBox(lines, last + 1, viewport);
+  // A text in Claude's box can have a line that begins like Codex's prompt.
+  const composer = box ? undefined : cursorComposer(lines, last, frame);
   if (composer !== undefined)
     return {
       start: codexStart(lines, composer, Math.max(0, frame!.baseY)),
       framed: false,
     };
   const floor = Math.max(0, last - 45);
-  const box = claudeInputBox(lines, last + 1, viewport);
   let rule = box?.bottom ?? -1;
   // A dialog can be as tall as the screen, a composer cannot.
   const choice = lines.slice(viewport, last + 1).some((line) => selectedChoiceRow.test(line));

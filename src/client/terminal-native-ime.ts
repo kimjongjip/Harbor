@@ -77,7 +77,8 @@ export function projectNativeComposition(
         subtree: true,
         characterData: true,
       });
-      geometry.observe(surface);
+      // The surface itself has no box.
+      for (const part of surface.children) geometry.observe(part);
     }
     composing = true;
     schedule();
