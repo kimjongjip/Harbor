@@ -215,6 +215,19 @@ test(
       await page.screenshot({
         path: resolve(".cache/mobile-review/session-card-status.png"),
       });
+      // AgY tells no state of its own: at rest it waits for input like the others,
+      // and what it asks is on its screen alone.
+      const rests = { agentKind: idle.agentKind, agentState: idle.agentState };
+      Object.assign(idle, { agentKind: "antigravity", agentState: undefined });
+      f.gateway.changed();
+      const agy = cards.filter({ hasText: "배포 준비" });
+      await agy.getByText("Antigravity", { exact: true }).waitFor();
+      assert.equal(await cardColor("배포 준비"), green);
+      idle.screenAsks = true;
+      f.gateway.changed();
+      await agy.getByText("Antigravity · 확인 필요").waitFor();
+      assert.equal(await cardColor("배포 준비"), orange);
+      Object.assign(idle, rests, { screenAsks: undefined });
       idle.agentState = "working";
       f.gateway.changed();
       await cards

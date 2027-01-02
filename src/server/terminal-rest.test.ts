@@ -185,6 +185,8 @@ test("AgY's and Codex's questions that only the screen shows are no rest", async
     await asks;
     await wait(1500);
     assert.equal(one.seen(), "asks");
+    // The phone hears of it too. A Codex known from its screen alone is a shell there.
+    for (const t of terminals.mobileList()) assert.equal(!!t.screenAsks, !!t.agentKind);
     // It is drawn again, in another size: for a moment nothing is there.
     await Promise.all([one.draw([""]), two.draw([""]), three.draw([""])]);
     await Promise.all([one.draw(question), both(...command, ...choices)]);

@@ -6,6 +6,7 @@ import { claudeHookSchema, type ClaudeHookEvent } from "./claude-hooks.js";
 import { claudeWorkingFooter } from "../shared/claude-working-footer.js";
 import { codexWorkingFooter } from "../shared/codex-working-footer.js";
 import { tabActivity } from "../client/terminal-activity.js";
+import { mobileActivity } from "../client/mobile/session-activity.js";
 import type { TerminalInfo } from "../shared/types.js";
 
 const info = (id: string, extra: Partial<TerminalInfo> = {}): TerminalInfo => ({
@@ -35,6 +36,18 @@ test("a tab is red while its AI works, orange when it asks and green when it wai
   assert.equal(tabActivity(info("k", { agentKind: "antigravity", screenAsks: true, awaitsPeer: true })), "asking");
   // It tells of its work, and has a question on the screen.
   assert.equal(tabActivity(info("l", { agentKind: "antigravity", agentState: "working", screenAsks: true })), "asking");
+});
+
+test("the phone's list shows an AI in the same state as its tab on the PC", () => {
+  const names: Record<string, string> = { asking: "waiting" };
+  for (const agentKind of ["claude", "codex", "antigravity"] as const)
+    for (const agentState of [undefined, "idle", "working", "waiting"] as const)
+      for (const screen of [{}, { screenWorking: true }, { screenAsks: true }])
+        for (const awaitsPeer of [undefined, true]) {
+          const one = info("a", { agentKind, agentState, awaitsPeer, ...screen });
+          const tab = tabActivity(one);
+          assert.equal(mobileActivity(one, false, false), names[tab] ?? tab, JSON.stringify(one));
+        }
 });
 
 test("the desktop list marks an AI working from its screen only for the conversation it has open", () => {

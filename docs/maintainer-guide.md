@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.13.0)
+## 현재 기준 (2.13.1)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -90,7 +90,7 @@
   - CLI의 화면이 바뀌면 `crew-screen.test.ts`에 새 줄부터 넣는다. 실제 CLI의 줄을 쓰되 내용은 지어낸다.
 - **쉰 시간**은 백엔드가 잰다(`TerminalInfo.restsSince`, `terminal-rest.ts`). 훅, app-server, 화면 가운데 무엇으로 알았든 일이 끝난 때다. 일하거나 물을 때, AI가 없을 때, 다른 대화나 다른 CLI로 바뀌었을 때는 없다. 연결이 끊긴 사이에 끝난 일도 없다. 서버 터미널의 것은 저장하므로 Harbor를 다시 켜도 이어진다.
 - **어떻게 끝났는지**는 `restsAfter`다. 오류로 끝나면 `failed`(Claude의 `StopFailure`, Codex의 실패한 차례나 화면의 `■ …`), 사용자가 멈추면 `stopped`(Esc, `■ Conversation interrupted`)다. 둘 다 없을 때만 엄지를 든다.
-- **화면에서만 보이는 질문**은 `screenAsks`다. Codex와 agy가 입력칸 자리에 선택지를 띄우면 훅 없이도 "승인 대기"가 되고, 쉬는 것으로 세지 않는다. 쉴 때 사용자가 연 목록은 질문이 아니다. 일지와 휴대폰의 목록은 이 값을 쓰지 않는다.
+- **화면에서만 보이는 질문**은 `screenAsks`다. Codex와 agy가 입력칸 자리에 선택지를 띄우면 훅 없이도 "승인 대기"가 되고, 쉬는 것으로 세지 않는다. 쉴 때 사용자가 연 목록은 질문이 아니다. 휴대폰의 목록도 이 값을 받는다(2.13.1). 일지는 쓰지 않는다.
 - **그림을 더하거나 바꿀 때:** 네 장의 몸 크기와 발의 자리가 같아야 한다. 다르면 움직일 때 몸이 커졌다 작아졌다 한다. 테두리에 바탕색이 남으면 어두운 테마에서 흰 줄로 보인다. `crew-poses.test.ts`가 파일이 모두 있는지, 크기가 맞는지, 어느 자세도 쓰이지 않는 것이 없는지 본다. 그림을 하나라도 바꾸면 `crewEdition`도 바꾼다(모든 파일의 이름과 내용으로 만든 값이고, 틀리면 시험이 맞는 값을 알려 준다). 주소에 이 값이 붙어 있어서 브라우저가 하루 동안 옛 그림을 쓰는 일(`max-age=86400`)이 없다.
 - 말이나 설명은 그림 옆에 적지 않는다. 쉬기 시작한 때만 마우스를 올리면 나온다.
 
@@ -647,7 +647,7 @@
 - 터미널에 `agentKind`가 없으면 `watchScreenAgent`가 `TerminalScreen.codexScreen()`을 쓴다. 이 함수는 대체 화면 여부, 상태 줄 여부, 작업 표시 여부를 돌려준다.
   - 상태 줄이 보이면 `screenAgent = "codex"`가 된다. 대체 화면을 떠나면 지운다.
   - 작업 중이면 `workingConversation = ""`가 된다. 연결되지 않은 터미널은 대화 ID가 없기 때문이다.
-- `activityList()`는 `agentKind`가 없을 때만 `screenAgent`를 넣는다. `mobileList()`는 연결된 Codex에만 화면 작업 상태를 `agentState`에 쓴다. Claude는 훅 상태를 그대로 두고 `screenWorking`을 따로 보낸다(2.4.0). 휴대폰 답변 완료 알림(`MobileCompletions`)이 `Stop` 뒤 상태가 `idle`인지 보기 때문이다. 휴대폰 화면은 둘을 함께 보는 `agentWorks`·`agentWaits`(`session-activity.ts`)로 판단한다.
+- `activityList()`는 `agentKind`가 없을 때만 `screenAgent`를 넣는다. `mobileList()`는 연결된 Codex에만 화면 작업 상태를 `agentState`에 쓴다. Claude는 훅 상태를 그대로 두고 `screenWorking`을 따로 보낸다(2.4.0). 휴대폰 답변 완료 알림(`MobileCompletions`)이 `Stop` 뒤 상태가 `idle`인지 보기 때문이다. 휴대폰 화면은 둘을 함께 보는 `agentWorks`·`agentWaits`(`session-activity.ts`)로 판단한다. AI가 있는 터미널의 상태는 PC의 `tabActivity`와 같아야 하고, `terminal-activity.test.ts`가 모든 경우를 견준다. 상태를 알리지 않는 agy를 휴대폰만 "모름"(회색)으로 두었다가 2.13.1에서 없앴다.
 - Claude는 답한 뒤 1분 동안 입력이 없으면 `Notification`(`notification_type: "idle_prompt"`)을 보낸다. 승인 요청이 아니므로 `idle`로 둔다(2.4.0). 그전에는 이때 PC에 "승인 대기", 휴대폰에 "입력이나 승인을 기다리고 있습니다."가 나왔고 IDE 대화가 보내기를 거절했다.
 - `GET /api/terminals/:id/usage`는 `agentKind ?? screenAgent`로 판단한다. 대화 ID는 브라우저가 화면에서 찾은 값(`useTerminalHistorySession`)이다.
 - 상태 줄 규칙(`codexStatusTitle`, `codexFooterRow`)은 `src/shared/codex-status-line.ts`에 있다. Codex 상태 줄 형식이 바뀌면 이 파일만 고친다.

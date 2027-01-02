@@ -663,11 +663,12 @@ export class Terminals extends EventEmitter {
           agentKind === "codex" && !exited && entry.questions
             ? { ...entry.info, questions: entry.questions }
             : entry.info;
-      return !agentKind || !this.screenWorking(entry)
-        ? info
-        : agentKind === "codex"
-          ? { ...info, agentState: "working" as const }
-          : { ...info, screenWorking: true };
+      if (!agentKind) return info;
+      if (!this.screenWorking(entry))
+        return entry.asks ? { ...info, screenAsks: true } : info;
+      return agentKind === "codex"
+        ? { ...info, agentState: "working" as const }
+        : { ...info, screenWorking: true };
     });
   }
   /** A frame that is only half drawn can lack them: fewer are taken over when
