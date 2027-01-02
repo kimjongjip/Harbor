@@ -368,6 +368,7 @@ export default function CodexHistory({
           <button
             className="icon-button"
             aria-label="대화 기록 새로고침"
+            title="새로고침"
             disabled={busy}
             onClick={() => void load()}
           >

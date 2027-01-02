@@ -66,10 +66,17 @@ button:disabled,
   opacity: 0.4;
   cursor: default;
 }
+/* Grey, not a paler blue: blue is the next step, and this is none yet. */
+.primary:disabled {
+  background: var(--surface);
+  color: color-mix(in srgb, var(--text) 62%, transparent);
+  opacity: 1;
+}
 button:active:not(:disabled) {
   background: var(--fill-hover);
 }
 button:focus-visible,
+summary:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
@@ -222,9 +229,9 @@ summary {
   color: var(--muted);
 }
 .back-sessions {
-  margin-left: -12px;
-  width: 36px;
-  min-width: 36px;
+  margin: 0 -4px 0 -16px;
+  width: 44px;
+  min-width: 44px;
 }
 .session-picker {
   position: relative;
@@ -483,8 +490,8 @@ nav button {
   min-width: 17px;
   padding: 0 4px;
   border-radius: 9px;
-  background: var(--red);
-  color: var(--bg);
+  background: var(--primary-bg);
+  color: var(--on-primary);
   font-size: 12px;
   line-height: 17px;
   text-align: center;
@@ -505,7 +512,7 @@ nav button[aria-current] {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 12px;
+  padding: 2px 12px;
   flex-shrink: 0;
   border-bottom: 0;
 }
@@ -513,15 +520,36 @@ nav button[aria-current] {
   background: transparent;
   border: 0;
   padding: 5px 8px;
-  min-height: 36px;
+  min-width: 44px;
+  min-height: 40px;
   font-size: 16px;
   color: var(--muted);
 }
 .terminal-toolbar .icon-button {
-  min-height: 36px;
-  height: 36px;
-  width: 36px;
-  min-width: 36px;
+  min-height: 40px;
+  height: 40px;
+  width: 44px;
+  min-width: 44px;
+}
+:is(.view-switch, .composer-tools, .terminal-toolbar, .quota-card header) button {
+  position: relative;
+}
+:is(.view-switch, .composer-tools, .terminal-toolbar, .quota-card header)
+  button::after {
+  position: absolute;
+  inset: 50% 0 auto;
+  height: 44px;
+  transform: translateY(-50%);
+  content: "";
+}
+.quota-card header button::after {
+  inset-inline: -2px;
+}
+/* Above it are the buttons of the message: this one reaches down. */
+.composer .composer-tools button::after {
+  top: 0;
+  height: 40px;
+  transform: none;
 }
 .type-options {
   display: flex;
@@ -673,7 +701,7 @@ nav button[aria-current] {
   --activity-color: #e42939;
 }
 [data-activity="waiting"] {
-  --activity-color: #028a53;
+  --activity-color: #c25a00;
 }
 .composer {
   border-top: 0;
@@ -689,7 +717,7 @@ nav button[aria-current] {
 }
 .compose-row {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   align-items: flex-end;
 }
 .composer textarea {
@@ -763,8 +791,8 @@ nav button[aria-current] {
   flex-shrink: 0;
   font-size: 13px;
   white-space: nowrap;
-  min-height: 38px;
-  min-width: 38px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 7px 8px;
   background: var(--fill);
 }
@@ -772,8 +800,8 @@ nav button[aria-current] {
   position: relative;
   overflow: hidden;
   flex-shrink: 0;
-  width: 32px;
-  min-width: 32px;
+  width: 40px;
+  min-width: 40px;
   color: var(--muted);
   background: transparent;
 }
@@ -963,7 +991,7 @@ nav button[aria-current] {
   min-height: 30px;
   padding: 4px 14px;
   border: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   background: transparent;
   color: var(--muted);
   font-size: 14px;
@@ -1315,7 +1343,7 @@ nav button[aria-current] {
   gap: 5px;
   overflow: hidden;
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -1452,5 +1480,18 @@ nav button[aria-current] {
   }
   .quota-meter i {
     transition: none;
+  }
+  .session:active:not(:disabled) {
+    transform: none;
+  }
+}
+/* "Increase contrast" of the phone */
+@media (prefers-contrast: more) {
+  :root {
+    --muted: #2f3844;
+    --dim: #3c4653;
+    --border: #8a94a1;
+    --fill: #02204724;
+    --fill-hover: #001b3738;
   }
 }

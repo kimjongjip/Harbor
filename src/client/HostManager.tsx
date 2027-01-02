@@ -53,7 +53,7 @@ export default function HostManager(props: Props) {
         <header className="host-library-heading">
           <h1>내 서버</h1>
           <button
-            className="button primary"
+            className={`button ${editorId ? "secondary" : "primary"}`}
             disabled={!props.ready}
             onClick={() => setEditorId("new")}
           >
@@ -124,6 +124,7 @@ export default function HostManager(props: Props) {
                 <button
                   className="icon-button"
                   aria-label={`${host.name} 설정`}
+                  title="서버 설정"
                   onClick={(e) => {
                     e.stopPropagation();
                     props.onSelect(host.id);
@@ -309,6 +310,7 @@ function HostEditor({
         <button
           className="icon-button"
           aria-label="서버 설정 닫기"
+          title="닫기"
           onClick={onClose}
         >
           <X size={18} />

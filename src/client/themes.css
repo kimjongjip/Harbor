@@ -86,7 +86,7 @@ select {
   border-color: var(--border);
   color-scheme: var(--color-scheme);
 }
-input:focus,
+input:not([type="checkbox"], [type="radio"], [type="range"]):focus,
 textarea:focus,
 select:focus {
   border-color: var(--accent) !important;

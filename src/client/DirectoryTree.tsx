@@ -346,6 +346,7 @@ export default function DirectoryTree({
         <button
           className="icon-button compact"
           aria-label="탐색기 새로고침"
+          title="새로고침"
           disabled={busy || !host}
           onClick={() => void load(root?.path || address)}
         >
@@ -387,7 +388,7 @@ export default function DirectoryTree({
             placeholder: "경로나 이름 입력",
           }}
         />
-        <button className="icon-button compact" aria-label="폴더로 이동">
+        <button className="icon-button compact" aria-label="폴더로 이동" title="이동 (Enter)">
           <ChevronRight size={14} />
         </button>
       </form>

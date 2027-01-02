@@ -683,10 +683,6 @@ textarea.flat-input:focus {
 .harbor-app .harbor-side-switch .teams-tab {
   min-width: 2.9em;
 }
-.harbor-app .harbor-side-switch .teams-tab .harbor-count {
-  right: auto;
-  left: calc(50% + 4px);
-}
 
 /* What stands where a room or the page could not be drawn */
 .teams-broken {
@@ -824,11 +820,13 @@ textarea.flat-input:focus {
   color: var(--success);
 }
 .terminal-tab.team-tab .team-tab-close {
-  padding: 4px 6px 4px 2px;
-  opacity: 0.7;
+  justify-content: center;
+  min-width: 24px;
+  padding: 4px;
+  border-radius: 6px;
 }
 .terminal-tab.team-tab .team-tab-close:hover {
-  opacity: 1;
+  background: var(--fill);
 }
 .terminal-card.team-card {
   background: var(--bg);

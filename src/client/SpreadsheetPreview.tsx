@@ -20,6 +20,7 @@ import {
   type Workbook,
 } from "./office/xlsx";
 import "./office/office-preview.css";
+import { tabKeys, tabStop } from "./tab-keys";
 
 /** Larger workbooks are offered for download instead of being read into memory. */
 const WORKBOOK_LIMIT = 100 * 1024 * 1024;
@@ -412,12 +413,13 @@ export default function SpreadsheetPreview({
       )}
       {notes.length > 0 && <p className="sheet-note">{notes.join(" ")}</p>}
       {book && book.sheets.length > 0 && (
-        <div className="sheet-tabs" role="tablist" aria-label="시트">
+        <div className="sheet-tabs" role="tablist" aria-label="시트" onKeyDown={tabKeys}>
           {book.sheets.map((s, i) => (
             <button
               key={i}
               role="tab"
               aria-selected={i === index}
+              tabIndex={tabStop(i === index)}
               className={s.hidden ? "hidden-sheet" : undefined}
               title={s.hidden ? `${s.name} · 숨김 시트` : s.kind === "chartsheet" ? `${s.name} · 차트 시트` : s.name}
               onClick={() => setIndex(i)}

@@ -50,12 +50,7 @@ select,
 a {
   outline: none;
 }
-button:focus-visible,
-a:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-input:focus,
+input:not([type="checkbox"], [type="radio"], [type="range"]):focus,
 textarea:focus,
 select:focus {
   border-color: var(--accent) !important;
@@ -162,7 +157,7 @@ small {
 }
 .brand strong {
   font-size: calc(var(--ui-font-size, 14px) * 25 / 12);
-  font-weight: 750;
+  font-weight: 700;
   letter-spacing: -1px;
   line-height: 1;
 }
@@ -529,6 +524,14 @@ small {
 }
 .button.primary:hover:not(:disabled) {
   background: var(--primary-hover);
+}
+/* For what is always there beside the action of the page itself */
+.button.tonal {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.button.tonal:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 12%, var(--accent-soft));
 }
 .button.secondary {
   background: var(--fill);
@@ -1205,7 +1208,7 @@ small {
   background: var(--panel);
   width: 43px;
   height: 43px;
-  border-radius: 11px;
+  border-radius: 12px;
   display: grid;
   place-items: center;
   margin-bottom: 3px;
@@ -1243,7 +1246,7 @@ small {
 }
 .empty-board {
   border: 1px solid var(--border);
-  border-radius: 11px;
+  border-radius: 12px;
   flex: 1;
   min-height: 310px;
   background:
@@ -2004,8 +2007,10 @@ small {
 .terminal-tab button:last-child {
   padding-left: 2px;
 }
-/* Tab dot: red while the AI works or talks with another session, green when it
-   waits for input. */
+/* Tab dot: red while the AI works or talks with another session, orange when it
+   needs an answer, green when it waits for input. Red and green look alike to
+   some, so each has its own shape as well: a ring around it, a square on its
+   corner, a plain dot. */
 .tab-activity-dot {
   display: inline-block;
   width: 6px;
@@ -2017,6 +2022,12 @@ small {
 .tab-activity-dot.working,
 .tab-activity-dot.talking {
   background: var(--red);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 26%, transparent);
+}
+.tab-activity-dot.asking {
+  border-radius: 1px;
+  background: var(--warning);
+  transform: rotate(45deg) scale(1.15);
 }
 .tab-activity-dot.ready {
   background: var(--success);

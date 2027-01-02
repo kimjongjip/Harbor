@@ -1,6 +1,6 @@
 # Harbor 개발·Git 게시·배포 절차
 
-## 현재 기준 (2.11.1)
+## 현재 기준 (2.13.0)
 
 2.0.19는 앱 전체를 1.18.55 코드로 되돌린 배포다(`5152b4d`). 2.0.0~2.0.18의 서버 상주 작업 공간·관리형 대화 탭·여러 AI 질문·worktree 검토 코드는 현재 없다. 아래 1.x 메모는 해당 버전의 구현 기록이며, 이후 바뀐 내용은 항목 안에 현재 동작을 덧붙였다. 2.0.20 이후의 변경은 [CHANGELOG](../CHANGELOG.md)와 이 절을 기준으로 한다.
 
@@ -19,7 +19,7 @@
 사용자가 토스를 참고해 앱과 PC 화면 전체를 다듬어 달라고 했다. PC와 휴대폰이 같은 규칙을 쓴다. 새 화면도 이것을 따른다.
 
 - **선이 아니라 바탕의 차이로 나눈다.** 바닥은 회색(`--page`), 읽고 만지는 것은 그 위의 흰 판(`--bg`)이다. 판 안의 줄 사이는 여백으로 나눈다. `1px solid`를 새로 넣지 않는다. 표와, 위아래로 스크롤되는 것의 경계만 예외다.
-- **약한 단추와 입력칸은 `--fill`**(누르거나 올리면 `--fill-hover`). 반투명이라 회색 바닥과 흰 판 어디에나 맞는다. 고른 것은 `--lift`에 옅은 그림자, 화면 안의 탭은 글자색을 뒤집은 알약(`--text` 바탕, `--bg` 글자)이다.
+- **약한 단추와 입력칸은 `--fill`**(누르거나 올리면 `--fill-hover`). 반투명이라 회색 바닥과 흰 판 어디에나 맞는다. 고른 것은 `--lift`에 옅은 그림자, 내용을 거르는 것은 글자색을 뒤집은 알약(`--text` 바탕, `--bg` 글자)이다.
 - **파란색은 그 화면에서 할 일 하나에만 쓴다**(`--primary-bg`). 링크와 글 단추는 `--accent`. 나머지 색은 상태를 뜻할 때만 쓴다: 빨강은 작업 중과 실패, 초록은 입력 대기와 성공, 주황은 사용자의 답이 필요한 것. 보라는 토론방이다.
 - **모서리:** 배지 6, 작은 단추 8~10, 단추와 입력칸 10~12, 카드 16~20, 대화 상자 20. 떠 있는 것만 그림자(`0 8px 28px #0000001f`)를 갖고 테두리는 없다.
 - **글자:** 제목은 굵고 크게, 설명은 `--muted`, 때와 곳은 `--dim`. PC는 화면 글자 크기의 11/12, 휴대폰은 12px보다 작게 쓰지 않는다. 보통 글자의 대비는 어느 테마에서나 4.5를 넘는다.
@@ -38,6 +38,28 @@
 - 12px보다 작은 글자. 배지의 숫자, 사용자가 정한 글자 크기를 따르는 코드와 터미널 줄만 예외다. 제목 아래의 작은 줄은 하나까지다.
 
 남기는 것은 잃거나 되돌릴 수 없는 일의 경고, 오류의 뜻과 다음에 할 일, 사용자의 답이 필요한 상태, 이름, 사용자가 찾는 숫자(한도와 다시 차는 때, 컨텍스트, 비용), 시각, 화면 낭독기를 위한 이름이다. 가끔 필요한 자세한 것은 그 요소의 `title`에 둔다(PC만). 시각은 `src/client/when.ts`의 `clock`("15:12")과 `when`("어제 15:12")으로만 쓴다. 브라우저의 한국어 형식은 판마다 다르다("PM 3:12").
+
+### 공식 디자인 문서에서 가져온 규칙 (2.13.0)
+
+사용자가 애플, 구글, 마이크로소프트의 공식 디자인 문서를 읽고 더 낫게 고쳐 달라고 했다. 읽은 것은 [Apple HIG](https://developer.apple.com/design/human-interface-guidelines), [Material 3](https://m3.material.io)(사이트가 글로 읽히지 않아 공개된 토큰과 Android 문서로 보았다), [Fluent 2](https://fluent2.microsoft.design)와 [Windows 디자인](https://learn.microsoft.com/windows/apps/design/)이다. 색과 모서리와 여백은 위의 규칙(토스)을 그대로 쓰고, 세 문서가 함께 요구하는 것만 가져왔다. 여러 화면에 걸친 것은 `access.css`(PC)와 `mobile.css`에 있다.
+
+| 규칙 | 문서의 기준 | Harbor에서 |
+|---|---|---|
+| 누르는 자리 | Apple 휴대폰 44, Mac 28(최소 20). Material 48. Fluent 웹 44 | PC 28px, 휴대폰 44px(입력칸 둘레는 40px). 줄이 낮으면 글자는 두고 `::after`로 자리만 넓힌다. 이웃 버튼의 자리를 덮지 않는지 본다 |
+| 색만으로 알리지 않기 | 세 문서 모두 | 탭의 점은 상태마다 모양도 다르다. 작업 중은 고리가 있는 점, 답이 필요하면 마름모, 쉬면 점, 셸은 빈 고리 |
+| 중요한 버튼 하나 | Apple "한두 개", Fluent "하나" | 늘 떠 있는 버튼은 `.button.tonal`, 그 화면의 할 일만 `.button.primary`. 못 누르는 primary는 회색 |
+| 키보드의 자리 | Apple 포커스 고리, Fluent 2px | 누르는 것은 2px 고리 하나(`access.css`), 입력칸은 테두리. `outline: none`을 쓰면 다른 표시를 꼭 둔다 |
+| 탭 줄 | Fluent: 안에서는 화살표, 밖으로는 Tab | `role="tablist"`에는 `tab-keys.ts`의 `tabKeys`와 `tabStop`을 단다 |
+| 창 | Apple, Fluent: 첫 요소로 가고, 안에 머물고, 연 곳으로 돌아간다 | `Modal`이 한다. 첫 입력칸, 없으면 닫기 버튼. 조합 중인 Esc는 무시한다 |
+| 아이콘만 있는 버튼 | Fluent: 이름과 툴팁 | `aria-label`과 `title` 둘 다 |
+| 배지 | Apple: 꼭 필요한 것에만, Material: 아이콘의 모서리 | 아이콘의 오른쪽 위 모서리만 덮는다 |
+| 움직임 | Fluent 들어올 때 (0,0,0,1), Apple 동작 줄이기 | 창만 0.25초. 끝없이 도는 것은 여전히 넣지 않는다 |
+| 고대비 | Windows 대비 테마, Apple 대비 높이기 | `forced-colors`에서는 바탕의 차이가 사라지므로 선과 시스템의 선택 색을 쓴다. `prefers-contrast`에서는 흐린 글자를 진하게 한다 |
+
+- 가져오지 않은 것: Material의 색 체계와 물결, Fluent의 4px 모서리와 Windows의 반투명 바탕, 48px 단추. 지금의 모습과 맞지 않거나 PC에서 너무 크다.
+- 한 페이지 안에서 부분을 바꾸는 탭은 밑줄(팀 방, 노트), 내용을 거르는 것은 뒤집은 알약(일지의 프로젝트), 둘이나 셋 가운데 하나를 고르는 것은 `--fill` 위의 `--lift`다.
+- `label` 하나에 입력칸과 체크 칸을 함께 넣지 않는다. 글자를 누르면 첫 칸으로 간다.
+- 시험은 `access.browser.test.ts`다. 모든 화면을 재는 도구는 저장소에 없다.
 
 ### 캐릭터 그림과 움직임 (2.11.0)
 
@@ -643,7 +665,7 @@
 
 ### 터미널 탭의 작업 상태 점 (2.0.81)
 
-- `tabActivity(info)`(`terminal-activity.ts`): 종료·연결 끊김 → `offline`, `agentState === "working"` 또는 `screenWorking` → `working`(빨강, `--red`; 화면에 질문이 떠 있으면(`screenAsks`) 아니다), `awaitsPeer` → `talking`(빨강, 2.10.2), `agentKind`가 있으면 `ready`(초록, `--success`; 승인 대기 포함), 그 밖에는 `shell`(빈 원). 탭의 `.tab-activity-dot[data-activity]`로 그린다.
+- `tabActivity(info)`(`terminal-activity.ts`): 종료·연결 끊김 → `offline`, `agentState === "working"` 또는 `screenWorking` → `working`(빨강, `--red`; 화면에 질문이 떠 있으면(`screenAsks`) 아니다), `agentState === "waiting"`이나 `screenAsks` → `asking`(주황 마름모, `--warning`, 2.13.0), `awaitsPeer` → `talking`(빨강, 2.10.2), `agentKind`가 있으면 `ready`(초록, `--success`), 그 밖에는 `shell`(빈 원). 탭의 `.tab-activity-dot[data-activity]`로 그린다.
 - `screenWorking`은 저장하지 않고 상태를 보낼 때만 붙인다. `Terminals.activityList()`가 Codex 화면의 작업 표시줄이 지금 열린 대화(`agentSessionId` 또는 `resumeThreadId`)에 대한 것일 때만 붙인다. 승인 대기 중에는 붙이지 않는다. 휴대폰의 `mobileList()`는 같은 조건으로 `agentState`를 `working`으로 바꿔 보낸다. 데스크톱은 `agentState`를 그대로 두어 대화 화면의 판단에 영향을 주지 않는다.
 - Codex 화면 검사(`codexWorking`, 출력 후 200ms)가 바뀌면 `mobileActivity`가 나고, 데스크톱도 `broadcastState`로 상태를 다시 보낸다.
 

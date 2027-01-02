@@ -297,7 +297,7 @@ export function NewTerminalDialog({
             </label>
           )}
           {host?.kind === "ssh" && (
-            <label className="field">
+            <div className="field">
               SSH 비밀번호
               <input
                 aria-label="SSH 비밀번호"
@@ -312,16 +312,18 @@ export function NewTerminalDialog({
                 onChange={(e) => setPassword(e.target.value)}
               />
               {credentialStorageAvailable && (
-                <span className="host-check">
+                // Its own label: in that of the password a click on these words
+                // went to the password.
+                <label className="host-check">
                   <input
                     type="checkbox"
                     checked={savePassword}
                     onChange={(e) => setSavePassword(e.target.checked)}
                   />
                   이 컴퓨터에 로그인 저장
-                </span>
+                </label>
               )}
-            </label>
+            </div>
           )}
           <label className="field">
             시작할 프로그램

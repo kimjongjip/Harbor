@@ -211,6 +211,20 @@
 .terminal-compact .terminal-card-header > button:not(.terminal-project) {
   flex-shrink: 0;
 }
+/* A narrow pane keeps every button, also the one that closes it. The state is
+   in the tab as well. */
+.terminal-compact .terminal-card-header {
+  container-type: inline-size;
+}
+@container (max-width: 440px) {
+  .harbor-app .terminal-compact .terminal-card-title {
+    min-width: 40px;
+  }
+  .harbor-app .terminal-compact .terminal-agent-state,
+  .terminal-compact .terminal-project > span {
+    display: none;
+  }
+}
 .terminal-compact .terminal-card-header .icon-button.compact,
 .terminal-compact .terminal-toolbar-actions .icon-button.compact {
   width: 24px;

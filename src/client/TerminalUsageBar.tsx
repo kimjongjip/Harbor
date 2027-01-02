@@ -21,6 +21,7 @@ import type { CrewPose } from "./crew-poses";
 import { screenPose } from "./crew-screen";
 import type { LiveDrafts } from "./live-drafts";
 import { clock, when } from "./when";
+import { tabKeys, tabStop } from "./tab-keys";
 
 interface Props {
   onRosterShown?(key: string | undefined): void;
@@ -307,7 +308,12 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
       />
       <header className="terminal-usage-header">
         {!collapsed && (
-          <div className="terminal-usage-views" role="tablist" aria-label="Harbor 패널 보기">
+          <div
+            className="terminal-usage-views"
+            role="tablist"
+            aria-label="Harbor 패널 보기"
+            onKeyDown={tabKeys}
+          >
             {([
               ["status", "상태"],
               ["shell", "셸", "이 서버의 셸"],
@@ -317,6 +323,7 @@ export const TerminalUsageBar = memo(function TerminalUsageBar({
                 type="button"
                 role="tab"
                 aria-selected={view === value}
+                tabIndex={tabStop(view === value)}
                 title={title}
                 onClick={() => {
                   setView(value);

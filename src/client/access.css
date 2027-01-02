@@ -1,0 +1,133 @@
+/* What the design guides of Apple (Human Interface Guidelines), Google
+   (Material 3) and Microsoft (Fluent 2) ask of every screen alike. Loaded last;
+   docs/maintainer-guide.md says which rule comes from where. */
+
+/* Where the keyboard is. One ring for everything that can be pressed; a field
+   shows it on its edge (styles.css). */
+:where(
+    button,
+    a,
+    summary,
+    input:is([type="checkbox"], [type="radio"], [type="range"]),
+    [tabindex="0"]:not(input, textarea, select)
+  ):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* A row of tabs cuts off what stands outside it. */
+.terminal-tab > button:focus-visible,
+.ide-tab > button:focus-visible,
+.sheet-tabs > button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* At least 28px to press, also where the words alone are lower. Nothing moves:
+   the area only reaches over the empty space around the words. */
+.insights-heading,
+.terminal-project,
+.inbox-source > button,
+.journal-where button,
+.journal-figure > div:first-child button,
+.team-room button.team-name,
+.skill-card-source a,
+.skill-card-details summary,
+.mobile-settings summary,
+.harbor-error > button {
+  position: relative;
+}
+.insights-heading::after,
+.terminal-project::after,
+.inbox-source > button::after,
+.journal-where button::after,
+.journal-figure > div:first-child button::after,
+.team-room button.team-name::after,
+.skill-card-source a::after,
+.skill-card-details summary::after,
+.mobile-settings summary::after,
+.harbor-error > button::after {
+  position: absolute;
+  top: 50%;
+  right: -3px;
+  left: -3px;
+  height: 28px;
+  transform: translateY(-50%);
+  content: "";
+}
+
+/* What cannot be pressed now is grey, not a paler blue: blue is the next step. */
+.button.primary:disabled {
+  background: var(--fill);
+  color: color-mix(in srgb, var(--text) 62%, transparent);
+  opacity: 1;
+}
+
+/* A window comes quickly and settles slowly. */
+.modal-backdrop {
+  animation: backdrop-in 0.15s linear;
+}
+.modal {
+  animation: modal-in 0.25s cubic-bezier(0, 0, 0, 1);
+}
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes modal-in {
+  from {
+    transform: translateY(12px) scale(0.985);
+  }
+}
+
+/* "Increase contrast" of the system. The dark themes set their colours on the
+   element itself, so this has to be stronger. */
+@media (prefers-contrast: more) {
+  :root {
+    --muted: color-mix(in srgb, var(--text) 88%, var(--bg)) !important;
+    --dim: color-mix(in srgb, var(--text) 80%, var(--bg)) !important;
+    --border: color-mix(in srgb, var(--text) 45%, var(--bg)) !important;
+    --fill: color-mix(in srgb, var(--text) 14%, transparent) !important;
+    --fill-hover: color-mix(in srgb, var(--text) 24%, transparent) !important;
+  }
+}
+
+/* The contrast themes of Windows paint every background alike, so what was told
+   by a tone needs a line, and what is chosen the colour of the system. */
+@media (forced-colors: active) {
+  button,
+  .button,
+  .modal,
+  .terminal-card,
+  .host-profile-card {
+    border: 1px solid ButtonBorder;
+  }
+  :is(button, [role="tab"]):is(
+      [aria-pressed="true"],
+      [aria-selected="true"],
+      [aria-current],
+      .active
+    ),
+  .harbor-session-item.active > button:first-child {
+    forced-color-adjust: none;
+    background: Highlight !important;
+    color: HighlightText !important;
+  }
+  :is(button, [role="tab"]):is(
+      [aria-pressed="true"],
+      [aria-selected="true"],
+      [aria-current],
+      .active
+    )
+    > :not(.tab-activity-dot),
+  .harbor-session-item.active > button:first-child > * {
+    color: inherit !important;
+  }
+  .tab-activity-dot,
+  .harbor-online,
+  .harbor-service i,
+  .quota-meter,
+  .quota-meter i,
+  progress {
+    forced-color-adjust: none;
+  }
+}

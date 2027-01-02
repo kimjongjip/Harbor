@@ -182,7 +182,7 @@ export function Fold({
       <button type="button" aria-expanded={shown} onClick={() => setShown(!shown)}>
         <ChevronRight size={14} aria-hidden="true" />
         <span>{title}</span>
-        {note && <small>{note}</small>}
+        {note && <small title={typeof note === "string" ? note : undefined}>{note}</small>}
       </button>
       {shown && children()}
     </div>

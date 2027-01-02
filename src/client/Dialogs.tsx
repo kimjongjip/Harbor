@@ -63,11 +63,19 @@ export function Modal({
   useEffect(() => {
     const previous = document.activeElement as HTMLElement;
     const root = ref.current!;
-    const first = root.querySelector<HTMLElement>(
-      "input:not([type=hidden]),textarea,select,button",
-    );
-    first?.focus();
+    // Where the work starts: the first field to write in, if there is one.
+    if (!root.contains(previous))
+      (
+        root.querySelector<HTMLElement>(
+          "input:not([type]):not(:disabled),input[type=text]:not(:disabled),textarea:not(:disabled)",
+        ) ||
+        root.querySelector<HTMLElement>("input:not([type=hidden]),textarea,select,button")
+      )?.focus();
     const onKey = (e: KeyboardEvent) => {
+      // While a syllable is put together, Esc belongs to the input method.
+      if (e.isComposing) return;
+      // A window over this one has the keyboard.
+      if ([...document.querySelectorAll(".modal")].at(-1) !== root) return;
       if (e.key === "Escape") closeRef.current();
       if (e.key !== "Tab") return;
       const focusable = [
@@ -77,6 +85,12 @@ export function Modal({
       ].filter((el) => el.getClientRects().length);
       const first = focusable[0],
         last = focusable.at(-1);
+      // What had the focus is gone or was switched off: back into the window.
+      if (!root.contains(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first)?.focus();
+        return;
+      }
       if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last?.focus();
@@ -117,6 +131,7 @@ export function Modal({
             type="button"
             className="icon-button"
             aria-label="창 닫기"
+            title="닫기 (Esc)"
             onClick={onClose}
           >
             <X size={19} />

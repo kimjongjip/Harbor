@@ -53,7 +53,7 @@
 }
 .team-question > small {
   color: var(--warning);
-  font-weight: 650;
+  font-weight: 600;
 }
 .team-question > p {
   margin: 3px 0 4px;
@@ -140,7 +140,7 @@
   display: none;
 }
 .team-crew b {
-  font-weight: 650;
+  font-weight: 600;
 }
 .team-crew b::before {
   content: "";

@@ -19,6 +19,7 @@ import { useNotifications } from "./Notifications";
 import { ReportNoticeDialog } from "./ReportNotifications";
 import { TeamAskBox } from "./TeamAsk";
 import { when } from "./when";
+import { tabKeys, tabStop } from "./tab-keys";
 
 export type InboxTab = "requests" | "messages" | "notifications";
 const noticeAction = {
@@ -235,15 +236,22 @@ export default function WorkspaceInbox({
         <button
           className="icon-button inbox-close"
           aria-label="받은함 닫기"
+          title="닫기"
           onClick={onClose}
         >
           <X size={16} />
         </button>
       </header>
-      <div className="inbox-tabs" role="tablist" aria-label="받은함 종류">
+      <div
+        className="inbox-tabs"
+        role="tablist"
+        aria-label="받은함 종류"
+        onKeyDown={tabKeys}
+      >
         <button
           role="tab"
           aria-selected={tab === "requests"}
+          tabIndex={tabStop(tab === "requests")}
           onClick={() => onTab("requests")}
         >
           <CircleHelp size={14} />
@@ -252,6 +260,7 @@ export default function WorkspaceInbox({
         <button
           role="tab"
           aria-selected={tab === "messages"}
+          tabIndex={tabStop(tab === "messages")}
           onClick={() => onTab("messages")}
         >
           <MessageSquare size={14} />
@@ -260,6 +269,7 @@ export default function WorkspaceInbox({
         <button
           role="tab"
           aria-selected={tab === "notifications"}
+          tabIndex={tabStop(tab === "notifications")}
           onClick={() => onTab("notifications")}
         >
           <Bell size={14} />

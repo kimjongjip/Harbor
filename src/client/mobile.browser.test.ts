@@ -201,14 +201,14 @@ test(
       assert.match((await previewResponse.json()).data, /READY/);
       const cards = page.locator(".session.card:visible");
       assert.equal(await cards.count(), 3);
-      // Green waits for input and red works: the tile at the front shows it.
+      // Orange needs an answer, green waits for input and red works: the tile at the front shows it.
       const cardColor = (title: string) =>
         cards
           .filter({ has: page.getByText(title, { exact: true }) })
           .locator(".session-icon")
           .evaluate((el) => getComputedStyle(el).color);
-      const [green, red] = ["rgb(2, 138, 83)", "rgb(228, 41, 57)"];
-      assert.equal(await cardColor("테스트 Codex"), green);
+      const [green, red, orange] = ["rgb(2, 138, 83)", "rgb(228, 41, 57)", "rgb(194, 90, 0)"];
+      assert.equal(await cardColor("테스트 Codex"), orange);
       assert.equal(await cardColor("번역 모델"), red);
       assert.equal(await cardColor("배포 준비"), green);
       await mkdir(resolve(".cache/mobile-review"), { recursive: true });

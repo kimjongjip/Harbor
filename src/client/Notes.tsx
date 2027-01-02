@@ -45,6 +45,7 @@ import { api } from "./api";
 import { Modal } from "./Dialogs";
 import { when } from "./when";
 import "./notes.css";
+import { tabKeys, tabStop } from "./tab-keys";
 
 /** Who wrote a line, in one part: the talk, or the CLI of one without a name.
  * noteAuthorLabel has the server and the rest, for the line's `title`. */
@@ -1000,12 +1001,14 @@ export function NotesPage({
             </ul>
           </section>
         )}
-        <div className="notes-tabs" role="tablist">
+        <div className="notes-tabs" role="tablist" aria-label="노트 보기" onKeyDown={tabKeys}>
           {tabs.map(([key, label, lines]) => (
             <button
               key={key}
               role="tab"
               aria-selected={!query.trim() && tab === key}
+              // A search shows all of them: none is chosen, and the last stays the way in.
+              tabIndex={tabStop(tab === key)}
               onClick={() => {
                 setTab(key);
                 setQuery("");

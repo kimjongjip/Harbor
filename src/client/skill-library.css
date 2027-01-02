@@ -51,6 +51,7 @@
 .skill-help > summary,
 .skill-install-roots > summary,
 .context-advanced > summary {
+  padding: 4px 0;
   cursor: pointer;
   color: var(--muted);
   font-size: 13px;

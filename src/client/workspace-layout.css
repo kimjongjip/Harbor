@@ -46,15 +46,11 @@
   flex-shrink: 0;
 }
 .harbor-app .harbor-side-bottom {
-  padding: 6px 16px;
+  padding: 6px 16px 12px;
   flex-shrink: 0;
 }
-.harbor-app .sidebar-collapse {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 10px 16px 14px;
-  flex-shrink: 0;
+.harbor-app .harbor-side-bottom button {
+  min-height: 32px;
 }
 .harbor-app .connection-overview {
   padding: 9px 14px;
@@ -146,6 +142,10 @@
 .harbor-app .harbor-side-switch .harbor-count {
   position: absolute;
   top: 1px;
-  right: 3px;
-  padding: 1px 4px;
+  left: min(calc(50% + 5px), calc(100% - 17px));
+  min-width: 16px;
+  padding: 0 4px;
+  font-size: calc(var(--ui-font-size, 14px) * 10 / 12);
+  line-height: 16px;
+  text-align: center;
 }

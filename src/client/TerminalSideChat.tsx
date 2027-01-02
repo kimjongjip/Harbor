@@ -571,7 +571,7 @@ export function TerminalSideChat({
               >
                 {wide ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
               </button>
-              <button type="button" aria-label="옆 대화 닫기" onClick={close}>
+              <button type="button" aria-label="옆 대화 닫기" title="닫기" onClick={close}>
                 <X size={17} />
               </button>
             </header>

@@ -27,7 +27,7 @@
   align-items: center;
   gap: 8px;
   font-size: calc(var(--ui-font-size, 14px) * 21 / 12);
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.7px;
 }
 .terminal-workspace-heading p {
@@ -242,7 +242,7 @@
 .explorer-header b {
   flex: 1;
   white-space: nowrap;
-  font-weight: 650;
+  font-weight: 600;
 }
 .explorer-path {
   display: flex;
@@ -307,9 +307,12 @@
 .explorer-footer button {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  min-height: 28px;
 }
 .explorer-footer input {
+  width: 16px;
+  height: 16px;
   margin: 0;
   accent-color: var(--accent);
 }

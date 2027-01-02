@@ -113,7 +113,7 @@
   min-width: 0;
   padding: 3px 7px 3px 1px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: color-mix(in srgb, var(--bg) 55%, transparent);
 }
 .crew-agent-name {

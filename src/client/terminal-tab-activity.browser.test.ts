@@ -9,7 +9,7 @@ import { build } from "esbuild";
 import { _electron } from "playwright";
 
 test(
-  "terminal tabs show a red dot while the AI works and a green one when it waits for input",
+  "terminal tabs show a red dot while the AI works, an orange one when it asks and a green one when it waits for input",
   { skip: process.platform !== "win32", timeout: 90000 },
   async () => {
     const root = resolve(".cache/tab-activity-browser-tests");
@@ -94,14 +94,15 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
                   fill: style.backgroundColor,
                   size: style.width,
                   title: dot.title,
+                  shape: `${style.borderRadius} ${style.boxShadow === "none" ? "" : "ring"}`,
                 },
               ];
             }),
           ),
         );
       // The theme's colours, resolved the way the dots resolve them.
-      const [red, green] = await page.evaluate(() =>
-        ["--red", "--success"].map((variable) => {
+      const [red, green, orange] = await page.evaluate(() =>
+        ["--red", "--success", "--warning"].map((variable) => {
           const probe = document.createElement("span");
           probe.style.background = `var(${variable})`;
           document.body.appendChild(probe);
@@ -110,17 +111,21 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><TypographyPro
           return value;
         }),
       );
-      const colors = { red, green };
+      const colors = { red, green, orange };
       assert.notEqual(colors.red, colors.green);
       const before = await dots();
       assert.deepEqual(
         Object.fromEntries(Object.entries(before).map(([id, d]) => [id, d.activity])),
-        { t1: "working", t2: "ready", t3: "ready", t4: "working", t5: "shell", t6: "offline", t7: "working", t8: "talking" },
+        { t1: "working", t2: "ready", t3: "asking", t4: "working", t5: "shell", t6: "offline", t7: "working", t8: "talking" },
       );
       assert.equal(before.t1.fill, colors.red);
       assert.equal(before.t4.fill, colors.red);
       assert.equal(before.t2.fill, colors.green);
-      assert.equal(before.t3.fill, colors.green);
+      assert.equal(before.t3.fill, colors.orange);
+      assert.equal(before.t3.title, "승인 대기");
+      // Red and green look alike to some: each state has its own shape too.
+      const shapes = [before.t1, before.t2, before.t3].map((dot) => dot.shape);
+      assert.equal(new Set(shapes).size, 3, shapes.join(" / "));
       assert.equal(before.t5.fill, "rgba(0, 0, 0, 0)", "a plain shell is only a ring");
       assert.equal(before.t1.size, "6px");
       assert.equal(before.t1.title, "작업 중");

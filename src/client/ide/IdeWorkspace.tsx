@@ -49,6 +49,7 @@ import {
   isMarkdownFile,
   type MarkdownRenderer,
 } from "./MarkdownReading";
+import { tabKeys, tabStop } from "../tab-keys";
 
 interface TextDocument {
   kind: "text";
@@ -891,7 +892,7 @@ export default function IdeWorkspace({
         </div>
       </ResizableSidebar>
       <div className="ide-main">
-        <div className="ide-tabs" role="tablist" aria-label="열린 파일">
+        <div className="ide-tabs" role="tablist" aria-label="열린 파일" onKeyDown={tabKeys}>
           {documents.map((doc) => (
             <div
               className={`ide-tab ${active?.key === doc.key ? "active" : ""}`}
@@ -900,6 +901,7 @@ export default function IdeWorkspace({
               <button
                 role="tab"
                 aria-selected={active?.key === doc.key}
+                tabIndex={tabStop(active?.key === doc.key)}
                 title={`${doc.hostLabel || doc.file.hostId} · ${doc.file.path}`}
                 onClick={() =>
                   setPanes((old) =>

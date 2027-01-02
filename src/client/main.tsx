@@ -11,6 +11,7 @@ import { ThemeProvider } from "./Theme";
 import { NotificationsProvider } from "./Notifications";
 import { TypographyProvider } from "./Typography";
 import "./typography.css";
+import "./access.css";
 import { remoteDesktop } from "./desktop-session";
 import DesktopConnectGate from "./DesktopConnectGate";
 import {

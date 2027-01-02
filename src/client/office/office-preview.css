@@ -15,7 +15,7 @@
   --sheet-head-text: #4b5563;
   --sheet-accent: #1f7a4d;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 8px;
   overflow: hidden;
   background: #fff;
   color: #111827;
@@ -198,7 +198,7 @@
   overscroll-behavior: contain;
   padding: 18px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 8px;
   background: #e5e7eb;
 }
 .docx-page {

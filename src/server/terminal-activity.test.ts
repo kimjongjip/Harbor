@@ -18,11 +18,11 @@ const info = (id: string, extra: Partial<TerminalInfo> = {}): TerminalInfo => ({
   ...extra,
 });
 
-test("a tab is red while its AI works and green when it waits for input", () => {
+test("a tab is red while its AI works, orange when it asks and green when it waits for input", () => {
   assert.equal(tabActivity(info("a", { agentKind: "claude", agentState: "working" })), "working");
   assert.equal(tabActivity(info("b", { agentKind: "codex", agentState: "idle" })), "ready");
-  // Asking for approval or an answer is waiting for the user as well.
-  assert.equal(tabActivity(info("c", { agentKind: "claude", agentState: "waiting" })), "ready");
+  // It goes on only with an approval or an answer.
+  assert.equal(tabActivity(info("c", { agentKind: "claude", agentState: "waiting" })), "asking");
   // Codex that only shows its working footer on screen.
   assert.equal(tabActivity(info("d", { agentKind: "codex", screenWorking: true })), "working");
   assert.equal(tabActivity(info("e", { agentKind: "codex" })), "ready");
@@ -31,10 +31,10 @@ test("a tab is red while its AI works and green when it waits for input", () => 
   assert.equal(tabActivity(info("h", { agentKind: "claude", exited: true })), "offline");
   // It has ended its turn, and goes on when another session answers.
   assert.equal(tabActivity(info("i", { agentKind: "antigravity", awaitsPeer: true })), "talking");
-  assert.equal(tabActivity(info("j", { agentKind: "claude", agentState: "waiting", awaitsPeer: true })), "ready");
-  assert.equal(tabActivity(info("k", { agentKind: "antigravity", screenAsks: true, awaitsPeer: true })), "ready");
+  assert.equal(tabActivity(info("j", { agentKind: "claude", agentState: "waiting", awaitsPeer: true })), "asking");
+  assert.equal(tabActivity(info("k", { agentKind: "antigravity", screenAsks: true, awaitsPeer: true })), "asking");
   // It tells of its work, and has a question on the screen.
-  assert.equal(tabActivity(info("l", { agentKind: "antigravity", agentState: "working", screenAsks: true })), "ready");
+  assert.equal(tabActivity(info("l", { agentKind: "antigravity", agentState: "working", screenAsks: true })), "asking");
 });
 
 test("the desktop list marks an AI working from its screen only for the conversation it has open", () => {
@@ -180,7 +180,7 @@ test("output that lands while the screen is being read is read again", async () 
   screen.dispose();
 });
 
-test("AgY on a server is red while its screen shows a turn, and green at a question", async () => {
+test("AgY on a server is red while its screen shows a turn, and orange at a question", async () => {
   const terminals = new Terminals();
   const screen = new TerminalScreen();
   // Synthetic output through the PTY receive path; no process runs.
@@ -215,13 +215,13 @@ test("AgY on a server is red while its screen shows a turn, and green at a quest
   // A permission takes the place of the box, with the same hint below.
   const asks = ["Command", rule, "", "Requesting permission for:", "   ls", "", "Run this command?", "> 1. Yes, run command", "  2. No, cancel", "", "  ↑/↓ Navigate · tab Amend", "esc to cancel                    Gemini 4 Carbon · high"];
   await draw(asks, 1700);
-  assert.equal(tabActivity(listed()), "ready");
+  assert.equal(tabActivity(listed()), "asking");
   await draw(["● Ran (ls)", ...box("esc to cancel")]);
   assert.equal(tabActivity(listed()), "working");
   await draw(["  끝났습니다.", ...box("? for shortcuts")]);
   assert.equal(tabActivity(listed()), "ready");
   assert.equal(terminals.works("agy"), false);
-  assert.deepEqual(states, ["working", "ready", "working", "ready"]);
+  assert.deepEqual(states, ["working", "asking", "working", "ready"]);
   screen.dispose();
 });
 
@@ -320,12 +320,12 @@ test("a Claude turn on screen stays red when a hook state lags: after a compacti
   assert.equal(listed().screenWorking, undefined);
   assert.equal(tabActivity(listed()), "ready");
 
-  // A permission request waits for the user: green, the dialog has no hint.
+  // A permission request waits for the user: orange, the dialog has no hint.
   event("PermissionRequest", { tool_name: "Bash" });
   receive(approval);
   await settle();
   assert.equal(listed().screenWorking, undefined);
-  assert.equal(tabActivity(listed()), "ready");
+  assert.equal(tabActivity(listed()), "asking");
   // Approved: the tool runs before any hook reports it.
   receive(working);
   await settle();

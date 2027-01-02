@@ -53,6 +53,14 @@
   cursor: pointer;
   font: inherit;
 }
+.terminal-side-chat header button {
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: 8px;
+}
+.terminal-side-chat header button:hover:not(:disabled) {
+  background: var(--fill);
+}
 .terminal-side-chat button:disabled {
   opacity: 0.45;
   cursor: default;

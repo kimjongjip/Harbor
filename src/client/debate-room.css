@@ -442,7 +442,7 @@
   padding: 1px 7px;
   border-radius: 999px;
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  font-weight: 650;
+  font-weight: 600;
   border: 0;
   color: var(--muted);
   background: var(--fill);
@@ -700,8 +700,8 @@
 .debate-member-actions button {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border-radius: 8px;
   color: var(--muted);
@@ -1023,11 +1023,13 @@
   }
 }
 .terminal-tab.debate-tab .debate-tab-close {
-  padding: 4px 6px 4px 2px;
-  opacity: 0.7;
+  justify-content: center;
+  min-width: 24px;
+  padding: 4px;
+  border-radius: 6px;
 }
 .terminal-tab.debate-tab .debate-tab-close:hover {
-  opacity: 1;
+  background: var(--fill);
 }
 .terminal-card.debate-card {
   background: var(--bg);
@@ -1097,9 +1099,9 @@
   padding: 1px 7px;
   border-radius: 999px;
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
-  font-weight: 650;
+  font-weight: 600;
   border: 0;
-  color: var(--debate-moderator-ink);
+  color: color-mix(in srgb, var(--debate-moderator-ink) 80%, var(--text));
   background: var(--fill);
 }
 .debate-decision[data-decision="conclude"] {
@@ -1145,7 +1147,7 @@
 .debate-table-big {
   fill: var(--text);
   font-size: calc(var(--table-letter) * 1.4);
-  font-weight: 750;
+  font-weight: 700;
 }
 .debate-table-small {
   fill: var(--muted);
@@ -1194,7 +1196,7 @@
 .debate-table-initial {
   fill: var(--text);
   font-size: var(--table-letter);
-  font-weight: 750;
+  font-weight: 700;
   pointer-events: none;
 }
 .debate-table-name {
@@ -1229,7 +1231,7 @@
 .debate-table-badge text {
   fill: #fff;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
 }
 .debate-table-arrow path {
   fill: none;
@@ -1303,7 +1305,7 @@
 .debate-table-count {
   fill: var(--text);
   font-size: var(--table-letter);
-  font-weight: 750;
+  font-weight: 700;
   paint-order: stroke;
   stroke: var(--panel);
   stroke-width: 3px;
@@ -1330,20 +1332,22 @@
   display: flex;
   width: fit-content;
   margin: 6px 4px 0;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: hidden;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--fill);
 }
 .debate-table-scope button {
-  padding: 1px 8px;
-  border-radius: 0;
+  min-height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
   color: var(--muted);
   font-size: calc(var(--ui-font-size, 14px) * 11 / 12);
 }
 .debate-table-scope button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  background: var(--lift);
   color: var(--text);
-  font-weight: 650;
+  font-weight: 600;
+  box-shadow: 0 1px 3px var(--shadow-color);
 }
 /* The table stays in sight above the cards when the panel is tall enough;
  * the small layouts keep only the cards. */

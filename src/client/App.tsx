@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   ArrowLeft,
+  ChevronRight,
   CalendarDays,
   Folder,
   PanelLeftClose,
@@ -980,9 +981,10 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               </button>
               <UpdateButton />
             </div>
-            <div className="harbor-side-switch">
+            <nav className="harbor-side-switch" aria-label="화면">
               <button
                 className={sidebar === "servers" ? "active" : ""}
+                aria-current={sidebar === "servers" ? "page" : undefined}
                 onClick={() => {
                   setSidebar("servers");
                   if (["teams", "notes", "journal"].includes(page))
@@ -994,6 +996,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               </button>
               <button
                 className={sidebar === "files" ? "active" : ""}
+                aria-current={sidebar === "files" ? "page" : undefined}
                 onClick={() => {
                   setSidebar("files");
                   if (["teams", "notes", "journal"].includes(page))
@@ -1005,6 +1008,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               </button>
               <button
                 className={sidebar === "activity" ? "active" : ""}
+                aria-current={sidebar === "activity" ? "page" : undefined}
                 onClick={() => openInbox(requestCount ? "requests" : inboxTab)}
                 aria-label={`받은함 ${requestCount}개 요청`}
               >
@@ -1016,6 +1020,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               </button>
               <button
                 className={`teams-tab ${sidebar === "teams" ? "active" : ""}`}
+                aria-current={sidebar === "teams" ? "page" : undefined}
                 onClick={showTeams}
               >
                 <Users size={15} />
@@ -1028,6 +1033,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               </button>
               <button
                 className={sidebar === "notes" ? "active" : ""}
+                aria-current={sidebar === "notes" ? "page" : undefined}
                 onClick={() => openNotes(notesShown)}
               >
                 <NotebookText size={15} />
@@ -1035,6 +1041,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               </button>
               <button
                 className={sidebar === "journal" ? "active" : ""}
+                aria-current={sidebar === "journal" ? "page" : undefined}
                 onClick={() => {
                   journal.go("");
                   setSidebar("journal");
@@ -1047,7 +1054,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                   <b className="harbor-count">{state.day.questions}</b>
                 )}
               </button>
-            </div>
+            </nav>
             {sidebar === "servers" && (
               <AccountUsagePanel
                 key={active?.hostId || hostId}
@@ -1068,7 +1075,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 <Inbox size={14} />
                 답할 요청{" "}
                 {sidebar === "teams" ? pendingRequests : requestCount}개
-                <ArrowLeft size={13} />
+                <ChevronRight size={14} />
               </button>
             )}
             {sidebar === "servers" ? (
@@ -1078,6 +1085,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                   <button
                     className="icon-button compact"
                     aria-label="서버 추가"
+                    title="서버 추가"
                     onClick={() => {
                       setEditorId("new");
                       setPage("hosts");
@@ -1268,12 +1276,6 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
                 }}
               />
             )}
-            <button
-              className="sidebar-collapse"
-              onClick={() => setSidebarVisible(false)}
-            >
-              <PanelLeftClose size={14} /> 왼쪽 패널 접기
-            </button>
           </ResizableSidebar>
         )}
         <div className="harbor-main">
@@ -1517,7 +1519,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
               </button>
               {!popoutId && (
                 <button
-                  className="button primary harbor-new-terminal"
+                  className="button tonal harbor-new-terminal"
                   aria-label="새 터미널"
                   title="새 터미널"
                   disabled={!ready}
@@ -1533,7 +1535,7 @@ export default function App({ startup }: { startup?: WorkspaceStartup } = {}) {
           {error && (
             <div className="harbor-error" role="alert">
               <span>{error}</span>
-              <button aria-label="오류 닫기" onClick={() => setError("")}>
+              <button aria-label="오류 닫기" title="닫기" onClick={() => setError("")}>
                 <X size={16} />
               </button>
             </div>
